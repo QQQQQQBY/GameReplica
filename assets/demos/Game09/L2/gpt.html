@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pipe Puzzle Replica</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b26;
+    --tile: #080b11;
+    --tile-hover: #131a26;
+    --pipe: #64748b;
+    --pipe-shadow: #20293a;
+    --flow: #22d3ee;
+    --source: #3b82f6;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+  body {
+    background: var(--bg);
+    color: #cbd5e1;
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+  }
+  #game {
+    width: 560px;
+    height: 680px;
+    position: relative;
+    margin-top: 22px;
+  }
+  .title {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    text-align: center;
+    color: #60a5fa;
+    font-size: 25px;
+    line-height: 30px;
+    font-weight: 800;
+    letter-spacing: .01em;
+    text-shadow: 0 0 12px rgba(59,130,246,.35);
+  }
+  .subtitle {
+    position: absolute;
+    top: 52px;
+    left: 0;
+    width: 100%;
+    text-align: center;
+    color: #94a3b8;
+    font-size: 15px;
+    line-height: 22px;
+    font-weight: 600;
+  }
+  .panel-bg {
+    position: absolute;
+    left: 2px;
+    top: 46px;
+    width: 556px;
+    height: 586px;
+    background: var(--panel);
+    border-radius: 6px;
+    box-shadow: 0 0 0 1px #232c3d;
+  }
+  #board {
+    position: absolute;
+    left: 18px;
+    top: 88px;
+    width: 522px;
+    height: 522px;
+    background: var(--tile);
+    border-radius: 4px;
+    box-shadow: 0 0 0 1px #232c3d;
+  }
+  .cell {
+    position: absolute;
+    width: 87px;
+    height: 87px;
+    background: var(--tile);
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    outline: none;
+  }
+  .cell:hover { background: var(--tile-hover); }
+  .pipe-part {
+    position: absolute;
+    background: var(--pipe);
+    border-radius: 9px;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.02);
+  }
+  .cell.connected .pipe-part { background: var(--flow); }
+  .cell.source .pipe-part { background: var(--source); }
+  .cell.source .pipe-part.dir-S,
+  .cell.source .pipe-part.dir-E,
+  .cell.source .pipe-part.dir-N,
+  .cell.source .pipe-part.dir-W {
+    background: linear-gradient(180deg, var(--source), var(--flow));
+  }
+  .core {
+    width: 20px;
+    height: 20px;
+    left: 33.5px;
+    top: 33.5px;
+  }
+  .dir-N { width: 12px; height: 44px; left: 37.5px; top: 0; }
+  .dir-S { width: 12px; height: 44px; left: 37.5px; top: 43px; }
+  .dir-W { width: 44px; height: 12px; left: 0; top: 37.5px; }
+  .dir-E { width: 44px; height: 12px; left: 43px; top: 37.5px; }
+  .cell:not(.connected):not(.source) .pipe-part { box-shadow: 0 0 0 1px rgba(30,41,59,.18); }
+  .footer-line {
+    position: absolute;
+    left: 18px;
+    top: 632px;
+    width: 522px;
+    height: 1px;
+    background: #161b22;
+  }
+</style>
+</head>
+<body>
+  <main id="game" aria-label="pipe puzzle">
+    <div class="title">Pipe Puzzle</div>
+    <div class="subtitle">Connect every pipe to the blue source</div>
+    <div class="panel-bg" aria-hidden="true"></div>
+    <section id="board" aria-label="6 by 6 pipe board"></section>
+    <div class="footer-line"></div>
+  </main>
+<script>
+(function () {
+  const ROWS = 6;
+  const COLS = 6;
+  const SOURCE = { row: 3, col: 3 };
+  const ORDER = ['N', 'E', 'S', 'W'];
+  const OPP = { N: 'S', E: 'W', S: 'N', W: 'E' };
+  const DELTA = { N: [-1, 0], E: [0, 1], S: [1, 0], W: [0, -1] };
+  const ROT = { N: 'E', E: 'S', S: 'W', W: 'N' };
+  const initial = [
+    ['SW', 'NW', 'E', 'NS', 'SEW', 'SW'],
+    ['EW', 'NW', 'EW', 'SE', 'E', 'NS'],
+    ['NSE', 'SE', 'S', 'NSE', 'NW', 'NS'],
+    ['NS', 'EW', 'SW', 'S', 'SE', 'SE'],
+    ['NS', 'NS', 'NW', 'EW', 'EW', 'SE'],
+    ['S', 'SE', 'EW', 'EW', 'NS', 'SW']
+  ];
+  const board = document.getElementById('board');
+  const cells = [];
+  let clickCount = 0;
+
+  function canonical(list) {
+    const set = new Set(Array.isArray(list) ? list : String(list).split(''));
+    return ORDER.filter(d => set.has(d));
+  }
+
+  function pipeType(dirs) {
+    if (dirs.length === 1) return 'end';
+    if (dirs.length === 2) {
+      return (dirs.includes('N') && dirs.includes('S')) || (dirs.includes('E') && dirs.includes('W')) ? 'straight' : 'elbow';
+    }
+    if (dirs.length === 3) return 'tee';
+    return 'cross';
+  }
+
+  function initCells() {
+    for (let row = 0; row < ROWS; row++) {
+      cells[row] = [];
+      for (let col = 0; col < COLS; col++) {
+        cells[row][col] = {
+          row,
+          col,
+          initialConnections: canonical(initial[row][col]),
+          connections: canonical(initial[row][col]),
+          connected: false,
+          source: row === SOURCE.row && col === SOURCE.col,
+          type: pipeType(canonical(initial[row][col])),
+          rotation: 0
+        };
+      }
+    }
+  }
+
+  function isConnected(a, b, dir) {
+    return a.connections.includes(dir) && b.connections.includes(OPP[dir]);
+  }
+
+  function computeFlow() {
+    for (const row of cells) for (const cell of row) cell.connected = false;
+    const start = cells[SOURCE.row][SOURCE.col];
+    start.connected = true;
+    const queue = [start];
+    while (queue.length) {
+      const cell = queue.shift();
+      for (const dir of cell.connections) {
+        const [dr, dc] = DELTA[dir];
+        const nr = cell.row + dr;
+        const nc = cell.col + dc;
+        if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
+        const other = cells[nr][nc];
+        if (!other.connected && isConnected(cell, other, dir)) {
+          other.connected = true;
+          queue.push(other);
+        }
+      }
+    }
+  }
+
+  function rotateCell(cell) {
+    cell.connections = canonical(cell.connections.map(d => ROT[d]));
+    cell.rotation = (cell.rotation + 90) % 360;
+  }
+
+  function drawCell(cell) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'cell';
+    el.style.left = (cell.col * 87) + 'px';
+    el.style.top = (cell.row * 87) + 'px';
+    el.dataset.row = String(cell.row);
+    el.dataset.col = String(cell.col);
+    el.addEventListener('click', () => {
+      rotateCell(cell);
+      clickCount++;
+      render();
+    });
+    return el;
+  }
+
+  function updateState() {
+    const flat = cells.flat().map(cell => ({
+      row: cell.row,
+      col: cell.col,
+      type: cell.type,
+      connections: cell.connections.slice(),
+      rotation: cell.rotation,
+      connected: cell.connected,
+      source: cell.source
+    }));
+    const connectedCount = flat.filter(c => c.connected).length;
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      source: { row: SOURCE.row, col: SOURCE.col },
+      cells: flat,
+      connectedCount,
+      won: connectedCount === ROWS * COLS,
+      locked: false,
+      clicks: clickCount
+    };
+  }
+
+  function render() {
+    computeFlow();
+    board.textContent = '';
+    for (const row of cells) {
+      for (const cell of row) {
+        const el = drawCell(cell);
+        el.dataset.connections = cell.connections.join('');
+        el.dataset.type = cell.type;
+        el.dataset.connected = String(cell.connected);
+        el.dataset.source = String(cell.source);
+        el.dataset.rotation = String(cell.rotation);
+        if (cell.connected) el.classList.add('connected');
+        if (cell.source) el.classList.add('source');
+        const core = document.createElement('span');
+        core.className = 'pipe-part core';
+        core.setAttribute('aria-hidden', 'true');
+        el.appendChild(core);
+        for (const dir of cell.connections) {
+          const seg = document.createElement('span');
+          seg.className = 'pipe-part dir-' + dir;
+          seg.setAttribute('aria-hidden', 'true');
+          el.appendChild(seg);
+        }
+        board.appendChild(el);
+      }
+    }
+    updateState();
+  }
+
+  initCells();
+  render();
+})();
+</script>
+</body>
+</html>

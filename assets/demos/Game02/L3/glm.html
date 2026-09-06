@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Color Block Counter Puzzle</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:1280px; height:720px; overflow:hidden; }
+  body {
+    background:#f2f5f9;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    position:relative;
+  }
+
+  /* ---------- top-left text (logo-ish dark text) ---------- */
+  .top-text {
+    position:absolute; left:155px; top:148px;
+    color:#1e293b; font-weight:700; font-size:20px; letter-spacing:1px;
+    user-select:none; cursor:default;
+  }
+
+  /* ---------- block board container ---------- */
+  .board { position:absolute; left:0; top:0; width:620px; height:600px; }
+
+  /* Each colored block is a real DOM element. */
+  .block {
+    position:absolute;
+    border-radius:14px;
+    display:flex; align-items:center; justify-content:center;
+    color:#ffffff; font-weight:800;
+    user-select:none;
+    box-shadow: inset 0 0 0 2px rgba(255,255,255,0.12);
+  }
+  .block .letter {
+    font-size:34px; line-height:1; text-shadow:0 1px 2px rgba(0,0,0,0.15);
+  }
+
+  .block.cyan    { left:172px; top:190px; width:195px; height:61px; background:#0891b2; cursor:pointer; }
+  .block.orange  { left:440px; top:190px; width:61px;  height:194px; background:#c06130; flex-direction:column; gap:90px; }
+  .block.green   { left:306px; top:257px; width:61px;  height:128px; background:#0f766e; }
+  .block.red     { left:174px; top:326px; width:124px; height:57px;  background:#dc2626; }
+  .block.pink    { left:440px; top:391px; width:128px; height:61px; background:#be185d; }
+  .block.purple  { left:440px; top:460px; width:128px; height:59px; background:#7c3aed; }
+  .block.darkblue{ left:373px; top:525px; width:128px; height:61px; background:#2563eb; }
+
+  .block .letter.hidden { visibility:hidden; }
+
+  /* ---------- right-top panels ---------- */
+  .panels { position:absolute; right:0; top:0; padding:133px 250px 0 0; display:flex; gap:12px; }
+  /* Use absolute positioning to match observed coords */
+  .panel {
+    position:absolute;
+    height:40px;
+    border-radius:10px;
+  }
+  .panel-a { /* completion indicator */
+    left:933px; top:133px; width:30px; height:40px;
+    background:transparent; /* empty initially */
+    border:1px solid #cbd5e1;
+  }
+  .panel-a.done { background:#1e293b; border-color:#1e293b; }
+  .panel-b { /* counter / undo button */
+    left:975px; top:133px; width:31px; height:40px;
+    background:#1e293b; cursor:pointer;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .panel-c { /* two-tone panel */
+    left:1006px; top:133px; width:24px; height:40px;
+    background:linear-gradient(to right, #94a3b8 0 50%, #1e293b 50% 100%);
+    border-radius:10px;
+  }
+
+  /* 7-seg counter inside panel-b (canvas-free, DOM segments) */
+  .seg {
+    position:absolute;
+    background:#cbd5e1;
+  }
+  .digit { position:relative; width:7px; height:12px; display:inline-block; }
+  .seg.a { left:0; top:0; width:7px; height:2px; }
+  .seg.b { right:0; top:0; width:2px; height:6px; }
+  .seg.c { right:0; bottom:0; width:2px; height:6px; }
+  .seg.d { left:0; bottom:0; width:7px; height:2px; }
+  .seg.e { left:0; bottom:0; width:2px; height:6px; }
+  .seg.f { left:0; top:0; width:2px; height:6px; }
+  .seg.g { left:0; top:5px; width:7px; height:2px; }
+  .seg.off { background:#334155; }
+
+  .counter { display:flex; gap:2px; align-items:center; justify-content:center; padding:0 2px; }
+
+  /* hidden helper text never shown; kept minimal */
+</style>
+</head>
+<body>
+
+  <div class="top-text" aria-label="title">BR&nbsp;AZ8</div>
+
+  <div class="board" id="board">
+    <div class="block cyan" id="block-cyan" data-name="cyan" data-letter="B">
+      <span class="letter" id="letter-cyan">B</span>
+    </div>
+    <div class="block orange" data-name="orange" data-letter="R">
+      <span class="letter">R</span>
+      <span class="letter">H</span>
+    </div>
+    <div class="block green" data-name="green" data-letter="G">
+      <span class="letter">G</span>
+    </div>
+    <div class="block red" data-name="red" data-letter="R">
+      <span class="letter">R</span>
+    </div>
+    <div class="block pink" data-name="pink" data-letter="P">
+      <span class="letter">P</span>
+    </div>
+    <div class="block purple" data-name="purple" data-letter="O">
+      <span class="letter">O</span>
+    </div>
+    <div class="block darkblue" data-name="darkblue" data-letter="I">
+      <span class="letter">I</span>
+    </div>
+  </div>
+
+  <!-- right-top panels -->
+  <div class="panel panel-a" id="panel-a"></div>
+  <div class="panel panel-b" id="panel-b" title="counter / undo">
+    <div class="counter" id="counter"></div>
+  </div>
+  <div class="panel panel-c" id="panel-c"></div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ---- 7-segment digit definitions (which segments are ON) ----
+  var SEG = {
+    '0':['a','b','c','d','e','f'],
+    '1':['b','c'],
+    '2':['a','b','d','e','g'],
+    '3':['a','b','c','d','g'],
+    '4':['b','c','f','g'],
+    '5':['a','c','d','f','g'],
+    '6':['a','c','d','e','f','g'],
+    '7':['a','b','c'],
+    '8':['a','b','c','d','e','f','g'],
+    '9':['a','b','c','d','f','g']
+  };
+
+  function makeDigit(ch){
+    var d = document.createElement('div');
+    d.className = 'digit';
+    var on = SEG[ch] || SEG['8'];
+    ['a','b','c','d','e','f','g'].forEach(function(s){
+      var seg = document.createElement('div');
+      seg.className = 'seg ' + s + (on.indexOf(s)>=0 ? '' : ' off');
+      d.appendChild(seg);
+    });
+    return d;
+  }
+
+  function renderCounter(str){
+    var c = document.getElementById('counter');
+    c.innerHTML = '';
+    for (var i=0;i<str.length;i++){
+      c.appendChild(makeDigit(str[i]));
+    }
+  }
+
+  // ---- game state machine ----
+  // states: 'init' | 'done' | 'undone'
+  // counter values: init -> "1388", done -> "----"(sparse/blank-ish), undone -> "1389"
+  // (counter exact numerals per spec are inferred; see game_spec D3/A13)
+  var COUNTER_INIT = "1388";
+  var COUNTER_DONE = "1   ";   // sparse 'completed' look (mostly blank digits)
+  var COUNTER_UNDONE = "1389";
+
+  var state = {
+    phase: 'init',          // init | done | undone
+    cyanClickCount: 0,      // clicks on cyan within current run toward 'done'
+    cyanLetterVisible: true,
+    panelADark: false,
+    counter: COUNTER_INIT
+  };
+
+  function syncUI(){
+    // cyan letter visibility
+    var l = document.getElementById('letter-cyan');
+    if (state.cyanLetterVisible) l.classList.remove('hidden');
+    else l.classList.add('hidden');
+    // panel A
+    var pa = document.getElementById('panel-a');
+    if (state.panelADark) pa.classList.add('done'); else pa.classList.remove('done');
+    // counter
+    renderCounter(state.counter);
+  }
+
+  function setPhase(p){
+    state.phase = p;
+    if (p==='init'){ state.cyanClickCount=0; state.cyanLetterVisible=true; state.panelADark=false; state.counter=COUNTER_INIT; }
+    if (p==='done'){ state.panelADark=true; state.counter=COUNTER_DONE; }
+    if (p==='undone'){ state.cyanLetterVisible=true; state.panelADark=false; state.counter=COUNTER_UNDONE; }
+    syncUI();
+  }
+
+  function clickCyan(){
+    if (state.phase==='init'){
+      state.cyanClickCount += 1;
+      if (state.cyanClickCount===1){
+        state.cyanLetterVisible = false;   // remove B letter
+      } else if (state.cyanClickCount>=2){
+        // trigger completion
+        setPhase('done');
+      }
+      syncUI();
+    } else if (state.phase==='undone'){
+      // from undone state, clicking cyan twice re-enters done
+      state.cyanClickCount += 1;
+      if (state.cyanClickCount===1){ state.cyanLetterVisible=false; }
+      else if (state.cyanClickCount>=2){ setPhase('done'); }
+      syncUI();
+    } else if (state.phase==='done'){
+      // already done; clicking cyan again has no further visible effect
+    }
+  }
+
+  function clickPanelB(){
+    if (state.phase==='done'){
+      // undo completion
+      state.cyanClickCount = 0;
+      setPhase('undone');
+    } else {
+      // in init/undone, clicking counter panel has no effect (E3)
+    }
+  }
+
+  // expose global state (per §3.2)
+  function publishState(){
+    window.__GAME_STATE__ = {
+      canvas: { width:1280, height:720, background:'#f2f5f9' },
+      phase: state.phase,
+      cyanClickCount: state.cyanClickCount,
+      cyanLetterVisible: state.cyanLetterVisible,
+      panelADark: state.panelADark,
+      counter: state.counter,
+      blocks: [
+        { name:'cyan',     letter:'B', x:172,y:190,w:195,h:61, color:'#0891b2', interactive:true },
+        { name:'orange',   letter:'R', secondaryLetter:'H', x:440,y:190,w:61,h:194, color:'#c06130', interactive:false },
+        { name:'green',    letter:'G', x:306,y:257,w:61,h:128, color:'#0f766e', interactive:false },
+        { name:'red',       letter:'R', x:174,y:326,w:124,h:57, color:'#dc2626', interactive:false },
+        { name:'pink',      letter:'P', x:440,y:391,w:128,h:61, color:'#be185d', interactive:false },
+        { name:'purple',    letter:'O', x:440,y:460,w:128,h:59, color:'#7c3aed', interactive:false },
+        { name:'darkblue',  letter:'I', x:373,y:525,w:128,h:61, color:'#2563eb', interactive:false }
+      ],
+      panels: [
+        { id:'A', x:933,y:133,w:30,h:40, role:'completion-indicator', dark:state.panelADark },
+        { id:'B', x:975,y:133,w:31,h:40, role:'counter-undo', interactive:true },
+        { id:'C', x:1006,y:133,w:24,h:40, role:'two-tone' }
+      ],
+      done: (state.phase==='done')
+    };
+  }
+
+  function update(){ syncUI(); publishState(); }
+
+  // wire up interactions
+  document.getElementById('block-cyan').addEventListener('click', function(){
+    clickCyan(); update();
+  });
+  document.getElementById('panel-b').addEventListener('click', function(){
+    clickPanelB(); update();
+  });
+
+  // initial render
+  setPhase('init');
+  publishState();
+})();
+</script>
+</body>
+</html>

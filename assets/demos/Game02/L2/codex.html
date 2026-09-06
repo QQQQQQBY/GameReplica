@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game2-2</title>
+<style>
+  html,body{margin:0;padding:0;background:#f1f4f9;font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#1f2a37;}
+  #app{position:relative;padding:40px 48px;}
+  #topbar{display:flex;align-items:flex-start;justify-content:space-between;max-width:920px;}
+  #title{font-size:26px;font-weight:400;color:#1f2a37;}
+  #buttons{display:flex;gap:12px;}
+  .btn{font-size:15px;padding:12px 22px;border:none;border-radius:10px;cursor:pointer;color:#fff;font-weight:600;}
+  #undo{background:#1f2a44;}
+  #undo:disabled{background:#9aa7b5;cursor:default;}
+  #restart{background:#1f2a44;}
+  #main{display:flex;align-items:flex-start;gap:0;margin-top:24px;}
+  #board-wrap{position:relative;}
+  #board{position:relative;background:transparent;}
+  .cell{position:absolute;box-sizing:border-box;background:#eef1f5;border:1px solid #dde3ea;border-radius:8px;}
+  .preview{position:absolute;box-sizing:border-box;border:2px dashed #4a72d6;background:rgba(74,114,214,0.10);border-radius:8px;z-index:5;cursor:pointer;}
+  .block{position:absolute;box-sizing:border-box;border-radius:12px;display:flex;align-items:center;justify-content:center;
+         color:#fff;font-size:22px;font-weight:600;cursor:pointer;box-shadow:0 6px 10px rgba(0,0,0,0.12);z-index:3;transition:none;}
+  .block.selected{outline:4px solid #f5c518;outline-offset:-1px;z-index:6;}
+  #exit{position:absolute;box-sizing:border-box;display:flex;align-items:center;justify-content:center;
+        background:#e7f5ec;border:2px solid #2e9e57;border-radius:8px;color:#2e9e57;font-size:22px;font-weight:700;cursor:pointer;z-index:4;}
+  #status{margin-left:36px;padding-left:36px;border-left:1px solid #d5dbe3;min-width:150px;}
+  #status-label{font-size:12px;letter-spacing:1px;color:#8a94a3;margin-bottom:10px;}
+  #status-text{font-size:22px;font-weight:600;margin-bottom:18px;}
+  .stat{font-size:15px;margin:10px 0;color:#1f2a37;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <div id="title">Game2-2</div>
+    <div id="buttons">
+      <button id="undo" class="btn" disabled>Undo</button>
+      <button id="restart" class="btn">Restart</button>
+    </div>
+  </div>
+  <div id="main">
+    <div id="board-wrap">
+      <div id="board"></div>
+      <div id="exit">&gt;</div>
+    </div>
+    <div id="status">
+      <div id="status-label">STATUS</div>
+      <div id="status-text">Playing</div>
+      <div class="stat" id="moves">Moves: 0</div>
+      <div class="stat" id="history">History: 0</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const ROWS=6, COLS=6, EXIT_ROW=2;
+  const CELL=66, GAP=1, PAD=0;
+  const OX=0, OY=0; // board internal origin
+  // initial layout: id -> {row,col,len,orient,color}
+  const INITIAL = [
+    {id:'H',row:0,col:0,len:2,orient:'H',color:'#8b3dff'},
+    {id:'G',row:0,col:3,len:2,orient:'V',color:'#5c9c0e'},
+    {id:'E',row:0,col:5,len:3,orient:'V',color:'#0e8fb0'},
+    {id:'R',row:2,col:0,len:2,orient:'H',color:'#dc2626'},
+    {id:'D',row:2,col:4,len:2,orient:'V',color:'#475569'},
+    {id:'C',row:3,col:1,len:2,orient:'V',color:'#7c3aed'},
+    {id:'A',row:4,col:4,len:2,orient:'H',color:'#0f766e'},
+    {id:'B',row:4,col:2,len:2,orient:'V',color:'#e2600a'},
+    {id:'F',row:4,col:3,len:2,orient:'V',color:'#b81a5f'},
+  ];
+
+  const boardEl=document.getElementById('board');
+  const exitEl=document.getElementById('exit');
+  const undoBtn=document.getElementById('undo');
+  const restartBtn=document.getElementById('restart');
+  const statusText=document.getElementById('status-text');
+  const movesEl=document.getElementById('moves');
+  const historyEl=document.getElementById('history');
+
+  let blocks=[];       // current blocks
+  let selected=null;   // selected block id
+  let moves=0, history=0, won=false;
+  let undoStack=[];    // snapshots of blocks (positions) before each move
+  const blockEls={}, previewEls=[];
+
+  function cellPx(r,c){ return {x:OX+c*(CELL+GAP), y:OY+r*(CELL+GAP)}; }
+
+  function sizeBoard(){
+    boardEl.style.width=(COLS*(CELL+GAP)-GAP)+'px';
+    boardEl.style.height=(ROWS*(CELL+GAP)-GAP)+'px';
+    // exit sits just right of board at EXIT_ROW
+    const p=cellPx(EXIT_ROW,COLS);
+    exitEl.style.width=(CELL-14)+'px';
+    exitEl.style.height=CELL+'px';
+    exitEl.style.left=(p.x+8)+'px';
+    exitEl.style.top=p.y+'px';
+  }
+
+  function drawStaticCells(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const d=document.createElement('div');
+      d.className='cell';
+      const p=cellPx(r,c);
+      d.style.left=p.x+'px'; d.style.top=p.y+'px';
+      d.style.width=CELL+'px'; d.style.height=CELL+'px';
+      boardEl.appendChild(d);
+    }
+  }
+
+  function occupancy(exclude){
+    const grid={};
+    for(const b of blocks){
+      if(b.id===exclude) continue;
+      for(let i=0;i<b.len;i++){
+        const rr=b.row+(b.orient==='V'?i:0);
+        const cc=b.col+(b.orient==='H'?i:0);
+        grid[rr+','+cc]=b.id;
+      }
+    }
+    return grid;
+  }
+
+  // return array of legal stop positions.
+  // Each: {top:{row,col} new top-left, lead:{row,col} leading-edge cell to preview/click}
+  function legalTargets(b){
+    const occ=occupancy(b.id);
+    const res=[];
+    if(b.orient==='H'){
+      // left: leading = left cell
+      let nc=b.col-1;
+      while(nc>=0 && !occ[b.row+','+nc]){
+        res.push({top:{row:b.row,col:nc}, lead:{row:b.row,col:nc}}); nc--;
+      }
+      // right: new top-left = nc, leading = right cell = nc+len-1
+      nc=b.col+1;
+      while(nc+b.len-1<COLS && !occ[b.row+','+(nc+b.len-1)]){
+        res.push({top:{row:b.row,col:nc}, lead:{row:b.row,col:nc+b.len-1}}); nc++;
+      }
+    } else {
+      let nr=b.row-1;
+      while(nr>=0 && !occ[nr+','+b.col]){
+        res.push({top:{row:nr,col:b.col}, lead:{row:nr,col:b.col}}); nr--;
+      }
+      nr=b.row+1;
+      while(nr+b.len-1<ROWS && !occ[(nr+b.len-1)+','+b.col]){
+        res.push({top:{row:nr,col:b.col}, lead:{row:nr+b.len-1,col:b.col}}); nr++;
+      }
+    }
+    return res;
+  }
+
+  // Can R exit? R is horizontal at EXIT_ROW with right edge at last col and path clear
+  function canExit(b){
+    if(b.id!=='R'||b.orient!=='H'||b.row!==EXIT_ROW) return false;
+    return (b.col+b.len-1)===COLS-1;
+  }
+
+  function snapshot(){ return blocks.map(b=>({...b})); }
+
+  function renderBlocks(){
+    for(const b of blocks){
+      let el=blockEls[b.id];
+      if(!el){
+        el=document.createElement('div');
+        el.className='block';
+        el.textContent=b.id;
+        el.style.background=b.color;
+        el.dataset.id=b.id;
+        el.addEventListener('click',(e)=>{ e.stopPropagation(); onBlockClick(b.id); });
+        boardEl.appendChild(el);
+        blockEls[b.id]=el;
+      }
+      const p=cellPx(b.row,b.col);
+      const w=(b.orient==='H'?b.len:1)*CELL+((b.orient==='H'?b.len:1)-1)*GAP;
+      const h=(b.orient==='V'?b.len:1)*CELL+((b.orient==='V'?b.len:1)-1)*GAP;
+      el.style.left=p.x+'px'; el.style.top=p.y+'px';
+      el.style.width=w+'px'; el.style.height=h+'px';
+      el.style.display='flex';
+      el.classList.toggle('selected', selected===b.id);
+      // dataset state
+      el.dataset.row=b.row; el.dataset.col=b.col;
+      el.dataset.len=b.len; el.dataset.orient=b.orient;
+      el.dataset.selected=(selected===b.id)?'true':'false';
+    }
+    // remove exited blocks (R after win)
+    for(const id in blockEls){
+      if(!blocks.find(b=>b.id===id)){
+        blockEls[id].remove(); delete blockEls[id];
+      }
+    }
+  }
+
+  function clearPreviews(){
+    while(previewEls.length){ previewEls.pop().remove(); }
+  }
+
+  function renderPreviews(){
+    clearPreviews();
+    if(won||selected===null) return;
+    const b=blocks.find(x=>x.id===selected);
+    if(!b) return;
+    const targets=legalTargets(b);
+    for(const t of targets){
+      const d=document.createElement('div');
+      d.className='preview';
+      const p=cellPx(t.lead.row,t.lead.col);
+      d.style.left=p.x+'px'; d.style.top=p.y+'px';
+      d.style.width=CELL+'px'; d.style.height=CELL+'px';
+      d.dataset.row=t.lead.row; d.dataset.col=t.lead.col;
+      d.dataset.top=t.top.row+','+t.top.col;
+      d.addEventListener('click',(e)=>{ e.stopPropagation(); moveTo(b.id,t.top.row,t.top.col); });
+      boardEl.appendChild(d);
+      previewEls.push(d);
+    }
+  }
+
+  function updateStatus(){
+    statusText.textContent = won ? 'You Win' : 'Playing';
+    movesEl.textContent='Moves: '+moves;
+    historyEl.textContent='History: '+history;
+    undoBtn.disabled = won || undoStack.length===0;
+    // exit visual: highlight-able always; keep default look
+  }
+
+  function syncState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS, exitRow:EXIT_ROW,
+      moves:moves, history:history, won:won,
+      selected:selected,
+      blocks:blocks.map(b=>({id:b.id,row:b.row,col:b.col,len:b.len,orient:b.orient,color:b.color})),
+      target:'R'
+    };
+  }
+
+  function render(){ renderBlocks(); renderPreviews(); updateStatus(); syncState(); }
+
+  function onBlockClick(id){
+    if(won) return;
+    selected = id; // clicking a block selects it (switching from any previous selection)
+    render();
+  }
+
+  function moveTo(id,row,col){
+    if(won) return;
+    const b=blocks.find(x=>x.id===id);
+    if(!b) return;
+    const ok=legalTargets(b).some(t=>t.top.row===row&&t.top.col===col);
+    if(!ok) return;
+    undoStack.push(snapshot());
+    b.row=row; b.col=col;
+    moves++; history++;
+    render();
+  }
+
+  function onExitClick(){
+    if(won) return;
+    const b=blocks.find(x=>x.id==='R');
+    if(!b || !canExit(b)) return;
+    undoStack.push(snapshot());
+    // R drives off the board
+    blocks=blocks.filter(x=>x.id!=='R');
+    selected=null;
+    moves++; history++;
+    won=true;
+    undoStack=[]; // terminal lock: undo disabled
+    render();
+  }
+
+  function onBoardClick(){
+    // clicking empty area / non-preview: no deselect, no move (per observation E2)
+  }
+
+  function undo(){
+    if(won||undoStack.length===0) return;
+    const prev=undoStack.pop();
+    blocks=prev.map(b=>({...b}));
+    moves--; history--;
+    render();
+  }
+
+  function restart(){
+    blocks=INITIAL.map(b=>({...b}));
+    selected=null; moves=0; history=0; won=false; undoStack=[];
+    render();
+  }
+
+  exitEl.addEventListener('click',(e)=>{ e.stopPropagation(); onExitClick(); });
+  boardEl.addEventListener('click',onBoardClick);
+  undoBtn.addEventListener('click',undo);
+  restartBtn.addEventListener('click',restart);
+
+  sizeBoard();
+  drawStaticCells();
+  restart();
+})();
+</script>
+</body>
+</html>

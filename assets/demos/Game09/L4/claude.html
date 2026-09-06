@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Game9_4</title>
+<style>
+  :root{
+    --page:#0d1117; --panel:#161b26; --board:#080b11;
+    --pipe:#64748b; --flow:#22d3ee; --src:#3b82f6; --block:#39415a;
+    --srcbg:#18202f; --btn:#1d2536; --muted:#93a3b8;
+    --cell:74px; --pipe-w:14px; --node:22px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--page); color:#c9d4e3;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex; flex-direction:column; align-items:center;
+    min-height:100vh; padding-top:26px;
+  }
+  #title{
+    background:#243a56; color:#6ba3e0; font-weight:600; font-size:13px;
+    padding:3px 12px; border-radius:7px; margin-bottom:11px; letter-spacing:.3px;
+  }
+  #panel{
+    background:var(--panel); border-radius:14px; padding:20px;
+    box-shadow:0 0 0 1px rgba(255,255,255,.02);
+  }
+  #topbar{
+    display:flex; align-items:center; gap:18px; justify-content:center;
+    margin-bottom:14px; height:30px;
+  }
+  #reset{
+    background:var(--btn); color:#c9d4e3; border:1px solid rgba(255,255,255,.06);
+    border-radius:8px; padding:7px 16px; font-size:14px; cursor:pointer;
+  }
+  #reset:hover{ background:#26314a; }
+  #status{ font-size:15px; color:var(--muted); white-space:nowrap; }
+  #status.win{ color:#4ade80; font-weight:600; }
+  #status.lose{ color:#f87171; font-weight:600; }
+  #board{
+    position:relative;
+    display:grid;
+    grid-template-columns:repeat(7,var(--cell));
+    grid-template-rows:repeat(7,var(--cell));
+    background:var(--board); border-radius:8px;
+    transition:background .1s;
+  }
+  #board.win{ background:#0d1420; }
+  #board.lose{ opacity:.6; }
+  .tile{ position:relative; width:var(--cell); height:var(--cell); }
+  .tile.pipe{ cursor:pointer; }
+  .cellbg{
+    position:absolute; inset:8px; border-radius:12px; background:transparent;
+    pointer-events:none;
+  }
+  .tile.source .cellbg{ background:var(--srcbg); }
+  .tile.pipe:hover .cellbg{ background:var(--srcbg); }
+  /* block */
+  .block{
+    position:absolute; inset:8px; border-radius:12px; background:var(--block);
+  }
+  .tile.block-top .block{ border-bottom-left-radius:0; border-bottom-right-radius:0; bottom:-4px; }
+  .tile.block-bottom .block{ border-top-left-radius:0; border-top-right-radius:0; top:-4px; }
+  /* pipe parts */
+  .node{
+    position:absolute; left:50%; top:50%; width:var(--node); height:var(--node);
+    transform:translate(-50%,-50%); border-radius:50%; background:var(--pipe);
+    pointer-events:none;
+  }
+  .tile.flow .node{ background:var(--flow); }
+  .tile.source .node{
+    width:26px; height:26px; border-radius:6px; background:var(--src);
+  }
+  .arm{ position:absolute; background:var(--pipe); pointer-events:none; }
+  .tile.flow .arm{ background:var(--flow); }
+  .tile.source .arm{ background:var(--flow); }
+  .arm.h{ height:var(--pipe-w); top:50%; transform:translateY(-50%); width:calc(var(--cell)/2 + 2px); border-radius:7px; }
+  .arm.v{ width:var(--pipe-w); left:50%; transform:translateX(-50%); height:calc(var(--cell)/2 + 2px); border-radius:7px; }
+  .arm.U{ bottom:50%; }
+  .arm.D{ top:50%; }
+  .arm.L{ right:50%; }
+  .arm.R{ left:50%; }
+</style>
+</head>
+<body>
+  <div id="title">Game9_4</div>
+  <div id="panel">
+    <div id="topbar">
+      <button id="reset">重置</button>
+      <div id="status"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+<script>
+(function(){
+  const ROWS=7, COLS=7, MAX_MOVES=90, TOTAL=44;
+  // initial open-direction sets; 'X'=block. Source at (3,3).
+  const INIT=[
+    ['L','X','DL','UD','ULR','UD','UR'],
+    ['LR','X','U','DR','UR','DL','UL'],
+    ['UDR','UDL','UD','UR','R','ULR','R'],
+    ['L','LR','DR','D','X','DR','DR'],
+    ['UR','DR','DR','LR','UD','UL','LR'],
+    ['UDR','UD','UD','LR','DLR','UD','ULR'],
+    ['DL','UD','R','X','D','X','D']
+  ];
+  const SRC={row:3,col:3};
+  const BLOCK_TOP={r:0,c:1}, BLOCK_BOT={r:1,c:1}; // visually merged vertical block
+  const CW={U:'R',R:'D',D:'L',L:'U'};
+  const OPP={U:'D',D:'U',L:'R',R:'L'};
+  const DELTA={U:[-1,0],D:[1,0],L:[0,-1],R:[0,1]};
+
+  let tiles;      // 2D: {block, source, open:Set, flow:bool, el, r,c}
+  let moves, status;
+
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const resetBtn=document.getElementById('reset');
+
+  function parseOpen(s){ const set=new Set(); for(const ch of s) if('UDLR'.includes(ch)) set.add(ch); return set; }
+  function rotateSet(set){ const n=new Set(); set.forEach(d=>n.add(CW[d])); return n; }
+
+  function build(){
+    boardEl.innerHTML='';
+    tiles=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        const raw=INIT[r][c];
+        const el=document.createElement('div');
+        el.className='tile';
+        el.dataset.row=r; el.dataset.col=c;
+        const t={r,c,el,block:false,source:false,open:new Set(),flow:false};
+        if(raw==='X'){
+          t.block=true;
+          el.classList.add('block-cell');
+          const b=document.createElement('div'); b.className='block';
+          if(r===BLOCK_TOP.r&&c===BLOCK_TOP.c){ el.classList.add('block-top'); }
+          if(r===BLOCK_BOT.r&&c===BLOCK_BOT.c){ el.classList.add('block-bottom'); }
+          el.appendChild(b);
+          el.dataset.type='block';
+        }else{
+          t.source=(r===SRC.row&&c===SRC.col);
+          t.open=parseOpen(raw);
+          el.classList.add('pipe');
+          if(t.source) el.classList.add('source');
+          const bg=document.createElement('div'); bg.className='cellbg'; el.appendChild(bg);
+          el.addEventListener('click',()=>onTileClick(t));
+        }
+        boardEl.appendChild(el);
+        row.push(t);
+      }
+      tiles.push(row);
+    }
+  }
+
+  function renderTile(t){
+    const el=t.el;
+    if(t.block) return;
+    // remove existing arms/node
+    el.querySelectorAll('.arm,.node').forEach(n=>n.remove());
+    const node=document.createElement('div'); node.className='node'; el.appendChild(node);
+    t.open.forEach(d=>{
+      const a=document.createElement('div');
+      a.className='arm '+((d==='L'||d==='R')?'h ':'v ')+d;
+      el.appendChild(a);
+    });
+    el.classList.toggle('flow', t.flow);
+    el.dataset.open=[...t.open].sort().join('');
+    el.dataset.flow=t.flow?'1':'0';
+    // type
+    let ty='end';
+    const n=t.open.size;
+    if(n===1) ty=t.source?'source':'end';
+    else if(n===2){ ty=(t.open.has('U')&&t.open.has('D'))||(t.open.has('L')&&t.open.has('R'))?'straight':'elbow'; }
+    else if(n===3) ty='tee';
+    else if(n===4) ty='cross';
+    el.dataset.type=ty;
+  }
+
+  function computeFlow(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){ if(!tiles[r][c].block) tiles[r][c].flow=false; }
+    const src=tiles[SRC.row][SRC.col];
+    const stack=[src]; src.flow=true;
+    while(stack.length){
+      const t=stack.pop();
+      t.open.forEach(d=>{
+        const [dr,dc]=DELTA[d];
+        const nr=t.r+dr, nc=t.c+dc;
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS) return;
+        const nb=tiles[nr][nc];
+        if(nb.block||nb.flow) return;
+        if(nb.open.has(OPP[d])){ nb.flow=true; stack.push(nb); }
+      });
+    }
+    let cnt=0;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){ if(!tiles[r][c].block&&tiles[r][c].flow) cnt++; }
+    return cnt;
+  }
+
+  function updateStatus(cnt){
+    if(cnt>=TOTAL){ status='won'; }
+    else if(moves<=0){ status='lost'; }
+    else { status='playing'; }
+    statusEl.className='';
+    boardEl.classList.remove('win','lose');
+    if(status==='won'){ statusEl.classList.add('win'); statusEl.textContent='🎉 完成!'; boardEl.classList.add('win'); }
+    else if(status==='lost'){ statusEl.classList.add('lose'); statusEl.textContent='✗ 失败! 剩余步数不足'; boardEl.classList.add('lose'); }
+    else { statusEl.textContent=cnt+'/'+TOTAL+' · 剩余: '+moves+' · Playing'; }
+  }
+
+  function render(){
+    const cnt=computeFlow();
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){ if(!tiles[r][c].block) renderTile(tiles[r][c]); }
+    updateStatus(cnt);
+    exposeState(cnt);
+    return cnt;
+  }
+
+  function onTileClick(t){
+    if(status==='lost') return;      // out of moves -> locked
+    if(moves<=0) return;
+    t.open=rotateSet(t.open);
+    moves--;
+    render();
+  }
+
+  function reset(){
+    moves=MAX_MOVES; status='playing';
+    build();
+    render();
+  }
+  resetBtn.addEventListener('click',reset);
+
+  function exposeState(cnt){
+    const list=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const t=tiles[r][c];
+      list.push({
+        row:r, col:c, block:t.block, source:t.source,
+        open:t.block?[]:[...t.open].sort(),
+        flow:t.block?false:t.flow
+      });
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      totalTiles:TOTAL,
+      connectedCount:cnt,
+      moves:moves, maxMoves:MAX_MOVES,
+      status:status,                       // 'playing' | 'won' | 'lost'
+      won:status==='won', lost:status==='lost',
+      source:{row:SRC.row,col:SRC.col},
+      tiles:list
+    };
+  }
+
+  reset();
+})();
+</script>
+</body>
+</html>

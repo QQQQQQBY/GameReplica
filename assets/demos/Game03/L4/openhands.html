@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game3-4</title>
+<style>
+  :root{
+    --bg:#eef2f6;
+    --panel:#243b53;
+    --fill:#0f1729;
+    --empty:#f4f7fb;
+    --grid-line:#94a9c9;
+    --error:#eb5d5d;
+    --mark:#c1d0e0;
+    --text-dark:#243b53;
+    --clue:#7b93b0;
+    --highlight:#7cb6ff;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    font-family:"Segoe UI",Helvetica,Arial,sans-serif;
+    color:var(--text-dark);
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{padding:22px 40px;}
+  .topbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:26px;}
+  h1{font-size:30px;font-weight:400;margin:0;color:#334e68;}
+  #restart{
+    background:var(--panel);color:#fff;border:none;border-radius:8px;
+    font-size:16px;padding:14px 26px;cursor:pointer;
+  }
+  .layout{display:flex;align-items:flex-start;}
+  /* ---- board ---- */
+  .board{
+    display:grid;
+    grid-template-columns:auto auto;
+    grid-template-rows:auto auto;
+  }
+  .corner{}
+  .col-clues,.row-clues,.grid{display:grid;}
+  .col-clues{grid-auto-flow:column;}
+  .clue-cell{
+    background:var(--panel);
+    color:var(--clue);
+    border-radius:8px;
+    margin:1px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-size:12px;
+    line-height:1.15;
+    cursor:default;
+    user-select:none;
+  }
+  .col-clue{flex-direction:column;width:47px;height:88px;}
+  .row-clue{flex-direction:row;gap:5px;width:112px;height:47px;justify-content:flex-end;padding-right:14px;}
+  .board.checkmode .clue-cell{cursor:pointer;}
+  .cell{
+    width:47px;height:47px;
+    background:var(--empty);
+    border:1px solid var(--grid-line);
+    position:relative;
+    cursor:pointer;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .cell.filled{background:var(--fill);}
+  .cell.mark{background:var(--mark);}
+  .cell.mark::after{content:"X";color:#6b7f9e;font-size:22px;font-weight:400;}
+  .cell.error{background:var(--error);}
+  .cell.error::after{content:"!";color:#fff;font-size:22px;font-weight:700;}
+  .cell.given-empty::after{
+    content:"";
+    width:22px;height:22px;
+    background:#fbfdff;
+    border:1px solid #d3ddea;
+    border-radius:4px;
+  }
+  .cell.locked{cursor:default;}
+  /* ---- status panel ---- */
+  .divider{width:1px;align-self:stretch;background:#dfe6ee;margin:0 26px;min-height:300px;}
+  .status{min-width:180px;}
+  .status .label{font-size:12px;letter-spacing:1px;color:#829ab1;margin-bottom:10px;}
+  .status .state{font-size:26px;font-weight:400;margin:0 0 18px 0;color:#243b53;}
+  .status .stat{font-size:17px;color:#486581;margin:0 0 14px 0;}
+  .modes{display:flex;flex-direction:column;gap:12px;margin-top:6px;}
+  .mode-btn{
+    background:var(--panel);color:#fff;border:2px solid transparent;
+    border-radius:8px;font-size:16px;padding:14px 0;cursor:pointer;width:170px;
+  }
+  .mode-btn.active{background:var(--fill);border-color:var(--highlight);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <h1>Game3-4</h1>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="layout">
+    <div class="board" id="board">
+      <div class="corner"></div>
+      <div class="col-clues" id="colClues"></div>
+      <div class="row-clues" id="rowClues"></div>
+      <div class="grid" id="grid"></div>
+    </div>
+    <div class="divider"></div>
+    <div class="status">
+      <div class="label">STATUS</div>
+      <div class="state" id="stateText">Playing</div>
+      <div class="stat" id="errText">Errors: 0 / 8</div>
+      <div class="stat" id="chkText">Checks: 3</div>
+      <div class="modes">
+        <button class="mode-btn active" data-mode="fill">Fill</button>
+        <button class="mode-btn" data-mode="mark">Mark Empty</button>
+        <button class="mode-btn" data-mode="check">Check Line</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const ROWS=12, COLS=12;
+  const MAX_ERRORS=8, START_CHECKS=3;
+
+  // Solution: 1 = filled, 0 = empty
+  const SOL_STR=[
+    "...######...",
+    "..###..###..",
+    ".##..##..##.",
+    "##..####..##",
+    "#..##......#",
+    "#.####.###.#",
+    "#.####.###.#",
+    "#......##..#",
+    "##..####..##",
+    ".##..##..##.",
+    "..###..###..",
+    "...######..."
+  ];
+  const SOL = SOL_STR.map(r=>r.split("").map(c=>c==="#"?1:0));
+
+  const COL_CLUES=[[6],[2,2],[2,2,2],[2,3,2],[2,4,1,2],[1,2,2,2,1],
+                   [1,2,2,1],[2,1,4,2],[2,3,2],[2,2,2],[2,2],[6]];
+  const ROW_CLUES=[[6],[3,3],[2,2,2],[2,4,2],[1,2,1],[1,4,3,1],
+                   [1,4,3,1],[1,2,1],[2,4,2],[2,2,2],[3,3],[6]];
+
+  // pre-given hints
+  const GIVEN_FILLED=[[0,3],[3,0],[5,5],[6,8]];
+  const GIVEN_EMPTY=[[1,0],[4,2],[7,5],[8,2],[10,11]];
+
+  // cell state values
+  // "empty","filled","mark","error","given-filled","given-empty"
+  let cells=[];          // DOM refs
+  let mode="fill";
+  let errors=0, checks=START_CHECKS, finished=false;
+
+  const grid=document.getElementById("grid");
+  const colClues=document.getElementById("colClues");
+  const rowClues=document.getElementById("rowClues");
+  const board=document.getElementById("board");
+  const stateText=document.getElementById("stateText");
+  const errText=document.getElementById("errText");
+  const chkText=document.getElementById("chkText");
+
+  // build clue DOMs
+  function buildClues(){
+    colClues.style.gridTemplateColumns="repeat("+COLS+", 47px)";
+    for(let c=0;c<COLS;c++){
+      const d=document.createElement("div");
+      d.className="clue-cell col-clue";
+      d.dataset.col=c;
+      d.innerHTML=COL_CLUES[c].map(n=>"<span>"+n+"</span>").join("");
+      colClues.appendChild(d);
+    }
+    rowClues.style.gridTemplateRows="repeat("+ROWS+", 47px)";
+    for(let r=0;r<ROWS;r++){
+      const d=document.createElement("div");
+      d.className="clue-cell row-clue";
+      d.dataset.row=r;
+      d.innerHTML=ROW_CLUES[r].map(n=>"<span>"+n+"</span>").join("");
+      rowClues.appendChild(d);
+    }
+  }
+
+  function buildGrid(){
+    grid.style.gridTemplateColumns="repeat("+COLS+", 47px)";
+    grid.style.gridTemplateRows="repeat("+ROWS+", 47px)";
+    for(let r=0;r<ROWS;r++){
+      cells[r]=[];
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement("div");
+        cell.className="cell";
+        cell.dataset.row=r;
+        cell.dataset.col=c;
+        grid.appendChild(cell);
+        cells[r][c]=cell;
+      }
+    }
+  }
+
+  function isGivenFilled(r,c){return GIVEN_FILLED.some(p=>p[0]===r&&p[1]===c);}
+  function isGivenEmpty(r,c){return GIVEN_EMPTY.some(p=>p[0]===r&&p[1]===c);}
+
+  function resetState(){
+    mode="fill";
+    errors=0; checks=START_CHECKS; finished=false;
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=cells[r][c];
+        cell.className="cell";
+        if(isGivenFilled(r,c)){cell.classList.add("filled","locked","given");}
+        else if(isGivenEmpty(r,c)){cell.classList.add("given-empty","locked");}
+      }
+    }
+    document.querySelectorAll(".mode-btn").forEach(b=>{
+      b.classList.toggle("active",b.dataset.mode==="fill");
+    });
+    updateBoardMode();
+    render();
+  }
+
+  function updateBoardMode(){
+    board.classList.toggle("checkmode",mode==="check");
+  }
+
+  function render(){
+    stateText.textContent = finished==="win"?"Solved":(finished==="lose"?"Game Over":"Playing");
+    errText.textContent="Errors: "+errors+" / "+MAX_ERRORS;
+    chkText.textContent="Checks: "+checks;
+    syncState();
+  }
+
+  // machine-readable state
+  function cellState(cell){
+    if(cell.classList.contains("filled")) return cell.classList.contains("given")?"given-filled":"filled";
+    if(cell.classList.contains("error")) return "error";
+    if(cell.classList.contains("mark")) return "mark";
+    if(cell.classList.contains("given-empty")) return "given-empty";
+    return "empty";
+  }
+  function syncState(){
+    const g=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++) row.push(cellState(cells[r][c]));
+      g.push(row);
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      mode:mode,
+      errors:errors, maxErrors:MAX_ERRORS, checks:checks,
+      status: finished==="win"?"solved":(finished==="lose"?"gameover":"playing"),
+      finished: finished!==false,
+      solution: SOL.map(row=>row.slice()),
+      rowClues: ROW_CLUES.map(x=>x.slice()),
+      colClues: COL_CLUES.map(x=>x.slice()),
+      cells:g
+    };
+  }
+
+  function checkWin(){
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const filled=cells[r][c].classList.contains("filled");
+        if(SOL[r][c]===1 && !filled) return false;
+      }
+    }
+    return true;
+  }
+
+  function onCellClick(r,c){
+    if(finished) return;
+    const cell=cells[r][c];
+    if(cell.classList.contains("locked")) return;      // given / error cells locked
+    if(mode==="mark"){
+      if(cell.classList.contains("filled")) return;    // don't X a filled cell
+      cell.classList.toggle("mark");
+      render();
+      return;
+    }
+    // fill mode OR check mode cell click behave the same (validate/reveal)
+    if(cell.classList.contains("filled")){
+      // toggle off (only user fills, not given)
+      cell.classList.remove("filled");
+      render();
+      return;
+    }
+    if(SOL[r][c]===1){
+      cell.classList.remove("mark");
+      cell.classList.add("filled");
+      if(checkWin()){finished="win";}
+      render();
+    }else{
+      cell.classList.remove("mark");
+      cell.classList.add("error","locked");
+      errors++;
+      if(errors>=MAX_ERRORS){finished="lose";}
+      render();
+    }
+  }
+
+  function lineIsCorrect(kind,idx){
+    // correct = every solution-filled cell in the line is filled
+    if(kind==="row"){
+      for(let c=0;c<COLS;c++){
+        if(SOL[idx][c]===1 && !cells[idx][c].classList.contains("filled")) return false;
+      }
+    }else{
+      for(let r=0;r<ROWS;r++){
+        if(SOL[r][idx]===1 && !cells[r][idx].classList.contains("filled")) return false;
+      }
+    }
+    return true;
+  }
+
+  function onClueClick(kind,idx){
+    if(finished) return;
+    if(mode!=="check") return;
+    if(checks<=0) return;
+    checks--;
+    if(!lineIsCorrect(kind,idx)){
+      errors++;
+      if(errors>=MAX_ERRORS){finished="lose";}
+    }
+    render();
+  }
+
+  // event wiring
+  grid.addEventListener("click",function(e){
+    const cell=e.target.closest(".cell");
+    if(!cell) return;
+    onCellClick(+cell.dataset.row,+cell.dataset.col);
+  });
+  colClues.addEventListener("click",function(e){
+    const d=e.target.closest(".col-clue");
+    if(!d) return;
+    onClueClick("col",+d.dataset.col);
+  });
+  rowClues.addEventListener("click",function(e){
+    const d=e.target.closest(".row-clue");
+    if(!d) return;
+    onClueClick("row",+d.dataset.row);
+  });
+  document.querySelectorAll(".mode-btn").forEach(b=>{
+    b.addEventListener("click",function(){
+      mode=b.dataset.mode;
+      document.querySelectorAll(".mode-btn").forEach(x=>x.classList.toggle("active",x===b));
+      updateBoardMode();
+      render();
+    });
+  });
+  document.getElementById("restart").addEventListener("click",resetState);
+
+  // init
+  buildClues();
+  buildGrid();
+  resetState();
+})();
+</script>
+</body>
+</html>

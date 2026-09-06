@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game2-5</title>
+<style>
+  :root{
+    --bg:#eef2f7; --cell:#eef2f7; --cellborder:#dfe6ee;
+    --pitch:67px; --cell-size:57px; --gap:10px;
+  }
+  html,body{margin:0;padding:0;background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#1f2d3d;}
+  #wrap{position:relative;padding:24px 40px;}
+  #topbar{display:flex;align-items:flex-start;justify-content:space-between;
+    max-width:940px;margin-left:0;}
+  #title{font-size:26px;font-weight:400;color:#1f2d3d;margin:0;padding-top:6px;}
+  #buttons{display:flex;gap:12px;}
+  .btn{font-size:16px;font-weight:600;border:none;border-radius:8px;padding:10px 18px;
+    color:#fff;cursor:pointer;}
+  #undo{background:#94a0ad;cursor:default;}
+  #undo.enabled{background:#334e68;cursor:pointer;}
+  #restart{background:#243b53;}
+  #main{display:flex;gap:40px;margin-top:20px;}
+  #board{position:relative;
+    width:calc(7*var(--cell-size) + 6*var(--gap));
+    height:calc(7*var(--cell-size) + 6*var(--gap));}
+  .cell{position:absolute;width:var(--cell-size);height:var(--cell-size);
+    box-sizing:border-box;background:var(--cell);border:1px solid var(--cellborder);
+    border-radius:8px;}
+  .cell.hatch{background:#ffffff;border:2px solid #93b4f5;border-radius:8px;
+    background-image:repeating-linear-gradient(45deg,#dbe6fb 0 6px,#ffffff 6px 12px);}
+  .goal{position:absolute;box-sizing:border-box;display:flex;align-items:center;
+    justify-content:center;border-radius:8px;font-weight:700;font-size:18px;
+    background:#d5cbf7;color:#6d28d9;border:1px solid #c4b5f0;}
+  .goal.open{background:#c9e9d8;color:#15803d;font-size:15px;}
+  .dest{position:absolute;box-sizing:border-box;width:var(--cell-size);height:var(--cell-size);
+    background:#d1ddf5;border:2px dashed #3b6fe0;border-radius:8px;cursor:pointer;z-index:5;}
+  .block{position:absolute;box-sizing:border-box;border-radius:10px;
+    display:flex;align-items:center;justify-content:center;flex-direction:column;
+    color:#fff;font-weight:700;font-size:26px;cursor:pointer;z-index:3;
+    box-shadow:0 2px 4px rgba(0,0,0,0.12);}
+  .block.locked{cursor:default;}
+  .block.sel{outline:4px solid #eab308;outline-offset:-2px;z-index:6;}
+  .lock-label{font-size:11px;font-weight:700;letter-spacing:1px;margin-top:4px;}
+  #exit{position:absolute;display:flex;align-items:center;justify-content:center;
+    width:var(--cell-size);height:var(--cell-size);border:2px dashed #ef4444;
+    border-radius:8px;color:#ef4444;font-weight:700;font-size:24px;background:#fef2f2;}
+  #status{padding-top:4px;min-width:360px;}
+  #status .label{color:#829ab1;font-size:13px;font-weight:700;letter-spacing:1px;}
+  #gate{font-size:24px;font-weight:600;margin:8px 0 18px;color:#1f2d3d;}
+  #moves,#summary{color:#334e68;font-size:15px;margin:10px 0;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="topbar">
+    <h1 id="title">Game2-5</h1>
+    <div id="buttons">
+      <button id="undo" class="btn">Undo</button>
+      <button id="restart" class="btn">Restart</button>
+    </div>
+  </div>
+  <div id="main">
+    <div id="board"></div>
+    <div id="status">
+      <div class="label">STATUS</div>
+      <div id="gate">Gate Closed</div>
+      <div id="moves">Moves: 0 / 42</div>
+      <div id="summary">A:closed | D:locked | History: 0</div>
+    </div>
+  </div>
+</div>
+<script>
+const ROWS=7, COLS=7, MOVE_LIMIT=42;
+const PITCH=67, SIZE=57;
+
+// Initial configuration (0-based row,col)
+function initialBlocks(){
+  return [
+    {id:'E',color:'#0891b2',orient:'h',dir:'left', cells:[[1,0],[1,1],[1,2]]},
+    {id:'U',color:'#0d9488',orient:'h',dir:'right',cells:[[2,0],[2,1]]},
+    {id:'R',color:'#dc2626',orient:'h',dir:'right',cells:[[3,0],[3,1]]},
+    {id:'A',color:'#0f766e',orient:'v',dir:'up',   cells:[[2,2],[3,2]],lock:'A'},
+    {id:'B',color:'#ea580c',orient:'v',dir:'up',   cells:[[1,4],[2,4],[3,4]]},
+    {id:'F',color:'#be185d',orient:'h',dir:'left', cells:[[4,4],[4,5]]},
+    {id:'C',color:'#7c3aed',orient:'h',dir:'left', cells:[[5,4],[5,5]]},
+    {id:'L',color:'#7f1d1d',orient:'v',dir:'up',   cells:[[4,6],[5,6]]},
+    {id:'D',color:'#4b5461',orient:'v',dir:'up',   cells:[[5,2],[6,2]],lock:'D'},
+    {id:'T',color:'#2563eb',orient:'h',dir:'right',cells:[[6,3],[6,4]]},
+  ];
+}
+// switch plates and goal
+const PLATES=[{r:2,c:3,controls:'D'},{r:6,c:5,controls:'A'}];
+const GOAL={r:3,c:3,block:'A'};
+
+let blocks, moves, history, selected, aOpen, dLocked, won;
+
+function reset(){
+  blocks=initialBlocks();
+  moves=0; history=0; selected=null;
+  aOpen=false; dLocked=true; won=false;
+  render();
+}
+
+function occupancy(exceptId){
+  const grid={};
+  for(const b of blocks){
+    if(b.id===exceptId) continue;
+    for(const [r,c] of b.cells) grid[r+'_'+c]=b.id;
+  }
+  return grid;
+}
+
+function isLockedBlock(b){
+  if(b.fixed) return true;               // fixed wall block (e.g. E): never moves
+  if(b.lock==='A') return !aOpen;        // A movable only when open
+  if(b.lock==='D') return dLocked;       // D movable only when unlocked
+  return false;
+}
+
+function isPlateCell(r,c){ return !!plateAt(r,c); }
+
+// compute reachable destination "leading" cells for a block.
+// A block stops when its leading cell lands on a switch plate (cannot slide past it).
+function legalMoves(b){
+  if(isLockedBlock(b)) return [];
+  // A (target block) additionally requires D unlocked to actually move
+  if(b.lock==='A' && dLocked) return [];
+  const occ=occupancy(b.id);
+  const cells=b.cells.map(x=>x.slice());
+  // Each block slides in ONE fixed direction only.
+  const DIR={up:[-1,0],down:[1,0],left:[0,-1],right:[0,1]};
+  const [dr,dc]=DIR[b.dir];
+  const positions=[]; // reachable positions {lead, cells, plateCell}
+  for(let step=1;step<7;step++){
+    const cand=cells.map(([r,c])=>[r+dr*step, c+dc*step]);
+    let ok=true;
+    for(const [r,c] of cand){
+      if(r<0||r>=ROWS||c<0||c>=COLS){ok=false;break;}
+      if(occ[r+'_'+c]){ok=false;break;}
+    }
+    if(!ok) break;
+    const lead=cand.reduce((a,x)=> ((x[0]-a[0])*dr+(x[1]-a[1])*dc)>0?x:a );
+    let plateCell=null;
+    for(const [r,c] of cand){ if(isPlateCell(r,c)){plateCell=[r,c];break;} }
+    positions.push({lead,cells:cand,plateCell});
+  }
+  if(positions.length===0) return [];
+  // If a switch plate lies in the slide path, the block snaps to its maximal
+  // reachable position (sliding fully until blocked) and the target is marked on
+  // the covered plate cell; intermediate stops are not offered.
+  const withPlate=positions.filter(p=>p.plateCell);
+  if(withPlate.length){
+    const last=positions[positions.length-1];
+    const pc=last.plateCell||withPlate[withPlate.length-1].plateCell;
+    return [{leadR:pc[0],leadC:pc[1],cells:last.cells}];
+  }
+  return positions.map(p=>({leadR:p.lead[0],leadC:p.lead[1],cells:p.cells}));
+}
+
+function plateAt(r,c){ return PLATES.find(p=>p.r===r&&p.c===c); }
+
+function anyBlockCoversPlate(p){
+  for(const b of blocks){
+    for(const [r,c] of b.cells) if(r===p.r&&c===p.c) return true;
+  }
+  return false;
+}
+
+function recomputeLocks(){
+  const aPlate=PLATES.find(p=>p.controls==='A');
+  const dPlate=PLATES.find(p=>p.controls==='D');
+  aOpen  = aPlate ? anyBlockCoversPlate(aPlate) : aOpen;
+  dLocked = dPlate ? !anyBlockCoversPlate(dPlate) : dLocked;
+}
+
+function checkWin(){
+  const a=blocks.find(b=>b.id==='A');
+  return a.cells.some(([r,c])=>r===GOAL.r&&c===GOAL.c);
+}
+
+function doMove(b,move){
+  b.cells=move.cells;
+  moves++; history++;
+  recomputeLocks();
+  won=checkWin();
+  selected=null;
+  render();
+}
+
+function undo(){
+  // simple: replay from history is complex; store move stack instead
+  if(moveStack.length===0) return;
+  const prev=moveStack.pop();
+  const b=blocks.find(x=>x.id===prev.id);
+  b.cells=prev.cells;
+  moves=Math.max(0,moves-1);
+  history=Math.max(0,history-1);
+  recomputeLocks();
+  won=checkWin();
+  selected=null;
+  render();
+}
+let moveStack=[];
+
+function selectBlock(b){
+  // Clicking any block selects it (gold outline). Movable blocks also show dest cells.
+  const dests = legalMoves(b);
+  selected={id:b.id,dests};
+  render();
+}
+
+function render(){
+  const board=document.getElementById('board');
+  board.innerHTML='';
+  // background cells
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const d=document.createElement('div');
+    d.className='cell';
+    const plate=plateAt(r,c);
+    if(plate) d.className='cell hatch';
+    d.style.left=(c*PITCH)+'px'; d.style.top=(r*PITCH)+'px';
+    d.dataset.row=r; d.dataset.col=c;
+    d.addEventListener('click',()=>onCellClick(r,c));
+    board.appendChild(d);
+  }
+  // goal
+  const g=document.createElement('div');
+  g.className='goal'+(aOpen?' open':'');
+  g.style.left=(GOAL.c*PITCH)+'px'; g.style.top=(GOAL.r*PITCH)+'px';
+  g.style.width=SIZE+'px'; g.style.height=SIZE+'px';
+  g.textContent=aOpen?'open':GOAL.block;
+  g.dataset.goal=GOAL.block;
+  board.appendChild(g);
+  // exit marker (outside board, right of row3)
+  const ex=document.createElement('div');
+  ex.id='exit';
+  ex.style.left=(COLS*PITCH)+'px'; ex.style.top=(3*PITCH)+'px';
+  ex.textContent='X';
+  board.appendChild(ex);
+  // dest highlights
+  if(selected){
+    for(const m of selected.dests){
+      const dd=document.createElement('div');
+      dd.className='dest';
+      dd.style.left=(m.leadC*PITCH)+'px'; dd.style.top=(m.leadR*PITCH)+'px';
+      dd.addEventListener('click',(e)=>{e.stopPropagation();onDestClick(m);});
+      board.appendChild(dd);
+    }
+  }
+  // blocks
+  for(const b of blocks){
+    const rs=b.cells.map(x=>x[0]), csx=b.cells.map(x=>x[1]);
+    const r0=Math.min(...rs), c0=Math.min(...csx);
+    const rN=Math.max(...rs), cN=Math.max(...csx);
+    const el=document.createElement('div');
+    el.className='block'+(isLockedBlock(b)?' locked':'')+((selected&&selected.id===b.id)?' sel':'');
+    el.style.left=(c0*PITCH)+'px'; el.style.top=(r0*PITCH)+'px';
+    el.style.width=((cN-c0)*PITCH+SIZE)+'px';
+    el.style.height=((rN-r0)*PITCH+SIZE)+'px';
+    el.style.background=b.color;
+    el.dataset.id=b.id;
+    const lab=document.createElement('div'); lab.textContent=b.id; el.appendChild(lab);
+    if(b.lock==='D'){const ll=document.createElement('div');ll.className='lock-label';ll.textContent='LOCK';el.appendChild(ll);}
+    el.addEventListener('click',(e)=>{e.stopPropagation();onBlockClick(b);});
+    board.appendChild(el);
+  }
+  // status
+  document.getElementById('gate').textContent = won? 'Gate Open!' : 'Gate Closed';
+  document.getElementById('moves').textContent='Moves: '+moves+' / '+MOVE_LIMIT;
+  document.getElementById('summary').textContent =
+    'A:'+(aOpen?'open':'closed')+' | D:'+(dLocked?'locked':'unlocked')+' | History: '+history;
+  const undoBtn=document.getElementById('undo');
+  if(moveStack.length>0){undoBtn.classList.add('enabled');}else{undoBtn.classList.remove('enabled');}
+  updateState();
+}
+
+function onBlockClick(b){
+  if(won) return;
+  selectBlock(b);
+}
+function onDestClick(m){
+  if(won||!selected) return;
+  const b=blocks.find(x=>x.id===selected.id);
+  moveStack.push({id:b.id,cells:b.cells.map(x=>x.slice())});
+  doMove(b,m);
+}
+function onCellClick(r,c){
+  // clicking a non-highlighted empty cell: keep selection (no-op)
+  // dest cells have their own handler; here do nothing
+}
+
+function updateState(){
+  window.__GAME_STATE__={
+    rows:ROWS, cols:COLS, moves, history, moveLimit:MOVE_LIMIT,
+    gateOpen:won, aOpen, dLocked, won,
+    selected: selected? selected.id : null,
+    blocks: blocks.map(b=>({
+      id:b.id, orient:b.orient, color:b.color,
+      cells:b.cells.map(([r,c])=>({row:r,col:c})),
+      locked:isLockedBlock(b)
+    })),
+    plates: PLATES.map(p=>({row:p.r,col:p.c,controls:p.controls,covered:anyBlockCoversPlate(p)})),
+    goal:{row:GOAL.r,col:GOAL.c,block:GOAL.block},
+    exit:{row:3,col:COLS}
+  };
+}
+
+document.getElementById('undo').addEventListener('click',undo);
+document.getElementById('restart').addEventListener('click',()=>{moveStack=[];reset();});
+document.getElementById('board').addEventListener('click',()=>{/* board bg click: no-op keep selection */});
+
+reset();
+</script>
+</body>
+</html>

@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flow Free</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #000;
+  font-family: Arial, sans-serif;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  user-select: none;
+}
+#game {
+  position: relative;
+  width: 1280px;
+  height: 720px;
+  background: #000;
+  overflow: hidden;
+}
+.top-text {
+  position: absolute;
+  left: 225px;
+  top: 218px;
+  color: #ddd;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.top-text .title { font-size: 16px; font-weight: bold; color: #fff; margin-bottom: 3px; }
+
+.grid {
+  position: absolute;
+  left: 895px;
+  top: 293px;
+  display: grid;
+  grid-template-columns: repeat(7, 11px);
+  grid-template-rows: repeat(6, 10px);
+  gap: 0;
+}
+.cell {
+  width: 11px;
+  height: 10px;
+  background: #1a1a1a;
+  border: 1px solid #2a2a2a;
+  cursor: pointer;
+}
+.cell.filled { border-color: #444; }
+
+.dot {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  z-index: 10;
+  pointer-events: none;
+}
+.dot.r { background: #f00; }
+.dot.g { background: #0f0; }
+.dot.b { background: #00f; }
+.dot.y { background: #ff0; }
+.dot.c { background: #0ff; }
+
+.pipes {
+  position: absolute;
+  left: 210px;
+  top: 408px;
+}
+.prow {
+  display: flex;
+  gap: 0;
+  position: relative;
+  margin-bottom: 35px;
+}
+.pcell {
+  width: 4px;
+  height: 12px;
+  background: #2a2a2a;
+  border: 1px solid #333;
+  cursor: pointer;
+}
+.pcell.filled { border-color: #555; }
+.pep {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  z-index: 10;
+  top: 1px;
+}
+.pep.l { left: -10px; }
+.pep.r { right: -10px; }
+.pep.r2 { background: #f00; }
+.pep.g2 { background: #0f0; }
+.pep.b2 { background: #00f; }
+.pep.y2 { background: #ff0; }
+.pep.c2 { background: #0ff; }
+
+.rst {
+  position: absolute;
+  left: 500px;
+  bottom: 80px;
+  padding: 6px 18px;
+  background: #333;
+  color: #ddd;
+  border: 1px solid #555;
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.rst:hover { background: #444; }
+.stat {
+  position: absolute;
+  left: 500px;
+  bottom: 115px;
+  color: #aaa;
+  font-size: 13px;
+}
+</style>
+</head>
+<body>
+<div id="game">
+  <div class="top-text">
+    <div class="title">Flow Free</div>
+    <div>Connect matching colors</div>
+    <div>to create a flow.</div>
+    <div>Pair all colors, and</div>
+    <div>cover the entire board</div>
+    <div>to solve each puzzle.</div>
+  </div>
+  <div class="grid" id="grid"></div>
+  <div class="pipes" id="pipes"></div>
+  <button class="rst" id="rst">Reset</button>
+  <div class="stat" id="stat">Moves: 0</div>
+</div>
+
+<script>
+const C = {r:'#f00',g:'#0f0',b:'#00f',y:'#ff0',c:'#0ff'};
+const GR=6, GC=7;
+
+const GD = [
+  {r:-1,c:0,cl:'y'},{r:-1,c:3,cl:'y'},{r:-1,c:6,cl:'c'},
+  {r:-1,c:7,cl:'r'},{r:2,c:7,cl:'g'},{r:5,c:7,cl:'g'},
+  {r:6,c:0,cl:'c'},{r:6,c:3,cl:'r'},{r:6,c:6,cl:'g'},
+  {r:1,c:-1,cl:'r'},{r:5,c:-1,cl:'r'}
+];
+
+const PC = [
+  {n:42,l:'y',r:'y'},{n:42,l:'c',r:'c'},{n:50,l:'b',r:'b'}
+];
+
+window.__GAME_STATE__ = {
+  rows:GR, cols:GC,
+  grid: [],
+  pipeRows: [],
+  gridDots: JSON.parse(JSON.stringify(GD)),
+  moves: 0, won: false,
+  drag: false, dcolor: null, dsrc: null, dpath: []
+};
+
+function init() {
+  const s = window.__GAME_STATE__;
+  s.grid = Array.from({length:GR}, () => Array.from({length:GC}, () => ({cl:null})));
+  s.pipeRows = PC.map(c => ({lc:c.l, rc:c.r, c:Array.from({length:c.n}, () => ({cl:null}))}));
+  s.moves = 0; s.won = false; s.drag = false; s.dcolor = null; s.dsrc = null; s.dpath = [];
+}
+init();
+
+function R() {
+  const s = window.__GAME_STATE__;
+  const gw = document.getElementById('grid');
+  const pw = document.getElementById('pipes');
+  const st = document.getElementById('stat');
+  gw.innerHTML = '';
+  for (let r = 0; r < GR; r++) {
+    for (let c = 0; c < GC; c++) {
+      const cl = s.grid[r][c];
+      const el = document.createElement('div');
+      el.className = 'cell';
+      if (cl.cl) { el.style.background = C[cl.cl]; el.classList.add('filled'); }
+      el.addEventListener('mousedown', e => { e.preventDefault(); D(r, c); });
+      el.addEventListener('mouseenter', () => E(r, c));
+      gw.appendChild(el);
+    }
+  }
+  s.gridDots.forEach(d => {
+    const el = document.createElement('div');
+    el.className = 'dot ' + d.cl;
+    const cw = 11, ch = 10;
+    let l, t;
+    if (d.r < 0) { t = -10; l = d.c * cw + cw/2 - 4.5; }
+    else if (d.r >= GR) { t = GR * ch + 1; l = d.c * cw + cw/2 - 4.5; }
+    else if (d.c < 0) { l = -10; t = d.r * ch + ch/2 - 4.5; }
+    else if (d.c >= GC) { l = GC * cw + 1; t = d.r * ch + ch/2 - 4.5; }
+    else { l = d.c * cw + cw/2 - 4.5; t = d.r * ch + ch/2 - 4.5; }
+    el.style.left = l + 'px'; el.style.top = t + 'px';
+    gw.appendChild(el);
+  });
+  pw.innerHTML = '';
+  s.pipeRows.forEach((pr, pi) => {
+    const re = document.createElement('div');
+    re.className = 'prow';
+    const le = document.createElement('div');
+    le.className = 'pep l ' + pr.lc + '2';
+    re.appendChild(le);
+    const re2 = document.createElement('div');
+    re2.className = 'pep r ' + pr.rc + '2';
+    re.appendChild(re2);
+    pr.c.forEach((cl, ci) => {
+      const el = document.createElement('div');
+      el.className = 'pcell';
+      if (cl.cl) { el.style.background = C[cl.cl]; el.classList.add('filled'); }
+      el.addEventListener('mousedown', e => { e.preventDefault(); PD(pi, ci); });
+      el.addEventListener('mouseenter', () => PE(pi, ci));
+      re.appendChild(el);
+    });
+    pw.appendChild(re);
+  });
+  st.textContent = 'Moves: ' + s.moves + (s.won ? ' - You Win!' : '');
+}
+
+function D(r, c) {
+  const s = window.__GAME_STATE__;
+  if (s.won) return;
+  const cl = s.grid[r][c];
+  if (cl.cl) { s.drag = true; s.dcolor = cl.cl; s.dsrc = {t:'g', r, c}; s.dpath = []; }
+}
+
+function E(r, c) {
+  const s = window.__GAME_STATE__;
+  if (!s.drag) return;
+  const cl = s.grid[r][c];
+  if (cl.cl && cl.cl !== s.dcolor) return;
+  const last = s.dpath.length > 0 ? s.dpath[s.dpath.length - 1] : s.dsrc;
+  if (last.t !== 'g') return;
+  const dr = Math.abs(r - last.r), dc = Math.abs(c - last.c);
+  if ((dr === 1 && dc === 0) || (dr === 0 && dc === 1)) {
+    s.dpath.push({t:'g', r, c});
+    cl.cl = s.dcolor; s.moves++;
+    R();
+  }
+}
+
+function PD(pi, ci) {
+  const s = window.__GAME_STATE__;
+  if (s.won) return;
+  const cl = s.pipeRows[pi].c[ci];
+  if (cl.cl) { s.drag = true; s.dcolor = cl.cl; s.dsrc = {t:'p', pi, ci}; s.dpath = []; }
+}
+
+function PE(pi, ci) {
+  const s = window.__GAME_STATE__;
+  if (!s.drag) return;
+  const cl = s.pipeRows[pi].c[ci];
+  if (cl.cl && cl.cl !== s.dcolor) return;
+  const last = s.dpath.length > 0 ? s.dpath[s.dpath.length - 1] : s.dsrc;
+  if (last.t !== 'p' || last.pi !== pi) return;
+  if (Math.abs(ci - last.ci) === 1) {
+    s.dpath.push({t:'p', pi, ci});
+    cl.cl = s.dcolor; s.moves++;
+    R();
+  }
+}
+
+document.addEventListener('mouseup', () => {
+  const s = window.__GAME_STATE__;
+  if (s.drag) {
+    let af = true;
+    for (let r = 0; r < GR; r++) for (let c = 0; c < GC; c++) if (!s.grid[r][c].cl) af = false;
+    for (const pr of s.pipeRows) for (const cl of pr.c) if (!cl.cl) af = false;
+    if (af) { s.won = true; R(); }
+    s.drag = false; s.dcolor = null; s.dsrc = null; s.dpath = [];
+  }
+});
+
+document.getElementById('game').addEventListener('click', function(e) {
+  const s = window.__GAME_STATE__;
+  if (s.won || s.drag) return;
+  const gr = document.getElementById('game').getBoundingClientRect();
+  const rx = e.clientX - gr.left - 895, ry = e.clientY - gr.top - 293;
+  const cw = 11, ch = 10;
+  for (const d of s.gridDots) {
+    let dx, dy;
+    if (d.r < 0) { dx = d.c*cw + cw/2; dy = -5; }
+    else if (d.r >= GR) { dx = d.c*cw + cw/2; dy = GR*ch + 5; }
+    else if (d.c < 0) { dx = -5; dy = d.r*ch + ch/2; }
+    else if (d.c >= GC) { dx = GC*cw + 5; dy = d.r*ch + ch/2; }
+    else continue;
+    if (Math.sqrt((rx-dx)**2 + (ry-dy)**2) < 15) {
+      s.drag = true; s.dcolor = d.cl; s.dsrc = {t:'d', d}; s.dpath = []; return;
+    }
+  }
+});
+
+document.getElementById('rst').addEventListener('click', () => { init(); R(); });
+
+let kb = null;
+document.addEventListener('keydown', function(e) {
+  const s = window.__GAME_STATE__;
+  if (s.won) return;
+  const K = ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
+  if (!K.includes(e.key)) return;
+  e.preventDefault();
+  if (!kb) kb = {r:0,c:0};
+  let {r,c} = kb;
+  if (e.key === 'ArrowUp') r = Math.max(0, r-1);
+  if (e.key === 'ArrowDown') r = Math.min(GR-1, r+1);
+  if (e.key === 'ArrowLeft') c = Math.max(0, c-1);
+  if (e.key === 'ArrowRight') c = Math.min(GC-1, c+1);
+  kb = {r,c};
+  if (s.dcolor && !s.grid[r][c].cl) { s.grid[r][c].cl = s.dcolor; s.moves++; R(); }
+});
+
+R();
+</script>
+</body>
+</html>

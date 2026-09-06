@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Snake Coil Puzzle</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:100%; height:100%; background:#edf5ef; font-family:'Trebuchet MS','Segoe UI',sans-serif; overflow:hidden; }
+
+  /* corner logos */
+  #logo { position:absolute; left:284px; top:26px; width:176px; height:32px; }
+  #icon { position:absolute; left:910px; top:18px; width:100px; height:48px; }
+
+  /* board container */
+  #board {
+    position:absolute;
+    left:290px; top:94px;
+    width:692px;  /* 8*86 + 4? actually 290..982 = 692 */
+    height:520px; /* 94..614 = 520 */
+    background:#1a6e45; /* mid green cell */
+    border:4px solid #fafbfb; /* light white border */
+    box-shadow:0 0 0 1px #0b3f29;
+  }
+  /* grid lines */
+  #grid { position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none; }
+  .vline { position:absolute; top:0; width:4px; height:100%; background:#0b3f29; }
+  .hline { position:absolute; left:0; height:4px; width:100%; background:#0b3f29; }
+
+  .cell { position:absolute; width:86px; height:86px; }
+  .tile { position:absolute; }
+
+  /* snake body SVG style */
+  .snake-body { position:absolute; pointer-events:none; }
+
+  /* yellow eye disc */
+  .eye {
+    position:absolute;
+    border-radius:50%;
+    background: radial-gradient(circle at 50% 45%, #f4c542 0%, #f4c542 60%, #daa41a 85%, #c98e10 100%);
+    box-shadow: inset 0 -2px 3px rgba(0,0,0,0.25), 0 1px 2px rgba(0,0,0,0.3);
+    cursor:default;
+  }
+  .eye.big { width:26px; height:26px; }
+  .eye.small { width:18px; height:18px; cursor:pointer; z-index:5; }
+  .eye.small:hover { filter:brightness(1.15); box-shadow: inset 0 -2px 3px rgba(0,0,0,0.25), 0 0 6px 2px rgba(244,197,66,0.7); }
+  .pupil {
+    position:absolute; width:10px; height:7px; border-radius:50%;
+    background:#475569; left:50%; top:50%; transform:translate(-50%,-50%);
+  }
+  .eye.small .pupil { width:6px; height:5px; }
+
+  /* white trail dots */
+  .trail-dot { position:absolute; background:#f0f0f0; border-radius:50%; pointer-events:none; }
+</style>
+</head>
+<body>
+
+  <!-- Left snake logo -->
+  <svg id="logo" viewBox="0 0 176 32" xmlns="http://www.w3.org/2000/svg">
+    <path d="M4,16 C4,8 12,4 20,8 C28,12 36,20 44,16 C52,12 56,6 64,10 C72,14 70,24 78,24 C86,24 90,14 98,12 C106,10 110,18 118,20 C126,22 134,16 142,12 C150,8 160,10 172,16"
+      fill="none" stroke="#0b3f29" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="170" cy="16" r="3" fill="#0b3f29"/>
+    <path d="M4,24 C12,28 20,24 28,20 C36,16 44,20 52,24" fill="none" stroke="#0b3f29" stroke-width="2" opacity="0.6"/>
+  </svg>
+
+  <!-- Right circular icon -->
+  <svg id="icon" viewBox="0 0 100 48" xmlns="http://www.w3.org/2000/svg">
+    <circle cx="50" cy="24" r="22" fill="#94a3b8" stroke="#64748b" stroke-width="2"/>
+    <path d="M40,14 a12,12 0 1,0 12,12 a9,9 0 1,1 -12,-12 z" fill="#cbd5e1"/>
+    <circle cx="46" cy="20" r="2.5" fill="#64748b"/>
+  </svg>
+
+  <div id="board">
+    <div id="grid"></div>
+  </div>
+
+<script>
+// Grid dimensions: 8 cols x 6 rows, cell 86x86
+const COLS = 8, ROWS = 6, CELL = 86;
+// vertical lines at x offset 0,90,176,262,348,434,520,606,692  (9 lines)
+// horizontal lines at y 0,90,176,262,348,434,520 (7 lines)
+const vlines = [0,90,176,262,348,434,520,606,692];
+const hlines = [0,90,176,262,348,434,520];
+
+const grid = document.getElementById('grid');
+vlines.forEach(x=>{
+  if(x<692){
+    const d=document.createElement('div'); d.className='vline'; d.style.left=x+'px';
+    // width covers the 4px line
+    grid.appendChild(d);
+  }
+});
+hlines.forEach(y=>{
+  if(y<520){
+    const d=document.createElement('div'); d.className='hline'; d.style.top=y+'px';
+    grid.appendChild(d);
+  }
+});
+
+// Helper: pixel center of a grid cell (0-based col,row) relative to board
+function cellCenter(col,row){
+  // first col is 90 wide, others 86. line positions: 0,90,176,262,...
+  // col0: 0..90 center 45; col1: 90..176 center 133; col2: 176..262 center 219; etc
+  // generic: center = (vlines[col]+vlines[col+1])/2
+  const cx=(vlines[col]+vlines[col+1])/2;
+  const cy=(hlines[row]+hlines[row+1])/2;
+  return {x:cx,y:cy};
+}
+
+// ---- Snake tile factory ----
+// A tile occupies a 2x2 block. We draw:
+//  - blue spiral body (SVG) covering upper-left
+//  - big yellow eye at bigPos (with pupil)
+//  - small yellow eye at smallPos (movable, clickable)
+//  - white dotted trail at trailPos
+// orientation: 't1' (big eye top-right, small eye bottom-left) or 't2' (180 rotated)
+
+function makeSnakeBody(orient){
+  // SVG 172x172 showing a coiled blue snake: thick horizontal top bar + spiral curling
+  // around the big yellow eye (upper right) and spiralling into the lower-right.
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('width',172); svg.setAttribute('height',172);
+  svg.setAttribute('viewBox','0 0 172 172');
+  svg.classList.add('snake-body');
+  svg.style.position='absolute'; svg.style.left='0'; svg.style.top='0';
+  const dark='#3b5263', mid='#4b6680', light='#5b7a96';
+  const g=document.createElementNS('http://www.w3.org/2000/svg','g');
+  g.setAttribute('transform', orient==='t2' ? 'rotate(180 86 86)':'');
+
+  // A thick rounded path forming a coiled snake: wide top bar across the upper
+  // area, then a vertical/diagonal band down the right side wrapping around the
+  // big eye, curling into a spiral in the lower-right (NOT extending into the
+  // lower-left where the small eye lives).
+  const spiralD = 'M8,8 L164,8 Q172,8 172,16 L172,44 Q172,52 164,52 L150,52 '
+    + 'Q150,58 150,66 Q150,78 142,82 '
+    // curl down right side then spiral inwards (stays in right half)
+    + 'Q152,86 154,108 Q156,130 140,138 Q124,146 106,138 Q88,130 86,114 '
+    + 'Q84,98 100,92 Q114,86 124,94 Q134,102 132,114 Q130,124 122,126';
+  // main thick stroke
+  const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+  path.setAttribute('d', spiralD);
+  path.setAttribute('fill','none');
+  path.setAttribute('stroke', dark);
+  path.setAttribute('stroke-width','12');
+  path.setAttribute('stroke-linecap','round');
+  path.setAttribute('stroke-linejoin','round');
+  g.appendChild(path);
+  // inner highlight stroke
+  const path2=document.createElementNS('http://www.w3.org/2000/svg','path');
+  path2.setAttribute('d', spiralD);
+  path2.setAttribute('fill','none');
+  path2.setAttribute('stroke', mid);
+  path2.setAttribute('stroke-width','5');
+  path2.setAttribute('stroke-linecap','round');
+  path2.setAttribute('stroke-linejoin','round');
+  path2.setAttribute('opacity','0.7');
+  g.appendChild(path2);
+
+  // scale marks along the body (deterministic)
+  const marks=[[20,18],[44,16],[70,16],[96,18],[122,20],[148,22],[164,30],[166,44],
+    [150,46],[150,60],[150,72],[152,88],[150,104],[140,124],[122,132],[104,130],
+    [88,120],[84,104],[92,92],[108,88],[118,96],[118,108]];
+  marks.forEach(m=>{
+    const c=document.createElementNS('http://www.w3.org/2000/svg','circle');
+    c.setAttribute('cx',m[0]); c.setAttribute('cy',m[1]); c.setAttribute('r',1.6);
+    c.setAttribute('fill',light); c.setAttribute('opacity','0.55');
+    g.appendChild(c);
+  });
+  svg.appendChild(g);
+  return svg;
+}
+
+function makeTrail(orient){
+  // white dotted/trail spiral in the lower-right (t1) or upper-left (t2).
+  // Render as an SVG path of small dots forming a filled spiral-ish blob.
+  const wrap=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  wrap.setAttribute('width',172); wrap.setAttribute('height',172);
+  wrap.setAttribute('viewBox','0 0 172 172');
+  wrap.style.position='absolute'; wrap.style.left='0'; wrap.style.top='0';
+  wrap.style.pointerEvents='none';
+  const g=document.createElementNS('http://www.w3.org/2000/svg','g');
+  g.setAttribute('transform', orient==='t2' ? 'rotate(180 86 86)':'');
+  // generate dots along a spiral filling the lower-right quadrant
+  const cx=115, cy=115;
+  const dots=[];
+  for(let r=2; r<=26; r+=3){
+    const n=Math.max(5, Math.round(r*1.4));
+    for(let k=0;k<n;k++){
+      const a=(k/n)*Math.PI*2 + r*0.3;
+      dots.push([cx+Math.cos(a)*r, cy+Math.sin(a)*r*0.85]);
+    }
+  }
+  dots.forEach(p=>{
+    const d=document.createElementNS('http://www.w3.org/2000/svg','circle');
+    d.setAttribute('cx',p[0].toFixed(1)); d.setAttribute('cy',p[1].toFixed(1));
+    d.setAttribute('r',1.6); d.setAttribute('fill','#f0f0f0');
+    g.appendChild(d);
+  });
+  wrap.appendChild(g);
+  return wrap;
+}
+
+// place a tile: col,row is the top-left cell of the 2x2 (static body, trail, big eye only)
+function placeTile(col,row,orient,bigCell){
+  const tile=document.createElement('div');
+  tile.className='tile';
+  // 2x2 block top-left pixel = vlines[col], hlines[row]
+  const tx=vlines[col], ty=hlines[row];
+  tile.style.left=tx+'px'; tile.style.top=ty+'px';
+  tile.style.width='172px'; tile.style.height='172px';
+  // body
+  tile.appendChild(makeSnakeBody(orient));
+  // trail
+  tile.appendChild(makeTrail(orient));
+  // big eye (static, placed at bigCell within the 2x2 block)
+  const bigPos=cellCenterRelative(bigCell[0]-col, bigCell[1]-row);
+  const bigEye=document.createElement('div');
+  bigEye.className='eye big';
+  bigEye.style.left=(bigPos.x-13)+'px'; bigEye.style.top=(bigPos.y-13)+'px';
+  const pupil1=document.createElement('div'); pupil1.className='pupil';
+  bigEye.appendChild(pupil1);
+  tile.appendChild(bigEye);
+  document.getElementById('board').appendChild(tile);
+}
+
+function cellCenterRelative(dc,dr){
+  // within 2x2 block (172x172), local cell centers
+  const lx = dc===0 ? 43 : 129;
+  const ly = dr===0 ? 43 : 129;
+  return {x:lx,y:ly};
+}
+
+// place a movable small eye at a global grid cell (col,row), board-level
+function placeSmallEye(col,row,onClick){
+  const c=cellCenter(col,row);
+  const eye=document.createElement('div');
+  eye.className='eye small';
+  eye.style.left=(c.x-9)+'px'; eye.style.top=(c.y-9)+'px';
+  eye.style.position='absolute';
+  eye.dataset.col=col; eye.dataset.row=row;
+  const p=document.createElement('div'); p.className='pupil'; eye.appendChild(p);
+  eye.addEventListener('click', onClick);
+  document.getElementById('board').appendChild(eye);
+  return eye;
+}
+
+// ---- Game State ----
+// Tile1: cols2-3 rows2-3, big eye at (3,2), small eye at (2,3), trail at (3,3)
+// Tile2: cols4-5 rows4-5, big eye at (4,5), small eye at (5,4), trail at (5,4 area)
+let gameState = {
+  cols:8, rows:6,
+  tiles:[
+    {id:1, baseCol:2, baseRow:2, orient:'t1', bigEye:{col:3,row:2}, smallEye:{col:2,row:3}, trail:{col:3,row:3}},
+    {id:2, baseCol:4, baseRow:4, orient:'t2', bigEye:{col:4,row:5}, smallEye:{col:5,row:4}, trail:{col:5,row:4}}
+  ],
+  extraEyes:[],
+  moves:0,
+  won:false
+};
+window.__GAME_STATE__ = gameState;
+
+// render: static tiles (body+trail+big eye) + all movable small eyes (board-level)
+function render(){
+  // clear tiles and small eyes
+  document.querySelectorAll('.tile').forEach(t=>t.remove());
+  document.querySelectorAll('.eye.small').forEach(e=>e.remove());
+  // static tiles
+  gameState.tiles.forEach(t=>{
+    placeTile(t.baseCol, t.baseRow, t.orient, [t.bigEye.col,t.bigEye.row]);
+  });
+  // movable small eyes (one per tile, plus any spawned extras)
+  gameState.tiles.forEach(t=>{
+    placeSmallEye(t.smallEye.col, t.smallEye.row, onEyeClick);
+    t.smallEl = true;
+  });
+  gameState.extraEyes.forEach(e=>{
+    placeSmallEye(e.col, e.row, onEyeClick);
+  });
+}
+
+// Movement rule (replicated approximation of observed behavior):
+// Clicking tile1 small eye: moves tile1 small eye down 1 row; moves tile2 small eye to (col4,row2).
+// Clicking tile2 small eye: moves tile2 small eye up 1 row; moves tile1 small eye to (col3,row5).
+// Further clicks on moved positions extend the downward/upward path and may spawn additional eyes (approx).
+// NOTE: exact movement rule is complex/unknown (see game_spec D4); this is a best-effort playable approximation.
+
+function onEyeClick(ev){
+  const el = ev.currentTarget;
+  const col = parseInt(el.dataset.col);
+  const row = parseInt(el.dataset.row);
+  // find which tile's small eye this is (by matching current position)
+  const tIndex = gameState.tiles.findIndex(t=> t.smallEye.col===col && t.smallEye.row===row);
+  if(tIndex === -1){
+    // clicked a spawned extra eye — no movement (approximation)
+    return;
+  }
+  const t = gameState.tiles[tIndex];
+
+  if(t.id===1){
+    // tile1 small eye clicked: move down 1 row (bounded)
+    if(t.smallEye.row < 5){
+      t.smallEye.row += 1;
+    }
+    // tile2 small eye: from (5,4) -> (4,2); else spawn extras + shift
+    const t2 = gameState.tiles[1];
+    if(t2.smallEye.col===5 && t2.smallEye.row===4){
+      t2.smallEye.col=4; t2.smallEye.row=2;
+    } else {
+      // spawn an extra eye to the side
+      spawnExtraEye(t2.smallEye.col-1, t2.smallEye.row);
+      if(t2.smallEye.row > 2) t2.smallEye.row -= 1;
+    }
+  } else {
+    // tile2 small eye clicked: move up 1 row (bounded)
+    if(t.smallEye.row > 0){
+      t.smallEye.row -= 1;
+    }
+    const t1 = gameState.tiles[0];
+    if(t1.smallEye.col===2 && t1.smallEye.row===3){
+      t1.smallEye.col=3; t1.smallEye.row=5;
+    } else {
+      spawnExtraEye(t1.smallEye.col, t1.smallEye.row+1);
+      if(t1.smallEye.col > 0) t1.smallEye.col -= 1;
+    }
+  }
+  gameState.moves++;
+  window.__GAME_STATE__ = gameState;
+  render();
+}
+
+function spawnExtraEye(col,row){
+  if(col<0||col>7||row<0||row>5) return;
+  if(gameState.extraEyes.find(e=>e.col===col&&e.row===row)) return;
+  // don't spawn on top of existing eyes
+  if(gameState.tiles.some(t=> t.smallEye.col===col && t.smallEye.row===row)) return;
+  if(gameState.tiles.some(t=> t.bigEye.col===col && t.bigEye.row===row)) return;
+  gameState.extraEyes.push({col,row});
+}
+
+render();
+window.__GAME_STATE__ = gameState;
+</script>
+</body>
+</html>

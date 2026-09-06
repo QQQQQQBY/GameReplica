@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_2</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #0d1117;
+    color: #cbd5e1;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    min-height: 100vh;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 8px;
+  }
+  .badge {
+    background: #23304a; color: #93b4e6;
+    font-size: 13px; font-weight: 600;
+    padding: 4px 12px; border-radius: 8px;
+    letter-spacing: 0.5px;
+  }
+  .panel {
+    background: #161b26;
+    border: 1px solid #222a38;
+    border-radius: 14px;
+    padding: 18px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.4);
+  }
+  .statusbar {
+    display: flex; align-items: center; gap: 18px;
+    padding: 6px 4px 16px 4px;
+    justify-content: center;
+  }
+  #resetBtn {
+    background: #1d2536;
+    color: #cbd5e1;
+    border: 1px solid #2b3752;
+    border-radius: 10px;
+    padding: 9px 18px;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  #resetBtn:hover { background: #243049; }
+  #status {
+    font-size: 15px; color: #94a3b8;
+  }
+  #status .win { color: #f59e0b; font-weight: 600; }
+  #board {
+    position: relative;
+    background: #080b11;
+    border-radius: 10px;
+    display: grid;
+  }
+  .cell {
+    position: relative;
+    cursor: pointer;
+  }
+  .cell .hl {
+    position: absolute; inset: 8%;
+    border-radius: 14px;
+    background: transparent;
+  }
+  .cell:hover .hl { background: #131a26; }
+  .tile { position: absolute; inset: 0; z-index: 2; }
+  /* pipe pieces drawn with div arms */
+  .node {
+    position: absolute; left: 50%; top: 50%;
+    transform: translate(-50%,-50%);
+    border-radius: 50%;
+  }
+  .arm {
+    position: absolute;
+    border-radius: 999px;
+  }
+</style>
+</head>
+<body>
+  <div class="badge">Game9_2</div>
+  <div class="panel">
+    <div class="statusbar">
+      <button id="resetBtn">重置</button>
+      <div id="status"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  const ROWS = 6, COLS = 6;
+  const CELL = 86;          // px per cell
+  const SLATE = "#64748b";
+  const CYAN  = "#22d3ee";
+  const SOURCE_COLOR = "#3b82f6";
+
+  // direction helpers
+  const DIRS = ["U","D","L","R"];
+  const DELTA = { U:[-1,0], D:[1,0], L:[0,-1], R:[0,1] };
+  const OPP   = { U:"D", D:"U", L:"R", R:"L" };
+  // clockwise rotation of a single direction
+  const CW = { U:"R", R:"D", D:"L", L:"U" };
+
+  // Initial level (row-major). arms = set of directions. source flag.
+  // Derived from black-box observation of the original level 1.
+  const INIT = [
+    [ {a:"DL"}, {a:"UL"}, {a:"R"},  {a:"UD"}, {a:"DLR"},{a:"DL"} ],
+    [ {a:"LR"}, {a:"UL"}, {a:"LR"}, {a:"DR"}, {a:"R"},  {a:"UD"} ],
+    [ {a:"UDR"},{a:"DR"}, {a:"D"},  {a:"UDR"},{a:"UL"}, {a:"UD"} ],
+    [ {a:"UD"}, {a:"LR"}, {a:"DL"}, {a:"D",source:true}, {a:"DR"}, {a:"DR"} ],
+    [ {a:"UD"}, {a:"UD"}, {a:"UL"}, {a:"LR"}, {a:"LR"}, {a:"DR"} ],
+    [ {a:"D"},  {a:"DR"}, {a:"LR"}, {a:"LR"}, {a:"UD"}, {a:"DL"} ],
+  ];
+
+  const board = document.getElementById("board");
+  const statusEl = document.getElementById("status");
+  const resetBtn = document.getElementById("resetBtn");
+
+  board.style.gridTemplateColumns = `repeat(${COLS}, ${CELL}px)`;
+  board.style.gridTemplateRows = `repeat(${ROWS}, ${CELL}px)`;
+  board.style.width = (COLS*CELL) + "px";
+  board.style.height = (ROWS*CELL) + "px";
+
+  let grid = [];   // grid[r][c] = {arms:Set, source:bool, powered:bool, el, tileEl}
+  let moves = 0;
+  let won = false;
+
+  function rotateArmsCW(set){
+    const out = new Set();
+    for (const d of set) out.add(CW[d]);
+    return out;
+  }
+
+  function buildTileVisual(cell){
+    const t = cell.tileEl;
+    t.innerHTML = "";
+    const color = cell.powered ? CYAN : SLATE;
+    const half = CELL/2;
+    const armW = 12;               // pipe thickness
+    const nodeSize = cell.source ? 30 : 20;
+    // node
+    const node = document.createElement("div");
+    node.className = "node";
+    if (cell.source){
+      node.style.width = "30px"; node.style.height = "30px";
+      node.style.borderRadius = "7px";
+      node.style.background = SOURCE_COLOR;
+      node.style.zIndex = "3";
+    } else {
+      node.style.width = nodeSize + "px";
+      node.style.height = nodeSize + "px";
+      node.style.background = color;
+    }
+    // arms
+    for (const d of cell.arms){
+      const arm = document.createElement("div");
+      arm.className = "arm";
+      arm.style.background = color;
+      if (d==="U" || d==="D"){
+        arm.style.width = armW + "px";
+        arm.style.height = (half) + "px";
+        arm.style.left = "50%";
+        arm.style.transform = "translateX(-50%)";
+        if (d==="U"){ arm.style.top = "0"; }
+        else { arm.style.bottom = "0"; }
+      } else {
+        arm.style.height = armW + "px";
+        arm.style.width = (half) + "px";
+        arm.style.top = "50%";
+        arm.style.transform = "translateY(-50%)";
+        if (d==="L"){ arm.style.left = "0"; }
+        else { arm.style.right = "0"; }
+      }
+      t.appendChild(arm);
+    }
+    t.appendChild(node);
+  }
+
+  function computePowered(){
+    for (let r=0;r<ROWS;r++) for (let c=0;c<COLS;c++) grid[r][c].powered = false;
+    // find source
+    let src=null;
+    for (let r=0;r<ROWS;r++) for (let c=0;c<COLS;c++) if (grid[r][c].source) src=[r,c];
+    if (!src) return;
+    const stack=[src];
+    grid[src[0]][src[1]].powered = true;
+    while (stack.length){
+      const [r,c] = stack.pop();
+      const cell = grid[r][c];
+      for (const d of cell.arms){
+        const [dr,dc] = DELTA[d];
+        const nr=r+dr, nc=c+dc;
+        if (nr<0||nr>=ROWS||nc<0||nc>=COLS) continue;
+        const nb = grid[nr][nc];
+        if (nb.arms.has(OPP[d]) && !nb.powered){
+          nb.powered = true;
+          stack.push([nr,nc]);
+        }
+      }
+    }
+  }
+
+  function poweredCount(){
+    let n=0;
+    for (let r=0;r<ROWS;r++) for (let c=0;c<COLS;c++) if (grid[r][c].powered) n++;
+    return n;
+  }
+
+  function render(){
+    computePowered();
+    for (let r=0;r<ROWS;r++) for (let c=0;c<COLS;c++){
+      const cell = grid[r][c];
+      buildTileVisual(cell);
+      cell.el.dataset.arms = [...cell.arms].sort().join("");
+      cell.el.dataset.powered = cell.powered ? "1":"0";
+      cell.el.dataset.source = cell.source ? "1":"0";
+    }
+    const n = poweredCount();
+    won = (n === ROWS*COLS);
+    if (won){
+      statusEl.innerHTML = '<span class="win">🎉 完成!</span>';
+    } else {
+      statusEl.textContent = `${n}/${ROWS*COLS} · 步数: ${moves} · Playing`;
+    }
+    updateState(n);
+  }
+
+  function updateState(n){
+    const tiles = [];
+    for (let r=0;r<ROWS;r++) for (let c=0;c<COLS;c++){
+      const cell = grid[r][c];
+      tiles.push({
+        row:r, col:c,
+        arms:[...cell.arms].sort(),
+        source: !!cell.source,
+        powered: !!cell.powered
+      });
+    }
+    let src = tiles.find(t=>t.source) || null;
+    window.__GAME_STATE__ = {
+      rows: ROWS, cols: COLS,
+      total: ROWS*COLS,
+      connected: n,
+      moves: moves,
+      won: won,
+      status: won ? "完成" : "Playing",
+      source: src ? {row:src.row, col:src.col} : null,
+      tiles: tiles
+    };
+  }
+
+  function rotate(r,c){
+    const cell = grid[r][c];
+    cell.arms = rotateArmsCW(cell.arms);
+    moves++;
+    render();
+  }
+
+  function buildGrid(){
+    board.innerHTML = "";
+    grid = [];
+    for (let r=0;r<ROWS;r++){
+      grid[r]=[];
+      for (let c=0;c<COLS;c++){
+        const spec = INIT[r][c];
+        const cellEl = document.createElement("div");
+        cellEl.className = "cell";
+        cellEl.dataset.row = r; cellEl.dataset.col = c;
+        const hl = document.createElement("div"); hl.className="hl";
+        const tileEl = document.createElement("div"); tileEl.className="tile";
+        cellEl.appendChild(hl);
+        cellEl.appendChild(tileEl);
+        board.appendChild(cellEl);
+        const cell = {
+          arms: new Set(spec.a.split("")),
+          source: !!spec.source,
+          powered: false,
+          el: cellEl,
+          tileEl: tileEl
+        };
+        grid[r][c] = cell;
+        cellEl.addEventListener("click", ()=> rotate(r,c));
+      }
+    }
+  }
+
+  function reset(){
+    moves = 0; won = false;
+    buildGrid();
+    render();
+  }
+
+  resetBtn.addEventListener("click", reset);
+
+  // keyboard: rotate the hovered cell (fallback: source cell) with any arrow / enter / space
+  let hoverRC = null;
+  board.addEventListener("mousemove", (e)=>{
+    const t = e.target.closest(".cell");
+    if (t) hoverRC = [ +t.dataset.row, +t.dataset.col ];
+  });
+  document.addEventListener("keydown", (e)=>{
+    const keys = ["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Enter"," "];
+    if (keys.includes(e.key)){
+      if (hoverRC){ rotate(hoverRC[0], hoverRC[1]); e.preventDefault(); }
+    }
+  });
+
+  reset();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_5</title>
+<style>
+  html,body{margin:0;height:100%;background:#0d1117;}
+  body{display:flex;flex-direction:column;align-items:center;justify-content:center;
+       font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+       color:#cbd5e1;user-select:none;}
+  #title{background:#76aadf;color:#0e1a2b;font-weight:600;font-size:14px;
+          padding:4px 12px;border-radius:8px;margin-bottom:10px;letter-spacing:1px;}
+  #card{background:#0a0d12;border:1px solid #161b26;border-radius:14px;padding:18px;
+        box-shadow:0 0 0 1px #11151d;}
+  #statusbar{display:flex;align-items:center;gap:16px;margin-bottom:14px;padding:0 6px;}
+  #resetBtn{background:#1e2638;color:#7bbbd2;border:none;border-radius:10px;
+            padding:10px 20px;font-size:15px;cursor:pointer;}
+  #resetBtn:hover{background:#26314a;}
+  #status{font-size:15px;color:#93a2b8;}
+  #status.fail{color:#ef4444;font-weight:600;}
+  #status.win{color:#22d3ee;font-weight:600;}
+  #board{position:relative;background:#080b11;border-radius:12px;}
+  .cell{position:absolute;box-sizing:border-box;}
+  .hl{position:absolute;border-radius:12px;background:#151b28;opacity:0;
+      transition:none;pointer-events:none;}
+  .cell:hover .hl{opacity:1;}
+  .cell.block .hl,#board.over .cell .hl{opacity:0!important;}
+  .block{background:#39415a;border-radius:12px;}
+  .arm{position:absolute;background:#64748b;}
+  .arm.lit{background:#22d3ee;}
+  .node{position:absolute;border-radius:50%;background:#64748b;}
+  .node.lit{background:#22d3ee;}
+  .src{position:absolute;border-radius:8px;background:#3b82f6;z-index:3;}
+  .cell.pipe{cursor:pointer;}
+</style>
+</head>
+<body>
+<div id="title">Game9_5</div>
+<div id="card">
+  <div id="statusbar">
+    <button id="resetBtn">重置</button>
+    <div id="status"></div>
+  </div>
+  <div id="board"></div>
+</div>
+<script>
+(function(){
+  const N=8, CELL=65, PAD=28, PIPE=9, NODE=16, START_MOVES=120;
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const BOARD_PX=N*CELL+PAD*2;
+  board.style.width=BOARD_PX+'px';
+  board.style.height=BOARD_PX+'px';
+
+  // Obstacle cells
+  const BLOCKS=[[0,7],[2,2],[2,6],[3,2],[4,2],[7,4]];
+  const isBlock=(r,c)=>BLOCKS.some(b=>b[0]===r&&b[1]===c);
+  const SRC=[4,4];
+
+  // Initial arm sets per cell (U,D,L,R). Source at (4,4)=['R'].
+  const INIT={
+    "0,0":"DL","0,1":"DL","0,2":"DL","0,3":"UR","0,4":"U","0,5":"UD","0,6":"LR",
+    "1,0":"UR","1,1":"DR","1,2":"UR","1,3":"ULR","1,4":"UR","1,5":"UD","1,6":"DR","1,7":"DR",
+    "2,0":"D","2,1":"UD","2,3":"R","2,4":"UR","2,5":"DL","2,7":"DL",
+    "3,0":"UL","3,1":"UD","3,3":"UL","3,4":"UR","3,5":"U","3,6":"UD","3,7":"ULR",
+    "4,0":"DR","4,1":"DL","4,3":"UR","4,4":"R","4,5":"DR","4,6":"LR","4,7":"DLR",
+    "5,0":"UR","5,1":"LR","5,2":"LR","5,3":"UD","5,4":"UD","5,5":"UL","5,6":"D","5,7":"UR",
+    "6,0":"DL","6,1":"DL","6,2":"DL","6,3":"UR","6,4":"L","6,5":"DL","6,6":"UD","6,7":"UD",
+    "7,0":"UD","7,1":"DLR","7,2":"UL","7,3":"UDR","7,5":"LR","7,6":"UL","7,7":"UD"
+  };
+
+  const DIRS=['U','R','D','L'];
+  const rotCW=(arm)=>{ // arm string -> rotate each dir CW by one
+    const map={U:'R',R:'D',D:'L',L:'U'};
+    return arm.split('').map(d=>map[d]).sort().join('');
+  };
+  const has=(arms,d)=>arms.indexOf(d)>=0;
+
+  let cells={};   // "r,c" -> {arms, el, arms parts...}
+  let moves, over, won;
+
+  function neighborLinked(r,c,d){
+    const dd={U:[-1,0,'D'],D:[1,0,'U'],L:[0,-1,'R'],R:[0,1,'L']}[d];
+    const nr=r+dd[0], nc=c+dd[1];
+    if(nr<0||nr>=N||nc<0||nc>=N) return null;
+    const k=nr+','+nc;
+    if(!cells[k]) return null;               // block or out
+    return has(cells[k].arms, dd[2]) ? k : null;
+  }
+
+  function computePower(){
+    for(const k in cells) cells[k].lit=false;
+    const startK=SRC[0]+','+SRC[1];
+    const stack=[startK]; cells[startK].lit=true;
+    while(stack.length){
+      const k=stack.pop();
+      const [r,c]=k.split(',').map(Number);
+      for(const d of cells[k].arms){
+        const nk=neighborLinked(r,c,d);
+        if(nk && !cells[nk].lit){ cells[nk].lit=true; stack.push(nk); }
+      }
+    }
+    let count=0; for(const k in cells) if(cells[k].lit) count++;
+    return count;
+  }
+
+  function armGeom(d){
+    // returns style for an arm div from cell center toward direction d
+    const cx=CELL/2, cy=CELL/2, half=CELL/2;
+    if(d==='U') return {left:(cx-PIPE/2), top:0, w:PIPE, h:half};
+    if(d==='D') return {left:(cx-PIPE/2), top:cy, w:PIPE, h:half};
+    if(d==='L') return {left:0, top:(cy-PIPE/2), w:half, h:PIPE};
+    if(d==='R') return {left:cx, top:(cy-PIPE/2), w:half, h:PIPE};
+  }
+
+  function renderCell(k){
+    const cell=cells[k];
+    const el=cell.el;
+    // clear pipe visuals
+    el.querySelectorAll('.arm,.node,.src').forEach(n=>n.remove());
+    if(cell.block) return;
+    const isSrc=(k===SRC[0]+','+SRC[1]);
+    // arms
+    for(const d of cell.arms){
+      const a=document.createElement('div');
+      a.className='arm'+(cell.lit?' lit':'');
+      a.dataset.dir=d;
+      const g=armGeom(d);
+      a.style.left=g.left+'px'; a.style.top=g.top+'px';
+      a.style.width=g.w+'px'; a.style.height=g.h+'px';
+      el.appendChild(a);
+    }
+    // node dot at center
+    const nd=document.createElement('div');
+    nd.className='node'+(cell.lit?' lit':'');
+    nd.style.left=(CELL/2-NODE/2)+'px'; nd.style.top=(CELL/2-NODE/2)+'px';
+    nd.style.width=NODE+'px'; nd.style.height=NODE+'px';
+    el.appendChild(nd);
+    if(isSrc){
+      const s=document.createElement('div');
+      s.className='src';
+      const sz=30;
+      s.style.left=(CELL/2-sz/2)+'px'; s.style.top=(CELL/2-sz/2)+'px';
+      s.style.width=sz+'px'; s.style.height=sz+'px';
+      el.appendChild(s);
+    }
+  }
+
+  function updateStatus(){
+    if(over && !won){
+      statusEl.textContent='✕ 失败! 剩余步数不足';
+      statusEl.className='fail';
+    } else if(won){
+      statusEl.textContent='✓ 成功! 全部连通';
+      statusEl.className='win';
+    } else {
+      statusEl.textContent=lit+'/58 · 剩余: '+moves+' · Playing';
+      statusEl.className='';
+    }
+  }
+
+  let lit=1;
+  function refresh(){
+    lit=computePower();
+    for(const k in cells) renderCell(k);
+    if(!over){
+      if(lit>=58){ won=true; over=true; }
+      else if(moves<=0){ over=true; won=false; }
+    }
+    board.classList.toggle('over', !!over);
+    updateStatus();
+    setState();
+  }
+
+  function setState(){
+    const tiles=[];
+    for(const k in cells){
+      const c=cells[k];
+      tiles.push({row:c.r, col:c.c, arms:c.arms, lit:!!c.lit,
+                  source:(k===SRC[0]+','+SRC[1]), block:!!c.block});
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N, cell:CELL,
+      lit:lit, total:58, moves:moves,
+      over:over, won:won,
+      playing:!over,
+      source:{row:SRC[0],col:SRC[1]},
+      blocks:BLOCKS.map(b=>({row:b[0],col:b[1]})),
+      tiles:tiles
+    };
+  }
+
+  function onCellClick(r,c){
+    if(over) return;
+    const k=r+','+c;
+    if(!cells[k] || cells[k].block) return;   // block: no-op
+    cells[k].arms=rotCW(cells[k].arms);
+    moves-=1;
+    refresh();
+  }
+
+  function build(){
+    board.innerHTML='';
+    cells={}; moves=START_MOVES; over=false; won=false;
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const k=r+','+c;
+      const block=isBlock(r,c);
+      if(!block && !INIT[k]) continue; // safety
+      const el=document.createElement('div');
+      el.className='cell '+(block?'block':'pipe');
+      el.style.left=(PAD+c*CELL)+'px';
+      el.style.top=(PAD+r*CELL)+'px';
+      el.style.width=CELL+'px'; el.style.height=CELL+'px';
+      el.dataset.row=r; el.dataset.col=c;
+      if(block) el.dataset.block='1';
+      const hl=document.createElement('div');
+      hl.className='hl';
+      hl.style.left='4px'; hl.style.top='4px';
+      hl.style.width=(CELL-8)+'px'; hl.style.height=(CELL-8)+'px';
+      el.appendChild(hl);
+      board.appendChild(el);
+      cells[k]={r,c,arms:block?'':INIT[k],block,lit:false,el};
+      if(!block){
+        el.addEventListener('click',()=>onCellClick(r,c));
+        el.addEventListener('contextmenu',(e)=>{e.preventDefault();}); // right-click: no rotate
+      }
+    }
+    refresh();
+  }
+
+  document.getElementById('resetBtn').addEventListener('click',build);
+  build();
+})();
+</script>
+</body>
+</html>

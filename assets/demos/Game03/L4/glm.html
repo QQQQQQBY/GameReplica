@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>BUILD WORDS</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; }
+  body {
+    background: #eef2f6;
+    font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+    color: #243b53;
+    overflow: hidden;
+  }
+  #app { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; background: #eef2f6; }
+
+  /* ===== Top title row ===== */
+  #topbar { position: absolute; left: 0; top: 0; width: 1280px; height: 92px; }
+  #logo { position: absolute; right: 72px; top: 16px; width: 50px; height: 64px; background: #243b53; border-radius: 14px; }
+  #title { position: absolute; right: 134px; top: 38px; font-size: 22px; font-weight: 800; letter-spacing: 2px; color: #243b53; }
+
+  /* ===== Left dark panel (incl. thick left frame of board) ===== */
+  #leftbar {
+    position: absolute; left: 72px; top: 92px; width: 106px; height: 628px;
+    background: #243b53; border-radius: 6px;
+  }
+
+  /* ===== Board grid ===== */
+  #board {
+    position: absolute; left: 178px; top: 178px;
+    /* cells from x178..741 (12 cols x 47px = 564 + lines), y178..701 (10 rows) */
+    width: 564px; height: 523px;
+    background: #f8fafc;
+  }
+  /* vertical thin grid lines (interior, slate) */
+  .vline { position: absolute; top: 0; width: 1px; height: 100%; background: #64748b; z-index: 5; }
+  .hline { position: absolute; left: 0; height: 1px; width: 100%; background: #64748b; z-index: 5; }
+  /* right + bottom 1px edge */
+  .edge-r { position: absolute; top: 0; right: -1px; width: 1px; height: 100%; background: #64748b; z-index: 5; }
+  .edge-b { position: absolute; left: 0; bottom: -1px; height: 1px; width: 100%; background: #64748b; z-index: 5; }
+
+  /* ===== Tile row (row 0, dark slate tiles) ===== */
+  #tilerow {
+    position: absolute; left: 178px; top: 92px; width: 564px; height: 86px;
+    display: flex; gap: 1px; padding: 0;
+  }
+  #tilerow .tile {
+    flex: 1 1 0; background: #243b53; border-radius: 9px; height: 86px; margin: 0 1px;
+  }
+
+  /* ===== Top frame bar above tiles (dark) ===== */
+  #topframe {
+    position: absolute; left: 72px; top: 92px; width: 670px; height: 6px;
+    background: #243b53;
+  }
+
+  .cell {
+    position: absolute;
+    background: #f8fafc;
+    cursor: pointer;
+    z-index: 2;
+  }
+  .cell.preset { background: #0f172a; cursor: default; border-radius: 3px; }
+  .cell.marked {
+    background: #ef4444 !important; cursor: pointer; border-radius: 3px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .cell.marked::after {
+    content: "?"; color: #ffffff; font-weight: 800; font-size: 22px;
+    font-family: "Segoe UI", system-ui, sans-serif; line-height: 1;
+  }
+
+  /* ===== Right info panel ===== */
+  #side {
+    position: absolute; left: 1000px; top: 200px; width: 232px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .card { background: #0f172a; border-radius: 14px; padding: 12px 16px; color: #e2e8f0; min-height: 40px; display: flex; align-items: center; gap: 14px; }
+  .card .num { font-size: 28px; font-weight: 800; color: #e2e8f0; min-width: 28px; text-align: center; line-height: 1; }
+  .card .lbl { font-size: 12px; font-weight: 700; color: #cbd5e1; letter-spacing: 1.5px; text-transform: uppercase; }
+  .card.instr { display: block; min-height: 48px; }
+  .card.instr .lbl { display: block; margin-bottom: 4px; }
+  .card.instr .txt { font-size: 12px; color: #e2e8f0; line-height: 1.4; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <div id="title">BUILD WORDS</div>
+    <div id="logo"></div>
+  </div>
+  <div id="topframe"></div>
+  <div id="leftbar"></div>
+  <div id="tilerow" aria-label="letter tiles"></div>
+  <div id="board" role="grid" aria-label="build words board 12 by 10"></div>
+  <div id="side">
+    <div class="card" data-kind="level"><div class="num" id="num-level">1</div><div class="lbl">LEVEL</div></div>
+    <div class="card" data-kind="score"><div class="num" id="num-score">0</div><div class="lbl">SCORE</div></div>
+    <div class="card instr" data-kind="instr"><div class="lbl">HOW TO PLAY</div><div class="txt">Click empty cells to mark them with a question mark.</div></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const COLS = 12, ROWS = 10; // rows 1..10 (10 play rows); tiles in separate row0
+  // cell geometry: 47px stride, 46px content. Board left=178, top=178.
+  const BX = 178, BY = 178, STRIDE = 47, CELLW = 46, CELLH = 46;
+  const PRESETS = new Set(["3,0","5,5","6,8"]); // (row0-based among play rows? use 0-based row in 1..10 -> map)
+  // In original: preset dark cells at grid rows (r3,c0),(r5,c5),(r6,c8) where r counts row1..10 as 0..9?
+  // Observed: row0 of play grid = original "row1" (y231..278). Preset at y325(r3),y466(r5c5=col5),y513(r6c8).
+  // Map: playRow index p (0..9) -> original yline. p0=y231.., p2=y325..325? Let's index preset by p.
+  // Observed dark cells: (p2,c0),(p4,c5),(p5,c8)  [p = row within play grid 0..9]
+  const PRESETS2 = new Set(["2,0","4,5","5,8"]);
+  const board = document.getElementById("board");
+
+  // vertical lines: 11 interior lines at x = (c+1)*STRIDE - 1 (between cells) for c 0..10
+  for (let c = 1; c <= COLS; c++){
+    const el = document.createElement("div");
+    el.className = "vline";
+    el.style.left = (c*STRIDE - 1) + "px";
+    board.appendChild(el);
+  }
+  for (let r = 1; r <= ROWS; r++){
+    const el = document.createElement("div");
+    el.className = "hline";
+    el.style.top = (r*STRIDE - 1) + "px";
+    board.appendChild(el);
+  }
+
+  const cells = [];
+  for (let r = 0; r < ROWS; r++){
+    const rowArr = [];
+    for (let c = 0; c < COLS; c++){
+      const el = document.createElement("div");
+      el.className = "cell";
+      el.style.left = (c*STRIDE) + "px";
+      el.style.top = (r*STRIDE) + "px";
+      el.style.width = CELLW + "px";
+      el.style.height = CELLH + "px";
+      el.dataset.row = r; el.dataset.col = c;
+      el.setAttribute("role","gridcell");
+      el.setAttribute("data-coord", r+","+c);
+      if (PRESETS2.has(r+","+c)){ el.classList.add("preset"); el.dataset.type = "preset"; }
+      else { el.dataset.type = "empty"; }
+      board.appendChild(el);
+      rowArr.push(el);
+    }
+    cells.push(rowArr);
+  }
+
+  // tile row: 12 tiles
+  const tilerow = document.getElementById("tilerow");
+  const tiles = [];
+  for (let c = 0; c < COLS; c++){
+    const el = document.createElement("div");
+    el.className = "tile";
+    el.dataset.col = c;
+    el.setAttribute("data-coord","tile,"+c);
+    tilerow.appendChild(el);
+    tiles.push(el);
+  }
+
+  board.addEventListener("click", function(e){
+    const el = e.target.closest(".cell");
+    if (!el) return;
+    if (el.dataset.type === "empty"){
+      el.classList.add("marked");
+      el.dataset.type = "marked";
+      updateState();
+    }
+  });
+
+  function updateState(){
+    const marked = [], preset = [];
+    for (let r = 0; r < ROWS; r++){
+      for (let c = 0; c < COLS; c++){
+        const t = cells[r][c].dataset.type;
+        if (t === "marked") marked.push({row:r,col:c});
+        if (t === "preset") preset.push({row:r,col:c});
+      }
+    }
+    window.__GAME_STATE__ = {
+      cols: COLS, rows: ROWS,
+      tiles: Array.from({length:COLS},(_,c)=>({col:c})),
+      presets: preset, marked: marked,
+      level: 1, score: 0, won: false
+    };
+  }
+  updateState();
+})();
+</script>
+</body>
+</html>

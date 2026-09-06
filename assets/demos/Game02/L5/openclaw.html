@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game2-5</title>
+<style>
+  :root{
+    --bg:#f2f5f9;
+    --cell:#eef2f7;
+    --cell-border:#dfe5ec;
+    --hl:#d1ddf5;
+    --hl-border:#3b82f6;
+    --sel:#facc15;
+    --title:#4d5661;
+    --btn:#1e293b;
+    --btn-disabled:#c3cad4;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#1f2937;}
+  #app{position:relative;padding:28px 40px;}
+  #title{font-size:26px;font-weight:600;color:var(--title);margin:0 0 18px 2px;}
+  #topbar{position:absolute;top:28px;right:40px;display:flex;gap:12px;}
+  .btn{font-size:16px;font-weight:600;padding:12px 20px;border:none;border-radius:10px;cursor:pointer;color:#fff;background:var(--btn);}
+  .btn:disabled{background:var(--btn-disabled);color:#eef2f7;cursor:default;}
+  #layout{display:flex;align-items:flex-start;gap:44px;}
+  /* board */
+  #board-wrap{position:relative;}
+  #board{position:relative;background:transparent;}
+  .cell{position:absolute;background:var(--cell);border:1px solid var(--cell-border);border-radius:8px;}
+  .cell.hatch{
+    background-image:repeating-linear-gradient(45deg,#e7eef8 0 6px,#fbfdff 6px 12px);
+    background-color:#f9fbfc;
+  }
+  .cell.move-target{background:var(--hl);border:2px dashed var(--hl-border);cursor:pointer;}
+  /* pieces */
+  .piece{position:absolute;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:24px;user-select:none;}
+  .piece.movable{cursor:pointer;}
+  .piece.selected{outline:4px solid var(--sel);outline-offset:-1px;z-index:5;}
+  .piece.locked{}
+  .piece .lock-label{position:absolute;bottom:6px;left:0;right:0;text-align:center;font-size:10px;font-weight:700;letter-spacing:.5px;}
+  .piece.smallA{background:#ddd6fe;color:#6d28d9;font-size:18px;font-weight:600;}
+  /* exit gate */
+  #gate{position:absolute;border:2px solid #ef4444;border-radius:8px;background:#fdecec;display:flex;align-items:center;justify-content:center;color:#ef4444;font-weight:700;font-size:22px;}
+  /* status panel */
+  #status{min-width:260px;padding-top:6px;}
+  #status .label{font-size:12px;letter-spacing:1px;color:#94a3b8;font-weight:700;}
+  #status .headline{font-size:24px;font-weight:700;margin:6px 0 16px;color:#111827;}
+  #status .moves{font-size:16px;color:#334155;margin-bottom:8px;}
+  #status .subline{font-size:15px;color:#64748b;}
+</style>
+</head>
+<body>
+<div id="app">
+  <h1 id="title">Game2-5</h1>
+  <div id="topbar">
+    <button class="btn" id="undoBtn" disabled>Undo</button>
+    <button class="btn" id="restartBtn">Restart</button>
+  </div>
+  <div id="layout">
+    <div id="board-wrap">
+      <div id="board"></div>
+      <div id="gate">X</div>
+    </div>
+    <div id="status">
+      <div class="label">STATUS</div>
+      <div class="headline" id="headline">Gate Closed</div>
+      <div class="moves" id="movesLine">Moves: 0 / 42</div>
+      <div class="subline" id="subLine">A:closed | D:locked | History: 0</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const ROWS = 7, COLS = 7;
+  const CELL = 66;      // cell size px
+  const GAP = 0;
+  const PAD = 3;        // inner spacing for pieces
+  const MOVE_BUDGET = 42;
+
+  // Piece definitions.
+  // cells: list of [row,col]. dir: allowed slide direction(s) for movable pieces.
+  // kind: 'movable' | 'fixed' | 'locked' | 'gate' (small A marker)
+  // Directions observed: B=up only, F=left only, C=left only, L=up only.
+  // Fixed/locked pieces never move (E,U,R,bigA,T,D) and small A gate is inert.
+  const INITIAL = [
+    {id:'E',  label:'E', color:'#0891b2', kind:'fixed',   cells:[[1,0],[1,1],[1,2]]},
+    {id:'U',  label:'U', color:'#0d9488', kind:'fixed',   cells:[[2,0],[2,1]]},
+    {id:'R',  label:'R', color:'#dc2626', kind:'fixed',   cells:[[3,0],[3,1]]},
+    {id:'bigA',label:'A',color:'#0f766e', kind:'fixed',   cells:[[2,2],[3,2]]},
+    {id:'smallA',label:'A',color:'#ddd6fe',kind:'gate',   cells:[[3,3]]},
+    {id:'B',  label:'B', color:'#ea580c', kind:'movable', dirs:['up'],   cells:[[1,4],[2,4],[3,4]]},
+    {id:'F',  label:'F', color:'#be185d', kind:'movable', dirs:['left'], cells:[[4,4],[4,5]]},
+    {id:'C',  label:'C', color:'#7c3aed', kind:'movable', dirs:['left'], cells:[[5,4],[5,5]]},
+    {id:'L',  label:'L', color:'#7f1d1d', kind:'movable', dirs:['up'],   cells:[[4,6],[5,6]]},
+    {id:'D',  label:'D', color:'#4b5461', kind:'locked',  cells:[[5,2],[6,2]]},
+    {id:'T',  label:'T', color:'#2563eb', kind:'fixed',   cells:[[6,3],[6,4]]},
+  ];
+  // Hatched (blocking, decorative) cells.
+  const HATCH = [[2,3],[6,5]];
+  // Exit gate: to the right of (3,6). Row 3.
+  const GATE = {row:3};
+
+  // ---- runtime state ----
+  let pieces;      // deep copy of INITIAL with mutable cells
+  let history;     // array of snapshots (piece cells) for undo
+  let moves;       // move counter
+  let selectedId;  // currently selected piece id or null
+
+  function clone(cells){ return cells.map(c=>[c[0],c[1]]); }
+
+  function resetState(){
+    pieces = INITIAL.map(p=>({
+      id:p.id,label:p.label,color:p.color,kind:p.kind,
+      dirs:p.dirs?p.dirs.slice():null,
+      cells:clone(p.cells)
+    }));
+    history = [];
+    moves = 0;
+    selectedId = null;
+  }
+
+  // occupancy map from pieces + hatch cells -> id or 'HATCH'
+  function occupancy(exceptId){
+    const occ = {};
+    for(const h of HATCH){ occ[h[0]+','+h[1]] = 'HATCH'; }
+    for(const p of pieces){
+      if(p.id===exceptId) continue;
+      for(const c of p.cells){ occ[c[0]+','+c[1]] = p.id; }
+    }
+    return occ;
+  }
+
+  function inBounds(r,c){ return r>=0 && r<ROWS && c>=0 && c<COLS; }
+
+  // Compute all legal landing offsets (as translated cell-sets) for a movable piece.
+  // Returns array of {dr,dc, cells:[[r,c]...]} for each reachable distance along allowed dirs.
+  function legalMoves(p){
+    if(p.kind!=='movable') return [];
+    const occ = occupancy(p.id);
+    const results = [];
+    const dirVec = {up:[-1,0],down:[1,0],left:[0,-1],right:[0,1]};
+    for(const d of (p.dirs||[])){
+      const [vr,vc] = dirVec[d];
+      // slide step by step until blocked; every intermediate cell-set is a legal landing
+      let step = 1;
+      while(true){
+        const dr = vr*step, dc = vc*step;
+        let ok = true;
+        for(const c of p.cells){
+          const nr=c[0]+dr, nc=c[1]+dc;
+          if(!inBounds(nr,nc)){ ok=false; break; }
+          if(occ[nr+','+nc]){ ok=false; break; }
+        }
+        if(!ok) break;
+        results.push({dr,dc,cells:p.cells.map(c=>[c[0]+dr,c[1]+dc])});
+        step++;
+      }
+    }
+    return results;
+  }
+
+  // ---- rendering ----
+  const boardEl = document.getElementById('board');
+  const gateEl = document.getElementById('gate');
+  const undoBtn = document.getElementById('undoBtn');
+  const restartBtn = document.getElementById('restartBtn');
+
+  function px(n){ return n*CELL; }
+
+  function buildStaticBoard(){
+    boardEl.style.width = px(COLS)+'px';
+    boardEl.style.height = px(ROWS)+'px';
+    // background empty cells + hatch
+    const hatchSet = new Set(HATCH.map(h=>h[0]+','+h[1]));
+    boardEl.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.row=r; cell.dataset.col=c;
+        if(hatchSet.has(r+','+c)) cell.classList.add('hatch');
+        cell.style.left = px(c)+'px';
+        cell.style.top = px(r)+'px';
+        cell.style.width = CELL+'px';
+        cell.style.height = CELL+'px';
+        boardEl.appendChild(cell);
+      }
+    }
+    // gate position: right of col6, row 3
+    gateEl.style.left = (px(COLS)+8)+'px';
+    gateEl.style.top = px(GATE.row)+'px';
+    gateEl.style.width = (CELL-6)+'px';
+    gateEl.style.height = CELL+'px';
+  }
+
+  // bounding box of a piece's cells
+  function bbox(cells){
+    let minR=99,maxR=-1,minC=99,maxC=-1;
+    for(const [r,c] of cells){ if(r<minR)minR=r; if(r>maxR)maxR=r; if(c<minC)minC=c; if(c>maxC)maxC=c; }
+    return {minR,maxR,minC,maxC};
+  }
+
+  function render(){
+    // remove existing piece + target overlays
+    boardEl.querySelectorAll('.piece,.cell.move-target').forEach(el=>{
+      if(el.classList.contains('cell')){ el.classList.remove('move-target'); el.onclick=null; }
+      else el.remove();
+    });
+
+    // draw pieces
+    for(const p of pieces){
+      const bb = bbox(p.cells);
+      const el = document.createElement('div');
+      el.className='piece';
+      el.dataset.id=p.id;
+      el.dataset.kind=p.kind;
+      if(p.kind==='movable') el.classList.add('movable');
+      if(p.kind==='locked') el.classList.add('locked');
+      if(p.id==='smallA') el.classList.add('smallA');
+      if(p.id===selectedId) el.classList.add('selected');
+      el.style.left = (px(bb.minC)+PAD)+'px';
+      el.style.top = (px(bb.minR)+PAD)+'px';
+      el.style.width = (px(bb.maxC-bb.minC+1)-PAD*2)+'px';
+      el.style.height = (px(bb.maxR-bb.minR+1)-PAD*2)+'px';
+      el.style.background = p.color;
+      // label
+      if(p.kind==='locked'){
+        el.innerHTML = '<span class="main-label">'+p.label+'</span><span class="lock-label">LOCK</span>';
+      } else {
+        el.textContent = p.label;
+      }
+      el.addEventListener('click', onPieceClick);
+      boardEl.appendChild(el);
+    }
+
+    // draw move-target highlights for the selected movable piece
+    if(selectedId){
+      const p = pieces.find(x=>x.id===selectedId);
+      if(p && p.kind==='movable'){
+        const moves = legalMoves(p);
+        for(const m of moves){
+          // highlight the destination cells; make the whole set clickable via each cell
+          for(const [r,c] of m.cells){
+            const cell = boardEl.querySelector('.cell[data-row="'+r+'"][data-col="'+c+'"]');
+            if(cell){
+              cell.classList.add('move-target');
+              cell.dataset.dr = m.dr;
+              cell.dataset.dc = m.dc;
+              cell.onclick = onTargetClick;
+            }
+          }
+        }
+      }
+    }
+
+    // status + counters
+    document.getElementById('movesLine').textContent = 'Moves: '+moves+' / '+MOVE_BUDGET;
+    document.getElementById('subLine').textContent = 'A:closed | D:locked | History: '+history.length;
+    document.getElementById('headline').textContent = 'Gate Closed';
+    undoBtn.disabled = history.length===0;
+
+    updateGameState();
+  }
+
+  function onPieceClick(e){
+    e.stopPropagation();
+    const id = e.currentTarget.dataset.id;
+    const p = pieces.find(x=>x.id===id);
+    if(!p) return;
+    if(p.kind!=='movable'){
+      // fixed / locked / gate: not selectable, no effect
+      return;
+    }
+    selectedId = (selectedId===id) ? id : id; // select this piece
+    render();
+  }
+
+  function onTargetClick(e){
+    e.stopPropagation();
+    const cell = e.currentTarget;
+    const dr = parseInt(cell.dataset.dr,10);
+    const dc = parseInt(cell.dataset.dc,10);
+    const p = pieces.find(x=>x.id===selectedId);
+    if(!p) return;
+    // snapshot for undo
+    history.push(snapshot());
+    // apply move
+    p.cells = p.cells.map(c=>[c[0]+dr,c[1]+dc]);
+    moves += 1;
+    // keep selection on the moved piece (matches original: piece stays selectable)
+    render();
+  }
+
+  // click empty board area = invalid target while selected -> no-op (keep selection),
+  // matches observed behaviour (E6). We simply do nothing.
+  boardEl.addEventListener('click', function(){ /* no-op */ });
+
+  function snapshot(){
+    return pieces.map(p=>({id:p.id, cells:clone(p.cells)}));
+  }
+  function applySnapshot(snap){
+    for(const s of snap){
+      const p = pieces.find(x=>x.id===s.id);
+      if(p) p.cells = clone(s.cells);
+    }
+  }
+
+  undoBtn.addEventListener('click', function(e){
+    e.stopPropagation();
+    if(history.length===0) return;
+    const snap = history.pop();
+    applySnapshot(snap);
+    moves = Math.max(0, moves-1);
+    selectedId = null;
+    render();
+  });
+
+  restartBtn.addEventListener('click', function(e){
+    e.stopPropagation();
+    resetState();
+    render();
+  });
+
+  // ---- machine-readable state ----
+  function updateGameState(){
+    const objs = pieces.map(p=>{
+      const bb = bbox(p.cells);
+      return {
+        id:p.id,
+        label:p.label,
+        kind:p.kind,
+        movable: p.kind==='movable',
+        dirs: p.dirs||[],
+        cells: p.cells.map(c=>({row:c[0],col:c[1]})),
+        row: bb.minR, col: bb.minC,
+        height: bb.maxR-bb.minR+1,
+        width: bb.maxC-bb.minC+1,
+        selected: p.id===selectedId
+      };
+    });
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      pieces: objs,
+      hatch: HATCH.map(h=>({row:h[0],col:h[1]})),
+      gate: { row: GATE.row, col: COLS, open: false, status: 'closed' },
+      gateA: 'closed',
+      lockD: 'locked',
+      selected: selectedId,
+      moves: moves,
+      moveBudget: MOVE_BUDGET,
+      history: history.length,
+      headline: 'Gate Closed',
+      won: false
+    };
+  }
+
+  // ---- init ----
+  resetState();
+  buildStaticBoard();
+  render();
+})();
+</script>
+</body>
+</html>

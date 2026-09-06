@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Colored Sokoban</title>
+<style>
+  :root{
+    --page-bg:#e7efe8;
+    --floor:#f4ecd8;
+    --wall:#407366;
+    --board-border:#24493f;
+    --status-bg:#fffaf0;
+    --status-border:#e6ddc8;
+    --win-bg:#ffe5d8;
+    --win-text:#b5432c;
+    --text:#2f3b34;
+    --green:#3f9b6d;
+    --blue:#3f76c8;
+    --red:#d94c45;
+    --yellow:#d49a28;
+    --player-fill:#f7faf6;
+    --player-ring:#26364a;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--text);
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    min-height:100vh;
+    padding-top:24px;
+  }
+  #topbar{
+    display:flex;
+    align-items:center;
+    gap:14px;
+    width:684px;
+    max-width:96vw;
+    margin-bottom:22px;
+  }
+  #status{
+    flex:1;
+    background:var(--status-bg);
+    border:1px solid var(--status-border);
+    border-radius:12px;
+    padding:14px 18px;
+    font-size:16px;
+    color:var(--text);
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+  }
+  #status.win{
+    background:var(--win-bg);
+    color:var(--win-text);
+    border-color:#f3c9ba;
+  }
+  .btn{
+    border:none;
+    border-radius:10px;
+    padding:11px 20px;
+    font-size:15px;
+    font-weight:600;
+    cursor:pointer;
+    font-family:inherit;
+  }
+  #undo{
+    background:#24493f;
+    color:#fff;
+  }
+  #undo:disabled{
+    background:#eef3ef;
+    color:#c3cbc6;
+    cursor:default;
+  }
+  #restart{
+    background:#24493f;
+    color:#fff;
+  }
+  #undo:not(:disabled):hover,#restart:hover{ filter:brightness(0.92); }
+
+  #board{
+    position:relative;
+    background:var(--wall);
+    border:14px solid var(--board-border);
+    border-radius:18px;
+    box-shadow:0 18px 40px rgba(0,0,0,0.18);
+    display:grid;
+    gap:6px;
+    padding:6px;
+  }
+  .cell{
+    position:relative;
+    border-radius:8px;
+  }
+  .cell.floor{ background:var(--floor); }
+  .cell.wall{ background:var(--wall); }
+  /* target: dashed ring */
+  .cell .target{
+    position:absolute;
+    left:50%;top:50%;
+    width:44%;height:44%;
+    transform:translate(-50%,-50%);
+    border-radius:50%;
+    border:2px dashed #000;
+    box-sizing:border-box;
+  }
+  .target.t-red{ border-color:var(--red); }
+  .target.t-blue{ border-color:var(--blue); }
+  .target.t-green{ border-color:var(--green); }
+  .target.t-yellow{ border-color:var(--yellow); }
+
+  /* box */
+  .box{
+    position:absolute;
+    left:50%;top:50%;
+    width:74%;height:74%;
+    transform:translate(-50%,-50%);
+    border-radius:10px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    color:#fff;
+    font-size:24px;
+    font-weight:700;
+    box-shadow:inset 0 -4px 0 rgba(0,0,0,0.18);
+  }
+  .box.b-green{ background:var(--green); }
+  .box.b-blue{ background:var(--blue); }
+  .box.b-red{ background:var(--red); }
+  .box.b-yellow{ background:var(--yellow); }
+
+  /* player */
+  .player{
+    position:absolute;
+    left:50%;top:50%;
+    width:60%;height:60%;
+    transform:translate(-50%,-50%);
+    border-radius:50%;
+    background:var(--player-fill);
+    border:5px solid var(--player-ring);
+  }
+  #hint{
+    margin-top:14px;
+    background:#f6faf5;
+    border:1px solid #dbe6dc;
+    border-radius:10px;
+    width:40px;height:34px;
+    display:flex;align-items:center;justify-content:center;
+    color:#4a5a50;font-size:18px;
+  }
+</style>
+</head>
+<body>
+  <div id="topbar">
+    <div id="status">Playing · moves 0 · pushes 0</div>
+    <button class="btn" id="undo" disabled>Undo</button>
+    <button class="btn" id="restart">Restart</button>
+  </div>
+  <div id="board"></div>
+  <div id="hint">↑</div>
+
+<script>
+(function(){
+  const ROWS=10, COLS=10, CELL=54;
+
+  // Level definition (0-based rows/cols)
+  const WALLS=[[1,1],[2,2],[4,3],[4,5],[7,5],[8,4]];
+  const TARGETS=[
+    {row:5,col:2,color:'red'},
+    {row:5,col:5,color:'blue'},
+    {row:6,col:2,color:'green'},
+    {row:8,col:5,color:'yellow'}
+  ];
+  const INIT_BOXES=[
+    {color:'green',row:2,col:7},
+    {color:'blue',row:6,col:4},
+    {color:'red',row:7,col:3},
+    {color:'yellow',row:8,col:5}
+  ];
+  const INIT_PLAYER={row:7,col:4};
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const undoBtn=document.getElementById('undo');
+  const restartBtn=document.getElementById('restart');
+
+  board.style.gridTemplateColumns=`repeat(${COLS},${CELL}px)`;
+  board.style.gridTemplateRows=`repeat(${ROWS},${CELL}px)`;
+
+  // wall lookup
+  const wallSet=new Set(WALLS.map(w=>w[0]+','+w[1]));
+  function isWall(r,c){ return r<0||c<0||r>=ROWS||c>=COLS||wallSet.has(r+','+c); }
+
+  // build static cells + target overlays
+  const cellEls=[];
+  for(let r=0;r<ROWS;r++){
+    cellEls[r]=[];
+    for(let c=0;c<COLS;c++){
+      const d=document.createElement('div');
+      const wall=isWall(r,c);
+      d.className='cell '+(wall?'wall':'floor');
+      d.dataset.row=r; d.dataset.col=c;
+      board.appendChild(d);
+      cellEls[r][c]=d;
+    }
+  }
+  for(const t of TARGETS){
+    const ring=document.createElement('div');
+    ring.className='target t-'+t.color;
+    ring.dataset.targetColor=t.color;
+    cellEls[t.row][t.col].appendChild(ring);
+  }
+
+  // dynamic state
+  let boxes, player, moves, pushes, won, history;
+
+  const boxEls={}; // color -> element
+  let playerEl=null;
+
+  function targetColorAt(r,c){
+    const t=TARGETS.find(t=>t.row===r&&t.col===c);
+    return t?t.color:null;
+  }
+  function boxAt(r,c){
+    return boxes.find(b=>b.row===r&&b.col===c)||null;
+  }
+
+  function symbolFor(box){
+    return targetColorAt(box.row,box.col)===box.color ? '✓' : '+';
+  }
+
+  function buildDynamic(){
+    // remove existing box/player els
+    for(const k in boxEls){ if(boxEls[k]) boxEls[k].remove(); delete boxEls[k]; }
+    if(playerEl){ playerEl.remove(); playerEl=null; }
+    for(const b of boxes){
+      const el=document.createElement('div');
+      el.className='box b-'+b.color;
+      el.dataset.color=b.color;
+      cellEls[b.row][b.col].appendChild(el);
+      boxEls[b.color]=el;
+    }
+    const p=document.createElement('div');
+    p.className='player';
+    cellEls[player.row][player.col].appendChild(p);
+    playerEl=p;
+    refreshDynamic();
+  }
+
+  function refreshDynamic(){
+    for(const b of boxes){
+      const el=boxEls[b.color];
+      cellEls[b.row][b.col].appendChild(el); // reparent to current cell
+      const placed=targetColorAt(b.row,b.col)===b.color;
+      el.textContent = placed ? '✓' : '+';
+      el.dataset.placed = placed ? 'true':'false';
+      el.dataset.row=b.row; el.dataset.col=b.col;
+    }
+    cellEls[player.row][player.col].appendChild(playerEl);
+    playerEl.dataset.row=player.row; playerEl.dataset.col=player.col;
+  }
+
+  function updateStatus(){
+    if(won){
+      statusEl.classList.add('win');
+      statusEl.textContent=`You win! · moves ${moves} · pushes ${pushes}`;
+    }else{
+      statusEl.classList.remove('win');
+      statusEl.textContent=`Playing · moves ${moves} · pushes ${pushes}`;
+    }
+    undoBtn.disabled = history.length===0 || won;
+    syncState();
+  }
+
+  function checkWin(){
+    return boxes.every(b=>targetColorAt(b.row,b.col)===b.color);
+  }
+
+  function snapshot(){
+    return {
+      boxes:boxes.map(b=>({color:b.color,row:b.row,col:b.col})),
+      player:{row:player.row,col:player.col},
+      moves, pushes
+    };
+  }
+
+  function tryMove(dr,dc){
+    if(won) return;
+    const nr=player.row+dr, nc=player.col+dc;
+    if(isWall(nr,nc)) return;
+    const box=boxAt(nr,nc);
+    if(box){
+      const br=nr+dr, bc=nc+dc;
+      if(isWall(br,bc)||boxAt(br,bc)) return; // blocked push
+      history.push(snapshot());
+      box.row=br; box.col=bc;
+      player.row=nr; player.col=nc;
+      moves++; pushes++;
+    }else{
+      history.push(snapshot());
+      player.row=nr; player.col=nc;
+      moves++;
+    }
+    if(checkWin()) won=true;
+    refreshDynamic();
+    updateStatus();
+  }
+
+  function undo(){
+    if(won||history.length===0) return;
+    const s=history.pop();
+    boxes=s.boxes.map(b=>({color:b.color,row:b.row,col:b.col}));
+    player={row:s.player.row,col:s.player.col};
+    moves=s.moves; pushes=s.pushes;
+    buildDynamic();
+    updateStatus();
+  }
+
+  function reset(){
+    boxes=INIT_BOXES.map(b=>({color:b.color,row:b.row,col:b.col}));
+    player={row:INIT_PLAYER.row,col:INIT_PLAYER.col};
+    moves=0; pushes=0; won=false; history=[];
+    buildDynamic();
+    updateStatus();
+  }
+
+  function syncState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      player:{row:player.row,col:player.col},
+      boxes:boxes.map(b=>({
+        color:b.color, row:b.row, col:b.col,
+        placed: targetColorAt(b.row,b.col)===b.color
+      })),
+      targets:TARGETS.map(t=>({row:t.row,col:t.col,color:t.color})),
+      walls:WALLS.map(w=>({row:w[0],col:w[1]})),
+      moves, pushes, won
+    };
+  }
+
+  // input
+  document.addEventListener('keydown',function(e){
+    let handled=true;
+    switch(e.key){
+      case 'ArrowUp': tryMove(-1,0); break;
+      case 'ArrowDown': tryMove(1,0); break;
+      case 'ArrowLeft': tryMove(0,-1); break;
+      case 'ArrowRight': tryMove(0,1); break;
+      default: handled=false;
+    }
+    if(handled) e.preventDefault();
+  });
+  undoBtn.addEventListener('click',undo);
+  restartBtn.addEventListener('click',reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

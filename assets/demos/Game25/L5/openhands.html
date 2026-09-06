@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 25-5</title>
+<style>
+  :root{
+    --page-bg:#f3efe5;
+    --panel-bg:#fcf6ec;
+    --wood:#e1b55e;
+    --wood-dark:#d9a94b;
+    --line:#785324;
+    --blocked:#4a3216;
+    --locked:#6b7280;
+    --zone:#4570d1;
+    --btn:#cab58d;
+    --text:#3a2f1c;
+    --muted:#6b6252;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    color:var(--text);
+    padding:24px 40px;
+  }
+  .header{
+    display:flex;align-items:center;justify-content:space-between;
+    max-width:800px;margin:0 auto 16px auto;
+  }
+  h1{font-size:44px;font-weight:600;margin:0;letter-spacing:-1px;}
+  #restart{
+    background:var(--btn);
+    border:1px solid rgba(0,0,0,0.08);
+    color:var(--text);
+    font-size:18px;
+    padding:12px 22px;
+    border-radius:10px;
+    cursor:pointer;
+  }
+  #restart:hover{filter:brightness(1.03);}
+  .status-bar{
+    max-width:800px;margin:0 auto 18px auto;
+    background:var(--panel-bg);
+    border:1px solid rgba(0,0,0,0.06);
+    border-radius:12px;
+    padding:20px 32px;
+    display:flex;align-items:center;gap:40px;
+    font-size:18px;
+  }
+  .status-bar .seg .lbl{color:var(--muted);}
+  .status-bar .seg .val{color:var(--text);font-weight:600;}
+  #hint{margin-left:auto;color:var(--muted);}
+  #hint.error{color:#c0392b;font-weight:600;}
+  #hint.win{color:#1f7a3d;font-weight:600;}
+
+  .board-wrap{max-width:800px;margin:0 auto;}
+  #board{
+    position:relative;
+    background:linear-gradient(135deg,#e6bd66,#dca747);
+    border-radius:14px;
+    box-shadow:0 10px 30px rgba(0,0,0,0.15);
+    padding:40px;
+  }
+  #grid{
+    position:relative;
+    /* size set in JS */
+  }
+  /* grid lines drawn as absolutely positioned divs */
+  .gline{position:absolute;background:var(--line);}
+  .gline.zone{background:var(--zone);}
+  .stardot{position:absolute;width:6px;height:6px;border-radius:50%;background:var(--line);
+           transform:translate(-50%,-50%);}
+  .cell{
+    position:absolute;
+    transform:translate(-50%,-50%);
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;
+    z-index:5;
+  }
+  .piece{
+    border-radius:50%;
+    pointer-events:none;
+  }
+  .piece.black{background:radial-gradient(circle at 35% 30%,#5a5a5a,#2c2c2c);}
+  .piece.white{background:radial-gradient(circle at 35% 30%,#ffffff,#e9e9e6);
+               border:1px solid rgba(0,0,0,0.15);}
+  .mark{
+    position:absolute;transform:translate(-50%,-50%);
+    pointer-events:none;z-index:4;
+  }
+  .mark.blocked{
+    background:var(--blocked);
+    border-radius:8px;
+    background-image:repeating-linear-gradient(45deg,
+        rgba(255,255,255,0.10) 0 4px, rgba(0,0,0,0.15) 4px 8px);
+  }
+  .mark.locked{
+    border:3px solid var(--locked);
+    border-radius:8px;
+    background:transparent;
+    opacity:0.85;
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <h1>Game 25-5</h1>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="status-bar">
+    <div class="seg"><span class="lbl">Current:</span> <span class="val" id="current">Black</span></div>
+    <div class="seg"><span class="lbl">Status:</span> <span class="val" id="status">Playing</span></div>
+    <div class="seg"><span class="lbl">Target:</span> <span class="val" id="target">5</span></div>
+    <div id="hint">Black to move</div>
+  </div>
+  <div class="board-wrap">
+    <div id="board"><div id="grid"></div></div>
+  </div>
+
+<script>
+(function(){
+  const SIZE = 15;          // 15x15 intersections
+  const STEP = 50;          // px between intersections
+  const CENTER = 7;
+  const TARGET = 5;
+
+  // Fixed obstacle layout (0-based col,row)
+  const BLOCKED = [[7,4],[4,7],[10,7],[7,10]];
+  const LOCKED  = [[7,3],[3,7],[11,7],[7,11]];
+  // decorative star points (approx standard hoshi on 15x15)
+  const STARS = [[3,3],[11,3],[3,11],[11,11],[3,7],[11,7],[7,3],[7,11],[7,7]];
+
+  const key = (c,r)=>c+","+r;
+  const blockedSet = new Set(BLOCKED.map(p=>key(p[0],p[1])));
+  const lockedSet  = new Set(LOCKED.map(p=>key(p[0],p[1])));
+
+  const grid = document.getElementById('grid');
+  const elCurrent = document.getElementById('current');
+  const elStatus  = document.getElementById('status');
+  const elHint    = document.getElementById('hint');
+
+  const span = (SIZE-1)*STEP;
+  grid.style.width = span+'px';
+  grid.style.height = span+'px';
+
+  // state
+  let board;      // board[r][c] = null | 'B' | 'W'
+  let current;    // 'B' | 'W'
+  let moveCount;  // number of stones placed
+  let finished;   // false | 'B' | 'W'
+
+  function colorName(c){ return c==='B' ? 'Black' : 'White'; }
+
+  function inZone(c,r){ return c>=CENTER-2 && c<=CENTER+2 && r>=CENTER-2 && r<=CENTER+2; }
+
+  function buildStatic(){
+    grid.innerHTML='';
+    // grid lines
+    for(let i=0;i<SIZE;i++){
+      // horizontal line at row i
+      const h=document.createElement('div');
+      h.className='gline';
+      h.style.left='0px'; h.style.top=(i*STEP)+'px';
+      h.style.width=span+'px'; h.style.height='1px';
+      grid.appendChild(h);
+      // vertical line at col i
+      const v=document.createElement('div');
+      v.className='gline';
+      v.style.top='0px'; v.style.left=(i*STEP)+'px';
+      v.style.height=span+'px'; v.style.width='1px';
+      grid.appendChild(v);
+    }
+    // zone lines (center 5x5 interior) — colored blue when move constrained
+    // We recolor existing lines dynamically; store references by re-querying.
+
+    // star points
+    STARS.forEach(([c,r])=>{
+      const d=document.createElement('div');
+      d.className='stardot';
+      d.style.left=(c*STEP)+'px'; d.style.top=(r*STEP)+'px';
+      grid.appendChild(d);
+    });
+
+    // obstacle marks
+    const marks=[...BLOCKED.map(p=>[p,'blocked']),...LOCKED.map(p=>[p,'locked'])];
+    marks.forEach(([[c,r],cls])=>{
+      const m=document.createElement('div');
+      m.className='mark '+cls;
+      m.dataset.col=c; m.dataset.row=r; m.dataset.type=cls;
+      m.style.left=(c*STEP)+'px'; m.style.top=(r*STEP)+'px';
+      m.style.width='40px'; m.style.height='40px';
+      grid.appendChild(m);
+    });
+
+    // clickable cells (one DOM element per intersection)
+    for(let r=0;r<SIZE;r++){
+      for(let c=0;c<SIZE;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.dataset.col=c; cell.dataset.row=r;
+        cell.style.left=(c*STEP)+'px'; cell.style.top=(r*STEP)+'px';
+        cell.style.width=STEP+'px'; cell.style.height=STEP+'px';
+        cell.addEventListener('click',()=>onCellClick(c,r));
+        grid.appendChild(cell);
+      }
+    }
+  }
+
+  // Zone highlight: color the interior grid-line segments blue while next move (moves 1..3) is constrained.
+  // We implement by overlaying blue line segments spanning the 5x5 zone.
+  let zoneEls=[];
+  function updateZone(){
+    // remove old
+    zoneEls.forEach(e=>e.remove()); zoneEls=[];
+    const nextMoveIndex = moveCount+1; // 1-based
+    const constrained = !finished && nextMoveIndex<=3;
+    if(!constrained) return;
+    const lo=(CENTER-2)*STEP, hi=(CENTER+2)*STEP;
+    for(let i=CENTER-2;i<=CENTER+2;i++){
+      // horizontal segment
+      const h=document.createElement('div');
+      h.className='gline zone';
+      h.style.left=lo+'px'; h.style.top=(i*STEP)+'px';
+      h.style.width=(hi-lo)+'px'; h.style.height='1px';
+      grid.appendChild(h); zoneEls.push(h);
+      // vertical segment
+      const v=document.createElement('div');
+      v.className='gline zone';
+      v.style.top=lo+'px'; v.style.left=(i*STEP)+'px';
+      v.style.height=(hi-lo)+'px'; v.style.width='1px';
+      grid.appendChild(v); zoneEls.push(v);
+    }
+    // blue dot marking the required first move at center (only before move 1)
+    if(moveCount===0){
+      const dot=document.createElement('div');
+      dot.className='gline zone';
+      dot.style.width='10px'; dot.style.height='10px';
+      dot.style.borderRadius='50%';
+      dot.style.left=(CENTER*STEP)+'px'; dot.style.top=(CENTER*STEP)+'px';
+      dot.style.transform='translate(-50%,-50%)';
+      grid.appendChild(dot); zoneEls.push(dot);
+    }
+  }
+
+  let pieceEls=[];
+  function renderPieces(){
+    pieceEls.forEach(e=>e.remove()); pieceEls=[];
+    for(let r=0;r<SIZE;r++){
+      for(let c=0;c<SIZE;c++){
+        const v=board[r][c];
+        if(v){
+          const p=document.createElement('div');
+          p.className='piece '+(v==='B'?'black':'white');
+          p.style.position='absolute';
+          p.style.width='40px'; p.style.height='40px';
+          p.style.left=(c*STEP)+'px'; p.style.top=(r*STEP)+'px';
+          p.style.transform='translate(-50%,-50%)';
+          p.style.zIndex='6';
+          grid.appendChild(p); pieceEls.push(p);
+        }
+      }
+    }
+  }
+
+  function setHint(text, cls){
+    elHint.textContent=text;
+    elHint.className='';
+    if(cls) elHint.classList.add(cls);
+  }
+
+  function updateStatusUI(){
+    elCurrent.textContent=colorName(current);
+    if(finished){
+      elStatus.textContent=colorName(finished)+' wins!';
+      setHint(colorName(finished)+' wins!','win');
+    }else{
+      elStatus.textContent='Playing';
+      setHint(colorName(current)+' to move', null);
+    }
+  }
+
+  function checkWin(c,r,color){
+    const dirs=[[1,0],[0,1],[1,1],[1,-1]];
+    for(const [dc,dr] of dirs){
+      let count=1;
+      for(const s of [1,-1]){
+        let cc=c+dc*s, rr=r+dr*s;
+        while(cc>=0&&cc<SIZE&&rr>=0&&rr<SIZE&&board[rr][cc]===color){
+          count++; cc+=dc*s; rr+=dr*s;
+        }
+      }
+      if(count>=TARGET) return true;
+    }
+    return false;
+  }
+
+  function onCellClick(c,r){
+    if(finished){ return; } // board locked after win
+    const nextMoveIndex = moveCount+1; // 1-based move number about to be played
+
+    // occupancy / obstacle checks
+    if(blockedSet.has(key(c,r))){
+      setHint('Illegal move: that intersection is blocked.','error'); return;
+    }
+    if(lockedSet.has(key(c,r))){
+      setHint('Illegal move: that intersection is locked.','error'); return;
+    }
+    if(board[r][c]!==null){
+      setHint('Illegal move: choose an empty intersection.','error'); return;
+    }
+    // opening constraints
+    if(nextMoveIndex===1){
+      if(!(c===CENTER && r===CENTER)){
+        setHint('Illegal move: first move must be center (7,7).','error'); return;
+      }
+    } else if(nextMoveIndex===2 || nextMoveIndex===3){
+      if(!inZone(c,r)){
+        setHint('Illegal move: moves 2-3 must stay inside the center 5x5 zone.','error'); return;
+      }
+    }
+
+    // place
+    const color=current;
+    board[r][c]=color;
+    moveCount++;
+
+    if(checkWin(c,r,color)){
+      finished=color;
+    } else {
+      current = (current==='B') ? 'W' : 'B';
+    }
+
+    renderPieces();
+    updateZone();
+    updateStatusUI();
+    syncState();
+  }
+
+  function restart(){
+    board=Array.from({length:SIZE},()=>Array(SIZE).fill(null));
+    current='B';
+    moveCount=0;
+    finished=false;
+    renderPieces();
+    updateZone();
+    updateStatusUI();
+    syncState();
+  }
+
+  function syncState(){
+    const pieces=[];
+    for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++){
+      if(board[r][c]) pieces.push({col:c,row:r,color:board[r][c]==='B'?'black':'white'});
+    }
+    window.__GAME_STATE__={
+      rows:SIZE, cols:SIZE, target:TARGET,
+      center:{col:CENTER,row:CENTER},
+      current: current==='B'?'black':'white',
+      status: finished ? (colorName(finished)+' wins!') : 'Playing',
+      finished: !!finished,
+      winner: finished ? (finished==='B'?'black':'white') : null,
+      moveCount: moveCount,
+      nextMoveConstrainedToZone: (!finished && (moveCount+1)<=3),
+      pieces: pieces,
+      blocked: BLOCKED.map(p=>({col:p[0],row:p[1]})),
+      locked: LOCKED.map(p=>({col:p[0],row:p[1]}))
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click',restart);
+
+  buildStatic();
+  restart();
+})();
+</script>
+</body>
+</html>

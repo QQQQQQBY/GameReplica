@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game2-2</title>
+<style>
+  html,body{margin:0;padding:0;background:#F2F5F9;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #app{position:absolute;top:0;left:0;width:1280px;height:720px;}
+  .title{position:absolute;left:172px;top:160px;font-size:26px;color:#243B53;font-weight:400;}
+  /* board */
+  #board{position:absolute;left:172px;top:207px;width:402px;height:402px;}
+  .cell{position:absolute;width:63px;height:63px;background:#EEF2F7;border:1px solid #D7DDE8;border-radius:8px;box-sizing:border-box;}
+  .hint{position:absolute;border:2px dashed #6A8FE0;background:rgba(160,190,235,0.5);border-radius:8px;box-sizing:border-box;cursor:pointer;z-index:20;}
+  .block{position:absolute;border-radius:10px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;font-weight:600;cursor:pointer;z-index:10;box-shadow:0 2px 4px rgba(0,0,0,.15);}
+  .block.selected{outline:4px solid #FACC15;outline-offset:2px;z-index:11;}
+  .locked .block{cursor:default;}
+  /* exit */
+  #exit{position:absolute;border:2px solid #16a34a;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#16a34a;font-size:20px;font-weight:700;background:#E1EEEB;box-sizing:border-box;}
+  #exit.won{background:#152B40;border-color:#152B40;color:#4ade80;}
+  /* status panel */
+  #panel{position:absolute;left:657px;top:210px;width:200px;}
+  .stlabel{font-size:11px;letter-spacing:1px;color:#8895A7;margin-bottom:6px;}
+  #status{font-size:22px;font-weight:700;color:#1f2d3d;margin-bottom:16px;}
+  .count{font-size:14px;color:#3b4a5a;margin:6px 0;}
+  /* buttons */
+  #buttons{position:absolute;right:178px;top:152px;display:flex;gap:12px;}
+  button{font-size:15px;padding:9px 18px;border:none;border-radius:8px;color:#fff;cursor:pointer;font-family:inherit;}
+  #undo{background:#243B53;}
+  #undo:disabled{background:#94A0AD;cursor:default;}
+  #restart{background:#152B40;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="title">Game2-2</div>
+  <div id="buttons">
+    <button id="undo">Undo</button>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="board"></div>
+  <div id="exit">&gt;</div>
+  <div id="panel">
+    <div class="stlabel">STATUS</div>
+    <div id="status">Playing</div>
+    <div class="count">Moves: <span id="moves">0</span></div>
+    <div class="count">History: <span id="history">0</span></div>
+  </div>
+</div>
+<script>
+(function(){
+  const ROWS=6, COLS=6, CELL=67; // pitch (63 cell + 4 gap)
+  const COLORS={H:'#9333EA',R:'#DC2626',G:'#65A30D',E:'#0891B2',D:'#475569',C:'#7C3AED',B:'#EA580C',F:'#BE185D',A:'#0F766E'};
+  // orientation: 'H' horizontal (varies col), 'V' vertical (varies row)
+  const INITIAL={
+    H:{row:0,col:0,len:2,dir:'H'},
+    G:{row:0,col:3,len:2,dir:'V'},
+    E:{row:0,col:5,len:3,dir:'V'},
+    R:{row:2,col:0,len:2,dir:'H'},
+    D:{row:2,col:4,len:2,dir:'V'},
+    C:{row:3,col:1,len:2,dir:'V'},
+    B:{row:4,col:2,len:2,dir:'V'},
+    F:{row:4,col:3,len:2,dir:'V'},
+    A:{row:4,col:4,len:2,dir:'H'}
+  };
+  const TARGET='R';
+  const boardEl=document.getElementById('board');
+  const exitEl=document.getElementById('exit');
+  const statusEl=document.getElementById('status');
+  const movesEl=document.getElementById('moves');
+  const historyEl=document.getElementById('history');
+  const undoBtn=document.getElementById('undo');
+  const restartBtn=document.getElementById('restart');
+
+  let blocks={}, selected=null, moves=0, history=0, won=false, undoStack=[];
+
+  function clone(o){return JSON.parse(JSON.stringify(o));}
+
+  function cellsOf(b){
+    const arr=[];
+    for(let i=0;i<b.len;i++){
+      if(b.dir==='H') arr.push([b.row,b.col+i]);
+      else arr.push([b.row+i,b.col]);
+    }
+    return arr;
+  }
+  function occupied(exclude){
+    const set={};
+    for(const k in blocks){
+      if(k===exclude) continue;
+      // off-board (exited) blocks don't occupy
+      if(blocks[k].exited) continue;
+      cellsOf(blocks[k]).forEach(([r,c])=>{set[r+','+c]=k;});
+    }
+    return set;
+  }
+  // return list of valid destination top-left positions {row,col} for block k
+  function destinations(k){
+    const b=blocks[k];
+    if(b.exited) return [];
+    const occ=occupied(k);
+    const res=[];
+    if(b.dir==='H'){
+      // left
+      for(let c=b.col-1;c>=0;c--){ if(occ[b.row+','+c]) break; res.push({row:b.row,col:c}); }
+      // right
+      for(let c=b.col+1;c+b.len-1<COLS;c++){ if(occ[b.row+','+(c+b.len-1)]) break; res.push({row:b.row,col:c}); }
+    }else{
+      for(let r=b.row-1;r>=0;r--){ if(occ[r+','+b.col]) break; res.push({row:r,col:b.col}); }
+      for(let r=b.row+1;r+b.len-1<ROWS;r++){ if(occ[(r+b.len-1)+','+b.col]) break; res.push({row:r,col:b.col}); }
+    }
+    return res;
+  }
+  // can target block exit to the right? (its row is exit row 2 and clear path to right edge)
+  function canExit(){
+    const b=blocks[TARGET];
+    if(b.exited||won) return false;
+    if(b.dir!=='H'||b.row!==2) return false;
+    const occ=occupied(TARGET);
+    // all cells to the right of the block up to the wall must be clear
+    for(let c=b.col+b.len;c<COLS;c++){ if(occ[b.row+','+c]) return false; }
+    return true;
+  }
+
+  function px(n){return n*CELL;}
+
+  function render(){
+    document.body.classList.toggle('locked',won);
+    boardEl.innerHTML='';
+    // empty cells grid
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const d=document.createElement('div');
+      d.className='cell';
+      d.style.left=px(c)+'px'; d.style.top=px(r)+'px';
+      boardEl.appendChild(d);
+    }
+    // hint cells for selected
+    if(selected && !won){
+      destinations(selected).forEach(dest=>{
+        const b=blocks[selected];
+        const h=document.createElement('div');
+        h.className='hint';
+        h.style.left=px(dest.col)+'px'; h.style.top=px(dest.row)+'px';
+        if(b.dir==='H'){ h.style.width=(px(b.len)-4)+'px'; h.style.height='63px'; }
+        else { h.style.width='63px'; h.style.height=(px(b.len)-4)+'px'; }
+        h.dataset.row=dest.row; h.dataset.col=dest.col;
+        h.addEventListener('click',()=>moveTo(selected,dest.row,dest.col));
+        boardEl.appendChild(h);
+      });
+    }
+    // blocks
+    for(const k in blocks){
+      const b=blocks[k];
+      if(b.exited) continue;
+      const el=document.createElement('div');
+      el.className='block'+(selected===k?' selected':'');
+      el.textContent=k;
+      el.style.background=COLORS[k];
+      el.style.left=px(b.col)+'px'; el.style.top=px(b.row)+'px';
+      el.style.width=(b.dir==='H'?px(b.len)-4:63)+'px';
+      el.style.height=(b.dir==='V'?px(b.len)-4:63)+'px';
+      el.dataset.block=k;
+      el.dataset.row=b.row; el.dataset.col=b.col;
+      el.addEventListener('click',()=>onBlockClick(k));
+      boardEl.appendChild(el);
+    }
+    exitEl.classList.toggle('won',won);
+    statusEl.textContent=won?'You Win':'Playing';
+    movesEl.textContent=moves;
+    historyEl.textContent=history;
+    undoBtn.disabled=(undoStack.length===0)||won;
+    updateState();
+  }
+
+  function onBlockClick(k){
+    if(won) return;
+    if(selected===k){ selected=null; render(); return; }
+    selected=k; render();
+  }
+
+  function moveTo(k,row,col){
+    if(won) return;
+    undoStack.push({blocks:clone(blocks),moves:moves});
+    blocks[k].row=row; blocks[k].col=col;
+    moves++; history++;
+    selected=null;
+    checkWin();
+    render();
+  }
+
+  function exitTarget(){
+    if(won) return;
+    if(!canExit()) return;
+    undoStack.push({blocks:clone(blocks),moves:moves});
+    blocks[TARGET].exited=true;
+    moves++; history++;
+    won=true; selected=null;
+    render();
+  }
+
+  function checkWin(){
+    // Auto-win if target reached far right edge? Original required an explicit exit click.
+    // We only set won via exitTarget().
+  }
+
+  function undo(){
+    if(won) return;
+    if(undoStack.length===0) return;
+    const s=undoStack.pop();
+    blocks=clone(s.blocks); moves=s.moves; history--; selected=null;
+    render();
+  }
+
+  function restart(){
+    blocks=clone(INITIAL);
+    selected=null; moves=0; history=0; won=false; undoStack=[];
+    render();
+  }
+
+  // exit click: acts as destination for target block moving right out
+  exitEl.addEventListener('click',()=>{
+    if(selected===TARGET && canExit()) exitTarget();
+  });
+
+  undoBtn.addEventListener('click',undo);
+  restartBtn.addEventListener('click',restart);
+
+  function updateState(){
+    const objs={};
+    for(const k in blocks){
+      const b=blocks[k];
+      objs[k]={row:b.row,col:b.col,len:b.len,dir:b.dir,exited:!!b.exited,cells:b.exited?[]:cellsOf(b).map(([r,c])=>({row:r,col:c}))};
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      target:TARGET,
+      exit:{row:2,col:COLS},
+      blocks:objs,
+      selected:selected,
+      moves:moves,
+      history:history,
+      won:won,
+      status:won?'You Win':'Playing'
+    };
+  }
+
+  // position exit element next to board row 2
+  function placeExit(){
+    const brect=172, btop=207;
+    exitEl.style.left=(brect+ px(COLS) + 8)+'px';
+    exitEl.style.top=(btop+ px(2))+'px';
+    exitEl.style.width='30px';
+    exitEl.style.height='63px';
+  }
+  placeExit();
+  restart();
+})();
+</script>
+</body>
+</html>

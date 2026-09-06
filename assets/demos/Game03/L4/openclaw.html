@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game3-4</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #eef2f6; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1f2937; }
+  #app { position: relative; width: 1280px; min-height: 720px; }
+  #title { position: absolute; left: 64px; top: 24px; font-size: 30px; font-weight: 700; color: #1f2937; }
+  #restart { position: absolute; right: 105px; top: 24px; background: #1e293b; color: #fff; border: none; border-radius: 8px; padding: 10px 20px; font-size: 15px; cursor: pointer; }
+  #panel { position: absolute; left: 968px; top: 76px; width: 170px; border-left: 1px solid #d8dee8; padding-left: 20px; }
+  #panel .label { font-size: 12px; letter-spacing: 1px; color: #94a3b8; font-weight: 600; }
+  #status-text { font-size: 30px; font-weight: 700; color: #1f2937; margin-top: 6px; }
+  #panel .stat { font-size: 15px; color: #475569; margin-top: 12px; }
+  #buttons { margin-top: 20px; display: flex; flex-direction: column; gap: 12px; }
+  .mode-btn, #check-btn { background: #1e293b; color: #fff; border: 2px solid transparent; border-radius: 8px; padding: 12px 0; font-size: 15px; cursor: pointer; text-align: center; }
+  .mode-btn.active { border-color: #93c5fd; }
+
+  #board-wrap { position: absolute; left: 64px; top: 76px; }
+  table { border-collapse: collapse; }
+  td { padding: 0; }
+  .corner { width: 104px; }
+  .col-hint { width: 47px; height: 90px; background: #243b53; color: #cbd5e1; text-align: center; vertical-align: middle; font-size: 12px; line-height: 15px; border: 1px solid #1b2c3f; border-radius: 4px; }
+  .row-hint { width: 104px; height: 47px; background: #243b53; color: #cbd5e1; text-align: right; padding-right: 12px; vertical-align: middle; font-size: 13px; letter-spacing: 3px; border: 1px solid #1b2c3f; border-radius: 4px; }
+  .cell { width: 47px; height: 47px; background: #f4f7fb; border: 1px solid #d8dee8; text-align: center; vertical-align: middle; cursor: pointer; position: relative; }
+  .cell.filled { background: #0f172a; }
+  .cell.marked { background: #f4f7fb; border: 2px solid #cbd5e1; }
+  .cell.marked::after { content: "\00d7"; color: #b8c2d0; font-size: 22px; }
+  .cell.error { background: #ef4444; }
+  .cell.error::after { content: "!"; color: #fff; font-size: 22px; font-weight: 700; }
+  .cell.given { cursor: default; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game3-4</div>
+  <button id="restart">Restart</button>
+  <div id="board-wrap"></div>
+  <div id="panel">
+    <div class="label">STATUS</div>
+    <div id="status-text">Playing</div>
+    <div class="stat" id="errors-text">Errors: 0 / 8</div>
+    <div class="stat" id="checks-text">Checks: 3</div>
+    <div id="buttons">
+      <div class="mode-btn active" id="btn-fill" data-mode="fill">Fill</div>
+      <div class="mode-btn" id="btn-mark" data-mode="mark">Mark Empty</div>
+      <div id="check-btn">Check Line</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  var ROWS = 12, COLS = 12, MAX_ERRORS = 8;
+
+  // Solution: 1 = filled, 0 = empty. Unique solution (78 filled cells).
+  var SOLUTION = [
+    [0,0,0,1,1,1,1,1,1,0,0,0],
+    [0,0,1,1,1,0,0,1,1,1,0,0],
+    [0,1,1,0,0,1,1,0,0,1,1,0],
+    [1,1,0,0,1,1,1,1,0,0,1,1],
+    [1,0,0,1,1,0,0,0,0,0,0,1],
+    [1,0,1,1,1,1,0,1,1,1,0,1],
+    [1,0,1,1,1,1,0,1,1,1,0,1],
+    [1,0,0,0,0,0,0,0,1,1,0,1],
+    [1,1,0,0,1,1,1,1,0,0,1,1],
+    [0,1,1,0,0,1,1,0,0,1,1,0],
+    [0,0,1,1,1,0,0,1,1,1,0,0],
+    [0,0,0,1,1,1,1,1,1,0,0,0]
+  ];
+
+  // Given locked hints: 'F' pre-filled, 'X' pre-marked empty.
+  var GIVEN_FILLED = [[0,3],[3,0],[5,5],[6,8],[11,8]];
+  var GIVEN_X = [[1,0],[4,2],[7,5],[8,2],[10,11]];
+
+  var ROW_HINTS = [
+    [6],[3,3],[2,2,2],[2,4,2],[1,2,1],[1,4,3,1],
+    [1,4,3,1],[1,2,1],[2,4,2],[2,2,2],[3,3],[6]
+  ];
+  var COL_HINTS = [
+    [6],[2,2],[2,2,2],[2,3,2],[2,4,1,2],[1,2,2,2,1],
+    [1,2,2,1],[2,1,4,2],[2,3,2],[2,2,2],[2,2],[6]
+  ];
+
+  // cell states: 'empty' | 'filled' | 'marked' | 'error'
+  var cells = [];      // cells[r][c] = {state, given}
+  var mode = 'fill';
+  var errors = 0;
+  var checks = 3;
+  var status = 'playing'; // 'playing' | 'solved' | 'gameover'
+
+  function isGiven(r,c){
+    for(var i=0;i<GIVEN_FILLED.length;i++){ if(GIVEN_FILLED[i][0]===r&&GIVEN_FILLED[i][1]===c) return 'filled'; }
+    for(var j=0;j<GIVEN_X.length;j++){ if(GIVEN_X[j][0]===r&&GIVEN_X[j][1]===c) return 'marked'; }
+    return null;
+  }
+
+  function initState(){
+    cells = [];
+    for(var r=0;r<ROWS;r++){
+      var row=[];
+      for(var c=0;c<COLS;c++){
+        var g = isGiven(r,c);
+        row.push({ state: g ? g : 'empty', given: !!g });
+      }
+      cells.push(row);
+    }
+    errors = 0; checks = 3; status='playing'; mode='fill';
+  }
+
+  var boardWrap = document.getElementById('board-wrap');
+
+  function buildBoard(){
+    var tbl = document.createElement('table');
+    // header row: corner + col hints
+    var thr = document.createElement('tr');
+    var corner = document.createElement('td'); corner.className='corner'; thr.appendChild(corner);
+    for(var c=0;c<COLS;c++){
+      var th = document.createElement('td'); th.className='col-hint';
+      th.setAttribute('data-col',c);
+      th.innerHTML = COL_HINTS[c].join('<br>');
+      thr.appendChild(th);
+    }
+    tbl.appendChild(thr);
+    for(var r=0;r<ROWS;r++){
+      var tr = document.createElement('tr');
+      var rh = document.createElement('td'); rh.className='row-hint';
+      rh.setAttribute('data-row',r);
+      rh.textContent = ROW_HINTS[r].join(' ');
+      tr.appendChild(rh);
+      for(var cc=0;cc<COLS;cc++){
+        var td = document.createElement('td'); td.className='cell';
+        td.setAttribute('data-row',r); td.setAttribute('data-col',cc);
+        (function(rr,ccc,el){
+          el.addEventListener('click', function(){ onCellClick(rr,ccc); });
+        })(r,cc,td);
+        tr.appendChild(td);
+      }
+      tbl.appendChild(tr);
+    }
+    boardWrap.innerHTML='';
+    boardWrap.appendChild(tbl);
+  }
+
+  function cellEl(r,c){
+    return boardWrap.querySelector('.cell[data-row="'+r+'"][data-col="'+c+'"]');
+  }
+
+  function render(){
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var el = cellEl(r,c);
+        var st = cells[r][c];
+        el.className = 'cell' + (st.given?' given':'');
+        if(st.state==='filled') el.classList.add('filled');
+        else if(st.state==='marked') el.classList.add('marked');
+        else if(st.state==='error') el.classList.add('error');
+      }
+    }
+    document.getElementById('status-text').textContent =
+      status==='solved' ? 'Solved' : (status==='gameover' ? 'Game Over' : 'Playing');
+    document.getElementById('errors-text').textContent = 'Errors: '+errors+' / '+MAX_ERRORS;
+    document.getElementById('checks-text').textContent = 'Checks: '+checks;
+    document.getElementById('btn-fill').classList.toggle('active', mode==='fill');
+    document.getElementById('btn-mark').classList.toggle('active', mode==='mark');
+    updateGameState();
+  }
+
+  function checkSolved(){
+    // solved when every solution-filled cell is filled AND no error cells present
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        if(cells[r][c].state==='error') return false;
+        if(SOLUTION[r][c]===1 && cells[r][c].state!=='filled') return false;
+      }
+    }
+    return true;
+  }
+
+  function onCellClick(r,c){
+    if(status!=='playing') return;      // terminal states lock board (F2/F4/E3)
+    var cell = cells[r][c];
+    if(cell.given) return;              // given hints locked (E1)
+    if(cell.state==='error') return;    // error cells locked/permanent (E2)
+
+    if(mode==='fill'){
+      if(cell.state==='filled'){
+        cell.state='empty';             // toggle off a correct fill (C5)
+      } else if(cell.state==='marked'){
+        // clicking a marked cell in fill mode: replace mark with fill attempt
+        applyFill(cell,r,c);
+      } else { // empty
+        applyFill(cell,r,c);
+      }
+    } else { // mark mode
+      if(cell.state==='marked'){
+        cell.state='empty';             // toggle X off (C7)
+      } else if(cell.state==='empty'){
+        cell.state='marked';            // place X (C6), no penalty
+      } else if(cell.state==='filled'){
+        cell.state='marked';            // convert a user fill to a mark
+      }
+    }
+
+    if(errors>=MAX_ERRORS){ status='gameover'; }
+    else if(checkSolved()){ status='solved'; }
+    render();
+  }
+
+  function applyFill(cell,r,c){
+    if(SOLUTION[r][c]===1){
+      cell.state='filled';              // correct fill (C4)
+    } else {
+      cell.state='error'; errors++;     // wrong fill -> error, +1 (D2)
+    }
+  }
+
+  document.getElementById('btn-fill').addEventListener('click', function(){
+    if(status!=='playing') return; mode='fill'; render();
+  });
+  document.getElementById('btn-mark').addEventListener('click', function(){
+    if(status!=='playing') return; mode='mark'; render();
+  });
+  // Check Line: exact effect unobserved ([unknown]); no visible change modeled.
+  document.getElementById('check-btn').addEventListener('click', function(){ /* no observed effect */ });
+
+  document.getElementById('restart').addEventListener('click', function(){
+    initState(); render();              // Restart -> back to initial given hints (F5)
+  });
+
+  function updateGameState(){
+    var grid=[], errorCells=[], markedCells=[], filledCells=[];
+    for(var r=0;r<ROWS;r++){
+      var gr=[];
+      for(var c=0;c<COLS;c++){
+        var s = cells[r][c].state;
+        gr.push(s);
+        if(s==='error') errorCells.push({row:r,col:c});
+        else if(s==='marked') markedCells.push({row:r,col:c});
+        else if(s==='filled') filledCells.push({row:r,col:c});
+      }
+      grid.push(gr);
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS, cols: COLS,
+      mode: mode,
+      status: status,
+      won: status==='solved',
+      gameOver: status==='gameover',
+      errors: errors, maxErrors: MAX_ERRORS,
+      checks: checks,
+      grid: grid,
+      filledCells: filledCells,
+      markedCells: markedCells,
+      errorCells: errorCells,
+      rowHints: ROW_HINTS,
+      colHints: COL_HINTS,
+      givenFilled: GIVEN_FILLED.map(function(p){return {row:p[0],col:p[1]};}),
+      givenX: GIVEN_X.map(function(p){return {row:p[0],col:p[1]};})
+    };
+  }
+
+  initState();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_5</title>
+<style>
+  :root{
+    --page:#0d1117; --panel:#080b11; --border:#1b2230;
+    --pipe:#64748b; --cyan:#22d3ee; --blue:#3b82f6; --block:#39415a;
+    --hover:#0e1420; --srccell:#111823; --btn:#1d2536; --muted:#8b93a3;
+    --title:#76aadf;
+    --CS:64px; --THK:9px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--page); color:var(--muted);
+    font-family:"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex; flex-direction:column; align-items:center; justify-content:flex-start;
+    padding-top:22px;
+  }
+  .title-pill{
+    background:rgba(59,130,246,.12); color:var(--title);
+    font-weight:700; font-size:14px; padding:4px 12px; border-radius:8px;
+    letter-spacing:.5px; margin-bottom:12px;
+  }
+  .panel{
+    background:var(--panel); border:1px solid var(--border);
+    border-radius:14px; padding:22px 26px 26px;
+  }
+  .header{
+    display:flex; align-items:center; gap:16px; justify-content:center;
+    margin-bottom:16px; height:34px;
+  }
+  #reset{
+    background:var(--btn); color:var(--title); border:1px solid #2a3550;
+    font-size:14px; font-weight:600; padding:7px 18px; border-radius:9px; cursor:pointer;
+  }
+  #reset:hover{ filter:brightness(1.15); }
+  .status{ font-size:15px; color:var(--muted); white-space:nowrap; }
+  .status b{ color:#aab3c2; font-weight:600; }
+  .board{
+    position:relative;
+    width:calc(var(--CS)*8); height:calc(var(--CS)*8);
+    background:var(--panel);
+  }
+  .cell{
+    position:absolute; width:var(--CS); height:var(--CS);
+  }
+  .cell.pipe{ cursor:pointer; border-radius:12px; }
+  .cell.pipe:hover{ background:var(--hover); }
+  .cell.source{ background:var(--srccell); border-radius:12px; }
+  .cell.block{ pointer-events:none; }
+  /* arms */
+  .arm{ position:absolute; background:var(--pipe); }
+  .arm.on{ background:var(--cyan); }
+  .node{ position:absolute; border-radius:50%; background:var(--pipe); }
+  .node.on{ background:var(--cyan); }
+  /* source square */
+  .srcbox{
+    position:absolute; background:var(--blue); border-radius:6px;
+    width:26px; height:26px; left:19px; top:19px;
+  }
+  /* block group overlay */
+  .blockgrp{
+    position:absolute; background:var(--block); border-radius:14px;
+  }
+</style>
+</head>
+<body>
+  <div class="title-pill">Game9_5</div>
+  <div class="panel">
+    <div class="header">
+      <button id="reset">重置</button>
+      <div class="status" id="status"></div>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=8, COLS=8, TOTAL_PIPES=58, MOVE_BUDGET=120;
+  const CS=64, THK=9, HALF=CS/2;
+  // Direction bit convention U,R,D,L
+  const DIRS=['U','R','D','L'];
+  const DELTA={U:[-1,0],R:[0,1],D:[1,0],L:[0,-1]};
+  const OPP={U:'D',D:'U',L:'R',R:'L'};
+  const CW={U:'R',R:'D',D:'L',L:'U'};
+
+  // Initial board layout (observed). 'X'=block, arms as subset of "URDL".
+  // Source is (4,4) with arm "R".
+  const LAYOUT=[
+    ['DL','DL','DL','UR','U','URD','RL','X'],
+    ['UR','RD','UR','URL','UR','UD','RD','R'],
+    ['D','UD','X','R','UR','DL','X','L'],
+    ['UL','UD','X','UL','UR','U','URD','RL'],
+    ['RD','DL','X','UR','R','RD','RL','RL'],
+    ['UR','RL','RL','UD','UD','UL','D','R'],
+    ['DL','DL','DL','UR','L','DL','UD','UD'],
+    ['UD','RDL','UL','URD','X','RL','UL','UD']
+  ];
+  const SOURCE={row:4,col:4};
+
+  // ---- state ----
+  let cells;   // cells[r][c] = {blocked, isSource, arms:Set, connected}
+  let remaining, connectedCount, status;
+
+  function armsFromStr(s){ const set={U:false,R:false,D:false,L:false}; for(const ch of s) if(ch in set) set[ch]=true; return set; }
+  function rotateArms(a){ const n={U:false,R:false,D:false,L:false}; for(const d of DIRS) if(a[d]) n[CW[d]]=true; return n; }
+  function armCount(a){ let n=0; for(const d of DIRS) if(a[d]) n++; return n; }
+
+  function initState(){
+    cells=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        const s=LAYOUT[r][c];
+        if(s==='X'){ row.push({blocked:true,isSource:false,arms:null,connected:false}); }
+        else{
+          const isSrc=(r===SOURCE.row&&c===SOURCE.col);
+          row.push({blocked:false,isSource:isSrc,arms:armsFromStr(s),connected:false});
+        }
+      }
+      cells.push(row);
+    }
+    remaining=MOVE_BUDGET;
+    status='Playing';
+    computeFlow();
+  }
+
+  function computeFlow(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){ const cell=cells[r][c]; if(cell) cell.connected=false; }
+    const start=cells[SOURCE.row][SOURCE.col];
+    const stack=[[SOURCE.row,SOURCE.col]];
+    start.connected=true;
+    while(stack.length){
+      const [r,c]=stack.pop();
+      const cell=cells[r][c];
+      for(const d of DIRS){
+        if(!cell.arms[d]) continue;
+        const nr=r+DELTA[d][0], nc=c+DELTA[d][1];
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS) continue;
+        const nb=cells[nr][nc];
+        if(!nb||nb.blocked||nb.connected) continue;
+        if(nb.arms[OPP[d]]){ nb.connected=true; stack.push([nr,nc]); }
+      }
+    }
+    let cnt=0;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){ const cell=cells[r][c]; if(cell&&!cell.blocked&&cell.connected) cnt++; }
+    connectedCount=cnt;
+    if(connectedCount>=TOTAL_PIPES){ status='Solved'; }
+  }
+
+  function clickCell(r,c){
+    const cell=cells[r][c];
+    if(!cell||cell.blocked) return;          // E1: block = no-op
+    if(status==='Solved') return;            // F1: locked when solved (inferred)
+    if(remaining<=0) return;                 // E4: no moves left (inferred)
+    cell.arms=rotateArms(cell.arms);         // C2: rotate CW 90
+    remaining-=1;                            // C3
+    computeFlow();                           // C4
+    render();
+  }
+
+  // ---- rendering ----
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+
+  // block groups: flood-fill blocked cells into rectangles (merge vertical/horizontal runs)
+  function blockGroups(){
+    const seen=Array.from({length:ROWS},()=>Array(COLS).fill(false));
+    const groups=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      if(cells[r][c].blocked && !seen[r][c]){
+        // BFS group
+        const q=[[r,c]]; seen[r][c]=true; const pts=[];
+        while(q.length){ const [a,b]=q.pop(); pts.push([a,b]);
+          for(const d of DIRS){ const na=a+DELTA[d][0], nb=b+DELTA[d][1];
+            if(na>=0&&na<ROWS&&nb>=0&&nb<COLS&&cells[na][nb].blocked&&!seen[na][nb]){ seen[na][nb]=true; q.push([na,nb]); } } }
+        let minr=8,maxr=-1,minc=8,maxc=-1;
+        for(const [a,b] of pts){ minr=Math.min(minr,a);maxr=Math.max(maxr,a);minc=Math.min(minc,b);maxc=Math.max(maxc,b); }
+        groups.push({minr,maxr,minc,maxc});
+      }
+    }
+    return groups;
+  }
+
+  function makeArm(dir,on){
+    const el=document.createElement('div');
+    el.className='arm'+(on?' on':'');
+    const cap=THK/2;
+    if(dir==='U'){ el.style.left=(CS-THK)/2+'px'; el.style.top='0px'; el.style.width=THK+'px'; el.style.height=HALF+'px';
+      el.style.borderTopLeftRadius=cap+'px'; el.style.borderTopRightRadius=cap+'px'; }
+    else if(dir==='D'){ el.style.left=(CS-THK)/2+'px'; el.style.top=HALF+'px'; el.style.width=THK+'px'; el.style.height=HALF+'px';
+      el.style.borderBottomLeftRadius=cap+'px'; el.style.borderBottomRightRadius=cap+'px'; }
+    else if(dir==='L'){ el.style.top=(CS-THK)/2+'px'; el.style.left='0px'; el.style.height=THK+'px'; el.style.width=HALF+'px';
+      el.style.borderTopLeftRadius=cap+'px'; el.style.borderBottomLeftRadius=cap+'px'; }
+    else if(dir==='R'){ el.style.top=(CS-THK)/2+'px'; el.style.left=HALF+'px'; el.style.height=THK+'px'; el.style.width=HALF+'px';
+      el.style.borderTopRightRadius=cap+'px'; el.style.borderBottomRightRadius=cap+'px'; }
+    return el;
+  }
+
+  function render(){
+    board.innerHTML='';
+    // pipe/source/block cells
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const cell=cells[r][c];
+      const el=document.createElement('div');
+      el.style.left=(c*CS)+'px'; el.style.top=(r*CS)+'px';
+      el.dataset.row=r; el.dataset.col=c;
+      if(cell.blocked){ el.className='cell block'; el.dataset.type='block'; board.appendChild(el); continue; }
+      el.className='cell pipe'+(cell.isSource?' source':'');
+      el.dataset.type=cell.isSource?'source':'pipe';
+      el.dataset.connected=cell.connected?'1':'0';
+      el.dataset.arms=DIRS.filter(d=>cell.arms[d]).join('');
+      const on=cell.connected;
+      if(cell.isSource){
+        // source blue square + its arm in cyan
+        for(const d of DIRS) if(cell.arms[d]) el.appendChild(makeArm(d,true));
+        const box=document.createElement('div'); box.className='srcbox'; el.appendChild(box);
+      }else{
+        for(const d of DIRS) if(cell.arms[d]) el.appendChild(makeArm(d,on));
+        // center node dot
+        const node=document.createElement('div'); node.className='node'+(on?' on':'');
+        const nd=THK+3; node.style.width=nd+'px'; node.style.height=nd+'px';
+        node.style.left=(CS-nd)/2+'px'; node.style.top=(CS-nd)/2+'px';
+        el.appendChild(node);
+      }
+      el.addEventListener('click',()=>clickCell(r,c));
+      board.appendChild(el);
+    }
+    // merged block overlays (drawn on top for the seamless look)
+    for(const g of blockGroups()){
+      const ov=document.createElement('div'); ov.className='blockgrp';
+      ov.style.left=(g.minc*CS+4)+'px'; ov.style.top=(g.minr*CS+4)+'px';
+      ov.style.width=((g.maxc-g.minc+1)*CS-8)+'px'; ov.style.height=((g.maxr-g.minr+1)*CS-8)+'px';
+      board.appendChild(ov);
+    }
+    // status
+    statusEl.innerHTML='<b>'+connectedCount+'</b>/'+TOTAL_PIPES+' · 剩余: <b>'+remaining+'</b> · '+status;
+    updateGlobalState();
+  }
+
+  function updateGlobalState(){
+    const cellsOut=[];
+    for(let r=0;r<ROWS;r++){ const row=[];
+      for(let c=0;c<COLS;c++){ const cell=cells[r][c];
+        if(cell.blocked){ row.push({row:r,col:c,blocked:true}); }
+        else{ row.push({row:r,col:c,blocked:false,source:cell.isSource,
+          arms:{U:!!cell.arms.U,R:!!cell.arms.R,D:!!cell.arms.D,L:!!cell.arms.L},
+          openings:armCount(cell.arms), connected:!!cell.connected}); }
+      }
+      cellsOut.push(row);
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS, totalPipes:TOTAL_PIPES,
+      source:{row:SOURCE.row,col:SOURCE.col},
+      remaining:remaining, connected:connectedCount, status:status,
+      won: status==='Solved',
+      cells:cellsOut
+    };
+  }
+
+  document.getElementById('reset').addEventListener('click',()=>{ initState(); render(); });
+
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

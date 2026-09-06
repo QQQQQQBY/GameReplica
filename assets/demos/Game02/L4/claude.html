@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game2-4</title>
+<style>
+  :root{
+    --cell:60px; --gap:7px; --pitch:67px;
+    --page-bg:#eef2f7;
+    --empty-bg:#edf0f3; --empty-bd:#e2e6ea;
+    --sel:#f5c518;
+    --tgt-bd:#3b82f6;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #app{position:relative;padding:135px 40px 40px 155px;}
+  #title{position:absolute;left:158px;top:108px;font-size:22px;color:#33414d;font-weight:500;}
+  #topbtns{position:absolute;right:172px;top:96px;display:flex;gap:12px;}
+  .btn{font-size:14px;padding:10px 18px;border:none;border-radius:9px;cursor:pointer;font-weight:500;}
+  #undo{background:#cfd6dd;color:#9aa4ad;}
+  #undo.enabled{background:#33414d;color:#fff;}
+  #restart{background:#1f2d3d;color:#fff;}
+  #main{display:flex;gap:60px;align-items:flex-start;}
+
+  /* board */
+  #board{position:relative;
+    width:calc(7*var(--cell) + 6*var(--gap));
+    height:calc(7*var(--cell) + 6*var(--gap));
+    flex:0 0 auto;}
+  .cell{position:absolute;width:var(--cell);height:var(--cell);
+    background:var(--empty-bg);border:1px solid var(--empty-bd);border-radius:9px;}
+  .tgt{outline:2px dashed var(--tgt-bd);outline-offset:-2px;
+    background:rgba(59,130,246,0.14);cursor:pointer;z-index:5;}
+
+  .plate{background:repeating-linear-gradient(45deg,#cddcf0 0 6px,#eef4fb 6px 12px);
+    border:1px solid #b9cbe6;}
+
+  /* door */
+  .door{display:flex;align-items:center;justify-content:center;font-weight:700;z-index:3;}
+  .door.closed{background:#e3dbf7;border:1px solid #b9a6ef;color:#7c3aed;font-size:20px;}
+  .door.open{background:#cdeccf;border:1px solid #86c98a;color:#2f7d33;font-size:13px;font-weight:600;}
+
+  /* gate */
+  #gate{position:absolute;width:52px;height:var(--cell);
+    display:flex;align-items:center;justify-content:center;
+    border:2px solid #e5372b;border-radius:9px;color:#e5372b;font-weight:700;font-size:22px;background:transparent;}
+
+  /* blocks */
+  .block{position:absolute;border-radius:10px;display:flex;align-items:center;justify-content:center;
+    color:#fff;font-weight:700;font-size:21px;cursor:pointer;z-index:4;
+    box-shadow:inset 0 -3px 0 rgba(0,0,0,0.08);user-select:none;}
+  .block.selected{outline:4px solid var(--sel);outline-offset:-1px;z-index:6;}
+  .block.fixed{cursor:pointer;}
+  .subcell{position:absolute;border:2px dashed #14243b;border-radius:6px;z-index:7;pointer-events:none;}
+
+  /* status */
+  #status{padding-top:6px;min-width:240px;border-left:1px solid #dfe4ea;padding-left:26px;}
+  #status .lbl{font-size:12px;letter-spacing:1px;color:#8a97a3;font-weight:600;}
+  #status #headline{font-size:23px;font-weight:700;color:#1f2d3d;margin:8px 0 18px;}
+  #status .row{font-size:15px;color:#39434d;margin:10px 0;}
+  #status .row b{color:#1f2d3d;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game2-4</div>
+  <div id="topbtns">
+    <button class="btn" id="undo">Undo</button>
+    <button class="btn" id="restart">Restart</button>
+  </div>
+  <div id="main">
+    <div id="board"></div>
+    <div id="status">
+      <div class="lbl">STATUS</div>
+      <div id="headline">Gate Closed</div>
+      <div class="row">Moves: <b id="moves">0</b></div>
+      <div class="row"><span id="doorstate">A:closed</span> | History: <b id="history">0</b></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const ROWS=7, COLS=7, CELL=60, GAP=7, PITCH=67;
+
+  // Initial level definition (0-based row,col). orient: 'h' horizontal, 'v' vertical.
+  // fixed: cannot move. target: the red exit block (inferred goal).
+  const INITIAL=[
+    {id:'E', label:'E', r:1, c:0, len:3, orient:'h', color:'#1591a6', fixed:true},
+    {id:'U', label:'U', r:2, c:0, len:2, orient:'h', color:'#17a08a'},
+    {id:'Adk',label:'A', r:2, c:2, len:2, orient:'v', color:'#1c6d5f', fixed:true},
+    {id:'R', label:'R', r:3, c:0, len:2, orient:'h', color:'#e5372b', target:true},
+    {id:'B', label:'B', r:1, c:4, len:3, orient:'v', color:'#e86212'},
+    {id:'F', label:'F', r:4, c:4, len:2, orient:'h', color:'#c11a5b'},
+    {id:'C', label:'C', r:5, c:4, len:2, orient:'h', color:'#8b2ed4'},
+    {id:'D', label:'D', r:5, c:2, len:2, orient:'v', color:'#3e4a55'},
+    {id:'T', label:'T', r:6, c:3, len:2, orient:'h', color:'#2f5fe2'},
+  ];
+  // static special cells
+  const PLATES=[{r:2,c:3},{r:6,c:5}];   // P1, P2
+  const DOOR={r:3,c:3};                  // door A
+  const PLATE_FOR_DOOR={r:6,c:5};        // P2 controls door A
+  const GATE={r:3};                      // exit at right of row 3
+
+  let blocks=[];          // live blocks
+  let selected=null;      // block id
+  let selectedSub=null;   // {r,c} clicked sub-cell
+  let moves=0, history=0;
+  let undoStack=[];       // snapshots of block positions before each move
+
+  const board=document.getElementById('board');
+
+  function clone(arr){return arr.map(b=>Object.assign({},b));}
+  function px(i){return i*PITCH;}
+
+  function reset(){
+    blocks=clone(INITIAL);
+    selected=null; selectedSub=null;
+    moves=0; history=0; undoStack=[];
+    render();
+  }
+
+  function cellsOf(b){
+    const out=[];
+    for(let i=0;i<b.len;i++){
+      if(b.orient==='h') out.push({r:b.r,c:b.c+i});
+      else out.push({r:b.r+i,c:b.c});
+    }
+    return out;
+  }
+
+  function doorOpen(){
+    // door A open iff any block covers PLATE_FOR_DOOR
+    return blocks.some(b=>cellsOf(b).some(cl=>cl.r===PLATE_FOR_DOOR.r&&cl.c===PLATE_FOR_DOOR.c));
+  }
+
+  // occupancy: which cells are blocked for movement (other blocks + closed door)
+  function occupied(exceptId){
+    const occ={};
+    for(const b of blocks){
+      if(b.id===exceptId) continue;
+      for(const cl of cellsOf(b)) occ[cl.r+','+cl.c]=true;
+    }
+    // closed door acts as a wall; open door is passable floor
+    if(!doorOpen()) occ[DOOR.r+','+DOOR.c]=true;
+    return occ;
+  }
+
+  // valid anchor positions (leftmost col for h / topmost row for v) the block can slide to
+  function validTargets(b){
+    if(b.fixed) return [];
+    const occ=occupied(b.id);
+    const res=[]; // list of {r,c} anchor positions (destinations)
+    if(b.orient==='h'){
+      // move left
+      let cc=b.c;
+      while(cc-1>=0 && !occ[b.r+','+(cc-1)]){ cc--; res.push({r:b.r,c:cc}); }
+      // move right
+      let rc=b.c;
+      while(true){
+        const nextRightCell=rc+b.len; // cell that becomes occupied when moving right by 1
+        if(nextRightCell<=COLS-1 && !occ[b.r+','+nextRightCell]){ rc++; res.push({r:b.r,c:rc}); }
+        else break;
+      }
+    } else {
+      // move up
+      let rr=b.r;
+      while(rr-1>=0 && !occ[(rr-1)+','+b.c]){ rr--; res.push({r:rr,c:b.c}); }
+      // move down
+      let dr=b.r;
+      while(true){
+        const nextDown=dr+b.len;
+        if(nextDown<=ROWS-1 && !occ[nextDown+','+b.c]){ dr++; res.push({r:dr,c:b.c}); }
+        else break;
+      }
+    }
+    return res;
+  }
+
+  function snapshot(){
+    return blocks.map(b=>({id:b.id,r:b.r,c:b.c}));
+  }
+  function applySnapshot(snap){
+    for(const s of snap){
+      const b=blocks.find(x=>x.id===s.id);
+      if(b){b.r=s.r;b.c=s.c;}
+    }
+  }
+
+  function moveBlockTo(b,dest){
+    undoStack.push(snapshot());
+    b.r=dest.r; b.c=dest.c;
+    moves++; history++;
+    selected=null; selectedSub=null;
+    render();
+  }
+
+  function undo(){
+    if(undoStack.length===0) return;
+    const snap=undoStack.pop();
+    applySnapshot(snap);
+    moves=Math.max(0,moves-1);
+    history=Math.max(0,history-1);
+    selected=null; selectedSub=null;
+    render();
+  }
+
+  function selectBlockAt(r,c){
+    const b=blocks.find(x=>cellsOf(x).some(cl=>cl.r===r&&cl.c===c));
+    if(b){
+      selected=b.id; selectedSub={r,c};
+    } else {
+      selected=null; selectedSub=null;
+    }
+    render();
+  }
+
+  function onCellClick(r,c){
+    // If a block is selected and this cell is a valid target -> move
+    if(selected){
+      const b=blocks.find(x=>x.id===selected);
+      if(b){
+        const tg=validTargets(b).find(t=>t.r===r&&t.c===c);
+        if(tg){ moveBlockTo(b,tg); return; }
+      }
+    }
+    // otherwise try select a block on this cell (or clear)
+    selectBlockAt(r,c);
+  }
+
+  function render(){
+    board.innerHTML='';
+    const open=doorOpen();
+
+    // 1) empty grid cells (background)
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.style.left=px(c)+'px';
+        cell.style.top=px(r)+'px';
+        cell.dataset.r=r; cell.dataset.c=c;
+        // plate styling
+        if(PLATES.some(p=>p.r===r&&p.c===c)) cell.classList.add('plate');
+        cell.addEventListener('click',()=>onCellClick(r,c));
+        board.appendChild(cell);
+      }
+    }
+
+    // 2) door A cell
+    const door=document.createElement('div');
+    door.className='cell door '+(open?'open':'closed');
+    door.style.left=px(DOOR.c)+'px';
+    door.style.top=px(DOOR.r)+'px';
+    door.textContent=open?'open':'A';
+    door.dataset.role='door';
+    door.addEventListener('click',()=>onCellClick(DOOR.r,DOOR.c));
+    board.appendChild(door);
+
+    // 3) valid target highlights (on top of cells)
+    if(selected){
+      const b=blocks.find(x=>x.id===selected);
+      if(b){
+        for(const t of validTargets(b)){
+          const hl=document.createElement('div');
+          hl.className='cell tgt';
+          hl.style.left=px(t.c)+'px';
+          hl.style.top=px(t.r)+'px';
+          hl.style.background='rgba(59,130,246,0.14)';
+          hl.addEventListener('click',()=>onCellClick(t.r,t.c));
+          board.appendChild(hl);
+        }
+      }
+    }
+
+    // 4) blocks
+    for(const b of blocks){
+      const el=document.createElement('div');
+      el.className='block'+(b.fixed?' fixed':'')+(selected===b.id?' selected':'');
+      el.style.background=b.color;
+      el.style.left=px(b.c)+'px';
+      el.style.top=px(b.r)+'px';
+      if(b.orient==='h'){
+        el.style.width=(b.len*CELL+(b.len-1)*GAP)+'px';
+        el.style.height=CELL+'px';
+      }else{
+        el.style.width=CELL+'px';
+        el.style.height=(b.len*CELL+(b.len-1)*GAP)+'px';
+      }
+      el.textContent=b.label;
+      el.dataset.id=b.id;
+      el.dataset.r=b.r; el.dataset.c=b.c;
+      el.dataset.len=b.len; el.dataset.orient=b.orient;
+      el.dataset.fixed=b.fixed?'true':'false';
+      // clicking a block: determine which sub-cell was clicked (approx by pointer) -> select
+      el.addEventListener('click',(ev)=>{
+        // map to a sub-cell of this block for selection/anchor
+        const rect=el.getBoundingClientRect();
+        const relx=ev.clientX-rect.left, rely=ev.clientY-rect.top;
+        let sr=b.r, sc=b.c;
+        if(b.orient==='h'){ sc=b.c+Math.min(b.len-1,Math.max(0,Math.floor(relx/PITCH))); }
+        else { sr=b.r+Math.min(b.len-1,Math.max(0,Math.floor(rely/PITCH))); }
+        // if this block already selected and a valid target under it? blocks don't overlap targets; just (re)select
+        selected=b.id; selectedSub={r:sr,c:sc};
+        render();
+      });
+      board.appendChild(el);
+    }
+
+    // 5) selected sub-cell dashed marker
+    if(selected&&selectedSub){
+      const mk=document.createElement('div');
+      mk.className='subcell';
+      mk.style.left=(px(selectedSub.c)+9)+'px';
+      mk.style.top=(px(selectedSub.r)+9)+'px';
+      mk.style.width=(CELL-18)+'px';
+      mk.style.height=(CELL-18)+'px';
+      board.appendChild(mk);
+    }
+
+    // 6) gate (outside board, to the right of row 3)
+    const gate=document.createElement('div');
+    gate.id='gate';
+    gate.style.left=(px(COLS-1)+CELL+16)+'px';
+    gate.style.top=px(GATE.r)+'px';
+    gate.textContent='X';
+    board.appendChild(gate);
+
+    // status panel
+    document.getElementById('moves').textContent=moves;
+    document.getElementById('history').textContent=history;
+    document.getElementById('doorstate').textContent='A:'+(open?'open':'closed');
+    const won=isWon();
+    document.getElementById('headline').textContent=won?'Gate Open':'Gate Closed';
+
+    const undoBtn=document.getElementById('undo');
+    if(undoStack.length>0) undoBtn.classList.add('enabled'); else undoBtn.classList.remove('enabled');
+
+    updateState();
+  }
+
+  // inferred win: target block (R) has exited past the right edge on row 3.
+  // Given the fixed A-wall this is unreachable in this level (matches observed "Gate Closed").
+  function isWon(){
+    const t=blocks.find(b=>b.target);
+    if(!t) return false;
+    return t.orient==='h' && t.r===GATE.r && (t.c+t.len-1)>COLS-1;
+  }
+
+  function updateState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      moves:moves, history:history,
+      doorAOpen:doorOpen(),
+      gateOpen:isWon(),
+      won:isWon(),
+      selected:selected,
+      plates:PLATES.map(p=>({row:p.r,col:p.c,
+        pressed:blocks.some(b=>cellsOf(b).some(cl=>cl.r===p.r&&cl.c===p.c))})),
+      door:{row:DOOR.r,col:DOOR.c,open:doorOpen()},
+      gate:{row:GATE.r,col:COLS},
+      blocks:blocks.map(b=>({
+        id:b.id, label:b.label, row:b.r, col:b.c, len:b.len,
+        orient:b.orient, fixed:!!b.fixed, target:!!b.target,
+        cells:cellsOf(b).map(cl=>({row:cl.r,col:cl.c}))
+      }))
+    };
+  }
+
+  document.getElementById('undo').addEventListener('click',undo);
+  document.getElementById('restart').addEventListener('click',reset);
+
+  // keyboard: arrows only move a preview cursor (do NOT move blocks) — matches original
+  document.addEventListener('keydown',(e)=>{
+    if(!selected) return;
+    if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)){
+      e.preventDefault();
+      if(!selectedSub) return;
+      let {r,c}=selectedSub;
+      if(e.key==='ArrowUp')r=Math.max(0,r-1);
+      if(e.key==='ArrowDown')r=Math.min(ROWS-1,r+1);
+      if(e.key==='ArrowLeft')c=Math.max(0,c-1);
+      if(e.key==='ArrowRight')c=Math.min(COLS-1,c+1);
+      selectedSub={r,c};
+      render();
+    }
+  });
+
+  reset();
+})();
+</script>
+</body>
+</html>

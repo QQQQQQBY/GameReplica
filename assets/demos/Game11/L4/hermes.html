@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 9-4</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #edf5ef;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    overflow: hidden;
+  }
+  #app { padding: 14px 24px; }
+  #header {
+    display: flex; align-items: center; justify-content: space-between;
+    max-width: 720px; margin: 0 auto 14px auto;
+  }
+  #title {
+    font-size: 34px; font-weight: 800; color: #16211c; letter-spacing: -0.5px;
+  }
+  #controls { display: flex; gap: 12px; }
+  .btn {
+    border: none; border-radius: 10px; padding: 9px 20px;
+    font-size: 16px; font-weight: 600; color: #ffffff; cursor: pointer;
+    font-family: inherit;
+  }
+  #passBtn { background: #94a3b8; }
+  #passBtn.enabled { background: #2b3a4a; cursor: pointer; }
+  #restartBtn { background: #15251e; }
+
+  #board {
+    position: relative;
+    width: 692px;
+    margin: 0 auto;
+    background: #0b3f29;
+    border: 3px solid #f7fbf9;
+    border-radius: 10px;
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    grid-template-rows: repeat(8, 86px);
+    gap: 2px;
+    padding: 2px;
+  }
+  .cell {
+    position: relative;
+    background: #1a6d44;
+    border-radius: 2px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: default;
+  }
+  .cell.playable { cursor: pointer; }
+
+  /* disc */
+  .disc {
+    width: 66px; height: 66px; border-radius: 50%;
+  }
+  .disc.black {
+    background: radial-gradient(circle at 38% 32%, #3a3f47 0%, #10141a 60%, #05070a 100%);
+    box-shadow: 0 3px 4px rgba(0,0,0,0.45);
+  }
+  .disc.white {
+    background: radial-gradient(circle at 38% 32%, #ffffff 0%, #f2f5f8 55%, #d5dbe2 100%);
+    box-shadow: 0 3px 4px rgba(0,0,0,0.35);
+  }
+
+  /* gold move hint dot */
+  .hint {
+    width: 22px; height: 22px; border-radius: 50%;
+    background: #f4c542;
+    box-shadow: 0 0 2px rgba(0,0,0,0.25);
+  }
+
+  /* wall / barrier cell */
+  .cell.wall {
+    background:
+      repeating-linear-gradient(45deg,
+        #3d4a5e 0px, #3d4a5e 7px,
+        #556377 7px, #556377 14px);
+    border: 1px solid #0b3f29;
+  }
+
+  /* locked cell */
+  .cell.locked {
+    background: radial-gradient(circle at 50% 45%, #7ba0c0 0%, #6a94b5 55%, #557da0 100%);
+  }
+  .lock-icon { width: 40px; height: 44px; position: relative; }
+  .lock-shackle {
+    position: absolute; top: 2px; left: 50%; transform: translateX(-50%);
+    width: 22px; height: 22px;
+    border: 5px solid #c9ced6; border-bottom: none;
+    border-radius: 12px 12px 0 0;
+  }
+  .lock-body {
+    position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+    width: 34px; height: 26px; border-radius: 5px;
+    background: linear-gradient(180deg, #f6ce4c 0%, #e0a83e 100%);
+    box-shadow: inset 0 -2px 2px rgba(0,0,0,0.2);
+  }
+  .lock-keyhole {
+    position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+    width: 6px; height: 9px; border-radius: 50% 50% 40% 40%;
+    background: #6b4a10;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <div id="title">Game 9-4</div>
+    <div id="controls">
+      <button id="passBtn" class="btn">Pass</button>
+      <button id="restartBtn" class="btn">Restart</button>
+    </div>
+  </div>
+  <div id="board"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  const ROWS = 8, COLS = 8;
+  const BLACK = "black", WHITE = "white";
+  const EMPTY = 0, WALL = "wall", LOCK = "lock";
+  const UNLOCK_AT = 8; // locks open after the 8th placed move (observed)
+
+  // Initial layout (0-based row,col)
+  const INIT_WALLS = [[2,2],[5,5]];
+  const INIT_LOCKS = [[2,3],[5,4]];
+  const INIT_WHITE = [[3,3],[4,4]];
+  const INIT_BLACK = [[3,4],[4,3]];
+
+  const DIRS = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+
+  let grid;        // grid[r][c] = EMPTY | BLACK | WHITE | WALL | LOCK
+  let current;     // current player color
+  let moveCount;   // number of pieces placed since start
+  let gameOver;
+  let boardEl = document.getElementById("board");
+
+  function newBoard() {
+    grid = [];
+    for (let r = 0; r < ROWS; r++) {
+      grid.push(new Array(COLS).fill(EMPTY));
+    }
+    INIT_WALLS.forEach(([r,c]) => grid[r][c] = WALL);
+    INIT_LOCKS.forEach(([r,c]) => grid[r][c] = LOCK);
+    INIT_WHITE.forEach(([r,c]) => grid[r][c] = WHITE);
+    INIT_BLACK.forEach(([r,c]) => grid[r][c] = BLACK);
+    current = BLACK;
+    moveCount = 0;
+    gameOver = false;
+  }
+
+  function inBounds(r,c) { return r>=0 && r<ROWS && c>=0 && c<COLS; }
+  function isPlayableEmpty(r,c) { return grid[r][c] === EMPTY; }
+
+  // returns list of cells that would be flipped if `color` plays at (r,c); empty if illegal
+  function flipsFor(r, c, color) {
+    if (!inBounds(r,c) || grid[r][c] !== EMPTY) return [];
+    const opp = (color === BLACK) ? WHITE : BLACK;
+    let all = [];
+    for (const [dr,dc] of DIRS) {
+      let line = [];
+      let rr = r+dr, cc = c+dc;
+      while (inBounds(rr,cc) && grid[rr][cc] === opp) {
+        line.push([rr,cc]);
+        rr += dr; cc += dc;
+      }
+      if (line.length > 0 && inBounds(rr,cc) && grid[rr][cc] === color) {
+        all = all.concat(line);
+      }
+      // any cell that is WALL/LOCK/EMPTY breaks the line (handled by while + boundary check)
+    }
+    return all;
+  }
+
+  function legalMoves(color) {
+    const moves = [];
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (grid[r][c] === EMPTY && flipsFor(r,c,color).length > 0)
+          moves.push([r,c]);
+    return moves;
+  }
+
+  function place(r, c) {
+    if (gameOver) return;
+    const flips = flipsFor(r, c, current);
+    if (flips.length === 0) return; // illegal
+    grid[r][c] = current;
+    flips.forEach(([fr,fc]) => grid[fr][fc] = current);
+    moveCount++;
+    maybeUnlock();
+    switchTurn();
+    render();
+  }
+
+  function maybeUnlock() {
+    if (moveCount >= UNLOCK_AT) {
+      for (let r = 0; r < ROWS; r++)
+        for (let c = 0; c < COLS; c++)
+          if (grid[r][c] === LOCK) grid[r][c] = EMPTY;
+    }
+  }
+
+  function switchTurn() {
+    const opp = (current === BLACK) ? WHITE : BLACK;
+    const oppMoves = legalMoves(opp);
+    if (oppMoves.length > 0) {
+      current = opp;
+      return;
+    }
+    // opponent must pass; does current still have moves?
+    const curMoves = legalMoves(current);
+    if (curMoves.length > 0) {
+      // current keeps the turn (opponent auto-passed)
+      return;
+    }
+    // neither side can move -> game over
+    gameOver = true;
+  }
+
+  function doPass() {
+    if (gameOver) return;
+    if (legalMoves(current).length > 0) return; // pass only allowed when no legal move
+    switchTurn();
+    render();
+  }
+
+  function restart() {
+    newBoard();
+    render();
+  }
+
+  function render() {
+    boardEl.innerHTML = "";
+    const moves = gameOver ? [] : legalMoves(current);
+    const moveSet = new Set(moves.map(([r,c]) => r+","+c));
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement("div");
+        cell.className = "cell";
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        const v = grid[r][c];
+
+        if (v === WALL) {
+          cell.classList.add("wall");
+          cell.dataset.type = "wall";
+        } else if (v === LOCK) {
+          cell.classList.add("locked");
+          cell.dataset.type = "lock";
+          const ico = document.createElement("div");
+          ico.className = "lock-icon";
+          ico.innerHTML =
+            '<div class="lock-shackle"></div>' +
+            '<div class="lock-body"><div class="lock-keyhole"></div></div>';
+          cell.appendChild(ico);
+        } else if (v === BLACK || v === WHITE) {
+          cell.dataset.type = "disc";
+          cell.dataset.color = v;
+          const d = document.createElement("div");
+          d.className = "disc " + v;
+          cell.appendChild(d);
+        } else {
+          // empty
+          cell.dataset.type = "empty";
+          if (moveSet.has(r+","+c)) {
+            cell.classList.add("playable");
+            cell.dataset.hint = "1";
+            const h = document.createElement("div");
+            h.className = "hint";
+            cell.appendChild(h);
+          }
+        }
+
+        cell.addEventListener("click", () => {
+          if (grid[r][c] === EMPTY && moveSet.has(r+","+c)) place(r,c);
+        });
+        boardEl.appendChild(cell);
+      }
+    }
+
+    // Pass button: enabled only when current player has no legal move and game not over
+    const passBtn = document.getElementById("passBtn");
+    const noMoves = !gameOver && moves.length === 0;
+    if (noMoves) passBtn.classList.add("enabled");
+    else passBtn.classList.remove("enabled");
+
+    updateState(moves);
+  }
+
+  function countDiscs(color) {
+    let n = 0;
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (grid[r][c] === color) n++;
+    return n;
+  }
+
+  function updateState(moves) {
+    const black = [], white = [], walls = [], locks = [];
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++) {
+        const v = grid[r][c];
+        if (v === BLACK) black.push({row:r, col:c});
+        else if (v === WHITE) white.push({row:r, col:c});
+        else if (v === WALL) walls.push({row:r, col:c});
+        else if (v === LOCK) locks.push({row:r, col:c});
+      }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      current: current,
+      moveCount: moveCount,
+      gameOver: gameOver,
+      blackCount: countDiscs(BLACK),
+      whiteCount: countDiscs(WHITE),
+      black: black,
+      white: white,
+      walls: walls,
+      locks: locks,
+      legalMoves: (moves || []).map(([r,c]) => ({row:r, col:c})),
+      locksUnlockAt: UNLOCK_AT
+    };
+  }
+
+  document.getElementById("passBtn").addEventListener("click", doPass);
+  document.getElementById("restartBtn").addEventListener("click", restart);
+
+  newBoard();
+  render();
+})();
+</script>
+</body>
+</html>

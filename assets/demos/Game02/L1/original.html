@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Game2-1</title>
+  <style>
+    :root { --cell: min(12.4vw, 62px); --gap: 5px; --ink:#1f2937; --muted:#667085; --line:#d7dde8; --road:#eef2f7; --exit:#16a34a; --closed:#ef4444; --door:#8b5cf6; }
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; display:grid; place-items:center; background:#f2f5f9; color:var(--ink); font-family:Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    main { width:min(96vw, 980px); padding:22px; }
+    .topbar { display:flex; align-items:end; justify-content:space-between; gap:14px; margin-bottom:16px; flex-wrap:wrap; }
+    h1 { margin:0; font-size:26px; line-height:1.1; letter-spacing:0; }
+    .actions { display:flex; gap:8px; }
+    button { border:0; border-radius:8px; background:#243b53; color:white; padding:10px 14px; font:inherit; font-weight:800; cursor:pointer; }
+    button:hover { background:#152b40; }
+    button:disabled { opacity:.45; cursor:not-allowed; }
+    .game { display:grid; grid-template-columns:auto minmax(190px,1fr); gap:24px; align-items:start; }
+    .board-wrap { position:relative; padding-right:calc(var(--cell) * .7); }
+    .board { position:relative; width:calc(var(--cols) * var(--cell) + (var(--cols) - 1) * var(--gap)); height:calc(var(--rows) * var(--cell) + (var(--rows) - 1) * var(--gap)); overflow:visible; }
+    .grid { position:absolute; inset:0; display:grid; grid-template-columns:repeat(var(--cols), var(--cell)); grid-template-rows:repeat(var(--rows), var(--cell)); gap:var(--gap); }
+    .cell { border:1px solid var(--line); border-radius:8px; background:var(--road); position:relative; }
+    .cell.trigger { border-color:#2563eb; background:repeating-linear-gradient(45deg, rgba(37,99,235,.18), rgba(37,99,235,.18) 8px, rgba(255,255,255,.58) 8px, rgba(255,255,255,.58) 16px); }
+    .cell.trigger.active { border-color:#16a34a; background:rgba(22,163,74,.18); }
+    .cell.door { border-color:var(--door); background:rgba(139,92,246,.28); }
+    .cell.door.open { border-color:#16a34a; background:rgba(22,163,74,.18); }
+    .cell.door::after { content:attr(data-door); position:absolute; inset:0; display:grid; place-items:center; font-weight:900; color:#4c1d95; }
+    .cell.door.open::after { content:"open"; font-size:12px; color:#166534; }
+    .vehicle { position:absolute; z-index:3; left:calc(var(--col) * (var(--cell) + var(--gap))); top:calc(var(--row) * (var(--cell) + var(--gap))); width:calc(var(--w) * var(--cell) + (var(--w) - 1) * var(--gap)); height:calc(var(--h) * var(--cell) + (var(--h) - 1) * var(--gap)); border:2px solid rgba(0,0,0,.2); border-radius:8px; display:grid; place-items:center; color:white; font-weight:900; font-size:20px; box-shadow:0 10px 20px rgba(31,41,55,.14); cursor:pointer; user-select:none; }
+    .vehicle.selected { outline:4px solid #facc15; outline-offset:2px; }
+    .vehicle.locked { filter:saturate(.65); box-shadow:inset 0 0 0 4px rgba(0,0,0,.2), 0 10px 20px rgba(31,41,55,.14); }
+    .vehicle.locked::after { content:"LOCK"; position:absolute; bottom:4px; font-size:10px; letter-spacing:0; }
+    .marker { position:absolute; z-index:5; border:3px dashed #2563eb; border-radius:8px; background:rgba(37,99,235,.14); cursor:pointer; }
+    .exit { position:absolute; left:calc(var(--cols) * (var(--cell) + var(--gap)) - var(--gap) + 8px); top:calc(var(--exit-row) * (var(--cell) + var(--gap))); width:calc(var(--cell) * .58); height:var(--cell); border:3px solid var(--exit); border-left:0; border-radius:0 8px 8px 0; display:grid; place-items:center; color:var(--exit); font-size:24px; font-weight:900; background:rgba(22,163,74,.08); }
+    .exit.closed { border-color:var(--closed); color:var(--closed); background:rgba(239,68,68,.08); }
+    .exit.legal { background:rgba(22,163,74,.22); cursor:pointer; box-shadow:0 0 0 4px rgba(22,163,74,.18); }
+    aside { min-width:0; border-left:1px solid var(--line); padding-left:18px; }
+    .label { margin:0 0 6px; color:var(--muted); font-size:13px; font-weight:900; text-transform:uppercase; }
+    .status { margin:0 0 12px; font-size:22px; font-weight:900; }
+    .moves, .detail { margin:0 0 12px; font-size:15px; font-weight:800; color:#334155; line-height:1.45; }
+    @media (max-width:760px) { main{padding:16px;} .game{grid-template-columns:1fr;} aside{border-left:0; padding-left:0;} }
+  </style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <h1>Game2-1</h1>
+    <div class="actions"><button id="undo" type="button">Undo</button><button id="restart" type="button">Restart</button></div>
+  </div>
+  <section class="game">
+    <div class="board-wrap"><div id="board" class="board" aria-label="Rush Hour board"></div></div>
+    <aside>
+      <p class="label">Status</p>
+      <p id="status" class="status">Playing</p>
+      <p id="moves" class="moves">Moves: 0</p>
+      <p id="detail" class="detail"></p>
+    </aside>
+  </section>
+</main>
+<script>
+const CONFIG = {"title": "Game2-1", "rows": 6, "cols": 6, "exitRow": 2, "cars": {"R": {"row": 2, "col": 0, "length": 2, "orientation": "H", "target": true, "color": "#dc2626", "locked": false}, "A": {"row": 1, "col": 2, "length": 2, "orientation": "V", "target": false, "color": "#0f766e", "locked": false}, "B": {"row": 0, "col": 4, "length": 3, "orientation": "V", "target": false, "color": "#ea580c", "locked": false}, "C": {"row": 4, "col": 4, "length": 2, "orientation": "H", "target": false, "color": "#7c3aed", "locked": false}, "D": {"row": 4, "col": 2, "length": 2, "orientation": "V", "target": false, "color": "#475569", "locked": false}, "E": {"row": 0, "col": 0, "length": 3, "orientation": "H", "target": false, "color": "#0891b2", "locked": false}, "F": {"row": 3, "col": 4, "length": 2, "orientation": "H", "target": false, "color": "#be185d", "locked": false}}};
+let state;
+let history = [];
+const board = document.getElementById('board');
+const statusEl = document.getElementById('status');
+const movesEl = document.getElementById('moves');
+const detailEl = document.getElementById('detail');
+const undoBtn = document.getElementById('undo');
+document.getElementById('restart').addEventListener('click', restart);
+undoBtn.addEventListener('click', undo);
+const clone = value => JSON.parse(JSON.stringify(value));
+function restart() {
+  state = {
+    boardSize: { rows: CONFIG.rows, cols: CONFIG.cols },
+    exit: { row: CONFIG.exitRow, side: 'right', gateOpen: !CONFIG.exitGate },
+    doors: Object.fromEntries((CONFIG.doors || []).map(d => [d.id, { ...d }])),
+    triggers: Object.fromEntries((CONFIG.triggers || []).map(t => [t.id, { ...t, active: false }])),
+    locks: {},
+    cars: clone(CONFIG.cars),
+    selectedCar: null,
+    legalMoves: [],
+    moves: 0,
+    moveLimit: CONFIG.moveLimit || null,
+    historyLength: 0,
+    message: '',
+    status: 'playing'
+  };
+  for (const [id, car] of Object.entries(state.cars)) if (car.locked) state.locks[id] = { locked: true };
+  history = [];
+  updateMechanisms();
+  syncState();
+  render();
+}
+function cellsFor(car) { const out=[]; for (let i=0;i<car.length;i++) out.push({ row: car.row + (car.orientation === 'V' ? i : 0), col: car.col + (car.orientation === 'H' ? i : 0) }); return out; }
+function occupies(car, row, col) { return cellsFor(car).some(cell => cell.row === row && cell.col === col); }
+function occupied(ignoreId) {
+  const map = new Map();
+  for (const [id, car] of Object.entries(state.cars)) {
+    if (id === ignoreId || car.exited) continue;
+    for (const cell of cellsFor(car)) if (cell.row >= 0 && cell.row < CONFIG.rows && cell.col >= 0 && cell.col < CONFIG.cols) map.set(`${cell.row},${cell.col}`, id);
+  }
+  return map;
+}
+function closedDoorAt(row, col) { return Object.values(state.doors).find(d => !d.open && d.row === row && d.col === col); }
+function updateMechanisms() {
+  for (const trigger of Object.values(state.triggers)) {
+    const carIds = trigger.car ? [trigger.car] : Object.keys(state.cars);
+    const active = carIds.some(id => state.cars[id] && !state.cars[id].exited && occupies(state.cars[id], trigger.row, trigger.col));
+    if (active) {
+      trigger.active = true;
+      (trigger.opensDoors || []).forEach(id => { if (state.doors[id]) state.doors[id].open = true; });
+      if (trigger.opensExit) state.exit.gateOpen = true;
+      (trigger.unlocks || []).forEach(id => { if (state.cars[id]) { state.cars[id].locked = false; state.locks[id] = { locked: false }; } });
+    }
+  }
+}
+function legalMoves(id) {
+  const car = state.cars[id];
+  if (!car || car.exited || state.status !== 'playing' || car.locked) return [];
+  const occ = occupied(id);
+  const moves = [];
+  const canPlace = (row, col) => {
+    const test = { ...car, row, col };
+    return cellsFor(test).every(cell => cell.row >= 0 && cell.col >= 0 && cell.row < CONFIG.rows && cell.col < CONFIG.cols && !occ.has(`${cell.row},${cell.col}`) && !closedDoorAt(cell.row, cell.col));
+  };
+  if (car.orientation === 'H') {
+    for (let col = car.col - 1; col >= 0; col--) { if (!canPlace(car.row, col)) break; moves.push({ row: car.row, col, type: 'move' }); }
+    for (let col = car.col + 1; col <= CONFIG.cols - car.length; col++) { if (!canPlace(car.row, col)) break; moves.push({ row: car.row, col, type: 'move' }); }
+    if (car.target && car.row === CONFIG.exitRow && state.exit.gateOpen) {
+      let clear = true;
+      for (let col = car.col + car.length; col < CONFIG.cols; col++) if (occ.has(`${car.row},${col}`) || closedDoorAt(car.row, col)) clear = false;
+      if (clear) moves.push({ row: car.row, col: CONFIG.cols - car.length + 1, type: 'exit' });
+    }
+  } else {
+    for (let row = car.row - 1; row >= 0; row--) { if (!canPlace(row, car.col)) break; moves.push({ row, col: car.col, type: 'move' }); }
+    for (let row = car.row + 1; row <= CONFIG.rows - car.length; row++) { if (!canPlace(row, car.col)) break; moves.push({ row, col: car.col, type: 'move' }); }
+  }
+  return moves;
+}
+function selectCar(id) {
+  if (state.status !== 'playing') return;
+  state.selectedCar = state.selectedCar === id ? null : id;
+  state.legalMoves = state.selectedCar ? legalMoves(state.selectedCar) : [];
+  state.message = state.cars[id]?.locked ? `${id} locked` : '';
+  syncState();
+  render();
+}
+function moveSelected(move) {
+  if (!state.selectedCar || state.status !== 'playing') return;
+  const options = legalMoves(state.selectedCar);
+  const legal = options.some(item => item.row === move.row && item.col === move.col && item.type === move.type);
+  if (!legal) { state.message = 'Illegal move'; syncState(); render(); return; }
+  history.push(clone(state));
+  const car = state.cars[state.selectedCar];
+  car.row = move.row; car.col = move.col;
+  state.moves += 1;
+  if (move.type === 'exit' && car.target) { car.exited = true; state.status = 'won'; }
+  updateMechanisms();
+  if (state.status !== 'won' && state.moveLimit && state.moves >= state.moveLimit) state.status = 'failed';
+  state.selectedCar = null; state.legalMoves = []; state.message = '';
+  state.historyLength = history.length;
+  syncState(); render();
+}
+function undo() {
+  if (!history.length || state.status === 'won') return;
+  state = history.pop();
+  state.historyLength = history.length;
+  syncState(); render();
+}
+function syncState() { window.__GAME_STATE__ = clone(state); }
+function render() {
+  board.innerHTML = '';
+  board.style.setProperty('--rows', CONFIG.rows); board.style.setProperty('--cols', CONFIG.cols); board.style.setProperty('--exit-row', CONFIG.exitRow);
+  const grid = document.createElement('div'); grid.className = 'grid';
+  for (let row=0; row<CONFIG.rows; row++) for (let col=0; col<CONFIG.cols; col++) {
+    const cell = document.createElement('div'); cell.className = 'cell'; cell.dataset.row = row; cell.dataset.col = col;
+    const trigger = Object.values(state.triggers).find(t => t.row === row && t.col === col);
+    if (trigger) { cell.classList.add('trigger'); if (trigger.active) cell.classList.add('active'); cell.dataset.trigger = trigger.id; }
+    const door = Object.values(state.doors).find(d => d.row === row && d.col === col);
+    if (door) { cell.classList.add('door'); if (door.open) cell.classList.add('open'); cell.dataset.door = door.id; }
+    grid.appendChild(cell);
+  }
+  board.appendChild(grid);
+  const selectedMoves = state.selectedCar ? legalMoves(state.selectedCar) : [];
+  for (const move of selectedMoves.filter(item => item.type === 'move')) {
+    const marker = document.createElement('button'); marker.className = 'marker'; marker.type = 'button'; marker.style.left = `calc(${move.col} * (var(--cell) + var(--gap)))`; marker.style.top = `calc(${move.row} * (var(--cell) + var(--gap)))`; marker.style.width = 'var(--cell)'; marker.style.height = 'var(--cell)'; marker.setAttribute('aria-label', `Move to ${move.row},${move.col}`); marker.addEventListener('click', () => moveSelected(move)); board.appendChild(marker);
+  }
+  for (const [id, car] of Object.entries(state.cars)) {
+    if (car.exited) continue;
+    const el = document.createElement('div'); el.className = 'vehicle' + (state.selectedCar === id ? ' selected' : '') + (car.locked ? ' locked' : ''); el.textContent = id; el.style.background = car.color; el.style.setProperty('--row', car.row); el.style.setProperty('--col', car.col); el.style.setProperty('--w', car.orientation === 'H' ? car.length : 1); el.style.setProperty('--h', car.orientation === 'V' ? car.length : 1); el.dataset.car = id; el.addEventListener('click', () => selectCar(id)); board.appendChild(el);
+  }
+  const exitMove = selectedMoves.find(item => item.type === 'exit');
+  const exit = document.createElement('button'); exit.className = 'exit' + (state.exit.gateOpen ? '' : ' closed') + (exitMove ? ' legal' : ''); exit.type = 'button'; exit.textContent = state.exit.gateOpen ? '>' : 'X'; exit.setAttribute('aria-label', 'Exit'); if (exitMove) exit.addEventListener('click', () => moveSelected(exitMove)); board.appendChild(exit);
+  if (state.status === 'won') statusEl.textContent = 'You Win'; else if (state.status === 'failed') statusEl.textContent = 'Game Over'; else if (!state.exit.gateOpen) statusEl.textContent = 'Gate Closed'; else statusEl.textContent = state.message || 'Playing';
+  movesEl.textContent = state.moveLimit ? `Moves: ${state.moves} / ${state.moveLimit}` : `Moves: ${state.moves}`;
+  const doorText = Object.values(state.doors).map(d => `${d.id}:${d.open ? 'open' : 'closed'}`).join('  ');
+  const lockText = Object.entries(state.locks).map(([id,l]) => `${id}:${l.locked ? 'locked' : 'unlocked'}`).join('  ');
+  detailEl.textContent = [doorText, lockText, `History: ${history.length}`].filter(Boolean).join(' | ');
+  undoBtn.disabled = !history.length || state.status === 'won';
+  syncState();
+}
+restart();
+</script>
+</body>
+</html>

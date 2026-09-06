@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sokoban</title>
+<style>
+  :root{
+    --bg:#e7ede4;
+    --panel:#3f6b52;
+    --wall:#3a6149;
+    --floor:#f0ead9;
+    --box:#e0a83c;
+    --box-outline:#8a5e17;
+    --goal:#e2704f;
+    --player:#ffffff;
+    --player-outline:#243447;
+    --dark-green:#1f3d2f;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#22322a;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding-top:28px;
+    -webkit-font-smoothing:antialiased;
+  }
+  #topbar{
+    display:flex;
+    align-items:center;
+    gap:24px;
+    width:664px;
+    max-width:95vw;
+    margin-bottom:20px;
+  }
+  #status{
+    flex:1;
+    background:#fbf7ec;
+    border:1px solid #e6dcc4;
+    border-radius:10px;
+    padding:14px 18px;
+    font-size:17px;
+    color:#3a4a40;
+  }
+  #status.win{
+    background:#fce4dc;
+    color:#c0472b;
+  }
+  button.ctrl{
+    border:none;
+    border-radius:8px;
+    padding:11px 20px;
+    font-size:15px;
+    cursor:pointer;
+    font-family:inherit;
+  }
+  #undo{ background:#3f5c4c; color:#eef3ee; }
+  #undo:disabled{ background:#c3d1c6; color:#e8efe9; cursor:default; }
+  #restart{ background:var(--dark-green); color:#eef3ee; }
+
+  #board{
+    background:var(--panel);
+    border-radius:16px;
+    padding:5px;
+    display:grid;
+    box-shadow:0 18px 40px rgba(40,70,55,0.25);
+  }
+  .cell{
+    width:59px;
+    height:59px;
+    position:relative;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+  .cell .tile{
+    position:absolute;
+    left:3px;top:3px;right:3px;bottom:3px;
+    border-radius:7px;
+  }
+  .cell.floor .tile{ background:var(--floor); }
+  .cell.wall .tile{ background:var(--wall); }
+
+  .goal-mark{
+    position:absolute;
+    width:30px;height:30px;
+    border:3px dashed var(--goal);
+    border-radius:50%;
+    z-index:1;
+  }
+  .box{
+    position:absolute;
+    width:42px;height:42px;
+    background:var(--box);
+    border:2px solid var(--box-outline);
+    border-radius:8px;
+    box-shadow:0 4px 0 rgba(0,0,0,0.25);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    color:#4a3208;
+    font-size:22px;
+    font-weight:700;
+    z-index:2;
+  }
+  .box.on-goal{ background:#e7b23e; }
+  .player{
+    position:absolute;
+    width:38px;height:38px;
+    background:var(--player);
+    border:3px solid var(--player-outline);
+    border-radius:50%;
+    z-index:3;
+  }
+
+  #dpad{
+    margin-top:22px;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:10px;
+  }
+  #dpad .row{ display:flex; gap:10px; }
+  .arrow{
+    width:52px;height:44px;
+    background:#ffffff;
+    border:1px solid #d9e0d8;
+    border-radius:10px;
+    font-size:18px;
+    color:#33413a;
+    cursor:pointer;
+    box-shadow:0 2px 4px rgba(0,0,0,0.08);
+  }
+</style>
+</head>
+<body>
+  <div id="topbar">
+    <div id="status">Playing · moves 0 · pushes 0</div>
+    <button id="undo" class="ctrl" disabled>Undo</button>
+    <button id="restart" class="ctrl">Restart</button>
+  </div>
+
+  <div id="board"></div>
+
+  <div id="dpad">
+    <div class="row"><button class="arrow" data-dir="up">↑</button></div>
+    <div class="row">
+      <button class="arrow" data-dir="left">←</button>
+      <button class="arrow" data-dir="down">↓</button>
+      <button class="arrow" data-dir="right">→</button>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const ROWS = 9, COLS = 9;
+
+  // Floor map: true = walkable floor, false = wall/void
+  const floorList = [
+    [1,1],[1,2],[1,3],[1,4],[1,6],[1,7],
+    [2,1],[2,3],[2,4],[2,5],[2,6],[2,7],
+    [3,1],[3,2],[3,3],[3,6],[3,7],
+    [4,1],[4,2],[4,3],[4,5],[4,6],[4,7],
+    [5,2],[5,3],[5,4],[5,5],[5,6],[5,7],
+    [6,2],[6,3],[6,4],[6,5],[6,6],[6,7],
+    [7,1],[7,2],[7,3],[7,4],[7,5],[7,6],[7,7]
+  ];
+  const floor = Array.from({length:ROWS},()=>Array(COLS).fill(false));
+  floorList.forEach(([r,c])=>floor[r][c]=true);
+
+  const INIT = {
+    player: {row:4, col:1},
+    boxes: [ {row:3,col:2}, {row:5,col:3}, {row:6,col:7} ],
+    goals: [ {row:1,col:6}, {row:2,col:6}, {row:3,col:7} ]
+  };
+
+  let state, history;
+
+  function clone(o){ return JSON.parse(JSON.stringify(o)); }
+
+  function reset(){
+    state = {
+      rows: ROWS, cols: COLS,
+      player: clone(INIT.player),
+      boxes: clone(INIT.boxes),
+      goals: clone(INIT.goals),
+      moves: 0,
+      pushes: 0,
+      won: false
+    };
+    history = [];
+    render();
+  }
+
+  function isFloor(r,c){ return r>=0 && r<ROWS && c>=0 && c<COLS && floor[r][c]; }
+  function boxAt(r,c){ return state.boxes.find(b=>b.row===r && b.col===c); }
+  function isGoal(r,c){ return state.goals.some(g=>g.row===r && g.col===c); }
+
+  function checkWin(){
+    return state.boxes.every(b=>isGoal(b.row,b.col));
+  }
+
+  const DIRS = {
+    up:{dr:-1,dc:0}, down:{dr:1,dc:0}, left:{dr:0,dc:-1}, right:{dr:0,dc:1}
+  };
+
+  function move(dir){
+    if(state.won) return;
+    const d = DIRS[dir];
+    const nr = state.player.row + d.dr;
+    const nc = state.player.col + d.dc;
+    if(!isFloor(nr,nc)) return; // wall/void
+
+    const b = boxAt(nr,nc);
+    if(b){
+      const br = b.row + d.dr;
+      const bc = b.col + d.dc;
+      if(!isFloor(br,bc)) return;      // box blocked by wall
+      if(boxAt(br,bc)) return;         // box blocked by another box
+      // push
+      history.push(clone(state));
+      b.row = br; b.col = bc;
+      state.player.row = nr; state.player.col = nc;
+      state.moves += 1;
+      state.pushes += 1;
+    } else {
+      history.push(clone(state));
+      state.player.row = nr; state.player.col = nc;
+      state.moves += 1;
+    }
+    if(checkWin()) state.won = true;
+    render();
+  }
+
+  function undo(){
+    if(history.length === 0) return;
+    state = history.pop();
+    render();
+  }
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const undoEl = document.getElementById('undo');
+
+  function buildBoard(){
+    boardEl.style.gridTemplateColumns = `repeat(${COLS}, 59px)`;
+    boardEl.style.gridTemplateRows = `repeat(${ROWS}, 59px)`;
+    boardEl.innerHTML = '';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell = document.createElement('div');
+        cell.className = 'cell ' + (floor[r][c] ? 'floor' : 'wall');
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        const tile = document.createElement('div');
+        tile.className = 'tile';
+        cell.appendChild(tile);
+        boardEl.appendChild(cell);
+      }
+    }
+  }
+
+  function cellEl(r,c){
+    return boardEl.children[r*COLS + c];
+  }
+
+  function render(){
+    // clear dynamic marks
+    for(const cell of boardEl.children){
+      [...cell.querySelectorAll('.goal-mark,.box,.player')].forEach(n=>n.remove());
+    }
+    // goals
+    state.goals.forEach(g=>{
+      const occupied = boxAt(g.row,g.col);
+      if(!occupied){
+        const m = document.createElement('div');
+        m.className = 'goal-mark';
+        m.dataset.goal = 'true';
+        cellEl(g.row,g.col).appendChild(m);
+      }
+    });
+    // boxes
+    state.boxes.forEach(b=>{
+      const el = document.createElement('div');
+      const onGoal = isGoal(b.row,b.col);
+      el.className = 'box' + (onGoal ? ' on-goal' : '');
+      el.dataset.onGoal = onGoal ? 'true' : 'false';
+      el.textContent = onGoal ? '✓' : '+';
+      cellEl(b.row,b.col).appendChild(el);
+    });
+    // player
+    const pEl = document.createElement('div');
+    pEl.className = 'player';
+    cellEl(state.player.row, state.player.col).appendChild(pEl);
+
+    // status
+    if(state.won){
+      statusEl.textContent = `You win! · moves ${state.moves} · pushes ${state.pushes}`;
+      statusEl.classList.add('win');
+    } else {
+      statusEl.textContent = `Playing · moves ${state.moves} · pushes ${state.pushes}`;
+      statusEl.classList.remove('win');
+    }
+    undoEl.disabled = (history.length === 0) || state.won;
+
+    updateGlobalState();
+  }
+
+  function updateGlobalState(){
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: state.cols,
+      player: {row: state.player.row, col: state.player.col},
+      boxes: state.boxes.map(b=>({row:b.row, col:b.col, onGoal: isGoal(b.row,b.col)})),
+      goals: state.goals.map(g=>({row:g.row, col:g.col})),
+      walls: (function(){
+        const w=[];
+        for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) if(!floor[r][c]) w.push([r,c]);
+        return w;
+      })(),
+      moves: state.moves,
+      pushes: state.pushes,
+      won: state.won
+    };
+  }
+
+  // input
+  window.addEventListener('keydown', (e)=>{
+    const map = {ArrowUp:'up', ArrowDown:'down', ArrowLeft:'left', ArrowRight:'right'};
+    if(map[e.key]){ e.preventDefault(); move(map[e.key]); }
+  });
+
+  document.querySelectorAll('.arrow').forEach(btn=>{
+    btn.addEventListener('click', ()=> move(btn.dataset.dir));
+  });
+  undoEl.addEventListener('click', undo);
+  document.getElementById('restart').addEventListener('click', reset);
+
+  buildBoard();
+  reset();
+})();
+</script>
+</body>
+</html>

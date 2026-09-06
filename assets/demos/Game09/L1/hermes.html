@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_1</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;}
+  body{
+    background:#08090f;
+    color:#e5e9f0;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+    min-height:100%;
+  }
+  #tag{
+    margin-top:16px;margin-bottom:8px;
+    background:#161b26;color:#93a4c4;
+    font-size:13px;padding:4px 12px;border-radius:8px;
+    border:1px solid #232a3a;
+  }
+  #panel{
+    background:#161b26;border-radius:16px;
+    padding:16px 18px 20px;
+    box-shadow:0 8px 40px rgba(0,0,0,.4);
+  }
+  #header{
+    display:flex;align-items:center;gap:14px;
+    padding:6px 4px 14px 40%;
+  }
+  #resetBtn{
+    background:#161b26;color:#dfe6f2;
+    border:1px solid #2b3346;border-radius:9px;
+    padding:6px 16px;font-size:14px;cursor:pointer;
+  }
+  #resetBtn:hover{background:#1d2434;}
+  #status{color:#9aa7bd;font-size:14px;}
+  #status.done{color:#22d3ee;font-weight:600;}
+  #board{
+    display:grid;
+    grid-template-columns:repeat(5,104px);
+    grid-template-rows:repeat(5,104px);
+    background:#0a0d15;
+    border-radius:10px;
+    padding:2px;
+  }
+  .cell{
+    width:104px;height:104px;
+    box-sizing:border-box;
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;position:relative;
+  }
+  .cell .tile{
+    width:92px;height:92px;border-radius:12px;
+    background:#161b26;
+    display:flex;align-items:center;justify-content:center;
+    position:relative;
+  }
+  .cell svg{width:92px;height:92px;display:block;
+    transition:transform .18s ease;}
+  .pipe{stroke:#64748b;fill:#64748b;}
+  .cell.powered .pipe{stroke:#22d3ee;fill:#22d3ee;}
+  /* source */
+  .cell.source .srcbox{
+    width:36px;height:36px;border-radius:9px;background:#3b82f6;
+    position:absolute;left:28px;top:28px;z-index:2;
+  }
+  .cell.source .srcstub{
+    position:absolute;background:#22d3ee;border-radius:6px;z-index:1;
+  }
+</style>
+</head>
+<body>
+  <div id="tag">Game9_1</div>
+  <div id="panel">
+    <div id="header">
+      <button id="resetBtn">重置</button>
+      <span id="status">1/25 · Playing</span>
+    </div>
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=5, COLS=5;
+  const DIRS=['N','E','S','W'];
+  const DELTA={N:[-1,0],E:[0,1],S:[1,0],W:[0,-1]};
+  const OPP={N:'S',S:'N',E:'W',W:'E'};
+
+  // Initial scramble: [type, initial connection dirs] per cell, observed from original game.
+  // type: end / straight / elbow / tee ; source is the special end at center.
+  const INIT = {
+    "0,0":["elbow","NE"], "0,1":["straight","EW"], "0,2":["tee","NSW"], "0,3":["straight","EW"], "0,4":["elbow","NW"],
+    "1,0":["elbow","NE"], "1,1":["end","E"],       "1,2":["elbow","NE"],"1,3":["elbow","SW"],   "1,4":["end","S"],
+    "2,0":["elbow","SW"], "2,1":["straight","NS"], "2,2":["source","W"],"2,3":["elbow","NE"],   "2,4":["elbow","ES"],
+    "3,0":["straight","NS"],"3,1":["end","N"],     "3,2":["tee","ESW"], "3,3":["elbow","SW"],   "3,4":["straight","NS"],
+    "4,0":["elbow","SW"], "4,1":["straight","NS"], "4,2":["elbow","NW"],"4,3":["elbow","SW"],   "4,4":["elbow","NE"]
+  };
+
+  // rotate a connection-set string 90deg CW: N->E->S->W->N
+  const RMAP={N:'E',E:'S',S:'W',W:'N'};
+  function rotateSet(set){
+    return set.split('').map(d=>RMAP[d]).sort((a,b)=>DIRS.indexOf(a)-DIRS.indexOf(b)).join('');
+  }
+  function normalize(set){
+    return set.split('').sort((a,b)=>DIRS.indexOf(a)-DIRS.indexOf(b)).join('');
+  }
+
+  // state
+  const cells = {}; // key -> {row,col,type,conns(string),rot(0..3),el,svg}
+  const board = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+
+  // Build an SVG for a piece given its type (unrotated base pointing per baseDirs).
+  // We render pipe as lines from center to each connected edge, plus center node.
+  function makeSVG(conns){
+    const svgNS="http://www.w3.org/2000/svg";
+    const svg=document.createElementNS(svgNS,"svg");
+    svg.setAttribute("viewBox","0 0 92 92");
+    const C=46, EDGE=46, W=10;
+    const ends={N:[46,0],E:[92,46],S:[46,92],W:[0,46]};
+    conns.split('').forEach(d=>{
+      const [ex,ey]=ends[d];
+      const line=document.createElementNS(svgNS,"line");
+      line.setAttribute("x1",C);line.setAttribute("y1",C);
+      line.setAttribute("x2",ex);line.setAttribute("y2",ey);
+      line.setAttribute("stroke-width",W);
+      line.setAttribute("stroke-linecap","round");
+      line.setAttribute("class","pipe");
+      svg.appendChild(line);
+    });
+    // center node
+    const node=document.createElementNS(svgNS,"circle");
+    node.setAttribute("cx",C);node.setAttribute("cy",C);
+    node.setAttribute("r", conns.length===1?7:8);
+    node.setAttribute("class","pipe");
+    svg.appendChild(node);
+    return svg;
+  }
+
+  function build(){
+    board.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const key=r+","+c;
+        const [type,conns]=INIT[key];
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.dataset.row=r; cell.dataset.col=c;
+        cell.dataset.type=type;
+        const tile=document.createElement('div');
+        tile.className='tile';
+        cell.appendChild(tile);
+
+        if(type==='source'){
+          cell.classList.add('source');
+          const box=document.createElement('div');
+          box.className='srcbox';
+          tile.appendChild(box);
+          const stub=document.createElement('div');
+          stub.className='srcstub';
+          tile.appendChild(stub);
+          cells[key]={row:r,col:c,type,conns:normalize(conns),el:cell,tile,stub,box};
+          cell.dataset.conns=cells[key].conns;
+          positionStub(cells[key]);
+        }else{
+          const svg=makeSVG(conns);
+          tile.appendChild(svg);
+          cells[key]={row:r,col:c,type,conns:normalize(conns),el:cell,tile,svg};
+          cell.dataset.conns=cells[key].conns;
+        }
+        cell.addEventListener('click',()=>onClick(key));
+        board.appendChild(cell);
+      }
+    }
+    recompute();
+  }
+
+  function positionStub(cell){
+    const s=cell.stub;
+    const d=cell.conns; // single dir for source
+    // stub is a short bar from box edge toward direction d
+    const L=18, T=10;
+    // box occupies left28 top28 36x36 within 92 tile => center (46,46)
+    if(d==='N'){s.style.width=T+'px';s.style.height=L+'px';s.style.left=(46-T/2)+'px';s.style.top=(28-L)+'px';}
+    else if(d==='S'){s.style.width=T+'px';s.style.height=L+'px';s.style.left=(46-T/2)+'px';s.style.top=(64)+'px';}
+    else if(d==='E'){s.style.width=L+'px';s.style.height=T+'px';s.style.left=(64)+'px';s.style.top=(46-T/2)+'px';}
+    else {s.style.width=L+'px';s.style.height=T+'px';s.style.left=(28-L)+'px';s.style.top=(46-T/2)+'px';}
+  }
+
+  function onClick(key){
+    const cell=cells[key];
+    cell.conns=rotateSet(cell.conns);
+    if(cell.type==='source'){
+      positionStub(cell);
+      cell.el.dataset.conns=cell.conns;
+    }else{
+      // rebuild svg with new conns (also re-set dataset)
+      const newsvg=makeSVG(cell.conns);
+      cell.tile.replaceChild(newsvg,cell.svg);
+      cell.svg=newsvg;
+      cell.el.dataset.conns=cell.conns;
+    }
+    recompute();
+  }
+
+  // Determine powered set via BFS from source, matching adjacent connectors.
+  function recompute(){
+    // reset powered
+    const powered=new Set();
+    // find source
+    let src=null;
+    for(const k in cells){ if(cells[k].type==='source'){src=k;break;} }
+    const queue=[src]; powered.add(src);
+    while(queue.length){
+      const k=queue.shift();
+      const cell=cells[k];
+      cell.conns.split('').forEach(d=>{
+        const [dr,dc]=DELTA[d];
+        const nr=cell.row+dr, nc=cell.col+dc;
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS) return;
+        const nk=nr+","+nc;
+        const ncell=cells[nk];
+        if(ncell.conns.indexOf(OPP[d])>=0 && !powered.has(nk)){
+          powered.add(nk); queue.push(nk);
+        }
+      });
+    }
+    // apply classes
+    for(const k in cells){
+      cells[k].el.classList.toggle('powered', powered.has(k));
+    }
+    // win check: every cell powered AND no dangling connector (all connectors matched & in-bounds)
+    let allPowered = Object.keys(cells).every(k=>powered.has(k));
+    let noDangling = true;
+    for(const k in cells){
+      const cell=cells[k];
+      for(const d of cell.conns.split('')){
+        const [dr,dc]=DELTA[d];
+        const nr=cell.row+dr,nc=cell.col+dc;
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS){noDangling=false;break;}
+        const nk=nr+","+nc;
+        if(cells[nk].conns.indexOf(OPP[d])<0){noDangling=false;break;}
+      }
+      if(!noDangling)break;
+    }
+    const won = allPowered && noDangling;
+    if(won){
+      statusEl.textContent='🎉 完成!';
+      statusEl.classList.add('done');
+    }else{
+      statusEl.textContent='1/25 · Playing';
+      statusEl.classList.remove('done');
+    }
+    updateGameState(powered, won);
+  }
+
+  function updateGameState(powered, won){
+    const pieces=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const cell=cells[r+","+c];
+      pieces.push({
+        row:r, col:c,
+        type:cell.type,
+        connections:cell.conns.split(''),
+        powered:powered.has(r+","+c)
+      });
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      level:1, totalLevels:25,
+      source:{row:2,col:2},
+      pieces:pieces,
+      won:won,
+      status: won ? 'done' : 'playing'
+    };
+  }
+
+  document.getElementById('resetBtn').addEventListener('click',build);
+
+  build();
+})();
+</script>
+</body>
+</html>

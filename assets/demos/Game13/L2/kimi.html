@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 1/3</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:100%; height:100%; }
+  body {
+    background:#eef2f6;
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    position:relative;
+    overflow:hidden;
+    -webkit-user-select:none; user-select:none;
+  }
+
+  /* Title */
+  #title {
+    position:absolute; left:214px; top:206px;
+    color:#1f2937; font-size:32px; font-weight:700; letter-spacing:.5px;
+  }
+
+  /* Restart button */
+  #restart {
+    position:absolute; left:987px; top:203px;
+    background:#243b53; color:#ffffff;
+    border:none; border-radius:8px;
+    padding:12px 22px; font-size:15px; font-weight:600;
+    cursor:pointer;
+  }
+  #restart:hover { background:#2c4763; }
+
+  /* Board panels */
+  .panel {
+    position:absolute; top:274px;
+    width:160px; height:214px;
+    background:#f4f7fb; border-radius:6px;
+    box-shadow: 0 10px 12px -6px rgba(102,112,133,.55);
+    cursor:pointer;
+  }
+  .panel.selected { background:#fdf3e3; }
+  #panel0 { left:220px; }
+  #panel1 { left:394px; }
+  #panel2 { left:568px; }
+
+  /* Rod */
+  .rod {
+    position:absolute; left:50%; top:23px;
+    width:8px; height:183px; margin-left:-4px;
+    background:#94a3b8; border-radius:4px 4px 0 0;
+  }
+  /* Base bar */
+  .base {
+    position:absolute; left:12px; right:12px; bottom:8px;
+    height:10px; background:#94a3b8; border-radius:5px;
+  }
+
+  /* Disks */
+  .disk {
+    position:absolute; left:50%;
+    height:24px; border-radius:12px;
+    color:#ffffff; font-size:13px; font-weight:700;
+    display:flex; align-items:center; justify-content:center;
+    pointer-events:none;
+  }
+  .disk.d1 { width:58px;  margin-left:-29px; background:#2563eb; }
+  .disk.d2 { width:82px;  margin-left:-41px; background:#0f766e; }
+  .disk.d3 { width:106px; margin-left:-53px; background:#b45309; }
+
+  /* Right divider + planning */
+  #divider {
+    position:absolute; left:876px; top:262px;
+    width:2px; height:174px; background:#cbd5e1;
+  }
+  #planning {
+    position:absolute; left:880px; top:290px;
+    color:#1f2937; font-size:22px; font-weight:700;
+  }
+  #circleIcon {
+    position:absolute; left:893px; top:360px;
+    width:14px; height:14px; border-radius:50%;
+    border:2px solid #cbd5e1; background:transparent;
+  }
+
+  /* Error message */
+  #error {
+    position:absolute; left:896px; top:398px;
+    color:#b91c1c; font-size:13px; font-weight:600;
+    visibility:hidden;
+  }
+</style>
+</head>
+<body>
+  <div id="title">Game 1/3</div>
+  <button id="restart">Restart</button>
+
+  <div class="panel" id="panel0" data-rod="0"><div class="rod"></div><div class="base"></div></div>
+  <div class="panel" id="panel1" data-rod="1"><div class="rod"></div><div class="base"></div></div>
+  <div class="panel" id="panel2" data-rod="2"><div class="rod"></div><div class="base"></div></div>
+
+  <div id="divider"></div>
+  <div id="planning">Planning</div>
+  <div id="circleIcon"></div>
+  <div id="error">Illegal move</div>
+
+<script>
+(function(){
+  // rods[r] = array of disk sizes, bottom..top. size in {1,2,3}
+  var rods = [[3,2,1],[],[]];
+  var selected = -1;      // selected source rod, -1 none
+  var won = false;
+  var moves = 0;
+
+  var panelEls = [document.getElementById('panel0'),document.getElementById('panel1'),document.getElementById('panel2')];
+  var errorEl = document.getElementById('error');
+
+  function render(){
+    for (var r=0;r<3;r++){
+      var p = panelEls[r];
+      // clear disks
+      var olds = p.querySelectorAll('.disk');
+      for (var i=0;i<olds.length;i++) p.removeChild(olds[i]);
+      // selection highlight
+      if (r===selected) p.classList.add('selected'); else p.classList.remove('selected');
+      // draw disks bottom-aligned
+      var stack = rods[r];
+      for (var lvl=0; lvl<stack.length; lvl++){
+        var size = stack[lvl];
+        var d = document.createElement('div');
+        d.className = 'disk d'+size;
+        d.setAttribute('data-size', size);
+        d.setAttribute('data-rod', r);
+        d.setAttribute('data-level', lvl);
+        // bottom of stack sits just above the base bar.
+        // base top is at panel height-18 => y bottom edge ~196; stack upward with 29px pitch.
+        d.style.bottom = (18 + lvl*29) + 'px';
+        d.textContent = size;
+        p.appendChild(d);
+      }
+    }
+    syncState();
+  }
+
+  function syncState(){
+    window.__GAME_STATE__ = {
+      rods: rods.map(function(s){return s.slice();}),
+      selected: selected,
+      moves: moves,
+      won: won,
+      diskCount: 3,
+      goal: "move all disks from rod 0 to another single rod; only top disk moves; no larger disk on smaller"
+    };
+  }
+
+  function topOf(r){ var s=rods[r]; return s.length? s[s.length-1] : null; }
+
+  function showError(msg){
+    errorEl.textContent = msg;
+    errorEl.style.visibility = 'visible';
+  }
+  function clearError(){ errorEl.style.visibility = 'hidden'; }
+
+  function checkWin(){
+    if (won) return;
+    for (var r=1;r<3;r++){
+      if (rods[r].length===3){ won = true; break; }
+    }
+  }
+
+  function onPanelClick(r){
+    if (won) return;
+    if (selected === -1){
+      if (rods[r].length>0){ selected = r; clearError(); render(); }
+      return;
+    }
+    if (r === selected){
+      // clicking the already-selected rod again cancels the selection
+      selected = -1;
+      render();
+      return;
+    }
+    // attempt move selected -> r
+    var disk = topOf(selected);
+    var target = topOf(r);
+    if (target === null || disk < target){
+      rods[r].push(rods[selected].pop());
+      moves++;
+      selected = -1;
+      clearError();
+      render();
+      checkWin();
+      syncState();
+    } else {
+      // illegal
+      selected = -1;
+      render();
+      showError('Illegal move');
+      syncState();
+    }
+  }
+
+  for (var r=0;r<3;r++){
+    (function(idx){
+      panelEls[idx].addEventListener('click', function(){ onPanelClick(idx); });
+    })(r);
+  }
+
+  document.getElementById('restart').addEventListener('click', function(){
+    rods = [[3,2,1],[],[]];
+    selected = -1; won = false; moves = 0;
+    clearError();
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sokoban Puzzle</title>
+<style>
+  html, body {
+    margin: 0; padding: 0;
+    background: #e7efe8;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  #app {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 46px;
+    box-sizing: border-box;
+  }
+  #topbar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+  #status {
+    background: #fffaf0;
+    color: #2f5a48;
+    font-size: 20px;
+    font-weight: 600;
+    padding: 12px 26px;
+    border-radius: 12px;
+    min-width: 430px;
+    box-sizing: border-box;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+  }
+  #status.win {
+    background: #ffd9cf;
+    color: #b8442e;
+  }
+  .btn {
+    border: none;
+    border-radius: 12px;
+    font-size: 18px;
+    font-weight: 600;
+    padding: 12px 20px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  #undo {
+    background: #aab7b1;
+    color: #eef3f0;
+  }
+  #undo:disabled {
+    background: #b6c2bc;
+    color: #dde6e1;
+    cursor: default;
+  }
+  #restart {
+    background: #26332f;
+    color: #ffffff;
+  }
+  #board {
+    display: grid;
+    background: #24493f;
+    border-radius: 16px;
+    padding: 10px;
+    box-shadow: 0 8px 18px rgba(0,0,0,0.18);
+    gap: 0;
+  }
+  .cell {
+    width: 56px;
+    height: 56px;
+    box-sizing: border-box;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .cell.wall { background: #24493f; }
+  .cell.floor { background: #f4ecd8; }
+  /* target marker: red dashed circle */
+  .target-mark {
+    position: absolute;
+    width: 30px; height: 30px;
+    border: 3px dashed #ef7d65;
+    border-radius: 50%;
+    box-sizing: border-box;
+  }
+  /* box */
+  .box {
+    position: absolute;
+    width: 42px; height: 42px;
+    background: #f0bd47;
+    border: 3px solid #a96524;
+    border-radius: 9px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #a96524;
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .box.on-goal {
+    background: #f0bd47;
+    box-shadow: 0 0 0 3px #fff6b0 inset;
+  }
+  /* player */
+  .player {
+    position: absolute;
+    width: 38px; height: 38px;
+    background: #f7faf6;
+    border: 4px solid #26364a;
+    border-radius: 50%;
+    box-sizing: border-box;
+  }
+  #dpad {
+    margin-top: 22px;
+    display: grid;
+    grid-template-columns: 50px 50px 50px;
+    grid-template-rows: 50px 50px;
+    gap: 10px;
+    justify-content: center;
+  }
+  .dbtn {
+    background: #ffffff;
+    border: none;
+    border-radius: 12px;
+    font-size: 22px;
+    color: #2f3a36;
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+    display: flex; align-items: center; justify-content: center;
+  }
+  #up    { grid-column: 2; grid-row: 1; }
+  #left  { grid-column: 1; grid-row: 2; }
+  #down  { grid-column: 2; grid-row: 2; }
+  #right { grid-column: 3; grid-row: 2; }
+</style>
+</head>
+<body>
+<div id="app" tabindex="0">
+  <div id="topbar">
+    <div id="status">Playing · moves 0 · pushes 0</div>
+    <button class="btn" id="undo">Undo</button>
+    <button class="btn" id="restart">Restart</button>
+  </div>
+  <div id="board"></div>
+  <div id="dpad">
+    <button class="dbtn" id="up">&#8593;</button>
+    <button class="dbtn" id="left">&#8592;</button>
+    <button class="dbtn" id="down">&#8595;</button>
+    <button class="dbtn" id="right">&#8594;</button>
+  </div>
+</div>
+<script>
+(function () {
+  "use strict";
+  const ROWS = 7, COLS = 7;
+  // Wall layout (row-major). W = wall, . = floor
+  const WALLMAP = [
+    "WWWWWWW",
+    "W.....W",
+    "W....WW",
+    "WW....W",
+    "W...W.W",
+    "W....WW",
+    "WWWWWWW"
+  ];
+  const INIT = {
+    player: { row: 4, col: 5 },
+    boxes: [ { row: 3, col: 4 }, { row: 4, col: 2 } ],
+    goals: [ { row: 1, col: 3 }, { row: 1, col: 4 } ]
+  };
+
+  const walls = [];
+  for (let r = 0; r < ROWS; r++)
+    for (let c = 0; c < COLS; c++)
+      if (WALLMAP[r][c] === "W") walls.push([r, c]);
+
+  let state, history;
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+  function isWall(r, c) { return WALLMAP[r] && WALLMAP[r][c] === "W"; }
+  function boxAt(r, c) {
+    return state.boxes.findIndex(b => b.row === r && b.col === c);
+  }
+  function isGoal(r, c) {
+    return state.goals.some(g => g.row === r && g.col === c);
+  }
+
+  function checkWin() {
+    return state.boxes.every(b => isGoal(b.row, b.col));
+  }
+
+  function initState() {
+    state = {
+      rows: ROWS, cols: COLS,
+      player: clone(INIT.player),
+      boxes: clone(INIT.boxes),
+      goals: clone(INIT.goals),
+      walls: walls.map(w => [w[0], w[1]]),
+      moves: 0,
+      pushes: 0,
+      won: false
+    };
+    history = [];
+    syncGlobal();
+  }
+
+  function syncGlobal() {
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: state.cols,
+      player: { row: state.player.row, col: state.player.col },
+      boxes: state.boxes.map(b => ({ row: b.row, col: b.col })),
+      goals: state.goals.map(g => ({ row: g.row, col: g.col })),
+      walls: state.walls.map(w => [w[0], w[1]]),
+      moves: state.moves,
+      pushes: state.pushes,
+      won: state.won
+    };
+  }
+
+  function move(dr, dc) {
+    if (state.won) return;
+    const nr = state.player.row + dr;
+    const nc = state.player.col + dc;
+    if (isWall(nr, nc)) return;              // blocked by wall
+    const bi = boxAt(nr, nc);
+    let pushed = false;
+    if (bi >= 0) {
+      const br = nr + dr, bc = nc + dc;
+      if (isWall(br, bc) || boxAt(br, bc) >= 0) return; // box blocked
+      // valid push
+      history.push(clone({ player: state.player, boxes: state.boxes, moves: state.moves, pushes: state.pushes }));
+      state.boxes[bi].row = br;
+      state.boxes[bi].col = bc;
+      pushed = true;
+    } else {
+      history.push(clone({ player: state.player, boxes: state.boxes, moves: state.moves, pushes: state.pushes }));
+    }
+    state.player.row = nr;
+    state.player.col = nc;
+    state.moves += 1;
+    if (pushed) state.pushes += 1;
+    if (checkWin()) state.won = true;
+    render();
+  }
+
+  function undo() {
+    if (history.length === 0) return;
+    const prev = history.pop();
+    state.player = clone(prev.player);
+    state.boxes = clone(prev.boxes);
+    state.moves = prev.moves;
+    state.pushes = prev.pushes;
+    state.won = checkWin();
+    render();
+  }
+
+  function restart() {
+    initState();
+    render();
+  }
+
+  // ---- DOM build ----
+  const board = document.getElementById("board");
+  const statusEl = document.getElementById("status");
+  const undoBtn = document.getElementById("undo");
+  const cellEls = [];
+
+  function buildBoard() {
+    board.style.gridTemplateColumns = "repeat(" + COLS + ", 56px)";
+    board.style.gridTemplateRows = "repeat(" + ROWS + ", 56px)";
+    board.innerHTML = "";
+    for (let r = 0; r < ROWS; r++) {
+      cellEls[r] = [];
+      for (let c = 0; c < COLS; c++) {
+        const d = document.createElement("div");
+        d.className = "cell " + (isWall(r, c) ? "wall" : "floor");
+        d.dataset.row = r;
+        d.dataset.col = c;
+        board.appendChild(d);
+        cellEls[r][c] = d;
+      }
+    }
+  }
+
+  function render() {
+    // clear dynamic children
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = cellEls[r][c];
+        cell.innerHTML = "";
+        cell.dataset.goal = isGoal(r, c) ? "1" : "0";
+        cell.dataset.box = "0";
+        cell.dataset.player = "0";
+      }
+    }
+    // goals
+    state.goals.forEach(g => {
+      const m = document.createElement("div");
+      m.className = "target-mark";
+      cellEls[g.row][g.col].appendChild(m);
+    });
+    // boxes
+    state.boxes.forEach(b => {
+      const el = document.createElement("div");
+      const onGoal = isGoal(b.row, b.col);
+      el.className = "box" + (onGoal ? " on-goal" : "");
+      el.textContent = onGoal ? "\u2713" : "+";
+      el.dataset.onGoal = onGoal ? "1" : "0";
+      const cell = cellEls[b.row][b.col];
+      cell.dataset.box = "1";
+      cell.appendChild(el);
+    });
+    // player
+    const p = document.createElement("div");
+    p.className = "player";
+    const pcell = cellEls[state.player.row][state.player.col];
+    pcell.dataset.player = "1";
+    pcell.appendChild(p);
+    // status
+    if (state.won) {
+      statusEl.className = "win";
+      statusEl.textContent = "You win! · moves " + state.moves + " · pushes " + state.pushes;
+    } else {
+      statusEl.className = "";
+      statusEl.textContent = "Playing · moves " + state.moves + " · pushes " + state.pushes;
+    }
+    undoBtn.disabled = (history.length === 0);
+    syncGlobal();
+  }
+
+  // ---- input ----
+  const app = document.getElementById("app");
+  document.addEventListener("keydown", function (e) {
+    let handled = true;
+    switch (e.key) {
+      case "ArrowUp":    move(-1, 0); break;
+      case "ArrowDown":  move(1, 0); break;
+      case "ArrowLeft":  move(0, -1); break;
+      case "ArrowRight": move(0, 1); break;
+      default: handled = false;
+    }
+    if (handled) e.preventDefault();
+  });
+  document.getElementById("up").addEventListener("click", () => move(-1, 0));
+  document.getElementById("down").addEventListener("click", () => move(1, 0));
+  document.getElementById("left").addEventListener("click", () => move(0, -1));
+  document.getElementById("right").addEventListener("click", () => move(0, 1));
+  undoBtn.addEventListener("click", undo);
+  document.getElementById("restart").addEventListener("click", restart);
+
+  // init
+  initState();
+  buildBoard();
+  render();
+  app.focus();
+})();
+</script>
+</body>
+</html>

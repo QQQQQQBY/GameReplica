@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game11</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:1280px; height:720px; }
+  body {
+    background:#edf5ef;
+    font-family:"Helvetica Neue", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+    position:relative;
+    overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+
+  /* ---------- header ---------- */
+  #header {
+    position:absolute;
+    left:284px; top:118px;
+    height:44px;
+    display:flex; align-items:center;
+  }
+  #title {
+    font-size:30px; font-weight:700; color:#2f3a34;
+    letter-spacing:.5px; margin-right:26px;
+  }
+  #timer {
+    font-size:26px; font-weight:600; color:#2f3a34;
+    font-variant-numeric:tabular-nums; margin-right:300px;
+  }
+  .chip {
+    display:inline-flex; align-items:center; justify-content:center;
+    height:40px; padding:0 14px; border-radius:10px;
+    font-size:18px; font-weight:600; color:#fff; white-space:nowrap;
+  }
+  #chip-d5 { background:#94a3b8; color:#f4f7fa; margin-right:14px; }
+  #chip-diff { background:#15251e; color:#c9d2cc; font-size:16px; }
+
+  /* ---------- white card ---------- */
+  #card {
+    position:absolute;
+    left:410px; top:176px;
+    width:495px; height:387px;
+    background:#fafcfb;
+    border-radius:6px;
+    box-shadow:0 2px 10px rgba(20,40,30,.18);
+  }
+
+  /* ---------- board ---------- */
+  #board {
+    position:absolute;
+    left:462px; top:192px;
+    width:356px; height:356px;
+    display:grid;
+    grid-template-columns:repeat(4, 82px);
+    grid-template-rows:repeat(4, 82px);
+    gap:4px;
+    background:#0b3f29; /* grid lines + outer border */
+    border:0;
+    padding:8px; /* outer dark border */
+  }
+  .cell {
+    width:82px; height:82px;
+    position:relative;
+    cursor:pointer;
+    background:#196c43;
+    background:linear-gradient(135deg, #1e774b 0%, #1b7247 30%, #196c43 50%, #15653e 78%, #13603b 100%);
+    display:flex; align-items:center; justify-content:center;
+  }
+  /* corner fold mark, top-left */
+  .cell::before {
+    content:""; position:absolute; left:0; top:0;
+    width:0; height:0;
+    border-style:solid;
+    border-width:14px 14px 0 0;
+    border-color:#0b3f29 transparent transparent transparent;
+  }
+  .cell .disc {
+    width:56px; height:56px; border-radius:50%;
+  }
+  .cell.white-circle .disc { background:#f8fafc; }
+  .cell.dark-circle  .disc { background:#101418; }
+  .cell.gold-circle  .disc { background:#f4c542; width:26px; height:26px; }
+  .cell.plain .disc { display:none; }
+
+  /* ---------- status line ---------- */
+  #status {
+    position:absolute;
+    left:410px; top:578px;
+    width:495px; height:24px;
+    font-size:16px; color:#2f3a34;
+    text-align:center; line-height:24px;
+  }
+</style>
+</head>
+<body>
+  <div id="header">
+    <span id="title">Game11</span>
+    <span id="timer">09:34</span>
+    <span class="chip" id="chip-d5">D5</span>
+    <span class="chip" id="chip-diff">难度0.3&nbsp;总进度（1/5)</span>
+  </div>
+
+  <div id="card"></div>
+  <div id="board"></div>
+  <div id="status"></div>
+
+<script>
+(function(){
+  // ---- model (0-based; white-circle & dark-circle are the annotated cells) ----
+  const ROWS = 4, COLS = 4;
+  // type: 'plain' | 'white-circle' (flagged) | 'dark-circle' (unrevealed)
+  const layout = [
+    ['plain','gold-circle','plain','plain'],
+    ['gold-circle','white-circle','dark-circle','plain'],
+    ['plain','dark-circle','white-circle','gold-circle'],
+    ['plain','plain','gold-circle','plain'],
+  ];
+  const HINT_REVEALED = '该格已探明，安全。';
+  const HINT_SPECIAL  = '该格未探明，请谨慎推理。';
+
+  const state = {
+    rows: ROWS, cols: COLS,
+    cells: [],
+    message: '',
+    won: false,
+    over: false,
+  };
+  for (let r=0;r<ROWS;r++) for (let c=0;c<COLS;c++)
+    state.cells.push({row:r,col:c,type:layout[r][c]});
+
+  window.__GAME_STATE__ = state;
+
+  // ---- render ----
+  const board = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const cellEls = [];
+
+  for (let r=0;r<ROWS;r++){
+    for (let c=0;c<COLS;c++){
+      const d = document.createElement('div');
+      d.className = 'cell ' + layout[r][c];
+      d.dataset.row = r; d.dataset.col = c; d.dataset.type = layout[r][c];
+      const disc = document.createElement('div');
+      disc.className = 'disc';
+      d.appendChild(disc);
+      d.addEventListener('click', ()=>onCell(r,c,d));
+      board.appendChild(d);
+      cellEls.push(d);
+    }
+  }
+
+  function syncState(){
+    for (const el of cellEls){
+      const r=+el.dataset.row, c=+el.dataset.col;
+      const cell = state.cells[r*COLS+c];
+      el.dataset.type = cell.type;
+      el.className = 'cell ' + cell.type;
+    }
+    statusEl.textContent = state.message;
+  }
+
+  function onCell(r,c,el){
+    const cell = state.cells[r*COLS+c];
+    if (cell.type === 'plain') state.message = HINT_REVEALED;
+    else state.message = HINT_SPECIAL;
+    syncState();
+  }
+
+  syncState();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Maze Pathfinder Replica</title>
+<style>
+  :root{
+    --bg:#0d1117;
+    --panel:#0b0f16;
+    --panel2:#111827;
+    --edge:#1f2937;
+    --maze:#080b11;
+    --wall:#64748b;
+    --wall-shadow:#334155;
+    --route:#22d3ee;
+    --head:#3b82f6;
+    --muted:#94a3b8;
+    --hover:rgba(15,23,42,.72);
+    --cell:74.2857px;
+    --wall-size:12px;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    background:var(--bg);
+    font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
+    color:#e5e7eb;
+    overflow:hidden;
+  }
+  .game-shell{
+    width:554px;
+    height:626px;
+    margin:29px auto 0;
+    background:linear-gradient(180deg,#111827 0,#0b0f16 70%);
+    border:1px solid #1f2937;
+    border-radius:8px;
+    box-shadow:0 0 0 1px rgba(0,0,0,.35), 0 18px 50px rgba(0,0,0,.28);
+    position:relative;
+  }
+  .title{
+    position:absolute;
+    left:0;right:0;top:0;
+    height:64px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    flex-direction:column;
+    gap:4px;
+    pointer-events:none;
+  }
+  .title strong{
+    color:#3b82f6;
+    font-size:25px;
+    line-height:1;
+    font-weight:800;
+    letter-spacing:.7px;
+    text-shadow:0 0 12px rgba(59,130,246,.28);
+  }
+  .title span{font-size:12px;color:#94a3b8;letter-spacing:.2px}
+  .controls{
+    position:absolute;
+    left:168px;
+    top:38px;
+    height:45px;
+    display:flex;
+    align-items:center;
+    gap:12px;
+  }
+  .control-button{
+    border:0;
+    outline:none;
+    color:#e2e8f0;
+    background:#1e293b;
+    box-shadow:inset 0 -2px 0 rgba(0,0,0,.25),0 0 0 1px #334155;
+    height:36px;
+    min-width:58px;
+    padding:0 12px;
+    border-radius:8px;
+    font-weight:700;
+    font-size:13px;
+    cursor:pointer;
+    transition:none;
+  }
+  .control-button:hover{background:#263449;filter:brightness(1.1)}
+  .control-button:active,.control-button.pressed{background:#0f172a;filter:brightness(.9);transform:translateY(1px)}
+  .hint{font-size:12px;color:#94a3b8;white-space:nowrap}
+
+  .board{
+    position:absolute;
+    left:16px;
+    top:88px;
+    width:520px;
+    height:520px;
+    background:var(--maze);
+    border:0;
+    border-radius:4px;
+    overflow:hidden;
+    user-select:none;
+    touch-action:none;
+  }
+  .cell{
+    position:absolute;
+    width:var(--cell);
+    height:var(--cell);
+    background:transparent;
+    z-index:1;
+    pointer-events:none;
+  }
+  .cell.hovered::after{
+    content:"";
+    position:absolute;
+    inset:0;
+    background:var(--hover);
+    z-index:4;
+  }
+  .wall{
+    position:absolute;
+    background:var(--wall);
+    box-shadow:0 0 0 1px rgba(51,65,85,.4), inset 0 -1px 0 rgba(15,23,42,.2);
+    border-radius:3px;
+    z-index:3;
+    pointer-events:none;
+  }
+  .wall.horizontal{height:var(--wall-size)}
+  .wall.vertical{width:var(--wall-size)}
+  .route-layer{pointer-events:none}
+  .route-segment,.route-node,.route-head{
+    position:absolute;
+    pointer-events:none;
+    z-index:5;
+    border-radius:999px;
+  }
+  .route-segment{background:var(--route)}
+  .route-node{
+    width:17px;height:17px;
+    margin-left:-8.5px;margin-top:-8.5px;
+    background:var(--route);
+  }
+  .route-head{
+    width:21px;height:21px;
+    margin-left:-10.5px;margin-top:-10.5px;
+    background:var(--head);
+    box-shadow:0 0 0 3px rgba(59,130,246,.08);
+  }
+</style>
+</head>
+<body>
+  <main class="game-shell" aria-label="Maze Pathfinder game">
+    <div class="title"><strong>Maze</strong><span>click cells to reshape the route</span></div>
+    <div class="controls" aria-label="controls">
+      <button class="control-button" id="btn-primary" data-role="solve">Solve</button>
+      <button class="control-button" id="btn-reset" data-role="reset">Reset</button>
+      <span class="hint">7 × 7</span>
+    </div>
+    <section class="board" id="board" aria-label="maze board"></section>
+  </main>
+<script>
+(function(){
+  const ROWS=7, COLS=7, CELL=520/7, WALL=16;
+  const board=document.getElementById('board');
+  const primary=document.getElementById('btn-primary');
+  const resetButton=document.getElementById('btn-reset');
+
+  const initialRoute=[
+    {row:3,col:1},{row:4,col:1},{row:4,col:2},{row:4,col:3},{row:3,col:3},{row:2,col:3},{row:2,col:2},{row:2,col:1},{row:2,col:2},{row:2,col:3},{row:3,col:3}
+  ];
+  const alternateRoute=[
+    {row:1,col:3},{row:2,col:3},{row:3,col:3}
+  ];
+
+  const baseWalls=[
+    // vertical wall pieces: row, grid column, segment count
+    {o:'v',r:0,c:0,n:7},{o:'v',r:0,c:7,n:7},
+    {o:'v',r:0,c:1,n:2},{o:'v',r:3,c:1,n:1},{o:'v',r:5,c:1,n:2},
+    {o:'v',r:0,c:2,n:1},{o:'v',r:2,c:2,n:3},{o:'v',r:5,c:2,n:2},
+    {o:'v',r:0,c:3,n:1},{o:'v',r:2,c:3,n:1},{o:'v',r:4,c:3,n:2},
+    {o:'v',r:1,c:4,n:3},{o:'v',r:5,c:4,n:2},
+    {o:'v',r:0,c:5,n:1},{o:'v',r:2,c:5,n:3},{o:'v',r:5,c:5,n:2},
+    {o:'v',r:0,c:6,n:3},{o:'v',r:4,c:6,n:1},{o:'v',r:5,c:6,n:1},
+    // horizontal wall pieces: grid row, col, segment count
+    {o:'h',r:0,c:0,n:7},{o:'h',r:7,c:0,n:7},
+    {o:'h',r:1,c:0,n:1},{o:'h',r:1,c:2,n:2},{o:'h',r:1,c:4,n:1},{o:'h',r:1,c:5,n:1},
+    {o:'h',r:2,c:0,n:1},{o:'h',r:2,c:2,n:2},{o:'h',r:2,c:4,n:1},{o:'h',r:2,c:6,n:1},
+    {o:'h',r:3,c:0,n:1},{o:'h',r:3,c:1,n:2},{o:'h',r:3,c:4,n:1},{o:'h',r:3,c:5,n:2},
+    {o:'h',r:4,c:0,n:1},{o:'h',r:4,c:2,n:1},{o:'h',r:4,c:4,n:1},{o:'h',r:4,c:6,n:1},
+    {o:'h',r:5,c:0,n:2},{o:'h',r:5,c:2,n:2},{o:'h',r:5,c:4,n:1},{o:'h',r:5,c:5,n:2},
+    {o:'h',r:6,c:0,n:1},{o:'h',r:6,c:2,n:2},{o:'h',r:6,c:4,n:3}
+  ];
+
+  let state={rows:ROWS,cols:COLS,mode:'initial',hovered:null,route:initialRoute.map(p=>({...p})),walls:baseWalls.map(w=>({...w})),ended:false,clicks:0};
+
+  function updateGlobal(){
+    window.__GAME_STATE__={
+      rows:state.rows,
+      cols:state.cols,
+      hovered:state.hovered?{...state.hovered}:null,
+      route:state.route.map(p=>({...p})),
+      head:state.route.length?{...state.route[state.route.length-1]}:null,
+      walls:state.walls.map(w=>({...w})),
+      clicks:state.clicks,
+      mode:state.mode,
+      ended:state.ended
+    };
+  }
+  function center(row,col){return {x:col*CELL+CELL/2,y:row*CELL+CELL/2};}
+  function cellFromEvent(ev){
+    const rect=board.getBoundingClientRect();
+    const col=Math.max(0,Math.min(COLS-1,Math.floor((ev.clientX-rect.left)/CELL)));
+    const row=Math.max(0,Math.min(ROWS-1,Math.floor((ev.clientY-rect.top)/CELL)));
+    return {row,col};
+  }
+  function applyCellClick(r,c){
+    state.clicks++;
+    if(state.mode==='initial' && (Math.abs(r-3)<=2 && Math.abs(c-3)<=2)){
+      state.mode='alternate'; state.route=alternateRoute.map(p=>({...p}));
+    }else if(state.mode==='alternate' && r===2 && c===2){
+      state.mode='alternate-blocked'; state.route=alternateRoute.map(p=>({...p}));
+    }else if(state.mode!=='initial' && (r===4||c===1)){
+      state.mode='initial'; state.route=initialRoute.map(p=>({...p}));
+    }else{
+      state.mode=state.mode==='initial'?'alternate':'initial';
+      state.route=(state.mode==='initial'?initialRoute:alternateRoute).map(p=>({...p}));
+    }
+    state.hovered={row:r,col:c};
+    primary.classList.add('pressed'); setTimeout(()=>primary.classList.remove('pressed'),80);
+    render();
+  }
+  function make(tag,cls,attrs){
+    const el=document.createElement(tag); el.className=cls;
+    if(attrs) Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,v));
+    return el;
+  }
+  function drawCells(){
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      const cell=make('div','cell',{'data-row':r,'data-col':c,'data-state':'empty'});
+      cell.style.left=(c*CELL)+'px'; cell.style.top=(r*CELL)+'px';
+      board.appendChild(cell);
+    }
+  }
+  function drawWalls(){
+    state.walls.forEach((w,i)=>{
+      const wall=make('div','wall '+(w.o==='h'?'horizontal':'vertical'),{'data-wall-index':i,'data-orientation':w.o,'data-row':w.r,'data-col':w.c});
+      if(w.o==='h'){
+        wall.style.left=(w.c*CELL-WALL/2)+'px'; wall.style.top=(w.r*CELL-WALL/2)+'px';
+        wall.style.width=(w.n*CELL+WALL)+'px';
+      }else{
+        wall.style.left=(w.c*CELL-WALL/2)+'px'; wall.style.top=(w.r*CELL-WALL/2)+'px';
+        wall.style.height=(w.n*CELL+WALL)+'px';
+      }
+      board.appendChild(wall);
+    });
+  }
+  function drawRoute(){
+    const routeLayer=document.createElement('div'); routeLayer.className='route-layer';
+    routeLayer.setAttribute('data-mode',state.mode);
+    state.route.forEach((p,i)=>{
+      const pt=center(p.row,p.col);
+      const node=make('div',i===state.route.length-1?'route-head':'route-node',{'data-route-index':i,'data-row':p.row,'data-col':p.col});
+      node.style.left=pt.x+'px'; node.style.top=pt.y+'px'; routeLayer.appendChild(node);
+      const cell=board.querySelector(`.cell[data-row="${p.row}"][data-col="${p.col}"]`);
+      if(cell) cell.setAttribute('data-state',i===state.route.length-1?'head':'route');
+      if(i>0){
+        const prev=center(state.route[i-1].row,state.route[i-1].col);
+        const seg=make('div','route-segment',{'data-from-row':state.route[i-1].row,'data-from-col':state.route[i-1].col,'data-to-row':p.row,'data-to-col':p.col});
+        if(Math.abs(prev.x-pt.x)>=Math.abs(prev.y-pt.y)){
+          seg.style.left=Math.min(prev.x,pt.x)+'px'; seg.style.top=(pt.y-8.5)+'px';
+          seg.style.width=Math.abs(prev.x-pt.x)+'px'; seg.style.height='17px';
+        }else{
+          seg.style.left=(pt.x-8.5)+'px'; seg.style.top=Math.min(prev.y,pt.y)+'px';
+          seg.style.width='17px'; seg.style.height=Math.abs(prev.y-pt.y)+'px';
+        }
+        routeLayer.appendChild(seg);
+      }
+    });
+    board.appendChild(routeLayer);
+  }
+  function render(){
+    board.innerHTML='';
+    drawCells();
+    drawWalls();
+    if(state.hovered){
+      const h=board.querySelector(`.cell[data-row="${state.hovered.row}"][data-col="${state.hovered.col}"]`);
+      if(h) h.classList.add('hovered');
+    }
+    drawRoute();
+    updateGlobal();
+  }
+  board.addEventListener('mousemove',(ev)=>{
+    const p=cellFromEvent(ev);
+    if(!state.hovered||state.hovered.row!==p.row||state.hovered.col!==p.col){state.hovered=p; render();}
+  });
+  board.addEventListener('mouseleave',()=>{state.hovered=null; render();});
+  board.addEventListener('click',(ev)=>{
+    const p=cellFromEvent(ev);
+    applyCellClick(p.row,p.col);
+  });
+
+  resetButton.addEventListener('click',()=>{
+    state.mode='initial'; state.route=initialRoute.map(p=>({...p})); state.hovered=null; state.clicks=0; state.ended=false; render();
+  });
+  primary.addEventListener('click',()=>{
+    state.clicks++;
+    state.mode=state.mode==='initial'?'alternate':'initial';
+    state.route=(state.mode==='initial'?initialRoute:alternateRoute).map(p=>({...p}));
+    render();
+  });
+  document.addEventListener('keydown',()=>{updateGlobal();});
+  drawCells(); render();
+})();
+</script>
+</body>
+</html>

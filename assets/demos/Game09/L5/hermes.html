@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_5</title>
+<style>
+  :root{
+    --page:#0d1117; --panel:#080b11; --pipe:#647388; --block:#39415a;
+    --src:#3b82f6; --lit:#22d3ee; --btn:#161b26; --txt:#94a3b8;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--page); color:var(--txt);
+    font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex; flex-direction:column; align-items:center; padding-top:6px;
+  }
+  #tag{
+    background:#0f2136; color:#7cc4ff; font-size:14px; font-weight:600;
+    padding:5px 16px; border-radius:999px; margin-bottom:10px; letter-spacing:.5px;
+  }
+  #panel{
+    background:var(--panel); border:1px solid #1b2230; border-radius:18px;
+    padding:22px; box-shadow:0 10px 40px rgba(0,0,0,.5);
+  }
+  #bar{ display:flex; align-items:center; gap:18px; margin-bottom:16px; }
+  #reset{
+    background:var(--btn); color:#7cc4ff; border:1px solid #24304a;
+    border-radius:10px; padding:9px 18px; font-size:15px; cursor:pointer;
+  }
+  #reset:hover{ background:#1c2740; }
+  #status{ font-size:15px; color:#94a3b8; }
+  #status b{ color:#cbd5e1; font-weight:600; }
+  #board{
+    display:grid; grid-template-columns:repeat(8,65px); grid-template-rows:repeat(8,65px);
+    gap:0; background:transparent;
+  }
+  .cell{
+    width:65px; height:65px; position:relative; display:flex;
+    align-items:center; justify-content:center; cursor:pointer;
+    background:transparent;
+  }
+  .cell.block{ cursor:default; }
+  .cell.block .blk{
+    width:65px; height:65px; background:var(--block);
+  }
+  .cell.source::before{
+    content:""; position:absolute; left:4px; top:4px; right:4px; bottom:4px;
+    background:#18202f; border-radius:12px; z-index:0;
+  }
+  .cell svg{ width:65px; height:65px; display:block; position:relative; z-index:1; }
+  .cell.block svg{ display:none; }
+  .win-banner{
+    margin-top:14px; text-align:center; font-size:18px; color:var(--lit);
+    font-weight:700; min-height:22px;
+  }
+</style>
+</head>
+<body>
+  <div id="tag">Game9_5</div>
+  <div id="panel">
+    <div id="bar">
+      <button id="reset">重置</button>
+      <div id="status"></div>
+    </div>
+    <div id="board"></div>
+    <div class="win-banner" id="banner"></div>
+  </div>
+
+<script>
+// ---- Level definition (observed initial orientations) ----
+// Each pipe described by set of open directions among N,E,S,W.
+const RAW = [
+  ["SW","SW","SW","NE","N","NS","EW","#"],
+  ["NE","ES","NE","NEW","NE","NS","ES","ES"],
+  ["S","NS","#","E","NE","SW","#","SW"],
+  ["NW","NS","#","NW","NE","N","NS","NEW"],
+  ["ES","SW","#","NE","E","ES","EW","ESW"],
+  ["NE","EW","EW","NS","NS","NW","S","NE"],
+  ["SW","SW","SW","NE","W","SW","NS","NS"],
+  ["NS","ESW","NW","NES","#","EW","NW","NS"]
+];
+const ROWS=8, COLS=8;
+const SOURCE={row:4,col:4};
+const MAX_MOVES=120;
+const TOTAL_PIPES=RAW.flat().filter(c=>c!=="#").length; // 58
+
+const DIRS=["N","E","S","W"];
+const DELTA={N:[-1,0],E:[0,1],S:[1,0],W:[0,-1]};
+const OPP={N:"S",E:"W",S:"N",W:"E"};
+
+// rotate a direction-set 90deg clockwise: N->E->S->W->N
+const CW={N:"E",E:"S",S:"W",W:"N"};
+
+function dirsToSet(str){ return DIRS.filter(d=>str.includes(d)); }
+function rotateCW(set){ return set.map(d=>CW[d]); }
+
+// ---- State ----
+let cells=[];      // cells[r][c] = {block, dirs:[], el, svg, row, col}
+let movesLeft, banner;
+
+function buildLevel(){
+  cells=[];
+  for(let r=0;r<ROWS;r++){
+    const row=[];
+    for(let c=0;c<COLS;c++){
+      const raw=RAW[r][c];
+      row.push({
+        row:r, col:c,
+        block: raw==="#",
+        source: (r===SOURCE.row&&c===SOURCE.col),
+        dirs: raw==="#"?[]:dirsToSet(raw)
+      });
+    }
+    cells.push(row);
+  }
+  movesLeft=MAX_MOVES;
+}
+
+// ---- Connectivity from source via matching openings ----
+function computeConnected(){
+  const connected=Array.from({length:ROWS},()=>Array(COLS).fill(false));
+  const src=cells[SOURCE.row][SOURCE.col];
+  const stack=[[SOURCE.row,SOURCE.col]];
+  connected[SOURCE.row][SOURCE.col]=true;
+  while(stack.length){
+    const [r,c]=stack.pop();
+    const cell=cells[r][c];
+    for(const d of cell.dirs){
+      const [dr,dc]=DELTA[d];
+      const nr=r+dr, nc=c+dc;
+      if(nr<0||nr>=ROWS||nc<0||nc>=COLS) continue;
+      const nb=cells[nr][nc];
+      if(nb.block||connected[nr][nc]) continue;
+      // neighbor must open back toward this cell
+      if(nb.dirs.includes(OPP[d])){
+        connected[nr][nc]=true;
+        stack.push([nr,nc]);
+      }
+    }
+  }
+  return connected;
+}
+
+// ---- Rendering ----
+function svgForCell(cell,lit){
+  // build SVG path of arms from center to each open edge, plus a hub.
+  const cx=32.5, cy=32.5, edge=32.5, w=8;
+  const stroke = cell.source ? '#22d3ee' : (lit? '#22d3ee' : '#647388');
+  let parts='';
+  const armEnd={N:[cx,0],E:[65,cy],S:[cx,65],W:[0,cy]};
+  for(const d of cell.dirs){
+    const [ex,ey]=armEnd[d];
+    parts+=`<line x1="${cx}" y1="${cy}" x2="${ex}" y2="${ey}" stroke="${stroke}" stroke-width="${w}" stroke-linecap="round"/>`;
+  }
+  // endpoint bulb if single arm (not for source, which gets a blue square)
+  if(!cell.source){
+    if(cell.dirs.length===1){
+      parts+=`<circle cx="${cx}" cy="${cy}" r="9" fill="${stroke}"/>`;
+    } else if(cell.dirs.length>=2){
+      parts+=`<circle cx="${cx}" cy="${cy}" r="5" fill="${stroke}"/>`;
+    }
+  }
+  // source body: small blue square (~22px) on top of the cyan arm center
+  if(cell.source){
+    parts+=`<rect x="21.5" y="21.5" width="22" height="22" rx="5" fill="#3b82f6"/>`;
+  }
+  return `<svg viewBox="0 0 65 65">${parts}</svg>`;
+}
+
+function render(){
+  const connected=computeConnected();
+  let litCount=0;
+  const boardEl=document.getElementById('board');
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const cell=cells[r][c];
+      const el=cell.el;
+      if(cell.block){ continue; }
+      const lit=connected[r][c];
+      if(lit) litCount++;
+      el.innerHTML=svgForCell(cell,lit);
+      el.dataset.dirs=cell.dirs.join('');
+      el.dataset.connected=lit?'1':'0';
+    }
+  }
+  const won = litCount===TOTAL_PIPES;
+  document.getElementById('status').innerHTML=
+    `<b>${litCount}/${TOTAL_PIPES}</b> · 剩余: ${movesLeft} · ${won?'You Win!':'Playing'}`;
+  banner=won;
+  document.getElementById('banner').textContent = won ? '🎉 全部连通!' : '';
+  updateState(connected, litCount, won);
+}
+
+function updateState(connected, litCount, won){
+  const pipes=[];
+  for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+    const cell=cells[r][c];
+    if(cell.block) continue;
+    pipes.push({row:r,col:c,dirs:cell.dirs.slice(),
+      source:cell.source, connected:connected[r][c]});
+  }
+  window.__GAME_STATE__={
+    rows:ROWS, cols:COLS,
+    source:{row:SOURCE.row,col:SOURCE.col},
+    blocks: cells.flat().filter(x=>x.block).map(x=>({row:x.row,col:x.col})),
+    pipes,
+    connectedCount:litCount,
+    totalPipes:TOTAL_PIPES,
+    movesLeft,
+    maxMoves:MAX_MOVES,
+    won
+  };
+}
+
+// ---- Interaction ----
+function onCellClick(cell){
+  if(cell.block) return;          // clicking a block: no-op (E1)
+  if(banner) return;              // locked after win
+  cell.dirs=rotateCW(cell.dirs);  // 90deg CW (C1)
+  movesLeft=Math.max(0,movesLeft-1); // consume a move (C2/D1)
+  render();
+}
+
+function buildDOM(){
+  const boardEl=document.getElementById('board');
+  boardEl.innerHTML='';
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const cell=cells[r][c];
+      const el=document.createElement('div');
+      el.className='cell'+(cell.block?' block':'')+(cell.source?' source':'');
+      el.dataset.row=r; el.dataset.col=c;
+      if(cell.block){
+        const blk=document.createElement('div');
+        blk.className='blk';
+        // fuse adjacent blocks: round only outer corners
+        const isBlk=(rr,cc)=> rr>=0&&rr<ROWS&&cc>=0&&cc<COLS && cells[rr][cc].block;
+        const up=isBlk(r-1,c), dn=isBlk(r+1,c), lf=isBlk(r,c-1), rt=isBlk(r,c+1);
+        const R=12;
+        blk.style.borderTopLeftRadius     = (up||lf)?'0':R+'px';
+        blk.style.borderTopRightRadius    = (up||rt)?'0':R+'px';
+        blk.style.borderBottomLeftRadius  = (dn||lf)?'0':R+'px';
+        blk.style.borderBottomRightRadius = (dn||rt)?'0':R+'px';
+        el.appendChild(blk);
+      }
+      cell.el=el;
+      el.addEventListener('click',()=>onCellClick(cell));
+      boardEl.appendChild(el);
+    }
+  }
+}
+
+function reset(){
+  buildLevel();
+  buildDOM();
+  render();
+}
+
+document.getElementById('reset').addEventListener('click',reset);
+
+// init
+buildLevel();
+buildDOM();
+render();
+</script>
+</body>
+</html>

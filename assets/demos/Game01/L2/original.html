@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Game1_2 Sokoban - L2 Sequence</title>
+  <style>
+    :root {
+      --tile: clamp(30px, 8.2vw, 56px);
+      --ink: #25312e;
+      --wall: #2f6658;
+      --floor: #f4ecd8;
+      --goal: #ef7d65;
+      --box: #f0bd47;
+      --player: #f7faf6;
+      --red: #d94c45;
+      --blue: #3f76c8;
+      --yellow: #d49a28;
+      --green: #3f9b6d;
+      --door: #62508f;
+      --key: #e5b72f;
+    }
+    * { box-sizing: border-box; }
+    body { min-height: 100vh; margin: 0; display: grid; place-items: center; background: #e7efe8; color: var(--ink); font-family: ui-rounded, system-ui, sans-serif; }
+    main { width: min(96vw, 760px); display: grid; gap: 14px; justify-items: center; padding: 18px; }
+    .panel { width: 100%; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+    .status { flex: 1 1 280px; min-height: 44px; padding: 10px 12px; border-radius: 8px; background: #fffaf0; border: 1px solid #d9e1d7; font-weight: 800; line-height: 1.35; }
+    .status.won { background: #ffe5d8; border-color: #efaa93; color: #a74131; }
+    .actions { display: flex; gap: 8px; }
+    button { font: inherit; font-weight: 800; border: 0; border-radius: 8px; cursor: pointer; min-height: 42px; }
+    .restart, .undo { padding: 9px 13px; color: white; background: #26332f; }
+    .undo { background: #4e625d; }
+    .undo:disabled { opacity: .45; cursor: not-allowed; }
+    .board { display: grid; gap: 3px; padding: 10px; border-radius: 12px; background: #24493f; outline: none; box-shadow: 0 14px 30px rgba(20, 54, 45, .22); touch-action: manipulation; }
+    .cell { position: relative; display: grid; place-items: center; width: var(--tile); height: var(--tile); background: var(--floor); border-radius: 5px; overflow: hidden; }
+    .wall { background: linear-gradient(135deg, rgba(255,255,255,.16), transparent), var(--wall); }
+    .goal::before, .goal-red::before, .goal-blue::before, .goal-yellow::before, .goal-green::before { content: ""; width: 48%; height: 48%; border: 3px dashed var(--goal); border-radius: 50%; background: rgba(255,255,255,.16); }
+    .goal-red::before { border-color: var(--red); }
+    .goal-blue::before { border-color: var(--blue); }
+    .goal-yellow::before { border-color: var(--yellow); }
+    .goal-green::before { border-color: var(--green); }
+    .key::before { content: attr(data-key); width: 58%; height: 58%; display: grid; place-items: center; border-radius: 50%; background: var(--key); color: #5c4311; font-weight: 950; border: 3px solid #b3861c; }
+    .key.triggered::before { content: "✓"; background: #ffe28a; }
+    .door::before { content: attr(data-door); width: 74%; height: 74%; display: grid; place-items: center; border-radius: 8px; background: var(--door); color: white; font-weight: 950; border: 3px solid #3d2f5b; }
+    .door.open::before { content: "O"; background: #b9d9cd; color: #214b42; border-color: #75a796; }
+    .box, .player { position: absolute; display: grid; place-items: center; font-weight: 950; }
+    .box { width: 68%; height: 68%; border-radius: 8px; background: var(--box); border: 3px solid #a96524; color: #7b451c; box-shadow: 0 4px 0 rgba(111, 75, 34, .7); }
+    .box.red { background: var(--red); color: white; border-color: #98312c; }
+    .box.blue { background: var(--blue); color: white; border-color: #2b518d; }
+    .box.yellow { background: var(--yellow); color: white; border-color: #8e6418; }
+    .box.green { background: var(--green); color: white; border-color: #2c6c4b; }
+    .box.neutral { background: #9b8364; color: white; border-color: #6b5740; }
+    .box.done { outline: 4px solid #fff6b0; box-shadow: 0 0 0 2px rgba(38, 51, 47, .18); }
+    .player { width: 62%; height: 62%; border-radius: 48% 48% 42% 42%; background: var(--player); border: 3px solid #26364a; box-shadow: 0 4px 0 #26364a; }
+    .controls { display: grid; grid-template-columns: repeat(3, 52px); grid-template-rows: repeat(2, 46px); gap: 8px; }
+    .move { background: white; border: 1px solid #cad7ce; box-shadow: 0 3px 0 #bfcbc2; font-size: 20px; }
+    .move[data-direction="up"] { grid-column: 2; }
+    .move[data-direction="left"] { grid-column: 1; grid-row: 2; }
+    .move[data-direction="down"] { grid-column: 2; grid-row: 2; }
+    .move[data-direction="right"] { grid-column: 3; grid-row: 2; }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="panel">
+      <div id="status" class="status" role="status" aria-live="polite">Playing</div>
+      <div class="actions">
+        <button id="undo" class="undo" type="button">Undo</button>
+        <button id="restart" class="restart" type="button">Restart</button>
+      </div>
+    </section>
+    <section id="board" class="board" role="grid" aria-label="8 by 8 three box Sokoban board" tabindex="0"></section>
+    <section class="controls" aria-label="Move controls">
+      <button class="move" data-direction="up" aria-label="Move up">↑</button>
+      <button class="move" data-direction="left" aria-label="Move left">←</button>
+      <button class="move" data-direction="down" aria-label="Move down">↓</button>
+      <button class="move" data-direction="right" aria-label="Move right">→</button>
+    </section>
+  </main>
+  <script>
+    (() => {
+      const LEVEL = {"name": "L2 三箱顺序版", "rows": 8, "cols": 8, "map": ["########", "# . .  #", "# # $  #", "##   #.#", "# #  @ #", "# $ $ ##", "#      #", "########"], "colored": false, "keys": false, "extraGoals": []};
+      const colorNames = { R: 'red', r: 'red', B: 'blue', b: 'blue', Y: 'yellow', y: 'yellow', G: 'green', g: 'green' };
+      const keyIds = { K: 'A', L: 'B' };
+      const doorIds = { A: 'A', D: 'B' };
+      const dirs = { up: [-1,0], down: [1,0], left: [0,-1], right: [0,1] };
+      const keyMap = { ArrowUp:'up', ArrowDown:'down', ArrowLeft:'left', ArrowRight:'right', w:'up', W:'up', s:'down', S:'down', a:'left', A:'left', d:'right', D:'right' };
+      const board = document.querySelector('#board');
+      const statusEl = document.querySelector('#status');
+      const undoBtn = document.querySelector('#undo');
+      let state;
+      let history = [];
+
+      function clone(value) { return JSON.parse(JSON.stringify(value)); }
+      function same(a,b) { return a && b && a.row === b.row && a.col === b.col; }
+      function parse() {
+        const walls = [], boxes = [], goals = [], keys = [], doors = [];
+        let player = null;
+        LEVEL.map.forEach((line, row) => [...line].forEach((ch, col) => {
+          if (ch === '#') walls.push([row,col]);
+          if (ch === '.') goals.push({ row, col });
+          if ('RBYG'.includes(ch)) goals.push({ row, col, color: colorNames[ch] });
+          if (ch === '$') boxes.push({ row, col, color: LEVEL.keys ? 'neutral' : 'plain', role: LEVEL.keys ? 'keyBox' : 'box' });
+          if ('rbyg'.includes(ch)) boxes.push({ row, col, color: colorNames[ch] });
+          if (ch === '@') player = { row, col };
+          if (keyIds[ch]) keys.push({ id: keyIds[ch], row, col, triggered: false });
+          if (doorIds[ch]) doors.push({ id: doorIds[ch], row, col, open: false });
+        }));
+        (LEVEL.extraGoals || []).forEach(goal => goals.push({ ...goal }));
+        return { rows: LEVEL.rows, cols: LEVEL.cols, walls, boxes, goals, keys, doors, player, moves: 0, pushes: 0, status: 'playing' };
+      }
+      function wallAt(r,c) { return state.walls.some(([wr,wc]) => wr === r && wc === c); }
+      function boxAt(r,c) { return state.boxes.findIndex(b => b.row === r && b.col === c); }
+      function goalAt(r,c) { return state.goals.find(g => g.row === r && g.col === c); }
+      function doorAt(r,c) { return state.doors.find(d => d.row === r && d.col === c); }
+      function keyAt(r,c) { return state.keys.find(k => k.row === r && k.col === c); }
+      function blocked(r,c) {
+        const door = doorAt(r,c);
+        return r < 0 || c < 0 || r >= state.rows || c >= state.cols || wallAt(r,c) || (door && !door.open);
+      }
+      function matchingGoal(box) {
+        if (box.color === 'neutral') return false;
+        return state.goals.some(goal => same(box, goal) && (!LEVEL.colored || goal.color === box.color));
+      }
+      function boxComplete(box) {
+        if (box.color === 'neutral') return true;
+        if (LEVEL.colored) return matchingGoal(box);
+        return state.goals.some(goal => same(box, goal));
+      }
+      function triggerKeys() {
+        for (const key of state.keys) {
+          if (key.triggered) continue;
+          const playerOnKey = same(state.player, key);
+          const boxOnKey = state.boxes.some(box => same(box, key));
+          if (playerOnKey || boxOnKey) {
+            key.triggered = true;
+            state.doors.filter(door => door.id === key.id).forEach(door => { door.open = true; });
+          }
+        }
+      }
+      function won() {
+        const boxesDone = state.boxes.every(boxComplete);
+        const keysDone = state.keys.every(key => key.triggered);
+        const doorsDone = state.doors.every(door => door.open);
+        return boxesDone && keysDone && doorsDone;
+      }
+      function publish() { window.__GAME_STATE__ = clone(state); }
+      function statusText(isWon) {
+        const keyText = state.keys.length ? ` · keys ${state.keys.filter(k => k.triggered).length}/${state.keys.length}` : '';
+        const doorText = state.doors.length ? ` · doors ${state.doors.filter(d => d.open).length}/${state.doors.length}` : '';
+        return isWon ? `You win! · moves ${state.moves} · pushes ${state.pushes}` : `Playing · moves ${state.moves} · pushes ${state.pushes}${keyText}${doorText}`;
+      }
+      function render() {
+        board.style.gridTemplateColumns = `repeat(${state.cols}, var(--tile))`;
+        board.style.gridTemplateRows = `repeat(${state.rows}, var(--tile))`;
+        board.replaceChildren();
+        for (let r = 0; r < state.rows; r++) for (let c = 0; c < state.cols; c++) {
+          const cell = document.createElement('div');
+          cell.className = 'cell'; cell.role = 'gridcell'; cell.dataset.row = r; cell.dataset.col = c;
+          if (wallAt(r,c)) cell.classList.add('wall');
+          const goal = goalAt(r,c);
+          if (goal && !wallAt(r,c)) cell.classList.add(goal.color ? `goal-${goal.color}` : 'goal');
+          const key = keyAt(r,c);
+          if (key) { cell.classList.add('key'); cell.dataset.key = key.id; if (key.triggered) cell.classList.add('triggered'); }
+          const door = doorAt(r,c);
+          if (door) { cell.classList.add('door'); cell.dataset.door = door.id; if (door.open) cell.classList.add('open'); }
+          const bi = boxAt(r,c);
+          if (bi >= 0) {
+            const b = state.boxes[bi];
+            const done = boxComplete(b) && b.color !== 'neutral';
+            const box = document.createElement('div');
+            box.className = `box ${b.color || ''}` + (done ? ' done' : '');
+            box.ariaLabel = done ? `${b.color || 'neutral'} box on goal` : `${b.color || 'neutral'} box`;
+            box.textContent = done ? '✓' : (b.color === 'neutral' ? 'K' : '+');
+            cell.append(box);
+          }
+          if (same(state.player, { row:r, col:c })) {
+            const p = document.createElement('div'); p.className = 'player'; p.ariaLabel = 'player'; cell.append(p);
+          }
+          board.append(cell);
+        }
+        const isWon = state.status === 'won';
+        statusEl.textContent = statusText(isWon);
+        statusEl.classList.toggle('won', isWon);
+        undoBtn.disabled = history.length === 0 || isWon;
+        publish();
+      }
+      function move(dir) {
+        if (state.status === 'won') return;
+        const [dr, dc] = dirs[dir] || [];
+        if (dr === undefined) return;
+        const nr = state.player.row + dr, nc = state.player.col + dc;
+        if (blocked(nr,nc)) return;
+        const bi = boxAt(nr,nc);
+        const before = clone(state);
+        let pushed = false;
+        if (bi >= 0) {
+          const br = nr + dr, bc = nc + dc;
+          if (blocked(br,bc) || boxAt(br,bc) >= 0) return;
+          state.boxes[bi] = { ...state.boxes[bi], row: br, col: bc };
+          pushed = true;
+        }
+        state.player = { row: nr, col: nc };
+        state.moves += 1;
+        if (pushed) state.pushes += 1;
+        triggerKeys();
+        if (won()) state.status = 'won';
+        history.push(before);
+        render();
+      }
+      function undo() {
+        if (!history.length || state.status === 'won') return;
+        state = history.pop();
+        render();
+        board.focus({ preventScroll: true });
+      }
+      function restart() { state = parse(); history = []; render(); board.focus({ preventScroll: true }); }
+      document.addEventListener('keydown', e => {
+        if (e.key === 'z' || e.key === 'Z') { e.preventDefault(); undo(); return; }
+        const dir = keyMap[e.key];
+        if (dir) { e.preventDefault(); move(dir); }
+      });
+      document.querySelectorAll('.move').forEach(btn => btn.addEventListener('click', () => { move(btn.dataset.direction); board.focus({ preventScroll: true }); }));
+      document.querySelector('#restart').addEventListener('click', restart);
+      undoBtn.addEventListener('click', undo);
+      restart();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Memory Cards</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #eef2f6;
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    color: #243b53;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 28px;
+  }
+  h1 {
+    font-size: 30px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    color: #243b53;
+    margin-bottom: 14px;
+  }
+  .statusbar {
+    display: flex;
+    align-items: center;
+    gap: 110px;
+    margin-bottom: 18px;
+    font-size: 17px;
+  }
+  .statusbar .moves { min-width: 110px; text-align: left; }
+  .statusbar .pairs { min-width: 110px; text-align: center; }
+  #newGameBtn {
+    padding: 7px 20px;
+    font-size: 15px;
+    color: #243b53;
+    background: #ffffff;
+    border: 2px solid #64748b;
+    border-radius: 8px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  #newGameBtn:hover { background: #f1f5f9; }
+
+  .board {
+    display: grid;
+    grid-template-columns: repeat(4, 100px);
+    grid-template-rows: repeat(4, 92px);
+    gap: 14px;
+    background: transparent;
+    padding: 0;
+  }
+  .card {
+    width: 100px;
+    height: 92px;
+    border-radius: 12px;
+    cursor: pointer;
+    perspective: 600px;
+    position: relative;
+  }
+  .card-inner {
+    position: absolute;
+    inset: 0;
+    transition: transform 0.3s;
+    transform-style: preserve-3d;
+  }
+  .card.flipped .card-inner,
+  .card.matched .card-inner {
+    transform: rotateY(180deg);
+  }
+  .face {
+    position: absolute;
+    inset: 0;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+  }
+  .face.back {
+    background: #243b53;
+    color: #93c5fd;
+    font-size: 34px;
+  }
+  .face.back::before { content: "✦"; }
+  .face.front {
+    background: #f4f7fb;
+    border: 2px solid #cbd5e1;
+    transform: rotateY(180deg);
+    font-size: 42px;
+  }
+  .card.matched .face.front {
+    background: #dcfce7;
+    border-color: #4ade80;
+  }
+  .card.matched { cursor: default; }
+  .card.flipped:not(.matched) { cursor: default; }
+
+  #winBanner {
+    margin-top: 22px;
+    font-size: 20px;
+    font-weight: 600;
+    color: #16a34a;
+    visibility: hidden;
+  }
+  #winBanner.show { visibility: visible; }
+</style>
+</head>
+<body>
+  <h1>Memory Cards</h1>
+  <div class="statusbar">
+    <div class="moves">Moves: <span id="moves">0</span></div>
+    <div class="pairs">Pairs: <span id="pairs">0</span>/8</div>
+    <button id="newGameBtn">New Game</button>
+  </div>
+  <div class="board" id="board"></div>
+  <div id="winBanner">You Win!</div>
+
+<script>
+(function () {
+  const SYMBOLS = ["🍎","🚗","🐱","🌵","⚽","🎈","🐟","⭐"];
+  const ROWS = 4, COLS = 4;
+  const boardEl = document.getElementById("board");
+  const movesEl = document.getElementById("moves");
+  const pairsEl = document.getElementById("pairs");
+  const winBanner = document.getElementById("winBanner");
+  const newGameBtn = document.getElementById("newGameBtn");
+
+  let deck = [];            // length 16, symbol per cell index
+  let flipped = [];         // currently face-up unmatched indices
+  let matched = [];         // boolean[16]
+  let moves = 0;
+  let pairs = 0;
+  let lock = false;         // lock during mismatch timeout
+  let won = false;
+
+  function shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  function buildDeck() {
+    const d = [];
+    SYMBOLS.forEach(s => { d.push(s, s); });
+    return shuffle(d);
+  }
+
+  function cellIndex(r, c) { return r * COLS + c; }
+
+  function render() {
+    boardEl.innerHTML = "";
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const idx = cellIndex(r, c);
+        const card = document.createElement("div");
+        card.className = "card";
+        card.dataset.row = r;
+        card.dataset.col = c;
+        card.dataset.symbol = deck[idx];
+        card.dataset.index = idx;
+
+        const inner = document.createElement("div");
+        inner.className = "card-inner";
+
+        const back = document.createElement("div");
+        back.className = "face back";
+
+        const front = document.createElement("div");
+        front.className = "face front";
+        front.textContent = deck[idx];
+
+        inner.appendChild(back);
+        inner.appendChild(front);
+        card.appendChild(inner);
+
+        if (matched[idx]) {
+          card.classList.add("matched");
+          card.dataset.state = "matched";
+        } else if (flipped.includes(idx)) {
+          card.classList.add("flipped");
+          card.dataset.state = "flipped";
+        } else {
+          card.dataset.state = "down";
+        }
+
+        card.addEventListener("click", () => onCardClick(idx));
+        boardEl.appendChild(card);
+      }
+    }
+    movesEl.textContent = moves;
+    pairsEl.textContent = pairs;
+    winBanner.classList.toggle("show", won);
+    updateState();
+  }
+
+  function updateState() {
+    const cards = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) {
+        const idx = cellIndex(r, c);
+        row.push({
+          row: r,
+          col: c,
+          symbol: deck[idx],
+          state: matched[idx] ? "matched" : (flipped.includes(idx) ? "flipped" : "down")
+        });
+      }
+      cards.push(row);
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      cards: cards,
+      moves: moves,
+      pairs: pairs,
+      totalPairs: 8,
+      won: won,
+      flipped: flipped.slice(),
+      locked: lock
+    };
+  }
+
+  function onCardClick(idx) {
+    if (lock || won) return;
+    if (matched[idx]) return;
+    if (flipped.includes(idx)) return;
+    if (flipped.length >= 2) return;
+
+    flipped.push(idx);
+    render();
+
+    if (flipped.length === 2) {
+      moves++;
+      const [a, b] = flipped;
+      if (deck[a] === deck[b]) {
+        matched[a] = true;
+        matched[b] = true;
+        pairs++;
+        flipped = [];
+        if (pairs === 8) won = true;
+        render();
+      } else {
+        lock = true;
+        render();
+        setTimeout(() => {
+          flipped = [];
+          lock = false;
+          render();
+        }, 900);
+      }
+    }
+  }
+
+  function newGame() {
+    deck = buildDeck();
+    flipped = [];
+    matched = new Array(16).fill(false);
+    moves = 0;
+    pairs = 0;
+    lock = false;
+    won = false;
+    render();
+  }
+
+  newGameBtn.addEventListener("click", newGame);
+  newGame();
+})();
+</script>
+</body>
+</html>

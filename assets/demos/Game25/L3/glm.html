@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Game25</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 720px; overflow: hidden; }
+  body {
+    background: #f3efe5;
+    font-family: "Trebuchet MS", "Segoe UI", Verdana, sans-serif;
+    position: relative;
+  }
+
+  /* ===== Header ===== */
+  #header {
+    position: absolute; top: 0; left: 0;
+    width: 1280px; height: 148px;
+  }
+  /* brand logo (overlapping rings) */
+  #logo {
+    position: absolute; top: 22px; left: 196px;
+    width: 96px; height: 44px;
+  }
+  #logo svg { display: block; }
+  /* title text */
+  #title {
+    position: absolute; top: 28px; left: 308px;
+    color: #21180e;
+    font-size: 30px; font-weight: 900;
+    letter-spacing: 2px;
+    line-height: 1;
+  }
+  #title .sub {
+    display: block;
+    font-size: 13px; font-weight: 600;
+    color: #6f6553; letter-spacing: 3px;
+    margin-top: 4px;
+  }
+  /* header label (red/dark text shown above board when piece selected) */
+  #labelArea {
+    position: absolute; top: 95px; left: 835px;
+    width: 170px; height: 50px;
+    font-size: 11px; font-weight: 800; letter-spacing: 1px;
+    text-align: center; line-height: 1.1;
+  }
+  #labelArea .row1, #labelArea .row2 { display: block; }
+  #labelArea.active { color: #bb2323; }
+  #labelArea.inactive { color: #21180e; }
+  /* right icon (sound/info box) */
+  #rightIcon {
+    position: absolute; top: 30px; left: 940px;
+    width: 95px; height: 26px;
+    border: 2px solid #21180e; border-radius: 3px;
+    color: #21180e; font-size: 9px; font-weight: 800;
+    display: flex; align-items: center; justify-content: center;
+    letter-spacing: 1px;
+  }
+
+  /* ===== Side strip (tan vertical bar) ===== */
+  #sideStrip {
+    position: absolute; top: 83px; left: 84px;
+    width: 164px; height: 607px;
+    background: #efe8d8;
+    border: 1px solid #d8c9a8;
+    border-radius: 2px;
+  }
+
+  /* ===== Board frame ===== */
+  #boardFrame {
+    position: absolute; top: 148px; left: 248px;
+    width: 784px; height: 572px;
+    background: #e6bb66;      /* orange cell base */
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 4px #d9a85c, 0 0 0 3px #b8893e;
+  }
+
+  /* ===== Grid ===== */
+  #grid {
+    position: absolute; top: 41px; left: 41px;
+    width: 700px; height: 500px;
+    display: grid;
+    grid-template-columns: repeat(14, 50px);
+    grid-template-rows: repeat(10, 50px);
+  }
+  .cell {
+    width: 50px; height: 50px;
+    background: #e6bb66;
+    border-right: 2px solid #785324;
+    border-bottom: 2px solid #785324;
+    position: relative;
+  }
+  /* remove outermost borders to keep grid clean; the frame provides edges */
+  .cell[data-col="13"] { border-right: none; }
+  .cell[data-row="9"] { border-bottom: none; }
+
+  /* selected (diagonal highlight) */
+  .cell.selected {
+    background:
+      linear-gradient(135deg, #3d2a14 0%, #5a3d1c 18%, #7a5526 32%, #a07a3a 48%, #c9a25c 64%, #e6bb66 80%);
+  }
+
+  /* piece (2x2) wrapper */
+  .piece {
+    position: absolute;
+    width: 102px; height: 102px;
+    pointer-events: auto;
+    z-index: 2;
+  }
+  .piece svg {
+    width: 102px; height: 102px;
+    display: block;
+  }
+
+  /* bottom info bar (board under) */
+  #footer {
+    position: absolute; top: 700px; left: 0;
+    width: 1280px; height: 20px;
+  }
+</style>
+</head>
+<body>
+
+<div id="header">
+  <div id="logo">
+    <svg width="96" height="44" viewBox="0 0 96 44">
+      <circle cx="34" cy="22" r="20" fill="none" stroke="#21180e" stroke-width="5"/>
+      <circle cx="62" cy="22" r="20" fill="none" stroke="#21180e" stroke-width="5"/>
+    </svg>
+  </div>
+  <div id="title">
+    GAME<span style="color:#a07a3a">25</span>
+    <span class="sub">PUZZLE BOARD</span>
+  </div>
+  <div id="labelArea inactive" class="inactive">
+    <span class="row1">SELECT A PIECE</span>
+    <span class="row2">OR PLACE A TILE</span>
+  </div>
+  <div id="rightIcon">SOUND ON</div>
+</div>
+
+<div id="sideStrip"></div>
+
+<div id="boardFrame">
+  <div id="grid"></div>
+</div>
+
+<div id="footer"></div>
+
+<script>
+(function(){
+  const COLS = 14, ROWS = 10;
+  // predefined H-shape pieces: top-left anchor (row, col), label type
+  const PRESET = [
+    {row:3, col:6, type:'player', name:'BLOCK 1'},
+    {row:6, col:3, type:'player', name:'BLOCK 2'},
+    {row:6, col:9, type:'player', name:'BLOCK 3'},
+    {row:9, col:6, type:'goal',   name:'TARGET'},
+  ];
+
+  const grid = document.getElementById('grid');
+  const boardFrame = document.getElementById('boardFrame');
+  const labelArea = document.getElementById('labelArea');
+  const cells = [];
+
+  // build grid cells
+  for (let r=0; r<ROWS; r++){
+    for (let col=0; col<COLS; col++){
+      const d = document.createElement('div');
+      d.className = 'cell';
+      d.dataset.row = r; d.dataset.col = col;
+      d.addEventListener('click', onCellClick);
+      grid.appendChild(d);
+      cells.push(d);
+    }
+  }
+  const cellAt = (r,c)=> cells[r*COLS+c];
+
+  // state
+  let placed = {};      // key "r,c" -> piece element (top-left anchor)
+  let selected = null;  // {row,col}
+  let selectedPiece = null; // preset piece clicked (for label)
+
+  function cellKey(r,c){ return r+','+c; }
+
+  function pieceAt(r,c){
+    // a 2x2 piece with anchor (ar,ac) occupies ar..ar+1, ac..ac+1
+    for (let k in placed){
+      const [ar,ac] = k.split(',').map(Number);
+      if (r>=ar && r<=ar+1 && c>=ac && c<=ac+1) return {anchor:{row:ar,col:ac}, el:placed[k]};
+    }
+    for (const p of PRESET){
+      if (r>=p.row && r<=p.row+1 && c>=p.col && c<=p.col+1) return {anchor:{row:p.row,col:p.col}, preset:p, el:p._el};
+    }
+    return null;
+  }
+
+  function buildPiece(p){
+    const el = document.createElement('div');
+    el.className = 'piece ' + (p.shape==='diamond'?'diamond':'h-shape');
+    el.dataset.type = p.type || 'gen';
+    el.dataset.name = p.name || 'TILE';
+    const isH = p.shape !== 'diamond';
+    // build the piece SVG (102x102) matching the observed H / diamond piece graphics
+    const svg =
+      '<svg viewBox="0 0 102 102" xmlns="http://www.w3.org/2000/svg">' +
+        '<rect x="0" y="0" width="102" height="102" fill="#efdcad"/>' +            /* tile fill */
+        '<rect x="0" y="0" width="102" height="3" fill="#6f4a1e"/>' +              /* top border */
+        '<rect x="0" y="99" width="102" height="3" fill="#6f4a1e"/>' +             /* bottom border */
+        '<rect x="0" y="0" width="3" height="102" fill="#6f4a1e"/>' +             /* left border */
+        '<rect x="99" y="0" width="3" height="102" fill="#6f4a1e"/>' +            /* right border */
+        '<rect x="49" y="0" width="4" height="102" fill="#4a3010"/>' +            /* central vertical divider */
+        '<rect x="0" y="49" width="102" height="3" fill="#6f4a1e"/>' +            /* mid full-width horizontal divider */
+        (isH
+          ? '<rect x="33" y="35" width="36" height="14" fill="#3d2810"/>' +       /* upper central bar */
+            '<rect x="33" y="53" width="36" height="14" fill="#3d2810"/>' +       /* lower central bar */
+            '<rect x="14" y="5" width="9" height="5" fill="#5a3d1c"/>' +          /* top-left connector */
+            '<rect x="79" y="5" width="9" height="5" fill="#5a3d1c"/>'             /* top-right connector */
+          : '<polygon points="51,4 71,22 71,46 31,46 31,22" fill="#3d2810"/>' +   /* diamond (top half) */
+            '<polygon points="51,8 67,22 67,42 35,42 35,22" fill="#5a3d1c"/>'
+        ) +
+      '</svg>';
+    el.innerHTML = svg;
+    el.addEventListener('click', function(e){
+      e.stopPropagation();
+      onPieceClick(p);
+    });
+    return el;
+  }
+
+  function placePiece(p){
+    const el = buildPiece(p);
+    // position piece at top-left of cell (row,col); #grid sits at (41,41) inside #boardFrame
+    el.style.left = (41 + p.col * 50) + 'px';
+    el.style.top = (41 + p.row * 50) + 'px';
+    boardFrame.appendChild(el);
+    if (p.preset) { p._el = el; }
+    else { placed[cellKey(p.row,p.col)] = el; }
+    return el;
+  }
+
+  // place predefined pieces
+  PRESET.forEach(p=>{
+    p.shape='h'; p.preset=true;
+    placePiece(p);
+  });
+
+  function onPieceClick(p){
+    selected = null;
+    clearSelectedHighlight();
+    selectedPiece = p;
+    showLabel(p);
+    syncState();
+  }
+
+  function onCellClick(e){
+    const r = +e.currentTarget.dataset.row;
+    const c = +e.currentTarget.dataset.col;
+    // ignore if a piece occupies this cell
+    if (pieceAt(r,c)) { return; }
+
+    if (selected === null){
+      // select this cell
+      selected = {row:r, col:c};
+      clearSelectedHighlight();
+      cellAt(r,c).classList.add('selected');
+      selectedPiece = null;
+      showLabel(null);
+    } else {
+      // confirm: try to generate a 2x2 piece with anchor (r-1, c-1)
+      const ar = selected.row - 1;
+      const ac = selected.col - 1;
+      selected = null;
+      clearSelectedHighlight();
+      // validity: anchor in range and cells free
+      if (ar>=0 && ac>=0 && ar+1<ROWS && ac+1<COLS){
+        const free = !pieceAt(ar,ac) && !pieceAt(ar,ac+1) && !pieceAt(ar+1,ac) && !pieceAt(ar+1,ac+1);
+        if (free){
+          placePiece({row:ar, col:ac, shape:'diamond', type:'gen', name:'TILE '+cellKey(ar,ac)});
+        }
+      }
+      selectedPiece = null;
+      showLabel(null);
+    }
+    syncState();
+  }
+
+  function clearSelectedHighlight(){
+    cells.forEach(c=>c.classList.remove('selected'));
+  }
+
+  function showLabel(p){
+    labelArea.className = '';
+    if (!p){
+      labelArea.classList.add('inactive');
+      labelArea.querySelector('.row1').textContent = 'SELECT A PIECE';
+      labelArea.querySelector('.row2').textContent = 'OR PLACE A TILE';
+    } else if (p.type==='player'){
+      labelArea.classList.add('active');
+      labelArea.querySelector('.row1').textContent = p.name;
+      labelArea.querySelector('.row2').textContent = 'PLACED';
+    } else if (p.type==='goal'){
+      labelArea.classList.add('inactive');
+      labelArea.querySelector('.row1').textContent = p.name;
+      labelArea.querySelector('.row2').textContent = '';
+    } else {
+      labelArea.classList.add('inactive');
+      labelArea.querySelector('.row1').textContent = p.name || 'TILE';
+      labelArea.querySelector('.row2').textContent = '';
+    }
+  }
+
+  function syncState(){
+    const pieces = [];
+    PRESET.forEach(p=>{
+      pieces.push({row:p.row, col:p.col, shape:'h', type:p.type, name:p.name});
+    });
+    for (let k in placed){
+      const [r,c]=k.split(',').map(Number);
+      pieces.push({row:r, col:c, shape:'diamond', type:'gen'});
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS, cols: COLS,
+      selected: selected,
+      selectedPiece: selectedPiece ? {row:selectedPiece.row, col:selectedPiece.col, type:selectedPiece.type, name:selectedPiece.name} : null,
+      pieces: pieces,
+      pieceCount: pieces.length,
+      generatedCount: Object.keys(placed).length,
+    };
+  }
+  syncState();
+})();
+</script>
+</body>
+</html>

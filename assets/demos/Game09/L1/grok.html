@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PIPES</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #0d1117;
+    color: #c8d0dc;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+  #app {
+    width: 1280px; height: 720px;
+    margin: 0 auto;
+    position: relative;
+    background: #0d1117;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    padding-top: 28px;
+  }
+  #title {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 0.35em;
+    color: #6ea8e8;
+    text-shadow: 0 0 12px rgba(80,140,220,0.45);
+    margin-bottom: 18px;
+    height: 28px;
+    line-height: 28px;
+  }
+  #board-wrap {
+    position: relative;
+    width: 520px;
+    height: 520px;
+  }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    grid-template-rows: repeat(4, 1fr);
+    width: 100%;
+    height: 100%;
+    gap: 0;
+    background: #0a0e14;
+    border: 3px solid #64748b;
+    box-shadow: 0 0 0 1px #1a2332, inset 0 0 40px rgba(0,0,0,0.5);
+  }
+  .cell {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    background: #0b1018;
+    border: 1px solid #1c2533;
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .cell:hover { background: #101826; }
+  .cell.filled { background: #0e1520; }
+  .cell.won { cursor: default; }
+
+  /* pipe arms drawn with absolute divs */
+  .pipe {
+    position: absolute;
+    background: #64748b;
+    border-radius: 3px;
+    pointer-events: none;
+    transition: background 0.15s ease, box-shadow 0.15s ease;
+  }
+  .pipe.flow {
+    background: #3b82f6;
+    box-shadow: 0 0 10px rgba(59,130,246,0.7), inset 0 0 4px rgba(150,200,255,0.5);
+  }
+  .pipe.arm-n {
+    left: 50%; top: 0;
+    width: 22px; height: calc(50% + 11px);
+    transform: translateX(-50%);
+    border-radius: 4px 4px 2px 2px;
+  }
+  .pipe.arm-s {
+    left: 50%; bottom: 0;
+    width: 22px; height: calc(50% + 11px);
+    transform: translateX(-50%);
+    border-radius: 2px 2px 4px 4px;
+  }
+  .pipe.arm-w {
+    top: 50%; left: 0;
+    height: 22px; width: calc(50% + 11px);
+    transform: translateY(-50%);
+    border-radius: 4px 2px 2px 4px;
+  }
+  .pipe.arm-e {
+    top: 50%; right: 0;
+    height: 22px; width: calc(50% + 11px);
+    transform: translateY(-50%);
+    border-radius: 2px 4px 4px 2px;
+  }
+  .pipe.hub {
+    left: 50%; top: 50%;
+    width: 28px; height: 28px;
+    transform: translate(-50%, -50%);
+    border-radius: 6px;
+  }
+  .source-marker {
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 36px; height: 36px;
+    transform: translate(-50%, -50%);
+    border-radius: 8px;
+    background: #2f6fde;
+    box-shadow: 0 0 14px rgba(47,111,222,0.85), inset 0 0 8px rgba(120,180,255,0.5);
+    z-index: 3;
+    pointer-events: none;
+  }
+  .flow-tip {
+    position: absolute;
+    width: 34px; height: 14px;
+    background: #22d3ee;
+    border-radius: 4px;
+    box-shadow: 0 0 12px rgba(34,211,238,0.9);
+    z-index: 4;
+    pointer-events: none;
+    transition: left 0.12s ease, top 0.12s ease, width 0.12s ease, height 0.12s ease;
+  }
+  .flow-tip.v {
+    width: 14px; height: 34px;
+  }
+  #status {
+    margin-top: 16px;
+    min-height: 28px;
+    font-size: 18px;
+    color: #8ab4f8;
+    letter-spacing: 0.08em;
+  }
+  #status.win {
+    color: #34d399;
+    text-shadow: 0 0 10px rgba(52,211,153,0.5);
+  }
+  #hint {
+    margin-top: 6px;
+    font-size: 13px;
+    color: #4b5568;
+  }
+  button#reset-btn {
+    margin-top: 14px;
+    background: #1a2332;
+    color: #9fb4d0;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 8px 22px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  button#reset-btn:hover { background: #243044; color: #cfe0f5; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">PIPES</div>
+  <div id="board-wrap">
+    <div id="board" aria-label="pipes board"></div>
+    <div id="flow-tip" class="flow-tip" hidden></div>
+  </div>
+  <div id="status"></div>
+  <div id="hint">Click a tile to rotate · Connect pipes to fill every tile</div>
+  <button id="reset-btn" type="button">Reset</button>
+</div>
+<script>
+(function () {
+  const ROWS = 4, COLS = 4;
+  // Pipe bit flags: N=1 E=2 S=4 W=8
+  const N = 1, E = 2, S = 4, W = 8;
+  const DIR = { N: 1, E: 2, S: 4, W: 8 };
+  const OPP = { N: 'S', E: 'W', S: 'N', W: 'E' };
+  const DELTA = { N: [-1, 0], E: [0, 1], S: [1, 0], W: [0, -1] };
+
+  // Observed initial layout from screenshots (openings per cell).
+  // Each value is a bitmask of N/E/S/W openings.
+  // Derived from visible gray pipe segments on the 4x4 board.
+  const INITIAL = [
+    [N|S|W, N|E|S, N|S|W, N],
+    [N|E,   N|W,   N|E,   E|S|W],
+    [E|W,   S|W,   S,     N|E],
+    [E|W,   N|E|S|W, N|E|S|W, E|W],
+  ];
+
+  // Source sits on the shared corner of cells around (1,1)-(2,2); we treat
+  // cell (1,1) as the primary source tile for flow, matching the blue block.
+  const SOURCE = { r: 1, c: 1 };
+
+  let tiles = [];
+  let flows = [];
+  let won = false;
+  let tipDir = 'W'; // cyan tip faces left initially
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const tipEl = document.getElementById('flow-tip');
+  const resetBtn = document.getElementById('reset-btn');
+
+  function rotateMask(mask) {
+    // 90° clockwise: N->E->S->W->N
+    let out = 0;
+    if (mask & N) out |= E;
+    if (mask & E) out |= S;
+    if (mask & S) out |= W;
+    if (mask & W) out |= N;
+    return out;
+  }
+
+  function openings(mask) {
+    const o = [];
+    if (mask & N) o.push('N');
+    if (mask & E) o.push('E');
+    if (mask & S) o.push('S');
+    if (mask & W) o.push('W');
+    return o;
+  }
+
+  function typeName(mask) {
+    const n = openings(mask).length;
+    if (n === 0) return 'empty';
+    if (n === 1) return 'end';
+    if (n === 2) {
+      if ((mask === (N|S)) || (mask === (E|W))) return 'straight';
+      return 'corner';
+    }
+    if (n === 3) return 'tee';
+    return 'cross';
+  }
+
+  function cloneInitial() {
+    return INITIAL.map(row => row.slice());
+  }
+
+  function buildBoard() {
+    boardEl.innerHTML = '';
+    boardEl.style.gridTemplateColumns = `repeat(${COLS}, 1fr)`;
+    boardEl.style.gridTemplateRows = `repeat(${ROWS}, 1fr)`;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.row = String(r);
+        cell.dataset.col = String(c);
+        cell.dataset.mask = String(tiles[r][c]);
+        cell.dataset.type = typeName(tiles[r][c]);
+        cell.dataset.openings = openings(tiles[r][c]).join(',');
+        cell.dataset.flow = '0';
+        if (r === SOURCE.r && c === SOURCE.c) cell.dataset.source = '1';
+        cell.addEventListener('click', () => onCellClick(r, c));
+        boardEl.appendChild(cell);
+        renderPipe(cell, r, c);
+      }
+    }
+  }
+
+  function renderPipe(cell, r, c) {
+    cell.innerHTML = '';
+    const mask = tiles[r][c];
+    const flowing = flows[r] && flows[r][c];
+
+    const hub = document.createElement('div');
+    hub.className = 'pipe hub' + (flowing ? ' flow' : '');
+    cell.appendChild(hub);
+
+    for (const d of openings(mask)) {
+      const arm = document.createElement('div');
+      arm.className = 'pipe arm-' + d.toLowerCase() + (flowing ? ' flow' : '');
+      arm.dataset.dir = d;
+      cell.appendChild(arm);
+    }
+
+    if (r === SOURCE.r && c === SOURCE.c) {
+      const src = document.createElement('div');
+      src.className = 'source-marker';
+      cell.appendChild(src);
+    }
+
+    cell.dataset.mask = String(mask);
+    cell.dataset.type = typeName(mask);
+    cell.dataset.openings = openings(mask).join(',');
+    cell.dataset.flow = flowing ? '1' : '0';
+    cell.classList.toggle('filled', !!flowing);
+    cell.classList.toggle('won', won);
+  }
+
+  function refreshAll() {
+    const cells = boardEl.querySelectorAll('.cell');
+    cells.forEach(cell => {
+      const r = +cell.dataset.row;
+      const c = +cell.dataset.col;
+      renderPipe(cell, r, c);
+    });
+    updateTip();
+    updateStatus();
+    syncState();
+  }
+
+  function connected(r, c, dir) {
+    const mask = tiles[r][c];
+    if (!(mask & DIR[dir])) return false;
+    const [dr, dc] = DELTA[dir];
+    const nr = r + dr, nc = c + dc;
+    if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) return false;
+    const back = OPP[dir];
+    return !!(tiles[nr][nc] & DIR[back]);
+  }
+
+  function computeFlow() {
+    flows = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+    const q = [[SOURCE.r, SOURCE.c]];
+    flows[SOURCE.r][SOURCE.c] = true;
+    while (q.length) {
+      const [r, c] = q.shift();
+      for (const d of ['N', 'E', 'S', 'W']) {
+        if (!connected(r, c, d)) continue;
+        const [dr, dc] = DELTA[d];
+        const nr = r + dr, nc = c + dc;
+        if (!flows[nr][nc]) {
+          flows[nr][nc] = true;
+          q.push([nr, nc]);
+        }
+      }
+    }
+    // tip faces first open flowing direction preference W,N,E,S matching start
+    const sr = SOURCE.r, sc = SOURCE.c;
+    const order = ['W', 'N', 'E', 'S'];
+    tipDir = 'W';
+    for (const d of order) {
+      if (tiles[sr][sc] & DIR[d]) {
+        // prefer a direction that actually connects if possible
+        if (connected(sr, sc, d)) { tipDir = d; break; }
+        tipDir = d;
+      }
+    }
+    // win when every non-empty tile is filled
+    let total = 0, filled = 0;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (tiles[r][c] === 0) continue;
+        total++;
+        if (flows[r][c]) filled++;
+      }
+    }
+    won = total > 0 && filled === total;
+  }
+
+  function updateTip() {
+    const cell = boardEl.querySelector(
+      `.cell[data-row="${SOURCE.r}"][data-col="${SOURCE.c}"]`
+    );
+    if (!cell) { tipEl.hidden = true; return; }
+    const rect = cell.getBoundingClientRect();
+    const wrap = document.getElementById('board-wrap').getBoundingClientRect();
+    const cx = rect.left - wrap.left + rect.width / 2;
+    const cy = rect.top - wrap.top + rect.height / 2;
+    tipEl.hidden = false;
+    tipEl.classList.remove('v');
+    let left = cx, top = cy, w = 34, h = 14;
+    if (tipDir === 'W') { left = cx - 42; top = cy; }
+    else if (tipDir === 'E') { left = cx + 42; top = cy; }
+    else if (tipDir === 'N') { left = cx; top = cy - 42; tipEl.classList.add('v'); w = 14; h = 34; }
+    else if (tipDir === 'S') { left = cx; top = cy + 42; tipEl.classList.add('v'); w = 14; h = 34; }
+    tipEl.style.width = w + 'px';
+    tipEl.style.height = h + 'px';
+    tipEl.style.left = (left - w / 2) + 'px';
+    tipEl.style.top = (top - h / 2) + 'px';
+  }
+
+  function updateStatus() {
+    if (won) {
+      statusEl.textContent = 'CONNECTED!';
+      statusEl.className = 'win';
+    } else {
+      let filled = 0, total = 0;
+      for (let r = 0; r < ROWS; r++)
+        for (let c = 0; c < COLS; c++) {
+          if (tiles[r][c]) { total++; if (flows[r][c]) filled++; }
+        }
+      statusEl.textContent = filled + ' / ' + total;
+      statusEl.className = '';
+    }
+  }
+
+  function onCellClick(r, c) {
+    if (won) return;
+    tiles[r][c] = rotateMask(tiles[r][c]);
+    computeFlow();
+    refreshAll();
+  }
+
+  function resetGame() {
+    tiles = cloneInitial();
+    won = false;
+    tipDir = 'W';
+    computeFlow();
+    buildBoard();
+    computeFlow();
+    refreshAll();
+  }
+
+  function syncState() {
+    const grid = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) {
+        row.push({
+          row: r,
+          col: c,
+          mask: tiles[r][c],
+          openings: openings(tiles[r][c]),
+          type: typeName(tiles[r][c]),
+          flow: !!(flows[r] && flows[r][c]),
+          source: r === SOURCE.r && c === SOURCE.c,
+        });
+      }
+      grid.push(row);
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      tiles: tiles.map(row => row.slice()),
+      flows: flows.map(row => row.slice()),
+      grid,
+      source: { row: SOURCE.r, col: SOURCE.c },
+      tipDir,
+      won,
+      moves: undefined,
+    };
+  }
+
+  resetBtn.addEventListener('click', resetGame);
+
+  // keyboard: R resets; arrows unused but focus board
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'r' || e.key === 'R') resetGame();
+  });
+
+  resetGame();
+  window.addEventListener('resize', updateTip);
+})();
+</script>
+</body>
+</html>

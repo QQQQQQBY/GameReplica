@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Color Box Sokoban</title>
+<style>
+  :root{
+    --bg:#e7ede4; --floor:#efe8d6; --wall1:#3f7a5e; --wall2:#2f5f49;
+    --gridline:#2f5f49; --panel:#fbf7e9; --btn:#2f3b34; --btntxt:#f4f2e8;
+    --btndis-bg:#c9cec4; --btndis-txt:#8f948b;
+    --red:#d1483f; --blue:#3f7bd1; --orange:#c9922e; --green:#3f9e6a;
+    --key:#d9a824; --door:#5a4a86; --open:#bfe0cf; --kbox:#8a7250;
+    --player:#fbfbf6; --playerring:#1f2a3a; --wintxt:#c0392b; --winbg:#fbe3dc;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #wrap{display:flex;flex-direction:column;align-items:center;padding:16px 12px 40px;}
+  #topbar{display:flex;align-items:center;gap:16px;width:660px;max-width:96vw;margin-bottom:16px;}
+  #status{flex:1;background:var(--panel);border:1px solid #e6e0cc;border-radius:12px;
+    padding:14px 20px;font-size:16px;color:#3a3a34;}
+  #status.win{background:var(--winbg);color:var(--wintxt);border-color:#f3cfc6;}
+  .btn{border:none;border-radius:10px;background:var(--btn);color:var(--btntxt);
+    font-size:16px;padding:11px 22px;cursor:pointer;}
+  .btn:disabled{background:var(--btndis-bg);color:var(--btndis-txt);cursor:default;}
+  #board{position:relative;background:linear-gradient(135deg,var(--wall1),var(--wall2));
+    border-radius:12px;padding:0;display:grid;gap:0;
+    box-shadow:0 2px 6px rgba(0,0,0,.15);}
+  .cell{position:relative;display:flex;align-items:center;justify-content:center;}
+  .floor{background:var(--floor);box-shadow:inset 0 0 0 1px rgba(47,95,73,.55);}
+  .wall{background:linear-gradient(135deg,var(--wall1),var(--wall2));
+    box-shadow:inset 0 0 0 1px rgba(47,95,73,.4);}
+  .open{background:var(--open);box-shadow:inset 0 0 0 1px rgba(47,95,73,.55);}
+  .open .glyph{color:#2f5f49;font-weight:700;}
+  /* generic square token */
+  .token{position:absolute;width:74%;height:74%;border-radius:9px;
+    display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:20px;}
+  .box{box-shadow:0 3px 0 rgba(0,0,0,.35);}
+  .box .mark{font-size:22px;line-height:1;}
+  .box.red{background:var(--red);}
+  .box.blue{background:var(--blue);}
+  .box.orange{background:var(--orange);}
+  .box.green{background:var(--green);}
+  .box.kbox{background:var(--kbox);}
+  /* target dashed rings */
+  .target{position:absolute;width:58%;height:58%;border-radius:50%;
+    border:3px dashed var(--red);}
+  .target.red{border-color:var(--red);}
+  .target.blue{border-color:var(--blue);}
+  .target.orange{border-color:var(--orange);}
+  .target.green{border-color:var(--green);}
+  /* key */
+  .key{position:absolute;width:56%;height:56%;border-radius:50%;background:var(--key);
+    display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:18px;}
+  .keymark{position:absolute;width:56%;height:56%;border-radius:50%;background:var(--key);
+    display:flex;align-items:center;justify-content:center;color:#5a3f0a;font-weight:700;font-size:20px;}
+  /* door */
+  .door{position:absolute;width:74%;height:74%;border-radius:9px;background:var(--door);
+    display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:20px;}
+  /* player */
+  .player{position:absolute;width:56%;height:56%;border-radius:50%;background:var(--player);
+    border:4px solid var(--playerring);}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="topbar">
+    <div id="status"></div>
+    <button class="btn" id="undoBtn">Undo</button>
+    <button class="btn" id="restartBtn">Restart</button>
+  </div>
+  <div id="board"></div>
+</div>
+<script>
+(function(){
+  const ROWS=11, COLS=11, CELL=59;
+  // Initial level definition (0-based col,row)
+  const INITIAL={
+    player:{col:6,row:6},
+    boxes:[
+      {col:1,row:3,color:'red'},
+      {col:3,row:3,color:'blue'},
+      {col:5,row:3,color:'orange'},
+      {col:7,row:3,color:'green'}
+    ],
+    crates:[{col:4,row:6}],          // brown "K" pushable box
+    targets:[
+      {col:1,row:1,color:'red'},
+      {col:3,row:1,color:'blue'},
+      {col:5,row:1,color:'orange'},
+      {col:7,row:1,color:'green'}
+    ],
+    keys:[{col:1,row:5,letter:'A'},{col:8,row:5,letter:'B'}],
+    doors:[{col:4,row:2,letter:'A'},{col:5,row:7,letter:'B'}]
+  };
+
+  let state, history;
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const undoBtn=document.getElementById('undoBtn');
+  const restartBtn=document.getElementById('restartBtn');
+
+  boardEl.style.gridTemplateColumns='repeat('+COLS+','+CELL+'px)';
+  boardEl.style.gridTemplateRows='repeat('+ROWS+','+CELL+'px)';
+
+  function clone(o){return JSON.parse(JSON.stringify(o));}
+
+  function initState(){
+    state={
+      rows:ROWS, cols:COLS,
+      player:clone(INITIAL.player),
+      boxes:clone(INITIAL.boxes),
+      crates:clone(INITIAL.crates),
+      targets:clone(INITIAL.targets),
+      // keys carry collected flag; doors carry open flag
+      keys:INITIAL.keys.map(k=>({col:k.col,row:k.row,letter:k.letter,collected:false})),
+      doors:INITIAL.doors.map(d=>({col:d.col,row:d.row,letter:d.letter,open:false})),
+      moves:0, pushes:0, won:false
+    };
+    history=[];
+  }
+
+  function isWall(c,r){return c<=0||r<=0||c>=COLS-1||r>=ROWS-1;}
+  function boxAt(c,r){return state.boxes.find(b=>b.col===c&&b.row===r);}
+  function crateAt(c,r){return state.crates.find(b=>b.col===c&&b.row===r);}
+  function closedDoorAt(c,r){return state.doors.find(d=>d.col===c&&d.row===r&&!d.open);}
+  function keyAt(c,r){return state.keys.find(k=>k.col===c&&k.row===r&&!k.collected);}
+
+  function blocked(c,r){
+    // returns true if a pushable object cannot end up here
+    if(isWall(c,r)) return true;
+    if(boxAt(c,r)) return true;
+    if(crateAt(c,r)) return true;
+    if(closedDoorAt(c,r)) return true;
+    return false;
+  }
+
+  function targetOnMatch(){
+    return state.boxes.every(b=>state.targets.some(t=>t.col===b.col&&t.row===b.row&&t.color===b.color));
+  }
+
+  function move(dc,dr){
+    if(state.won) return;
+    const p=state.player;
+    const nc=p.col+dc, nr=p.row+dr;
+    if(isWall(nc,nr)) return;
+    if(closedDoorAt(nc,nr)) return;
+    const b=boxAt(nc,nr)||crateAt(nc,nr);
+    let pushed=false;
+    if(b){
+      const bc=nc+dc, br=nr+dr;
+      if(blocked(bc,br)) return;   // cannot push
+      pushed=true;
+      // snapshot before change
+      history.push(clone(state));
+      b.col=bc; b.row=br;
+      p.col=nc; p.row=nr;
+      state.moves++; state.pushes++;
+    } else {
+      history.push(clone(state));
+      p.col=nc; p.row=nr;
+      state.moves++;
+    }
+    // pick up key on landing
+    const k=keyAt(p.col,p.row);
+    if(k){
+      k.collected=true;
+      const d=state.doors.find(dd=>dd.letter===k.letter&&!dd.open);
+      if(d) d.open=true;
+    }
+    if(targetOnMatch()) state.won=true;
+    render();
+  }
+
+  function undo(){
+    if(state.won) return;
+    if(history.length===0) return;
+    state=history.pop();
+    render();
+  }
+
+  function restart(){
+    initState();
+    render();
+  }
+
+  function keysCount(){return state.keys.filter(k=>k.collected).length;}
+  function doorsCount(){return state.doors.filter(d=>d.open).length;}
+
+  function render(){
+    boardEl.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.dataset.col=c; cell.dataset.row=r;
+        if(isWall(c,r)){ cell.classList.add('wall'); }
+        else {
+          const openDoor=state.doors.find(d=>d.col===c&&d.row===r&&d.open);
+          if(openDoor){
+            cell.classList.add('open');
+            cell.dataset.type='open-door';
+            cell.dataset.letter=openDoor.letter;
+            const g=document.createElement('span'); g.className='glyph'; g.textContent='O';
+            cell.appendChild(g);
+          } else {
+            cell.classList.add('floor');
+          }
+        }
+        boardEl.appendChild(cell);
+      }
+    }
+    const cellAt=(c,r)=>boardEl.children[r*COLS+c];
+
+    // targets
+    state.targets.forEach(t=>{
+      const el=document.createElement('div');
+      el.className='target '+t.color;
+      el.dataset.type='target'; el.dataset.color=t.color;
+      cellAt(t.col,t.row).appendChild(el);
+    });
+    // keys (uncollected) + collected markers
+    state.keys.forEach(k=>{
+      const el=document.createElement('div');
+      if(k.collected){
+        el.className='keymark';
+        el.dataset.type='key-collected'; el.dataset.letter=k.letter;
+        el.textContent='\u2713';
+      } else {
+        el.className='key';
+        el.dataset.type='key'; el.dataset.letter=k.letter;
+        el.textContent=k.letter;
+      }
+      cellAt(k.col,k.row).appendChild(el);
+    });
+    // closed doors
+    state.doors.filter(d=>!d.open).forEach(d=>{
+      const el=document.createElement('div');
+      el.className='door';
+      el.dataset.type='door'; el.dataset.letter=d.letter;
+      el.textContent=d.letter;
+      cellAt(d.col,d.row).appendChild(el);
+    });
+    // crates (K)
+    state.crates.forEach(k=>{
+      const el=document.createElement('div');
+      el.className='token box kbox';
+      el.dataset.type='crate';
+      const m=document.createElement('span'); m.className='mark'; m.textContent='K';
+      el.appendChild(m);
+      cellAt(k.col,k.row).appendChild(el);
+    });
+    // colored boxes
+    state.boxes.forEach(b=>{
+      const el=document.createElement('div');
+      el.className='token box '+b.color;
+      const onTarget=state.targets.some(t=>t.col===b.col&&t.row===b.row&&t.color===b.color);
+      el.dataset.type='box'; el.dataset.color=b.color; el.dataset.placed=onTarget?'1':'0';
+      const m=document.createElement('span'); m.className='mark';
+      m.textContent=onTarget?'\u2713':'+';
+      el.appendChild(m);
+      cellAt(b.col,b.row).appendChild(el);
+    });
+    // player
+    const pe=document.createElement('div');
+    pe.className='player'; pe.dataset.type='player';
+    cellAt(state.player.col,state.player.row).appendChild(pe);
+
+    // status
+    if(state.won){
+      statusEl.classList.add('win');
+      statusEl.textContent='You win! \u00b7 moves '+state.moves+' \u00b7 pushes '+state.pushes;
+    } else {
+      statusEl.classList.remove('win');
+      statusEl.textContent='Playing \u00b7 moves '+state.moves+' \u00b7 pushes '+state.pushes+
+        ' \u00b7 keys '+keysCount()+'/'+state.keys.length+
+        ' \u00b7 doors '+doorsCount()+'/'+state.doors.length;
+    }
+    undoBtn.disabled=(history.length===0)||state.won;
+
+    updateGlobalState();
+  }
+
+  function updateGlobalState(){
+    window.__GAME_STATE__={
+      rows:state.rows, cols:state.cols,
+      player:{row:state.player.row,col:state.player.col},
+      boxes:state.boxes.map(b=>({row:b.row,col:b.col,color:b.color,
+        placed:state.targets.some(t=>t.col===b.col&&t.row===b.row&&t.color===b.color)})),
+      crates:state.crates.map(k=>({row:k.row,col:k.col})),
+      targets:state.targets.map(t=>({row:t.row,col:t.col,color:t.color})),
+      keys:state.keys.map(k=>({row:k.row,col:k.col,letter:k.letter,collected:k.collected})),
+      doors:state.doors.map(d=>({row:d.row,col:d.col,letter:d.letter,open:d.open})),
+      moves:state.moves, pushes:state.pushes,
+      keysCollected:keysCount(), keysTotal:state.keys.length,
+      doorsOpen:doorsCount(), doorsTotal:state.doors.length,
+      won:state.won
+    };
+  }
+
+  document.addEventListener('keydown',function(e){
+    let handled=true;
+    switch(e.key){
+      case 'ArrowUp': move(0,-1); break;
+      case 'ArrowDown': move(0,1); break;
+      case 'ArrowLeft': move(-1,0); break;
+      case 'ArrowRight': move(1,0); break;
+      default: handled=false;
+    }
+    if(handled) e.preventDefault();
+  });
+  undoBtn.addEventListener('click',undo);
+  restartBtn.addEventListener('click',restart);
+
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

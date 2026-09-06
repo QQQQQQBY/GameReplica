@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Game2-1</title>
+<style>
+  :root{
+    --page-bg:#f2f5f9;
+    --cell-bg:#eef2f7;
+    --cell-border:#e5e9ef;
+    --gap:8px;
+    --cell:66px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#334155;}
+  .wrap{max-width:1120px;margin:0 auto;padding:150px 40px 40px;position:relative;}
+  .topbar{display:flex;align-items:flex-start;justify-content:space-between;}
+  .title{font-size:26px;color:#334155;font-weight:400;margin:0 0 22px;}
+  .btns{position:absolute;top:138px;right:40px;display:flex;gap:10px;}
+  .btn{border:none;border-radius:10px;padding:12px 20px;font-size:16px;cursor:pointer;color:#fff;}
+  .btn-undo{background:#94a0ad;}
+  .btn-undo:enabled{background:#7c8b9c;}
+  .btn-restart{background:#243b53;}
+  .main{display:flex;align-items:flex-start;gap:0;}
+  .board-area{display:flex;align-items:center;}
+  .board{
+    position:relative;
+    display:grid;
+    grid-template-columns:repeat(6,var(--cell));
+    grid-template-rows:repeat(6,var(--cell));
+    gap:var(--gap);
+    background:transparent;
+  }
+  .cell{
+    background:var(--cell-bg);
+    border:1px solid var(--cell-border);
+    border-radius:8px;
+  }
+  .block{
+    position:absolute;
+    border-radius:9px;
+    display:flex;align-items:center;justify-content:center;
+    color:#fff;font-size:22px;font-weight:500;
+    cursor:pointer;user-select:none;
+    box-shadow:0 4px 10px rgba(15,23,42,.18);
+  }
+  .block.selected{outline:4px solid #f5c518;outline-offset:0;z-index:5;}
+  .anchor{position:absolute;border:2px dashed #3b82f6;border-radius:6px;pointer-events:none;}
+  .exit{
+    width:44px;height:52px;margin-left:6px;
+    background:#e2efe9;border:2px solid #16a34a;border-radius:8px;
+    display:flex;align-items:center;justify-content:center;color:#16a34a;font-size:20px;font-weight:600;
+  }
+  .status{margin-left:36px;padding-left:24px;border-left:1px solid #d7dee6;min-width:150px;}
+  .status .lbl{font-size:12px;letter-spacing:1px;color:#94a3b8;margin-bottom:8px;}
+  .status .state{font-size:22px;font-weight:600;color:#0f172a;margin-bottom:16px;}
+  .status .row{font-size:15px;color:#334155;margin:10px 0;}
+  .win .state{color:#16a34a;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <h1 class="title">Game2-1</h1>
+  </div>
+  <div class="btns">
+    <button class="btn btn-undo" id="undoBtn" disabled>Undo</button>
+    <button class="btn btn-restart" id="restartBtn">Restart</button>
+  </div>
+  <div class="main">
+    <div class="board-area">
+      <div class="board" id="board"></div>
+      <div class="exit" id="exit">&gt;</div>
+    </div>
+    <div class="status" id="statusPanel">
+      <div class="lbl">STATUS</div>
+      <div class="state" id="stateText">Playing</div>
+      <div class="row">Moves: <span id="movesText">0</span></div>
+      <div class="row">History: <span id="historyText">0</span></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  var ROWS=6, COLS=6, CELL=66, GAP=8, STEP=CELL+GAP;
+  // Initial level (0-based row,col). orient: 'h' horizontal, 'v' vertical.
+  var INITIAL=[
+    {id:'E',color:'#0891b2',orient:'h',row:0,col:0,len:3},
+    {id:'B',color:'#ea580c',orient:'v',row:0,col:4,len:3},
+    {id:'A',color:'#0f766e',orient:'v',row:1,col:2,len:2},
+    {id:'R',color:'#dc2626',orient:'h',row:2,col:0,len:2},
+    {id:'F',color:'#be185d',orient:'h',row:3,col:4,len:2},
+    {id:'C',color:'#7c3aed',orient:'h',row:4,col:4,len:2},
+    {id:'D',color:'#475569',orient:'v',row:4,col:2,len:2}
+  ];
+  var TARGET='R';       // inferred target block (same row as exit, horizontal)
+  var EXIT_ROW=2;
+
+  var board=document.getElementById('board');
+  var blocks=[];        // live block objects
+  var history=[];       // stack of prior positions for undo
+  var moves=0;
+  var selectedId=null;
+  var won=false;
+
+  var els={};           // id -> {el, anchor}
+
+  function clone(arr){return arr.map(function(b){return Object.assign({},b);});}
+
+  function buildCells(){
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var cell=document.createElement('div');
+        cell.className='cell';
+        cell.setAttribute('data-row',r);
+        cell.setAttribute('data-col',c);
+        board.appendChild(cell);
+      }
+    }
+  }
+
+  function occupied(exclId){
+    var grid={};
+    blocks.forEach(function(b){
+      if(b.id===exclId) return;
+      for(var i=0;i<b.len;i++){
+        var r=b.row+(b.orient==='v'?i:0);
+        var c=b.col+(b.orient==='h'?i:0);
+        grid[r+','+c]=b.id;
+      }
+    });
+    return grid;
+  }
+
+  function px(n){return n*STEP;}
+
+  function renderBlock(b){
+    var e=els[b.id];
+    var el=e.el;
+    var w=(b.orient==='h'?b.len:1);
+    var h=(b.orient==='v'?b.len:1);
+    el.style.left=px(b.col)+'px';
+    el.style.top=px(b.row)+'px';
+    el.style.width=(w*CELL+(w-1)*GAP)+'px';
+    el.style.height=(h*CELL+(h-1)*GAP)+'px';
+    el.className='block'+(selectedId===b.id?' selected':'');
+    // data-* state
+    el.setAttribute('data-id',b.id);
+    el.setAttribute('data-row',b.row);
+    el.setAttribute('data-col',b.col);
+    el.setAttribute('data-orient',b.orient);
+    el.setAttribute('data-len',b.len);
+    el.setAttribute('data-selected',selectedId===b.id?'true':'false');
+    // anchor marker
+    var an=e.anchor;
+    if(selectedId===b.id){
+      an.style.display='block';
+      var ai=(b.orient==='v')?(b.len-1):((b.len===3)?1:(b.len-1));
+      var ar=b.row+(b.orient==='v'?ai:0);
+      var ac=b.col+(b.orient==='h'?ai:0);
+      an.style.left=(px(ac)+6)+'px';
+      an.style.top=(px(ar)+6)+'px';
+      an.style.width=(CELL-12)+'px';
+      an.style.height=(CELL-12)+'px';
+    }else{
+      an.style.display='none';
+    }
+  }
+
+  function makeBlockEls(){
+    blocks.forEach(function(b){
+      var el=document.createElement('div');
+      el.textContent=b.id;
+      el.style.background=b.color;
+      var an=document.createElement('div');
+      an.className='anchor';
+      an.style.display='none';
+      board.appendChild(el);
+      board.appendChild(an);
+      els[b.id]={el:el,anchor:an};
+      attachDrag(el,b.id);
+      el.addEventListener('click',function(ev){
+        ev.stopPropagation();
+        if(won) return;
+        selectedId=b.id;
+        renderAll();
+      });
+    });
+  }
+
+  function canMove(b,delta){
+    // delta is signed cell count along block axis
+    var grid=occupied(b.id);
+    var dir=delta>0?1:-1;
+    var steps=Math.abs(delta);
+    var nr=b.row, nc=b.col;
+    for(var s=0;s<steps;s++){
+      if(b.orient==='h'){
+        var testCol=(dir>0)?(nc+b.len):(nc-1);
+        if(testCol<0||testCol>=COLS) return s; // blocked -> return how far possible
+        if(grid[b.row+','+testCol]) return s;
+        nc+=dir;
+      }else{
+        var testRow=(dir>0)?(nr+b.len):(nr-1);
+        if(testRow<0||testRow>=ROWS) return s;
+        if(grid[testRow+','+b.col]) return s;
+        nr+=dir;
+      }
+    }
+    return steps;
+  }
+
+  function applyMove(b,delta){
+    if(delta===0) return false;
+    var allowed=canMove(b,delta);
+    var dir=delta>0?1:-1;
+    var actual=Math.min(Math.abs(delta),allowed)*dir;
+    if(actual===0) return false;
+    history.push(clone(blocks));
+    if(b.orient==='h') b.col+=actual; else b.row+=actual;
+    moves++;
+    checkWin();
+    renderAll();
+    return true;
+  }
+
+  function checkWin(){
+    var t=blocks.filter(function(b){return b.id===TARGET;})[0];
+    if(!t) return;
+    // target reaches right edge on exit row
+    if(t.orient==='h' && t.row===EXIT_ROW && (t.col+t.len)>=COLS){
+      won=true;
+    }
+  }
+
+  function attachDrag(el,id){
+    var startX,startY,dragging=false,b;
+    function down(ev){
+      if(won) return;
+      b=blocks.filter(function(x){return x.id===id;})[0];
+      selectedId=id; renderAll();
+      dragging=true;
+      var p=point(ev);
+      startX=p.x; startY=p.y;
+      ev.preventDefault();
+      window.addEventListener('pointermove',move);
+      window.addEventListener('pointerup',up);
+      window.addEventListener('mousemove',move);
+      window.addEventListener('mouseup',up);
+    }
+    function move(ev){
+      if(!dragging) return;
+    }
+    function up(ev){
+      if(!dragging) return;
+      dragging=false;
+      var p=point(ev);
+      var dx=p.x-startX, dy=p.y-startY;
+      window.removeEventListener('pointermove',move);
+      window.removeEventListener('pointerup',up);
+      window.removeEventListener('mousemove',move);
+      window.removeEventListener('mouseup',up);
+      var delta;
+      if(b.orient==='h'){
+        delta=Math.round(dx/STEP);
+      }else{
+        delta=Math.round(dy/STEP);
+      }
+      if(delta!==0) applyMove(b,delta);
+      else renderAll();
+    }
+    function point(ev){
+      if(ev.touches&&ev.touches[0]) return {x:ev.touches[0].clientX,y:ev.touches[0].clientY};
+      return {x:ev.clientX,y:ev.clientY};
+    }
+    el.addEventListener('pointerdown',down);
+    el.addEventListener('mousedown',down);
+  }
+
+  function renderAll(){
+    blocks.forEach(renderBlock);
+    document.getElementById('movesText').textContent=moves;
+    document.getElementById('historyText').textContent=history.length;
+    var st=document.getElementById('stateText');
+    var panel=document.getElementById('statusPanel');
+    if(won){ st.textContent='You Win!'; panel.classList.add('win'); }
+    else { st.textContent='Playing'; panel.classList.remove('win'); }
+    var undo=document.getElementById('undoBtn');
+    undo.disabled=history.length===0;
+    updateState();
+  }
+
+  function updateState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      moves:moves,
+      history:history.length,
+      status: won?'won':'playing',
+      won:won,
+      selected:selectedId,
+      exit:{row:EXIT_ROW, side:'right'},
+      target:TARGET,
+      blocks: blocks.map(function(b){
+        var cells=[];
+        for(var i=0;i<b.len;i++){
+          cells.push({row:b.row+(b.orient==='v'?i:0), col:b.col+(b.orient==='h'?i:0)});
+        }
+        return {id:b.id,color:b.color,orient:b.orient,len:b.len,row:b.row,col:b.col,cells:cells,selected:selectedId===b.id};
+      })
+    };
+  }
+
+  function reset(){
+    blocks=clone(INITIAL);
+    history=[]; moves=0; selectedId=null; won=false;
+    document.getElementById('statusPanel').classList.remove('win');
+    renderAll();
+  }
+
+  function undo(){
+    if(history.length===0) return;
+    var prev=history.pop();
+    blocks=prev;
+    if(moves>0) moves--;
+    won=false;
+    renderAll();
+  }
+
+  // arrow-key support for selected block (inferred convenience)
+  document.addEventListener('keydown',function(ev){
+    if(!selectedId||won) return;
+    var b=blocks.filter(function(x){return x.id===selectedId;})[0];
+    if(!b) return;
+    var d=0;
+    if(b.orient==='h'){
+      if(ev.key==='ArrowRight') d=1; else if(ev.key==='ArrowLeft') d=-1;
+    }else{
+      if(ev.key==='ArrowDown') d=1; else if(ev.key==='ArrowUp') d=-1;
+    }
+    if(d!==0){ ev.preventDefault(); applyMove(b,d); }
+  });
+
+  board.addEventListener('click',function(ev){
+    if(ev.target===board){ /* clicking gap: keep selection (matches original) */ }
+  });
+  document.getElementById('restartBtn').addEventListener('click',reset);
+  document.getElementById('undoBtn').addEventListener('click',undo);
+
+  buildCells();
+  blocks=clone(INITIAL);
+  makeBlockEls();
+  reset();
+})();
+</script>
+</body>
+</html>

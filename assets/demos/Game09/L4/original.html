@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_4</title>
+<style>
+  :root{--bg:#0d1117;--panel:#161b26;--line:#232c3b;--text:#e6edf6;--sub:#8b98ad;
+        --wire:#64748b;--live:#22d3ee;--srv:#3b82f6;--wall:#39415a;}
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;align-items:center;min-height:100vh;padding:24px 12px;}
+  h1{font-size:20px;margin:0 0 4px;letter-spacing:1px;}
+  .sub{color:var(--sub);font-size:13px;margin-bottom:16px;text-align:center;line-height:1.6;max-width:560px;}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:0 8px 30px rgba(0,0,0,.35);}
+  .bar{display:flex;gap:10px;align-items:center;justify-content:center;margin-bottom:14px;flex-wrap:wrap;}
+  button{background:#1d2536;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:8px 14px;font-size:14px;cursor:pointer;transition:.15s;}
+  button:hover{border-color:#3a4a63;background:#243046;}
+  .stat{font-size:13px;color:var(--sub);min-width:150px;text-align:center;}
+  .win{color:#22d3ee!important;font-weight:600;}
+  .fail{color:#ef4444!important;font-weight:600;}
+  .board.locked{cursor:not-allowed;opacity:.55;}
+  .board.locked .cell{cursor:not-allowed;}
+  .board{display:grid;grid-template-columns:repeat(var(--cols),1fr);grid-template-rows:repeat(var(--rows),1fr);
+         width:min(520px,calc(100vw - 60px));aspect-ratio:var(--cols) / var(--rows);
+         border-radius:10px;background:#080b11;cursor:pointer;}
+  .cell{position:relative;border:0;padding:0;margin:0;background:transparent;}
+  .cell.wall{background:var(--wall);cursor:not-allowed;}
+  .stub{position:absolute;background:var(--wire);}
+  .cell.live .stub{background:var(--live);}
+  .stub.n{left:43%;top:0;width:14%;height:50%;}
+  .stub.e{top:43%;right:0;height:14%;width:50%;}
+  .stub.s{left:43%;bottom:0;width:14%;height:50%;}
+  .stub.w{top:43%;left:0;height:14%;width:50%;}
+  .dot{position:absolute;left:50%;top:50%;width:20%;height:20%;border-radius:50%;background:var(--wire);transform:translate(-50%,-50%);}
+  .cell.live .dot{background:var(--live);}
+  .dot.deadend{width:26%;height:26%;}
+  .dot.server{width:34%;height:34%;border-radius:3px;background:var(--srv)!important;}
+  .hint{color:var(--sub);font-size:12px;margin-top:12px;text-align:center;}
+  .badge{display:inline-block;background:#213050;color:#9db4e6;border-radius:6px;padding:2px 8px;font-size:12px;margin-left:6px;}
+</style>
+</head>
+<body>
+  <h1><span class="badge">Game9_4</span></h1>
+
+  <div class="panel">
+    <div class="bar"><button id="reset">重置</button><div class="stat" id="stat"></div></div>
+    <div id="cv" class="board"></div>
+  </div>
+
+
+<script>
+const PUZZLE = {"size": 7, "tiles": [[8, 0, 12, 5, 11, 5, 3], [10, 0, 1, 6, 3, 12, 9], [7, 13, 5, 3, 2, 11, 2], [8, 10, 6, 4, 0, 6, 6], [3, 6, 6, 10, 5, 9, 10], [7, 5, 5, 10, 14, 5, 11], [12, 5, 2, 0, 4, 0, 4]], "walls": [[0, 1], [1, 1], [3, 4], [6, 3], [6, 5]], "server": [3, 3], "wrap": false};
+const MAX_MOVES=90;
+const N_=1,E_=2,S_=4,W_=8;
+const DIRS=[{b:N_,dr:-1,dc:0,op:S_},{b:E_,dr:0,dc:1,op:W_},{b:S_,dr:1,dc:0,op:N_},{b:W_,dr:0,dc:-1,op:E_}];
+const cv=document.getElementById('cv'),statEl=document.getElementById('stat');
+let N,tiles,wallSet,server,wrap,movesLeft,failed;
+function syncState(){
+  const st=failed?'failed':statEl.classList.contains('win')?'won':'playing';
+  window.__GAME_STATE__={instance:document.title,status:st,board:{size:N,tiles:PUZZLE.tiles,walls:PUZZLE.walls,server:PUZZLE.server,wrap:PUZZLE.wrap},dynamic:{tiles:tiles.map(row=>row.slice()),poweredCells:[...powered()].map(k=>k.split(',').map(Number)),movesLeft,failed,solved:isSolved()},special:{walls:[...wallSet].map(k=>k.split(',').map(Number)),server:server.slice(),wrap,maxMoves:MAX_MOVES}};
+}
+function key(r,c){return r+","+c;}
+function rot(m,t){for(let i=0;i<t;i++){let nm=0;if(m&N_)nm|=E_;if(m&E_)nm|=S_;if(m&S_)nm|=W_;if(m&W_)nm|=N_;m=nm;}return m;}
+function nb(r,c,dr,dc){let nr=r+dr,nc=c+dc;
+  if(wrap){return [ (nr+N)%N, (nc+N)%N ];}
+  if(nr>=0&&nc>=0&&nr<N&&nc<N)return [nr,nc]; return null;}
+function init(){
+  N=PUZZLE.size; tiles=PUZZLE.tiles.map(r=>r.slice());
+  wallSet=new Set(PUZZLE.walls.map(w=>key(w[0],w[1])));
+  server=PUZZLE.server; wrap=PUZZLE.wrap; movesLeft=MAX_MOVES; failed=false;
+  cv.style.setProperty('--rows',N);
+  cv.style.setProperty('--cols',N);
+  render(); updateStat();
+}
+function isWall(r,c){return wallSet.has(key(r,c));}
+function powered(){
+  const seen=new Set([key(server[0],server[1])]); const st=[server.slice()];
+  while(st.length){const [r,c]=st.pop();
+    for(const d of DIRS){if(!(tiles[r][c]&d.b))continue;const p=nb(r,c,d.dr,d.dc);
+      if(!p)continue; if(isWall(p[0],p[1]))continue;
+      if((tiles[p[0]][p[1]]&d.op)&&!seen.has(key(p[0],p[1]))){seen.add(key(p[0],p[1]));st.push(p);}}}
+  return seen;
+}
+function isSolved(){
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+    if(isWall(r,c)){if(tiles[r][c]!==0)return false;continue;}
+    for(const d of DIRS){const has=tiles[r][c]&d.b;const p=nb(r,c,d.dr,d.dc);
+      if(!p){if(has)return false;}
+      else if(isWall(p[0],p[1])){if(has)return false;}
+      else{if(!!has!==!!(tiles[p[0]][p[1]]&d.op))return false;}}
+  }
+  let free=0; for(let r=0;r<N;r++)for(let c=0;c<N;c++)if(!isWall(r,c))free++;
+  return powered().size===free;
+}
+function render(){
+  const live=powered();
+  cv.innerHTML='';
+  for(let r=0;r<N;r++){
+    for(let c=0;c<N;c++){
+      const el=document.createElement('button');
+      el.type='button';
+      el.dataset.row=r;el.dataset.col=c;
+      if(isWall(r,c)){
+        el.className='cell wall';
+        cv.appendChild(el);
+        continue;
+      }
+      const m=tiles[r][c];
+      const on=live.has(key(r,c));
+      const isSrv=(r===server[0]&&c===server[1]);
+      const dirs=[];
+      if(m&N_)dirs.push('n'); if(m&E_)dirs.push('e'); if(m&S_)dirs.push('s'); if(m&W_)dirs.push('w');
+      const dirClasses=dirs.map(d=>'dir-'+d).join(' ');
+      el.className=['cell',dirClasses,on?'live':'',isSrv?'server':''].filter(Boolean).join(' ');
+      dirs.forEach(d=>{const stub=document.createElement('span');stub.className='stub '+d;el.appendChild(stub);});
+      const dot=document.createElement('span');
+      dot.className='dot'+(isSrv?' server':(dirs.length===1?' deadend':''));
+      el.appendChild(dot);
+      el.addEventListener('click',()=>clickCell(r,c));
+      cv.appendChild(el);
+    }
+  }
+}
+function clickCell(r,c){
+  if(failed)return;
+  if(movesLeft<=0)return;
+  if(isWall(r,c))return;
+  tiles[r][c]=rot(tiles[r][c],1); movesLeft--; render(); updateStat();
+}
+function updateStat(){
+  let free=0;for(let r=0;r<N;r++)for(let c=0;c<N;c++)if(!isWall(r,c))free++;
+  const on=powered().size; statEl.classList.remove('win','fail');
+  const solved=isSolved();
+  if(!solved && movesLeft<=0){failed=true;}
+  if(solved){statEl.textContent="🎉 完成!";statEl.classList.add('win');}
+  else if(failed){statEl.textContent="❌ 失败! 剩余步数不足";statEl.classList.add('fail');}
+  else statEl.textContent=`${on}/${free} · 剩余: ${movesLeft} · Playing`;
+  cv.classList.toggle('locked',failed);
+  syncState();
+}
+document.getElementById('reset').addEventListener('click',init);
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 25-3</title>
+<style>
+  :root{
+    --board:#e3b34d;
+    --board-edge:#c9922f;
+    --line:#4a3a1e;
+    --ink:#1f1f1f;
+    --muted:#666;
+    --win:#1a7a3a;
+    --err:#c0392b;
+    --marker:#7f97b8;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:linear-gradient(160deg,#efece2 0%,#e7e3d6 45%,#f0ede4 100%);
+    color:var(--ink);
+    position:relative;
+    min-height:900px;
+  }
+  /* absolute layout mirroring the original page geometry */
+  h1.title{position:absolute;left:228px;top:8px;margin:0;font-size:52px;font-weight:700;letter-spacing:-1px;color:#1a1a1a;}
+  #restart{
+    position:absolute;left:888px;top:20px;width:78px;height:38px;
+    font-size:17px;border-radius:8px;border:1px solid #cfc9b8;
+    background:#fbfaf5;color:#2a2a2a;cursor:pointer;font-family:inherit;
+  }
+  #restart:hover{background:#f2efe6;}
+  .statusbar{
+    position:absolute;left:228px;top:76px;width:740px;height:48px;
+    background:#faf8f0;border:1px solid #e5e0d0;border-radius:10px;
+    display:flex;align-items:center;padding:0 22px;font-size:17px;
+  }
+  .statusbar .seg{color:#3a3a3a;margin-right:36px;white-space:nowrap;}
+  .statusbar .seg b{color:#1f1f1f;}
+  .statusbar .spacer{flex:1;}
+  #hint{color:var(--muted);text-align:right;font-size:16px;line-height:1.15;}
+  #hint.win{color:var(--win);font-weight:600;}
+  #hint.err{color:var(--err);}
+
+  #board{
+    position:absolute;
+    background:var(--board);
+    border:1px solid var(--board-edge);
+    border-radius:14px;
+    box-shadow:0 2px 6px rgba(0,0,0,0.08);
+  }
+  .gridline{position:absolute;background:var(--line);}
+  .gridline.h{height:1px;}
+  .gridline.v{width:1px;}
+  .star{position:absolute;width:7px;height:7px;border-radius:50%;background:var(--line);transform:translate(-50%,-50%);pointer-events:none;}
+  .pt{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;pointer-events:none;}
+  .hit{position:absolute;cursor:pointer;}
+  #board{cursor:pointer;}
+  .stone{width:80%;height:80%;border-radius:50%;pointer-events:none;}
+  .stone.black{background:radial-gradient(circle at 34% 30%, #6a6a6a, #141414 62%, #000);}
+  .stone.white{background:radial-gradient(circle at 34% 30%, #ffffff, #dddddd 70%, #c0c0c0);box-shadow:inset 0 0 2px rgba(0,0,0,0.3);}
+  .block{
+    width:86%;height:86%;border-radius:9px;pointer-events:none;
+    background:
+      repeating-linear-gradient(45deg, rgba(0,0,0,0.30) 0 3px, rgba(0,0,0,0) 3px 8px),
+      linear-gradient(180deg,#7a5330,#5c3d20);
+    border:1px solid #4a3018;
+  }
+  .marker{
+    width:44%;height:44%;border-radius:3px;pointer-events:none;
+    border:2px solid var(--marker);background:transparent;
+  }
+  #board.locked{cursor:default;}
+</style>
+</head>
+<body>
+  <h1 class="title">Game 25-3</h1>
+  <button id="restart">Restart</button>
+  <div class="statusbar">
+    <span class="seg">Current: <b id="current">Black</b></span>
+    <span class="seg">Status: <b id="status">Playing</b></span>
+    <span class="seg">Target: <b id="target">5</b></span>
+    <span class="spacer"></span>
+    <span id="hint">Black to move</span>
+  </div>
+  <div id="board"></div>
+
+<script>
+(function(){
+  var SIZE = 15;
+  var CELL = 48;
+  var ORIGIN_X = 262;   // pixel of grid intersection (0,0), matches original
+  var ORIGIN_Y = 174;
+  var PAD = 26;         // board panel padding around grid
+  var TARGET = 5;
+
+  var boardEl = document.getElementById('board');
+  var currentEl = document.getElementById('current');
+  var statusEl = document.getElementById('status');
+  var hintEl = document.getElementById('hint');
+
+  var BLOCKS = [[7,4],[4,7],[10,7],[7,10]];
+  var MARKERS = [[7,3],[3,7],[11,7],[7,11]];
+  var STARS = [[3,3],[11,3],[3,11],[11,11],[7,7]];
+
+  // position board so that grid (0,0) sits at (ORIGIN_X,ORIGIN_Y) in page px
+  var gridSpan = (SIZE-1)*CELL;
+  boardEl.style.left = (ORIGIN_X - PAD) + 'px';
+  boardEl.style.top  = (ORIGIN_Y - PAD) + 'px';
+  boardEl.style.width  = (gridSpan + PAD*2) + 'px';
+  boardEl.style.height = (gridSpan + PAD*2) + 'px';
+
+  function key(c,r){ return c+','+r; }
+  function localX(c){ return PAD + c*CELL; }  // relative to board box
+  function localY(r){ return PAD + r*CELL; }
+
+  var grid, blocked, current, finished, ptEls={};
+
+  function isBlocked(c,r){ return blocked['#'+key(c,r)]===true; }
+
+  function buildStatic(){
+    boardEl.innerHTML='';
+    for(var i=0;i<SIZE;i++){
+      var h=document.createElement('div'); h.className='gridline h';
+      h.style.left=localX(0)+'px'; h.style.top=localY(i)+'px'; h.style.width=gridSpan+'px';
+      boardEl.appendChild(h);
+      var v=document.createElement('div'); v.className='gridline v';
+      v.style.top=localY(0)+'px'; v.style.left=localX(i)+'px'; v.style.height=gridSpan+'px';
+      boardEl.appendChild(v);
+    }
+    STARS.forEach(function(p){
+      var s=document.createElement('div'); s.className='star';
+      s.style.left=localX(p[0])+'px'; s.style.top=localY(p[1])+'px';
+      boardEl.appendChild(s);
+    });
+    ptEls={};
+    for(var r=0;r<SIZE;r++){
+      for(var c=0;c<SIZE;c++){
+        // non-overlapping hit cell centered on the intersection
+        var hit=document.createElement('div');
+        hit.className='hit';
+        hit.style.left=(localX(c)-CELL/2)+'px';
+        hit.style.top=(localY(r)-CELL/2)+'px';
+        hit.style.width=CELL+'px'; hit.style.height=CELL+'px';
+        (function(cc,rr){ hit.addEventListener('click',function(ev){ ev.stopPropagation(); onPlay(cc,rr); }); })(c,r);
+        boardEl.appendChild(hit);
+
+        var pt=document.createElement('div');
+        pt.className='pt';
+        pt.setAttribute('data-col',c); pt.setAttribute('data-row',r);
+        pt.style.left=localX(c)+'px'; pt.style.top=localY(r)+'px';
+        pt.style.width='38px'; pt.style.height='38px';
+        boardEl.appendChild(pt);
+        ptEls['#'+key(c,r)]=pt;
+      }
+    }
+  }
+
+  function reset(){
+    grid=[];
+    for(var r=0;r<SIZE;r++){ grid.push(new Array(SIZE).fill(null)); }
+    blocked={};
+    BLOCKS.forEach(function(b){ blocked['#'+key(b[0],b[1])]=true; });
+    current='black'; finished=false;
+    render(null);
+  }
+
+  function render(msg){
+    for(var k in ptEls){ ptEls[k].innerHTML=''; ptEls[k].removeAttribute('data-stone'); ptEls[k].removeAttribute('data-blocked'); ptEls[k].removeAttribute('data-marker'); }
+    BLOCKS.forEach(function(b){
+      var pt=ptEls['#'+key(b[0],b[1])];
+      var d=document.createElement('div'); d.className='block'; pt.appendChild(d);
+      pt.setAttribute('data-blocked','true');
+    });
+    MARKERS.forEach(function(m){
+      var pt=ptEls['#'+key(m[0],m[1])];
+      var d=document.createElement('div'); d.className='marker'; pt.appendChild(d);
+      pt.setAttribute('data-marker','true');
+    });
+    for(var r=0;r<SIZE;r++){
+      for(var c=0;c<SIZE;c++){
+        var v=grid[r][c];
+        if(v){
+          var pt=ptEls['#'+key(c,r)];
+          var s=document.createElement('div'); s.className='stone '+v; pt.appendChild(s);
+          pt.setAttribute('data-stone',v);
+        }
+      }
+    }
+    currentEl.textContent = current.charAt(0).toUpperCase()+current.slice(1);
+    hintEl.className='';
+    if(finished){
+      var name=finished.charAt(0).toUpperCase()+finished.slice(1);
+      statusEl.textContent=name+' wins!';
+      hintEl.textContent=name+' wins!'; hintEl.className='win';
+      boardEl.classList.add('locked');
+    } else {
+      statusEl.textContent='Playing';
+      boardEl.classList.remove('locked');
+      if(msg){ hintEl.textContent=msg; hintEl.className='err'; }
+      else { hintEl.textContent=(current==='black'?'Black':'White')+' to move'; }
+    }
+    syncState();
+  }
+
+  function checkWin(c,r,color){
+    var dirs=[[1,0],[0,1],[1,1],[1,-1]];
+    for(var d=0;d<dirs.length;d++){
+      var dc=dirs[d][0],dr=dirs[d][1],count=1;
+      var nc=c+dc,nr=r+dr;
+      while(nc>=0&&nc<SIZE&&nr>=0&&nr<SIZE&&grid[nr][nc]===color){count++;nc+=dc;nr+=dr;}
+      nc=c-dc;nr=r-dr;
+      while(nc>=0&&nc<SIZE&&nr>=0&&nr<SIZE&&grid[nr][nc]===color){count++;nc-=dc;nr-=dr;}
+      if(count>=TARGET) return true;
+    }
+    return false;
+  }
+
+  function onPlay(c,r){
+    if(finished) return;
+    if(isBlocked(c,r)){ render('Illegal move: that intersection is blocked.'); return; }
+    if(grid[r][c]!==null){ render('Illegal move: choose an empty intersection.'); return; }
+    grid[r][c]=current;
+    if(checkWin(c,r,current)){ finished=current; render(null); return; }
+    current=(current==='black')?'white':'black';
+    render(null);
+  }
+
+  function syncState(){
+    var stones=[];
+    for(var r=0;r<SIZE;r++) for(var c=0;c<SIZE;c++) if(grid[r][c]) stones.push({col:c,row:r,color:grid[r][c]});
+    window.__GAME_STATE__={
+      cols:SIZE, rows:SIZE, target:TARGET,
+      current:current,
+      finished: finished?true:false,
+      winner: finished?finished:null,
+      status: finished?(finished.charAt(0).toUpperCase()+finished.slice(1)+' wins!'):'Playing',
+      stones:stones,
+      blocked:BLOCKS.map(function(b){return {col:b[0],row:b[1]};}),
+      markers:MARKERS.map(function(m){return {col:m[0],row:m[1]};})
+    };
+  }
+
+  // fallback board-level click maps to nearest intersection
+  boardEl.addEventListener('click',function(ev){
+    var rect=boardEl.getBoundingClientRect();
+    var lx=ev.clientX-rect.left, ly=ev.clientY-rect.top;
+    var c=Math.round((lx-PAD)/CELL);
+    var r=Math.round((ly-PAD)/CELL);
+    if(c<0)c=0; if(c>SIZE-1)c=SIZE-1;
+    if(r<0)r=0; if(r>SIZE-1)r=SIZE-1;
+    onPlay(c,r);
+  });
+
+  document.getElementById('restart').addEventListener('click',function(ev){ ev.stopPropagation(); reset(); });
+  buildStatic();
+  reset();
+})();
+</script>
+</body>
+</html>

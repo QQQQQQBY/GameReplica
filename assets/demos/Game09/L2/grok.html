@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1280, height=720, initial-scale=1.0" />
+  <title>Pipe Network</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1280px;
+      height: 720px;
+      background: #0d1117;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+    }
+    #game-root {
+      width: 1280px;
+      height: 720px;
+      position: relative;
+      background: #0d1117;
+      overflow: hidden;
+    }
+    #panel {
+      position: absolute;
+      left: 363px;
+      top: 29px;
+      width: 553px;
+      height: 625px;
+      background: #080b11;
+      border: 2px solid #1c2230;
+      border-radius: 20px;
+      box-shadow:
+        0 0 0 1px #161b26,
+        inset 0 0 40px rgba(0, 0, 0, 0.45);
+    }
+    #title {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 18px;
+      text-align: center;
+      color: #8aa0c0;
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      opacity: 0.92;
+      pointer-events: none;
+    }
+    #board {
+      position: absolute;
+      left: 15px;
+      top: 87px;
+      width: 522px;
+      height: 522px;
+      cursor: pointer;
+    }
+    .cell {
+      position: absolute;
+      width: 87px;
+      height: 87px;
+    }
+    .pipe-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .arm {
+      position: absolute;
+      background: #646c8b;
+      border-radius: 3px;
+    }
+    .arm.on { background: #22d3ee; }
+    .arm.n { left: 37.5px; top: 0; width: 12px; height: 49.5px; }
+    .arm.s { left: 37.5px; bottom: 0; width: 12px; height: 49.5px; }
+    .arm.w { top: 37.5px; left: 0; width: 49.5px; height: 12px; }
+    .arm.e { top: 37.5px; right: 0; width: 49.5px; height: 12px; }
+    .hub {
+      position: absolute;
+      left: 33.5px;
+      top: 33.5px;
+      width: 20px;
+      height: 20px;
+      border-radius: 4px;
+      background: #646c8b;
+      pointer-events: none;
+    }
+    .hub.on { background: #22d3ee; }
+    .source {
+      position: absolute;
+      left: 29px;
+      top: 29px;
+      width: 29px;
+      height: 29px;
+      border-radius: 6px;
+      background: #3b82f6;
+      box-shadow: 0 0 10px rgba(59, 130, 246, 0.45);
+      pointer-events: none;
+      z-index: 3;
+    }
+    .nozzle {
+      position: absolute;
+      background: #22d3ee;
+      border-radius: 3px;
+      pointer-events: none;
+      z-index: 4;
+    }
+    .nozzle.s { left: 37.5px; top: 55px; width: 12px; height: 26px; }
+    .nozzle.n { left: 37.5px; top: 6px; width: 12px; height: 26px; }
+    .nozzle.e { left: 55px; top: 37.5px; width: 26px; height: 12px; }
+    .nozzle.w { left: 6px; top: 37.5px; width: 26px; height: 12px; }
+    #status {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 18px;
+      text-align: center;
+      color: #64748b;
+      font-size: 13px;
+      letter-spacing: 0.04em;
+      pointer-events: none;
+    }
+    #status.won {
+      color: #22d3ee;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-root">
+    <div id="panel">
+      <div id="title">PIPEFLOW</div>
+      <div id="board" aria-label="pipe board"></div>
+      <div id="status"></div>
+    </div>
+  </div>
+  <script>
+(function () {
+  const ROWS = 6;
+  const COLS = 6;
+  const SRC = { c: 3, r: 3 };
+  const CELL = 87;
+  // Node centers in viewport (from original screenshots)
+  const NODE_X = [422, 509, 596, 682, 769, 856];
+  const NODE_Y = [160, 247, 334, 420, 507, 594];
+  const FACES = ['S', 'W', 'N', 'E'];
+  const DIR = {
+    N: { dc: 0, dr: -1 },
+    E: { dc: 1, dr: 0 },
+    S: { dc: 0, dr: 1 },
+    W: { dc: -1, dr: 0 },
+  };
+  const OPP = { N: 'S', S: 'N', E: 'W', W: 'E' };
+  const ARM_ORDER = 'NESW';
+
+  const INITIAL = [
+    ['SW', 'NW', 'E', 'NS', 'ESW', 'SW'],
+    ['EW', 'NW', 'EW', 'ES', 'E', 'NS'],
+    ['NES', 'ES', 'S', 'NES', 'NW', 'NS'],
+    ['NS', 'EW', 'SW', '', 'ES', 'ES'],
+    ['NS', 'NS', 'NW', 'EW', 'EW', 'ES'],
+    ['S', 'ES', 'EW', 'EW', 'NS', 'SW'],
+  ];
+
+  function normArms(s) {
+    if (!s) return '';
+    return ARM_ORDER.split('').filter((ch) => s.includes(ch)).join('');
+  }
+
+  function rotateCW(arms) {
+    const map = { N: 'E', E: 'S', S: 'W', W: 'N' };
+    return normArms([...arms].map((a) => map[a]).join(''));
+  }
+
+  let tiles = [];
+  let face = 'S';
+  let powered = new Set();
+  let won = false;
+  let moves = 0;
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const cellEls = [];
+
+  function key(c, r) { return c + ',' + r; }
+  function inBounds(c, r) { return c >= 0 && c < COLS && r >= 0 && r < ROWS; }
+  function isSource(c, r) { return c === SRC.c && r === SRC.r; }
+
+  function resetGame() {
+    tiles = INITIAL.map((row) => row.map((a) => normArms(a)));
+    face = 'S';
+    moves = 0;
+    won = false;
+    recompute();
+    renderAll();
+    syncState();
+  }
+
+  function recompute() {
+    powered = new Set();
+    const dc = DIR[face].dc;
+    const dr = DIR[face].dr;
+    let c = SRC.c + dc;
+    let r = SRC.r + dr;
+    if (!inBounds(c, r) || !tiles[r][c].includes(OPP[face])) {
+      won = false;
+      return;
+    }
+    const q = [[c, r]];
+    powered.add(key(c, r));
+    while (q.length) {
+      const [cc, rr] = q.shift();
+      const arms = tiles[rr][cc];
+      for (const out of arms) {
+        const o = DIR[out];
+        const nc = cc + o.dc;
+        const nr = rr + o.dr;
+        if (!inBounds(nc, nr) || isSource(nc, nr)) continue;
+        if (!tiles[nr][nc].includes(OPP[out])) continue;
+        const k = key(nc, nr);
+        if (powered.has(k)) continue;
+        powered.add(k);
+        q.push([nc, nr]);
+      }
+    }
+    let all = true;
+    for (let r0 = 0; r0 < ROWS && all; r0++) {
+      for (let c0 = 0; c0 < COLS; c0++) {
+        if (isSource(c0, r0)) continue;
+        if (!powered.has(key(c0, r0))) { all = false; break; }
+      }
+    }
+    won = all;
+  }
+
+  function buildDOM() {
+    boardEl.innerHTML = '';
+    cellEls.length = 0;
+    // Position board so cell centers match NODE_X/Y:
+    // board is inside panel at (363,29); cell(c,r) center local = (c+0.5)*CELL
+    // viewport center = 363+boardLeft+(c+0.5)*CELL = NODE_X[c]
+    // boardLeft = NODE_X[0] - 363 - 0.5*CELL = 422-363-43.5 = 15.5
+    boardEl.style.left = '15.5px';
+    boardEl.style.top = '87.5px'; // 160-29-43.5
+
+    for (let r = 0; r < ROWS; r++) {
+      const rowEls = [];
+      for (let c = 0; c < COLS; c++) {
+        const el = document.createElement('div');
+        el.className = 'cell';
+        el.dataset.row = String(r);
+        el.dataset.col = String(c);
+        el.style.left = c * CELL + 'px';
+        el.style.top = r * CELL + 'px';
+        boardEl.appendChild(el);
+        rowEls.push(el);
+      }
+      cellEls.push(rowEls);
+    }
+
+    // Board-level click using elementFromPoint-free math
+    boardEl.addEventListener('click', function (ev) {
+      const rect = boardEl.getBoundingClientRect();
+      const x = ev.clientX - rect.left;
+      const y = ev.clientY - rect.top;
+      const c = Math.floor(x / CELL);
+      const r = Math.floor(y / CELL);
+      if (!inBounds(c, r)) return;
+      onCellClick(c, r);
+    });
+
+    // Also accept clicks anywhere on game-root mapped via node proximity
+    document.getElementById('game-root').addEventListener('click', function (ev) {
+      // If already handled by board, skip (board is inside)
+      if (boardEl.contains(ev.target) || ev.target === boardEl) return;
+      const x = ev.clientX;
+      const y = ev.clientY;
+      // nearest node within half-cell
+      let best = null;
+      let bestD = 40;
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const d = Math.hypot(x - NODE_X[c], y - NODE_Y[r]);
+          if (d < bestD) { bestD = d; best = { c, r }; }
+        }
+      }
+      if (best) onCellClick(best.c, best.r);
+    });
+  }
+
+  function renderCell(c, r) {
+    const el = cellEls[r][c];
+    const arms = tiles[r][c];
+    const isSrc = isSource(c, r);
+    const on = isSrc ? false : powered.has(key(c, r));
+
+    el.dataset.row = String(r);
+    el.dataset.col = String(c);
+    el.dataset.source = isSrc ? '1' : '0';
+    el.dataset.arms = arms || '';
+    el.dataset.powered = on ? '1' : '0';
+    el.dataset.face = isSrc ? face : '';
+
+    const roles = [];
+    if (isSrc) roles.push('source');
+    if (arms) {
+      roles.push('pipe');
+      if (arms.length === 1) roles.push('end');
+      else if (arms.length === 2) {
+        if ((arms.includes('N') && arms.includes('S')) || (arms.includes('E') && arms.includes('W')))
+          roles.push('straight');
+        else roles.push('elbow');
+      } else if (arms.length === 3) roles.push('tee');
+      else if (arms.length === 4) roles.push('cross');
+    }
+    if (on) roles.push('powered');
+    el.dataset.role = roles.join(' ');
+    el.className = 'cell ' + roles.join(' ');
+
+    el.innerHTML = '';
+    if (isSrc) {
+      const src = document.createElement('div');
+      src.className = 'source';
+      el.appendChild(src);
+      const noz = document.createElement('div');
+      noz.className = 'nozzle ' + face.toLowerCase();
+      el.appendChild(noz);
+      return;
+    }
+
+    if (arms) {
+      const layer = document.createElement('div');
+      layer.className = 'pipe-layer';
+      for (const a of arms) {
+        const arm = document.createElement('div');
+        arm.className = 'arm ' + a.toLowerCase() + (on ? ' on' : '');
+        arm.dataset.dir = a;
+        layer.appendChild(arm);
+      }
+      const hub = document.createElement('div');
+      hub.className = 'hub' + (on ? ' on' : '');
+      layer.appendChild(hub);
+      el.appendChild(layer);
+    }
+  }
+
+  function renderAll() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) renderCell(c, r);
+    }
+    statusEl.textContent = won ? 'NETWORK ONLINE' : '';
+    statusEl.className = won ? 'won' : '';
+  }
+
+  function onCellClick(c, r) {
+    if (isSource(c, r)) {
+      const i = FACES.indexOf(face);
+      face = FACES[(i + 1) % FACES.length];
+    } else {
+      tiles[r][c] = rotateCW(tiles[r][c]);
+    }
+    moves += 1;
+    recompute();
+    renderAll();
+    syncState();
+  }
+
+  function syncState() {
+    const grid = [];
+    const pipes = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) {
+        const arms = tiles[r][c];
+        const isSrc = isSource(c, r);
+        const cellOn = isSrc ? true : powered.has(key(c, r));
+        const cell = {
+          row: r,
+          col: c,
+          arms: arms,
+          powered: !!cellOn,
+          source: isSrc,
+        };
+        row.push(cell);
+        if (!isSrc) {
+          pipes.push({
+            row: r,
+            col: c,
+            arms: arms,
+            powered: powered.has(key(c, r)),
+          });
+        }
+      }
+      grid.push(row);
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      source: { row: SRC.r, col: SRC.c, face: face },
+      face: face,
+      tiles: grid,
+      pipes: pipes,
+      powered: [...powered].map((k) => {
+        const [c, r] = k.split(',').map(Number);
+        return { row: r, col: c };
+      }),
+      moves: moves,
+      won: won,
+      board: tiles.map((row) => row.slice()),
+    };
+  }
+
+  window.__RESET_GAME__ = resetGame;
+  buildDOM();
+  resetGame();
+})();
+  </script>
+</body>
+</html>

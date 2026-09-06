@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Game9_3</title>
+<style>
+  :root{
+    --bg:#0b0f1a;
+    --panel:#161c28;
+    --panel-border:#26304050;
+    --board:#0d121c;
+    --pipe:#5b6675;
+    --flow:#31e0ef;
+    --source:#3b82f6;
+    --text:#8a94a6;
+    --hover:#2a3446;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;align-items:center;
+    min-height:100%;
+    user-select:none;
+  }
+  #title{
+    margin:26px 0 12px;
+    font-size:13px;font-weight:700;
+    color:#8fb3ff;
+    background:#1c2740;
+    padding:5px 12px;border-radius:8px;
+    letter-spacing:.5px;
+  }
+  #panel{
+    background:var(--panel);
+    border:1px solid var(--panel-border);
+    border-radius:14px;
+    padding:18px;
+    width:552px;
+  }
+  #statusbar{
+    display:flex;align-items:center;gap:16px;
+    justify-content:center;
+    margin-bottom:14px;
+    font-size:14px;
+  }
+  #resetBtn{
+    background:#1b2333;
+    color:#c7d0e0;
+    border:1px solid #2c3646;
+    border-radius:8px;
+    padding:8px 16px;
+    font-size:14px;
+    cursor:pointer;
+  }
+  #resetBtn:hover{background:#232d40;}
+  #status{color:var(--text);}
+  #board{
+    position:relative;
+    background:var(--board);
+    border-radius:10px;
+    display:grid;
+    grid-template-columns:repeat(7,1fr);
+    grid-template-rows:repeat(7,1fr);
+    width:512px;height:512px;
+  }
+  .cell{
+    position:relative;
+    width:100%;height:100%;
+    cursor:pointer;
+  }
+  .cell .hl{
+    position:absolute;inset:8px;
+    border-radius:10px;
+    background:transparent;
+    pointer-events:none;
+    transition:none;
+  }
+  .cell:hover .hl{background:rgba(90,110,140,0.14);}
+  .cell svg{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;}
+  .arm{stroke:var(--pipe);stroke-width:16;stroke-linecap:round;fill:none;}
+  .node{fill:var(--pipe);}
+  .cell[data-flow="1"] .arm{stroke:var(--flow);}
+  .cell[data-flow="1"] .node{fill:var(--flow);}
+  .cell[data-source="1"] .srcbox{fill:var(--source);}
+  .cell[data-source="1"][data-flow="1"] .arm{stroke:var(--flow);}
+  .cell[data-source="1"] .node{fill:transparent;}
+  #win{
+    text-align:center;margin-top:12px;font-size:14px;color:#31e0ef;
+    min-height:18px;
+  }
+</style>
+</head>
+<body>
+  <div id="title">Game9_3</div>
+  <div id="panel">
+    <div id="statusbar">
+      <button id="resetBtn">重置</button>
+      <span id="status"></span>
+    </div>
+    <div id="board" tabindex="0"></div>
+    <div id="win"></div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  const N=7, TOTAL=N*N, START_MOVES=90;
+  const SRC={c:3,r:3};
+
+  // Direction bits: N=1, E=2, S=4, W=8
+  const DN=1, DE=2, DS=4, DW=8;
+
+  // Base pipe definitions per cell as a bitmask of openings (at orientation 0),
+  // plus an initial orientation (number of clockwise 90-degree steps applied).
+  // Cell types are fixed; only orientation changes on click.
+  // Layout is hand-authored to match observed density and the confirmed
+  // initial 5-cell connected region around the center source.
+  // mask uses N=1,E=2,S=4,W=8.
+  // We store {mask, o} where effective openings = rotateCW(mask, o).
+
+  function rotBit(bit){
+    // rotate a single direction one step clockwise: N->E->S->W->N
+    switch(bit){case DN:return DE;case DE:return DS;case DS:return DW;case DW:return DN;}
+    return bit;
+  }
+  function rotMaskCW(mask, steps){
+    steps=((steps%4)+4)%4;
+    let m=mask;
+    for(let s=0;s<steps;s++){
+      let nm=0;
+      [DN,DE,DS,DW].forEach(b=>{ if(m&b) nm|=rotBit(b); });
+      m=nm;
+    }
+    return m;
+  }
+
+  // Piece shorthand builders (mask at o=0)
+  const CAP_N=DN, CAP_E=DE, CAP_S=DS, CAP_W=DW;      // single opening
+  const STR_V=DN|DS, STR_H=DE|DW;                    // straight
+  const L_NE=DN|DE, L_ES=DE|DS, L_SW=DS|DW, L_WN=DW|DN; // elbows
+  const T_NES=DN|DE|DS, T_ESW=DE|DS|DW, T_SWN=DS|DW|DN, T_WNE=DW|DN|DE; // tees
+  const CROSS=DN|DE|DS|DW;
+
+  // grid[r][c] = {mask, o}. r=row(0 top),c=col(0 left)
+  // Center source (3,3) is a CAP; initial opening = West (per observation),
+  // so effective = W. Base CAP_N with o chosen so rotateCW gives W.
+  // rotateCW(N,3)=W. So source: {mask:CAP_N,o:3,source:true}
+  const G = [];
+  for(let r=0;r<N;r++){ G.push(new Array(N)); }
+
+  // Authored 7x7 layout. Effective openings = rotateCW(mask, o).
+  // The 5 cells around the center are set so that EXACTLY they connect to the
+  // source at start (matching observed initial 5/49): source(3,3)-W, (2,3)-N/E,
+  // (2,2)-S/W, (1,2)-E/S, (1,3)-N. All other cells are oriented so they do not
+  // chain into that region initially.
+  // Row 0
+  G[0][0]={mask:CAP_S,o:0};
+  G[0][1]={mask:STR_V,o:0};
+  G[0][2]={mask:CAP_E,o:0};
+  G[0][3]={mask:STR_H,o:0};
+  G[0][4]={mask:CAP_S,o:0};
+  G[0][5]={mask:CAP_S,o:0};
+  G[0][6]={mask:L_SW,o:0};
+  // Row 1
+  G[1][0]={mask:T_NES,o:0};
+  G[1][1]={mask:L_ES,o:0};
+  G[1][2]={mask:L_ES,o:0};
+  G[1][3]={mask:CAP_N,o:0};
+  G[1][4]={mask:L_SW,o:0};
+  G[1][5]={mask:STR_V,o:0};
+  G[1][6]={mask:CAP_S,o:0};
+  // Row 2
+  G[2][0]={mask:L_SW,o:0};
+  G[2][1]={mask:L_ES,o:0};   // connected: opens E and S
+  G[2][2]={mask:L_SW,o:0};   // connected: opens S and W
+  G[2][3]={mask:L_NE,o:0};
+  G[2][4]={mask:STR_H,o:0};
+  G[2][5]={mask:L_WN,o:0};
+  G[2][6]={mask:CAP_S,o:0};
+  // Row 3 (source row)
+  G[3][0]={mask:CAP_N,o:0};
+  G[3][1]={mask:CAP_N,o:0};  // connected: opens N (up to (col1,row2))
+  G[3][2]={mask:L_NE,o:0};   // connected: opens N and E (to source)
+  G[3][3]={mask:CAP_N,o:3, source:true}; // source, opening West initially
+  G[3][4]={mask:L_SW,o:0};
+  G[3][5]={mask:STR_V,o:0};
+  G[3][6]={mask:CAP_W,o:0};
+  // Row 4
+  G[4][0]={mask:CAP_E,o:0};
+  G[4][1]={mask:T_NES,o:0};
+  G[4][2]={mask:L_WN,o:0};
+  G[4][3]={mask:CAP_N,o:0};
+  G[4][4]={mask:STR_V,o:0};
+  G[4][5]={mask:CAP_W,o:0};
+  G[4][6]={mask:CAP_N,o:0};
+  // Row 5
+  G[5][0]={mask:STR_H,o:0};
+  G[5][1]={mask:STR_V,o:0};
+  G[5][2]={mask:T_WNE,o:0};
+  G[5][3]={mask:CAP_N,o:0};
+  G[5][4]={mask:CAP_E,o:0};
+  G[5][5]={mask:STR_H,o:0};
+  G[5][6]={mask:CAP_W,o:0};
+  // Row 6
+  G[6][0]={mask:L_NE,o:0};
+  G[6][1]={mask:T_WNE,o:0};
+  G[6][2]={mask:L_WN,o:0};
+  G[6][3]={mask:CAP_N,o:0};
+  G[6][4]={mask:L_NE,o:0};
+  G[6][5]={mask:CAP_N,o:0};
+  G[6][6]={mask:L_WN,o:0};
+
+  // deep-clone initial for reset
+  const INITIAL = G.map(row=>row.map(c=>({mask:c.mask,o:c.o,source:!!c.source})));
+
+  let state = cloneGrid(INITIAL);
+  let moves = START_MOVES;
+  let finished = false;
+
+  function cloneGrid(g){return g.map(row=>row.map(c=>({mask:c.mask,o:c.o,source:!!c.source})));}
+  function openings(cell){ return rotMaskCW(cell.mask, cell.o); }
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const winEl=document.getElementById('win');
+  const resetBtn=document.getElementById('resetBtn');
+
+  // Build DOM cells once
+  const cellEls=[];
+  for(let r=0;r<N;r++){
+    cellEls.push(new Array(N));
+    for(let c=0;c<N;c++){
+      const el=document.createElement('div');
+      el.className='cell';
+      el.dataset.row=r; el.dataset.col=c;
+      const hl=document.createElement('div'); hl.className='hl'; el.appendChild(hl);
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('viewBox','0 0 100 100');
+      // source box
+      const box=document.createElementNS('http://www.w3.org/2000/svg','rect');
+      box.setAttribute('class','srcbox');
+      box.setAttribute('x','32');box.setAttribute('y','32');
+      box.setAttribute('width','36');box.setAttribute('height','36');
+      box.setAttribute('rx','7');
+      box.setAttribute('fill','transparent');
+      svg.appendChild(box);
+      // node
+      const node=document.createElementNS('http://www.w3.org/2000/svg','circle');
+      node.setAttribute('class','node');
+      node.setAttribute('cx','50');node.setAttribute('cy','50');node.setAttribute('r','8');
+      svg.appendChild(node);
+      // 4 arms (N,E,S,W)
+      const armDefs=[[50,50,50,4],[50,50,96,50],[50,50,50,96],[50,50,4,50]];
+      const armEls=[];
+      armDefs.forEach(d=>{
+        const ln=document.createElementNS('http://www.w3.org/2000/svg','line');
+        ln.setAttribute('class','arm');
+        ln.setAttribute('x1',d[0]);ln.setAttribute('y1',d[1]);
+        ln.setAttribute('x2',d[2]);ln.setAttribute('y2',d[3]);
+        ln.style.display='none';
+        svg.appendChild(ln);armEls.push(ln);
+      });
+      el.appendChild(svg);
+      el._arms=armEls; el._node=node; el._box=box;
+      el.addEventListener('click',()=>onCellClick(r,c));
+      board.appendChild(el);
+      cellEls[r][c]=el;
+    }
+  }
+
+  function computeFlow(){
+    const flow=Array.from({length:N},()=>new Array(N).fill(false));
+    const q=[[SRC.r,SRC.c]];
+    flow[SRC.r][SRC.c]=true;
+    const dirVec={[DN]:[-1,0],[DE]:[0,1],[DS]:[1,0],[DW]:[0,-1]};
+    const opp={[DN]:DS,[DE]:DW,[DS]:DN,[DW]:DE};
+    while(q.length){
+      const [r,c]=q.pop();
+      const op=openings(state[r][c]);
+      [DN,DE,DS,DW].forEach(b=>{
+        if(!(op&b))return;
+        const v=dirVec[b];const nr=r+v[0],nc=c+v[1];
+        if(nr<0||nc<0||nr>=N||nc>=N)return;
+        if(flow[nr][nc])return;
+        const nop=openings(state[nr][nc]);
+        if(nop&opp[b]){ flow[nr][nc]=true; q.push([nr,nc]); }
+      });
+    }
+    return flow;
+  }
+
+  function render(){
+    const flow=computeFlow();
+    let connected=0;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const el=cellEls[r][c];const cell=state[r][c];
+      const op=openings(cell);
+      const on=flow[r][c]; if(on)connected++;
+      el.dataset.flow=on?'1':'0';
+      el.dataset.source=cell.source?'1':'0';
+      el.dataset.open=op;
+      // arms: index 0..3 => N,E,S,W bits DN,DE,DS,DW
+      const bits=[DN,DE,DS,DW];
+      el._arms.forEach((ln,i)=>{ ln.style.display=(op&bits[i])?'':'none'; });
+    }
+    const won = connected===TOTAL;
+    if(won) finished=true;
+    statusEl.textContent = connected+'/'+TOTAL+' · 剩余: '+moves+' · '+(won?'完成':'Playing');
+    winEl.textContent = won?'全部连通!':'';
+    updateGameState(flow,connected,won);
+  }
+
+  function onCellClick(r,c){
+    if(finished) return;
+    if(moves<=0) return;
+    state[r][c].o = (state[r][c].o+1)%4;
+    moves--;
+    render();
+  }
+
+  resetBtn.addEventListener('click',()=>{
+    state=cloneGrid(INITIAL);
+    moves=START_MOVES;
+    finished=false;
+    render();
+  });
+
+  function updateGameState(flow,connected,won){
+    const cells=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=state[r][c];const op=openings(cell);
+      cells.push({
+        row:r,col:c,
+        openings:{N:!!(op&DN),E:!!(op&DE),S:!!(op&DS),W:!!(op&DW)},
+        orientation:cell.o,
+        source:!!cell.source,
+        connected:flow[r][c]
+      });
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N, total:TOTAL,
+      source:{row:SRC.r,col:SRC.c},
+      moves_left:moves,
+      connected:connected,
+      status: won?'won':'playing',
+      won:won,
+      cells:cells
+    };
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

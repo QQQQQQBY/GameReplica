@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Game9_4</title>
+<style>
+  :root{
+    --page-bg:#0d1117; --panel-bg:#0a0d12; --board-bg:#080b11;
+    --pipe:#64748b; --flow:#22d3ee; --flow-dim:#3f6570;
+    --wall:#39415a; --source:#3b82f6; --btn:#1d2536; --text:#94a3b8;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--page-bg); color:var(--text);
+    font-family:"Segoe UI",system-ui,-apple-system,Arial,sans-serif;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    min-height:100vh; gap:6px;
+  }
+  #title-pill{
+    background:#2b3b57; color:#9cc0ff; font-size:13px; font-weight:600;
+    padding:3px 12px; border-radius:8px; letter-spacing:.5px;
+  }
+  #panel{
+    background:var(--panel-bg); border:1px solid #1b2230; border-radius:14px;
+    padding:18px; box-shadow:0 10px 40px rgba(0,0,0,.5);
+  }
+  #topbar{
+    display:flex; align-items:center; gap:22px; justify-content:center;
+    padding:6px 0 16px;
+  }
+  #reset-btn{
+    background:var(--btn); color:#c7d2e0; border:1px solid #2b3446;
+    border-radius:10px; padding:10px 20px; font-size:15px; cursor:pointer;
+  }
+  #reset-btn:hover{background:#242e42;}
+  #status{font-size:15px; color:var(--text);}
+  #status.win{color:#34d399; font-weight:600;}
+  #status.lose{color:#f05252; font-weight:600;}
+  #board{
+    position:relative; background:var(--board-bg); border-radius:12px;
+  }
+  .cell{position:absolute;}
+  .cell-hl{
+    position:absolute; inset:6%; border-radius:14px; background:transparent;
+  }
+  .cell:hover .cell-hl{ background:rgba(148,163,184,.06); }
+  .cell.wall{cursor:default;}
+  .cell.pipe{cursor:pointer;}
+  .wall-block{
+    position:absolute; inset:8%; border-radius:16px; background:var(--wall);
+  }
+  /* pipe drawing: arms + center joint. Rotation via transform on inner wrapper */
+  .rot{position:absolute; inset:0; transition:none;}
+  .arm{position:absolute; background:var(--pipe); border-radius:6px;}
+  .joint{position:absolute; border-radius:50%; background:var(--pipe);}
+  .cap{position:absolute; border-radius:50%; background:var(--pipe);}
+  /* energized */
+  .cell.flow .arm, .cell.flow .joint, .cell.flow .cap{ background:var(--flow); }
+  .cell.dim .arm, .cell.dim .joint, .cell.dim .cap{ background:var(--flow-dim); }
+  /* source */
+  .src-box{position:absolute; border-radius:8px; background:var(--source);}
+</style>
+</head>
+<body>
+  <div id="title-pill">Game9_4</div>
+  <div id="panel">
+    <div id="topbar">
+      <button id="reset-btn">重置</button>
+      <div id="status">1/44 · 剩余: 90 · Playing</div>
+    </div>
+    <div id="board"></div>
+  </div>
+<script>
+(function(){
+  "use strict";
+  const ROWS=7, COLS=7, CELL=74, PAD=10;   // board geometry (px)
+  const TOTAL_MOVES=90;
+  const BOARD_PX = COLS*CELL + PAD*2;       // inner board size
+
+  // Directions
+  const DIRS=['U','D','L','R'];
+  const DVEC={U:[-1,0],D:[1,0],L:[0,-1],R:[0,1]};
+  const OPP={U:'D',D:'U',L:'R',R:'L'};
+
+  // Initial layout: each cell is either 'WALL', or {open:[...], src:bool}
+  // openings are the INITIAL orientation (observed from original game).
+  const W='WALL';
+  const LAYOUT=[
+    [['L'],      W,          ['D','L'],      ['U','D'],      ['U','L','R'],  ['U','D'],      ['U','R']],
+    [['L','R'],  W,          ['U'],          ['D','R'],      ['U','R'],      ['D','L'],      ['U','L']],
+    [['U','D','R'],['U','D','L'],['U','D'],   ['U','R'],      ['R'],          ['U','L','R'],  ['R']],
+    [['L'],      ['L','R'],  ['D','R'],      {src:true,open:['D']}, W,       ['D','R'],      ['D','R']],
+    [['U','R'],  ['D','R'],  ['D','R'],      ['L','R'],      ['U','D'],      ['U','L'],      ['L','R']],
+    [['U','D','R'],['U','D'],['U','D'],      ['L','R'],      ['D','L','R'],  ['U','D'],      ['U','L','R']],
+    [['D','L'],  ['U','D'],  ['R'],          W,              ['D'],          W,              ['D']],
+  ];
+
+  // game state model
+  let cells=[];   // per cell: {row,col,wall,src,open:Set(current), el, rotEl, initialOpen}
+  let moves, status; // status: 'playing' | 'win' | 'lose'
+
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+
+  function rotCW(dir){ return {U:'R',R:'D',D:'L',L:'U'}[dir]; }
+
+  function buildCell(r,c){
+    const spec=LAYOUT[r][c];
+    const cell={row:r,col:c,wall:false,src:false,open:[],el:null,rotEl:null};
+    const el=document.createElement('div');
+    cell.el=el;
+    el.className='cell';
+    el.style.left=(PAD + c*CELL)+'px';
+    el.style.top =(PAD + r*CELL)+'px';
+    el.style.width=CELL+'px';
+    el.style.height=CELL+'px';
+    el.dataset.row=r; el.dataset.col=c;
+
+    const hl=document.createElement('div'); hl.className='cell-hl'; el.appendChild(hl);
+
+    if(spec===W){
+      cell.wall=true;
+      el.classList.add('wall');
+      el.dataset.type='wall';
+      const wb=document.createElement('div'); wb.className='wall-block'; el.appendChild(wb);
+    } else {
+      el.classList.add('pipe');
+      const isSrc = (typeof spec==='object' && !Array.isArray(spec) && spec.src);
+      cell.src=!!isSrc;
+      cell.initialOpen = (isSrc? spec.open.slice() : spec.slice());
+      cell.open = cell.initialOpen.slice();
+      const rot=document.createElement('div'); rot.className='rot'; el.appendChild(rot);
+      cell.rotEl=rot;
+      drawPipe(cell);
+    }
+    boardEl.appendChild(el);
+    return cell;
+  }
+
+  // Draw pipe arms based on cell.open. Uses child DIVs (no canvas/svg).
+  function drawPipe(cell){
+    const rot=cell.rotEl;
+    rot.innerHTML='';
+    const T=14;                 // pipe thickness (px)
+    const half=CELL/2;
+    const cn=(half - T/2);      // center offset
+    // center joint
+    const joint=document.createElement('div');
+    joint.className='joint';
+    joint.style.width=T+'px'; joint.style.height=T+'px';
+    joint.style.left=cn+'px'; joint.style.top=cn+'px';
+    // arms
+    const open=cell.open;
+    open.forEach(d=>{
+      const arm=document.createElement('div');
+      arm.className='arm';
+      if(d==='U'){ arm.style.left=cn+'px'; arm.style.top='0px'; arm.style.width=T+'px'; arm.style.height=(half)+'px'; }
+      if(d==='D'){ arm.style.left=cn+'px'; arm.style.top=half+'px'; arm.style.width=T+'px'; arm.style.height=(half)+'px'; }
+      if(d==='L'){ arm.style.left='0px'; arm.style.top=cn+'px'; arm.style.height=T+'px'; arm.style.width=(half)+'px'; }
+      if(d==='R'){ arm.style.left=half+'px'; arm.style.top=cn+'px'; arm.style.height=T+'px'; arm.style.width=(half)+'px'; }
+      rot.appendChild(arm);
+    });
+    // end-cap ball for single-opening (dead-end) tiles
+    if(open.length===1 && !cell.src){
+      const d=open[0];
+      const cap=document.createElement('div');
+      cap.className='cap';
+      const CB=T+4;
+      cap.style.width=CB+'px'; cap.style.height=CB+'px';
+      cap.style.left=(half-CB/2)+'px'; cap.style.top=(half-CB/2)+'px';
+      rot.appendChild(cap);
+    }
+    rot.appendChild(joint);
+    // source blue box
+    if(cell.src){
+      const box=document.createElement('div');
+      box.className='src-box';
+      const S=26;
+      box.style.width=S+'px'; box.style.height=S+'px';
+      box.style.left=(half-S/2)+'px'; box.style.top=(half-S/2)+'px';
+      rot.appendChild(box);
+    }
+    // reflect openings on DOM
+    cell.el.dataset.open=cell.open.slice().sort().join('');
+  }
+
+  function neighbor(r,c,d){
+    const [dr,dc]=DVEC[d]; const nr=r+dr, nc=c+dc;
+    if(nr<0||nr>=ROWS||nc<0||nc>=COLS) return null;
+    const nb=grid[nr][nc];
+    if(!nb || nb.wall) return null;
+    return nb;
+  }
+  let grid=[];
+
+  // Compute flow via BFS from source through matched openings
+  function computeFlow(){
+    const flow=new Set();
+    let src=null;
+    cells.forEach(cl=>{ if(cl.src) src=cl; });
+    if(!src) return flow;
+    const stack=[src]; flow.add(src);
+    while(stack.length){
+      const cur=stack.pop();
+      cur.open.forEach(d=>{
+        const nb=neighbor(cur.row,cur.col,d);
+        if(nb && nb.open.includes(OPP[d]) && !flow.has(nb)){
+          flow.add(nb); stack.push(nb);
+        }
+      });
+    }
+    return flow;
+  }
+
+  function render(){
+    const flow=computeFlow();
+    const connected=flow.size;
+    cells.forEach(cl=>{
+      if(cl.wall) return;
+      cl.el.classList.toggle('flow', flow.has(cl) && status!=='lose');
+      cl.el.classList.toggle('dim', flow.has(cl) && status==='lose');
+    });
+    // status determination
+    if(status!=='lose'){
+      if(connected===44){ status='win'; }
+      else { status='playing'; }
+    }
+    statusEl.classList.remove('win','lose');
+    if(status==='win'){
+      statusEl.textContent='🎉 完成!';
+      statusEl.classList.add('win');
+    } else if(status==='lose'){
+      statusEl.textContent='✖ 失败! 剩余步数不足';
+      statusEl.classList.add('lose');
+    } else {
+      statusEl.textContent=connected+'/44 · 剩余: '+moves+' · Playing';
+    }
+    updateGameState(flow, connected);
+  }
+
+  function updateGameState(flow, connected){
+    const list=[];
+    let src=null;
+    cells.forEach(cl=>{
+      if(cl.wall) return;
+      const obj={
+        row:cl.row, col:cl.col,
+        openings:cl.open.slice().sort(),
+        type:(cl.src?'source':pipeType(cl.open)),
+        connected:flow.has(cl)
+      };
+      if(cl.src){ src={row:cl.row,col:cl.col,opening:cl.open[0]}; }
+      list.push(obj);
+    });
+    const walls=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){ if(grid[r][c] && grid[r][c].wall) walls.push({row:r,col:c}); }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      total:44,
+      connected:connected,
+      moves:moves,
+      status:status,        // 'playing' | 'win' | 'lose'
+      won: status==='win',
+      lost: status==='lose',
+      source:src,
+      walls:walls,
+      pipes:list
+    };
+  }
+
+  function pipeType(open){
+    const n=open.length;
+    if(n===1) return 'end';
+    if(n===3) return 'tee';
+    if(n===2){
+      const s=open.slice().sort().join('');
+      if(s==='DU'||s==='LR') return 'straight';
+      return 'elbow';
+    }
+    return 'unknown';
+  }
+
+  function onCellClick(cell){
+    if(cell.wall) return;
+    if(status==='lose') return;      // locked after failure
+    if(moves<=0) return;
+    // rotate CW
+    cell.open = cell.open.map(rotCW);
+    moves-=1;
+    drawPipe(cell);
+    if(moves<=0){
+      // re-evaluate: if not solved -> lose
+      const flow=computeFlow();
+      if(flow.size!==44){ status='lose'; }
+    }
+    render();
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    boardEl.style.width=BOARD_PX+'px';
+    boardEl.style.height=(ROWS*CELL+PAD*2)+'px';
+    cells=[]; grid=[];
+    for(let r=0;r<ROWS;r++){ grid[r]=[]; }
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=buildCell(r,c);
+        grid[r][c]=cell; cells.push(cell);
+      }
+    }
+    cells.forEach(cl=>{
+      cl.el.addEventListener('click',()=>onCellClick(cl));
+    });
+  }
+
+  function reset(){
+    moves=TOTAL_MOVES;
+    status='playing';
+    cells.forEach(cl=>{
+      if(cl.wall) return;
+      cl.open=cl.initialOpen.slice();
+      drawPipe(cl);
+    });
+    render();
+  }
+
+  document.getElementById('reset-btn').addEventListener('click',reset);
+
+  buildBoard();
+  reset();
+})();
+</script>
+</body>
+</html>

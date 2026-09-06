@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game2-2</title>
+<style>
+  :root{
+    --cell:62px; --gap:6px; --pad:8px;
+    --bg:#f2f5f9; --empty:#eef2f6; --empty-border:#e2e8f0;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#1f2937;}
+  #app{position:relative;padding:32px 40px;}
+  #title{font-size:26px;font-weight:600;margin:0 0 16px 0;color:#1f2937;}
+  #topbar{display:flex;align-items:flex-start;gap:32px;}
+  #boardWrap{position:relative;}
+  #board{
+    position:relative;
+    display:grid;
+    grid-template-columns:repeat(6, var(--cell));
+    grid-template-rows:repeat(6, var(--cell));
+    gap:var(--gap);
+    padding:0;
+  }
+  .cell{
+    width:var(--cell);height:var(--cell);
+    background:var(--empty);
+    border:1px solid var(--empty-border);
+    border-radius:8px;
+  }
+  .cell.hint{
+    background:#e5edff;
+    border:2px dashed #3b82f6;
+  }
+  /* blocks layer */
+  #blocks{position:absolute;left:0;top:0;pointer-events:none;}
+  .block{
+    position:absolute;
+    display:flex;align-items:center;justify-content:center;
+    color:#fff;font-weight:700;font-size:22px;
+    border-radius:10px;
+    box-shadow:0 2px 4px rgba(0,0,0,0.18);
+    cursor:pointer;
+    pointer-events:auto;
+    transition:none;
+    user-select:none;
+  }
+  .block.selected{
+    outline:4px solid #f5c518;
+    outline-offset:-1px;
+    z-index:5;
+  }
+  /* exit gate */
+  #exit{
+    position:absolute;
+    width:var(--cell);height:var(--cell);
+    display:flex;align-items:center;justify-content:center;
+    border:2px solid #16a34a;
+    border-radius:8px;
+    background:#e8f6ee;
+    color:#16a34a;font-weight:700;font-size:24px;
+    cursor:pointer;
+  }
+  #exit.active{border-color:#16a34a;box-shadow:0 0 0 2px #16a34a;}
+  #exit.won{background:#1e293b;border-color:#16a34a;color:#22c55e;}
+
+  #status{min-width:170px;padding-left:16px;border-left:1px solid #e2e8f0;}
+  #status .label{font-size:12px;letter-spacing:1px;color:#94a3b8;font-weight:700;}
+  #status .state{font-size:24px;font-weight:700;margin:4px 0 12px 0;color:#111827;}
+  #status .line{font-size:15px;color:#334155;margin:6px 0;}
+
+  #buttons{position:absolute;top:32px;right:40px;display:flex;gap:12px;}
+  button.btn{
+    font-size:15px;font-weight:600;color:#fff;
+    background:#1e293b;border:none;border-radius:8px;
+    padding:10px 18px;cursor:pointer;
+  }
+  button.btn:disabled{background:#cbd5e1;color:#f1f5f9;cursor:default;}
+</style>
+</head>
+<body>
+<div id="app">
+  <h1 id="title">Game2-2</h1>
+  <div id="buttons">
+    <button class="btn" id="undoBtn">Undo</button>
+    <button class="btn" id="restartBtn">Restart</button>
+  </div>
+  <div id="topbar">
+    <div id="boardWrap">
+      <div id="board"></div>
+      <div id="blocks"></div>
+      <div id="exit" title="exit">&gt;</div>
+    </div>
+    <div id="status">
+      <div class="label">STATUS</div>
+      <div class="state" id="stateText">Playing</div>
+      <div class="line">Moves: <span id="movesCount">0</span></div>
+      <div class="line">History: <span id="historyCount">0</span></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const ROWS=6, COLS=6;
+  const CELL=62, GAP=6;
+  // exit at right of row 2
+  const EXIT={row:2};
+
+  // initial level (0-based col,row, length, orient) — from observation
+  const INITIAL = [
+    {id:'H', color:'#9333ea', col:0, row:0, len:2, orient:'H'},
+    {id:'G', color:'#65a30d', col:3, row:0, len:2, orient:'V'},
+    {id:'E', color:'#0891b2', col:5, row:0, len:3, orient:'V'},
+    {id:'R', color:'#dc2626', col:0, row:2, len:2, orient:'H', target:true},
+    {id:'D', color:'#37485b', col:4, row:2, len:2, orient:'V'},
+    {id:'C', color:'#7c3aed', col:1, row:3, len:2, orient:'V'},
+    {id:'B', color:'#ea580c', col:2, row:4, len:2, orient:'V'},
+    {id:'F', color:'#be185d', col:3, row:4, len:2, orient:'V'},
+    {id:'A', color:'#0d9488', col:4, row:4, len:2, orient:'H'},
+  ];
+
+  let blocks=[];          // active blocks
+  let selectedId=null;
+  let moves=0, history=0;
+  let won=false;
+  let undoStack=[];       // snapshots of block positions (for undo)
+
+  const boardEl=document.getElementById('board');
+  const blocksEl=document.getElementById('blocks');
+  const exitEl=document.getElementById('exit');
+  const stateText=document.getElementById('stateText');
+  const movesCount=document.getElementById('movesCount');
+  const historyCount=document.getElementById('historyCount');
+  const undoBtn=document.getElementById('undoBtn');
+  const restartBtn=document.getElementById('restartBtn');
+
+  const cellEls=[]; // [row][col]
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      cellEls[r]=[];
+      for(let c=0;c<COLS;c++){
+        const d=document.createElement('div');
+        d.className='cell';
+        d.dataset.row=r; d.dataset.col=c;
+        d.addEventListener('click',()=>onCellClick(c,r));
+        boardEl.appendChild(d);
+        cellEls[r][c]=d;
+      }
+    }
+    // position exit gate to the right of the board at EXIT.row
+    const boardW = COLS*CELL + (COLS-1)*GAP;
+    exitEl.style.left = (boardW + GAP) + 'px';
+    exitEl.style.top  = (EXIT.row*(CELL+GAP)) + 'px';
+  }
+
+  function cells(b){
+    const out=[];
+    for(let i=0;i<b.len;i++){
+      if(b.orient==='H') out.push({col:b.col+i, row:b.row});
+      else out.push({col:b.col, row:b.row+i});
+    }
+    return out;
+  }
+
+  function occupancy(skipId){
+    const occ={}; // "c,r" -> id
+    for(const b of blocks){
+      if(b.id===skipId) continue;
+      for(const cel of cells(b)) occ[cel.col+','+cel.row]=b.id;
+    }
+    return occ;
+  }
+
+  // compute reachable top-left positions AND the frontier cells to highlight.
+  // Returns {tops:[{col,row}], hints:[{col,row}], destMap: map "c,r"->{col,row top-left}}
+  function reachable(b){
+    const occ=occupancy(b.id);
+    const tops=[]; const hints=[]; const destMap={};
+    const free=(c,r)=> c>=0&&c<COLS&&r>=0&&r<ROWS && !occ[c+','+r];
+    if(b.orient==='H'){
+      // left: leading (left) cell sweeps into c-1, c-2, ...
+      let c=b.col;
+      while(free(c-1,b.row)){
+        c--; const top={col:c,row:b.row};
+        tops.push(top); hints.push({col:c,row:b.row});
+        destMap[c+','+b.row]=top;               // frontier == top-left for left move
+      }
+      // right: leading (right) cell sweeps into col+len, ...
+      c=b.col;
+      while(c+b.len<=COLS-1 && free(c+b.len,b.row)){
+        const frontier=c+b.len; c++; const top={col:c,row:b.row};
+        tops.push(top); hints.push({col:frontier,row:b.row});
+        destMap[frontier+','+b.row]=top;         // click highlighted frontier cell -> this top
+      }
+    }else{
+      let r=b.row;
+      while(free(b.col,r-1)){
+        r--; const top={col:b.col,row:r};
+        tops.push(top); hints.push({col:b.col,row:r});
+        destMap[b.col+','+r]=top;                // frontier == top for up move
+      }
+      r=b.row;
+      while(r+b.len<=ROWS-1 && free(b.col,r+b.len)){
+        const frontier=r+b.len; r++; const top={col:b.col,row:r};
+        tops.push(top); hints.push({col:b.col,row:frontier});
+        destMap[b.col+','+frontier]=top;         // click highlighted frontier cell -> this top
+      }
+    }
+    return {tops, hints, destMap};
+  }
+
+  // Can target block R exit right? R must be horizontal on EXIT.row with its right cell at last col and path to exit clear (it is, being last col)
+  function canExit(b){
+    if(!b.target) return false;
+    if(b.orient!=='H' || b.row!==EXIT.row) return false;
+    return (b.col+b.len-1)===COLS-1; // right edge at rightmost column
+  }
+
+  function snapshot(){
+    return blocks.map(b=>({id:b.id,col:b.col,row:b.row,len:b.len,orient:b.orient,color:b.color,target:!!b.target}));
+  }
+
+  function render(){
+    // clear hints
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++) cellEls[r][c].classList.remove('hint');
+    // blocks
+    blocksEl.innerHTML='';
+    for(const b of blocks){
+      const el=document.createElement('div');
+      el.className='block'+(b.id===selectedId?' selected':'');
+      el.textContent=b.id;
+      el.style.background=b.color;
+      const w=(b.orient==='H'? b.len:1)*CELL + ((b.orient==='H'? b.len-1:0))*GAP;
+      const h=(b.orient==='V'? b.len:1)*CELL + ((b.orient==='V'? b.len-1:0))*GAP;
+      el.style.width=w+'px';
+      el.style.height=h+'px';
+      el.style.left=(b.col*(CELL+GAP))+'px';
+      el.style.top=(b.row*(CELL+GAP))+'px';
+      el.dataset.id=b.id;
+      el.dataset.col=b.col; el.dataset.row=b.row;
+      el.dataset.len=b.len; el.dataset.orient=b.orient;
+      if(b.target) el.dataset.target='true';
+      if(!won){
+        el.addEventListener('click',(e)=>{e.stopPropagation();onBlockClick(b.id);});
+      }
+      blocksEl.appendChild(el);
+    }
+    // hints for selected
+    exitEl.classList.remove('active');
+    if(selectedId && !won){
+      const b=blocks.find(x=>x.id===selectedId);
+      if(b){
+        const {hints}=reachable(b);
+        for(const t of hints){
+          if(cellEls[t.row] && cellEls[t.row][t.col]) cellEls[t.row][t.col].classList.add('hint');
+        }
+        if(canExit(b)) exitEl.classList.add('active');
+      }
+    }
+    // exit visual after win
+    exitEl.classList.toggle('won', won && !blocks.some(x=>x.target));
+    // status
+    stateText.textContent = won ? 'You Win' : 'Playing';
+    movesCount.textContent=moves;
+    historyCount.textContent=history;
+    undoBtn.disabled = won || undoStack.length===0;
+    restartBtn.disabled=false;
+    updateState();
+  }
+
+  function updateState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      exit:{col:COLS, row:EXIT.row},
+      moves:moves, history:history,
+      won:won,
+      selected:selectedId,
+      status: won?'You Win':'Playing',
+      blocks:blocks.map(b=>({
+        id:b.id, col:b.col, row:b.row, len:b.len, orient:b.orient,
+        target:!!b.target, cells:cells(b)
+      })),
+      target: (function(){const t=blocks.find(x=>x.target); return t? {id:t.id,col:t.col,row:t.row,exited:false}:{exited:true};})()
+    };
+  }
+
+  function onBlockClick(id){
+    if(won) return;
+    selectedId=id;
+    render();
+  }
+
+  function onCellClick(c,r){
+    if(won) return;
+    if(!selectedId){ return; }
+    const b=blocks.find(x=>x.id===selectedId);
+    if(!b) return;
+    // is (c,r) a valid destination (frontier or top-left cell in range)?
+    const {destMap}=reachable(b);
+    const hit=destMap[c+','+r];
+    if(!hit){
+      // invalid destination: no-op, keep selection
+      return;
+    }
+    // perform move
+    undoStack.push(snapshot());
+    b.col=hit.col; b.row=hit.row;
+    moves++; history++;
+    render();
+  }
+
+  function onExitClick(){
+    if(won) return;
+    if(!selectedId) return;
+    const b=blocks.find(x=>x.id===selectedId);
+    if(!b || !b.target) return;
+    if(!canExit(b)) return;
+    // slide R out through the exit
+    undoStack.push(snapshot());
+    // remove target block from board
+    blocks=blocks.filter(x=>x.id!==b.id);
+    selectedId=null;
+    moves++; history++;
+    won=true;
+    render();
+  }
+
+  function doUndo(){
+    if(won) return; // disabled after win
+    if(undoStack.length===0) return;
+    const snap=undoStack.pop();
+    blocks=snap.map(s=>({id:s.id,col:s.col,row:s.row,len:s.len,orient:s.orient,color:colorOf(s.id),target:s.target}));
+    moves=Math.max(0,moves-1);
+    history=Math.max(0,history-1);
+    selectedId=null;
+    render();
+  }
+
+  function colorOf(id){ const o=INITIAL.find(x=>x.id===id); return o?o.color:'#888'; }
+
+  function restart(){
+    blocks=INITIAL.map(b=>({id:b.id,color:b.color,col:b.col,row:b.row,len:b.len,orient:b.orient,target:!!b.target}));
+    selectedId=null; moves=0; history=0; won=false; undoStack=[];
+    render();
+  }
+
+  // clicking empty background deselects (does not affect counts)
+  document.getElementById('board').addEventListener('click',function(e){
+    if(e.target===boardEl){ /* gap click */ }
+  });
+
+  exitEl.addEventListener('click',onExitClick);
+  undoBtn.addEventListener('click',doUndo);
+  restartBtn.addEventListener('click',restart);
+
+  buildBoard();
+  restart();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 9-5</title>
+<style>
+  :root{
+    --cell: 86px;
+    --bg: #e8f1ea;
+    --cell-green: #2e7d46;
+    --cell-green-dark: #1e5b34;
+    --grid-line: #16401f;
+    --gold: #f2c14e;
+  }
+  *{ box-sizing: border-box; }
+  html,body{ margin:0; padding:0; }
+  body{
+    background: var(--bg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color:#182a1f;
+    min-height:100vh;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding: 28px 12px 40px;
+  }
+  .wrap{ width: 712px; max-width: 100%; }
+  .topbar{
+    display:flex; align-items:center; justify-content:space-between;
+    margin-bottom: 22px;
+  }
+  h1{ font-size: 40px; font-weight:600; margin:0; letter-spacing:0.5px; }
+  .buttons{ display:flex; gap:12px; }
+  button{
+    font-size:16px; padding:10px 20px; border-radius:9px; border:none;
+    cursor:pointer; font-family:inherit;
+  }
+  #passBtn{ background:#9aa6b2; color:#eef2f5; }
+  #passBtn:not(:disabled){ background:#7f8a97; color:#fff; }
+  #passBtn:disabled{ cursor:default; }
+  #restartBtn{ background:#16341f; color:#fff; }
+  .scorebox{
+    background:#fff; border:1px solid #e2e6e0; border-radius:10px;
+    padding:14px 20px; text-align:center; font-size:17px; color:#2a2a2a;
+    margin: 0 auto 20px; width: fit-content; min-width: 300px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+  }
+  .card{
+    background:#fff; border-radius:12px; padding:7px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    width: fit-content; margin: 0 auto;
+  }
+  #board{
+    display:grid;
+    grid-template-columns: repeat(8, var(--cell));
+    grid-template-rows: repeat(8, var(--cell));
+    border: 7px solid #123d24;
+    background:#123d24;
+    gap:0;
+  }
+  .cell{
+    position:relative;
+    width:var(--cell); height:var(--cell);
+    background: linear-gradient(135deg, #368a51 0%, var(--cell-green) 45%, #256a3b 100%);
+    border:1px solid var(--grid-line);
+    display:flex; align-items:center; justify-content:center;
+    cursor:pointer;
+  }
+  .cell.wall{
+    background:
+      repeating-linear-gradient(45deg, #4b5966 0 10px, #5f6f7d 10px 20px);
+    cursor:default;
+  }
+  .cell.lock{
+    background: linear-gradient(135deg, #9dbdd6 0%, #86a8c4 100%);
+    cursor:default;
+  }
+  .cell.corner{ box-shadow: inset 0 0 0 3px var(--gold); }
+  .corner-label{
+    position:absolute; top:3px; right:5px;
+    font-size:13px; font-weight:600; color:var(--gold);
+    line-height:1;
+  }
+  .disc{
+    width:64px; height:64px; border-radius:50%;
+    box-shadow: 2px 4px 6px rgba(0,0,0,0.35);
+  }
+  .disc.black{
+    background: radial-gradient(circle at 38% 30%, #4a4a4a 0%, #1a1a1a 45%, #050505 100%);
+  }
+  .disc.white{
+    background: radial-gradient(circle at 38% 30%, #ffffff 0%, #f0f2f3 45%, #d7dbde 100%);
+  }
+  .hint{
+    width:18px; height:18px; border-radius:50%;
+    background: radial-gradient(circle at 40% 35%, #f6d27a 0%, #f0b429 55%, #d99a1e 100%);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.3);
+  }
+  .lock-icon{ width:36px; height:36px; }
+  .status{
+    text-align:center; margin-top:18px; font-size:17px; color:#243b2c;
+    font-weight:500;
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <h1>Game 9-5</h1>
+      <div class="buttons">
+        <button id="passBtn" disabled>Pass</button>
+        <button id="restartBtn">Restart</button>
+      </div>
+    </div>
+    <div class="scorebox" id="scorebox">Score: Black 2 · White 2</div>
+    <div class="card">
+      <div id="board"></div>
+    </div>
+    <div class="status" id="status">Playing</div>
+  </div>
+
+<script>
+(function(){
+  const ROWS = 8, COLS = 8;
+  const WALLS = [[2,2],[5,5]];
+  const LOCKS = [[2,3],[5,4]];
+  const CORNERS = [[0,0],[0,7],[7,0],[7,7]];
+  const CORNER_VALUE = 3; // displayed label; meaning unverified (see spec F3)
+
+  const key = (r,c)=> r+','+c;
+  const wallSet = new Set(WALLS.map(([r,c])=>key(r,c)));
+  const lockSet = new Set(LOCKS.map(([r,c])=>key(r,c)));
+  const cornerSet = new Set(CORNERS.map(([r,c])=>key(r,c)));
+
+  // grid[r][c]: null empty, 'black', 'white', 'wall', 'lock'
+  let grid, current, status, winner;
+
+  function initState(){
+    grid = [];
+    for(let r=0;r<ROWS;r++){
+      grid.push(new Array(COLS).fill(null));
+    }
+    WALLS.forEach(([r,c])=> grid[r][c]='wall');
+    LOCKS.forEach(([r,c])=> grid[r][c]='lock');
+    grid[3][3]='white';
+    grid[3][4]='black';
+    grid[4][3]='black';
+    grid[4][4]='white';
+    current='black';
+    status='playing';
+    winner=null;
+  }
+
+  const DIRS = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+
+  function playable(r,c){
+    return r>=0 && r<ROWS && c>=0 && c<COLS && grid[r][c]!=='wall' && grid[r][c]!=='lock';
+  }
+
+  // returns array of flipped cells if legal for `color` at (r,c), else null
+  function captures(r,c,color){
+    if(!playable(r,c) || grid[r][c]!==null) return null;
+    const opp = color==='black' ? 'white' : 'black';
+    let flips = [];
+    for(const [dr,dc] of DIRS){
+      let rr=r+dr, cc=c+dc; const line=[];
+      while(rr>=0&&rr<ROWS&&cc>=0&&cc<COLS && grid[rr][cc]===opp){
+        line.push([rr,cc]); rr+=dr; cc+=dc;
+      }
+      if(line.length>0 && rr>=0&&rr<ROWS&&cc>=0&&cc<COLS && grid[rr][cc]===color){
+        flips = flips.concat(line);
+      }
+    }
+    return flips.length>0 ? flips : null;
+  }
+
+  function legalMoves(color){
+    const moves=[];
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      if(grid[r][c]===null && playable(r,c)){
+        const f = captures(r,c,color);
+        if(f) moves.push({row:r,col:c,flips:f});
+      }
+    }
+    return moves;
+  }
+
+  function counts(){
+    let b=0,w=0;
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      if(grid[r][c]==='black') b++; else if(grid[r][c]==='white') w++;
+    }
+    return {black:b, white:w};
+  }
+
+  function place(r,c){
+    if(status!=='playing') return;
+    const f = captures(r,c,current);
+    if(!f) return; // illegal
+    grid[r][c]=current;
+    f.forEach(([rr,cc])=> grid[rr][cc]=current);
+    current = current==='black' ? 'white':'black';
+    afterTurn();
+  }
+
+  function pass(){
+    if(status!=='playing') return;
+    if(legalMoves(current).length>0) return; // only when no moves
+    current = current==='black' ? 'white':'black';
+    afterTurn();
+  }
+
+  function afterTurn(){
+    // check game over: neither side can move
+    const cur = legalMoves(current);
+    if(cur.length===0){
+      const oppColor = current==='black'?'white':'black';
+      if(legalMoves(oppColor).length===0){
+        status='over';
+        const sc = counts();
+        winner = sc.black>sc.white ? 'black' : (sc.white>sc.black ? 'white' : 'draw');
+      }
+    }
+    render();
+  }
+
+  const boardEl = document.getElementById('board');
+  const scoreEl = document.getElementById('scorebox');
+  const statusEl = document.getElementById('status');
+  const passBtn = document.getElementById('passBtn');
+  const restartBtn = document.getElementById('restartBtn');
+
+  function lockSVG(){
+    return '<svg class="lock-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">'+
+      '<rect x="4" y="10" width="16" height="11" rx="2" fill="#e6a300" stroke="#b47f00" stroke-width="1"/>'+
+      '<path d="M7 10 V7 a5 5 0 0 1 10 0 V10" fill="none" stroke="#e6a300" stroke-width="2.4"/>'+
+      '<rect x="11" y="13" width="2" height="5" rx="1" fill="#7a5600"/>'+
+      '</svg>';
+  }
+
+  function render(){
+    const moves = status==='playing' ? legalMoves(current) : [];
+    const moveSet = new Set(moves.map(m=>key(m.row,m.col)));
+    boardEl.innerHTML='';
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      const cell=document.createElement('div');
+      cell.className='cell';
+      cell.dataset.row=r; cell.dataset.col=c;
+      const v=grid[r][c];
+      if(v==='wall'){ cell.classList.add('wall'); cell.dataset.type='wall'; }
+      else if(v==='lock'){ cell.classList.add('lock'); cell.dataset.type='lock'; cell.innerHTML=lockSVG(); }
+      else {
+        cell.dataset.type='empty';
+        if(v==='black'||v==='white'){
+          const d=document.createElement('div');
+          d.className='disc '+v;
+          cell.appendChild(d);
+          cell.dataset.type='disc';
+          cell.dataset.color=v;
+        } else if(moveSet.has(key(r,c))){
+          const h=document.createElement('div');
+          h.className='hint';
+          cell.appendChild(h);
+          cell.dataset.legal='true';
+        }
+      }
+      if(cornerSet.has(key(r,c))){
+        cell.classList.add('corner');
+        const lab=document.createElement('div');
+        lab.className='corner-label';
+        lab.textContent=String(CORNER_VALUE);
+        cell.appendChild(lab);
+      }
+      cell.addEventListener('click',()=>{ place(r,c); });
+      boardEl.appendChild(cell);
+    }
+    const sc=counts();
+    scoreEl.textContent='Score: Black '+sc.black+' · White '+sc.white;
+
+    if(status==='over'){
+      statusEl.textContent = winner==='draw' ? 'Draw' :
+        (winner==='black' ? 'Black wins!' : 'White wins!');
+    } else {
+      statusEl.textContent='Playing';
+    }
+
+    passBtn.disabled = !(status==='playing' && moves.length===0);
+
+    updateGlobalState(moves);
+  }
+
+  function updateGlobalState(moves){
+    const discs=[];
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      if(grid[r][c]==='black'||grid[r][c]==='white')
+        discs.push({row:r,col:c,color:grid[r][c]});
+    }
+    const sc=counts();
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      current: current,
+      status: status,               // 'playing' | 'over'
+      winner: winner,               // null | 'black' | 'white' | 'draw'
+      discs: discs,
+      walls: WALLS.map(([r,c])=>({row:r,col:c})),
+      locks: LOCKS.map(([r,c])=>({row:r,col:c})),
+      corners: CORNERS.map(([r,c])=>({row:r,col:c,value:CORNER_VALUE})),
+      legalMoves: (moves||[]).map(m=>({row:m.row,col:m.col})),
+      score: {black:sc.black, white:sc.white},
+      canPass: status==='playing' && (moves? moves.length===0 : legalMoves(current).length===0)
+    };
+  }
+
+  passBtn.addEventListener('click', pass);
+  restartBtn.addEventListener('click', ()=>{ initState(); render(); });
+
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

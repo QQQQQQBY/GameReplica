@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 25-4</title>
+<style>
+  :root{
+    --page-bg:#f3efe5;
+    --statusbar-bg:#fffaf0;
+    --board-wood:#e5bb65;
+    --board-frame:#e0b45f;
+    --grid:#785324;
+    --black-stone:#353535;
+    --white-stone:#fbfbf9;
+    --hatch:#4a3216;
+    --marker:#727a80;
+    --cell:44px;      /* distance between intersections */
+    --pad:26px;       /* padding from board edge to first line */
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:#2b2b2b;}
+  #app{max-width:760px;margin:0 auto;padding:22px 18px 60px;}
+  header.topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;}
+  h1{font-size:40px;font-weight:700;margin:0;letter-spacing:.5px;color:#262626;}
+  #restart{font-size:15px;padding:9px 18px;border-radius:8px;border:1px solid #d8cbab;
+    background:#efe4ce;color:#3a3a3a;cursor:pointer;font-family:inherit;}
+  #restart:focus{outline:2px solid #3b82f6;outline-offset:1px;}
+  #restart:hover{background:#e8dabd;}
+  #statusbar{display:flex;align-items:center;gap:34px;flex-wrap:wrap;
+    background:var(--statusbar-bg);border:1px solid #ece3cf;border-radius:8px;
+    padding:16px 22px;font-size:16px;color:#5a5245;margin-bottom:18px;}
+  #statusbar b{color:#2b2b2b;}
+  #statusbar .spacer{flex:1 1 auto;}
+  #turnmsg{color:#6b6255;}
+  #turnmsg.win{color:#1f7a3d;font-weight:600;}
+  #turnmsg.illegal{color:#c62828;font-weight:600;}
+  #boardWrap{background:var(--board-frame);border-radius:18px;padding:22px;
+    box-shadow:0 8px 22px rgba(0,0,0,.10);display:inline-block;}
+  #board{position:relative;background:var(--board-wood);cursor:pointer;}
+  /* grid lines drawn as thin divs so board is DOM (not canvas); each intersection is a real element */
+  .gline{position:absolute;background:var(--grid);}
+  .hoshi{position:absolute;width:7px;height:7px;border-radius:50%;background:var(--grid);
+    transform:translate(-50%,-50%);pointer-events:none;}
+  .cell{position:absolute;transform:translate(-50%,-50%);width:var(--cell);height:var(--cell);
+    display:flex;align-items:center;justify-content:center;}
+  .stone{width:82%;height:82%;border-radius:50%;pointer-events:none;}
+  .stone.black{background:radial-gradient(circle at 35% 32%,#6a6a6a 0%,#2f2f2f 55%,#161616 100%);
+    box-shadow:0 2px 3px rgba(0,0,0,.35);}
+  .stone.white{background:radial-gradient(circle at 35% 32%,#ffffff 0%,#f2f2ee 60%,#d9d9d2 100%);
+    box-shadow:0 2px 3px rgba(0,0,0,.28);}
+  .hatch{width:80%;height:80%;border-radius:6px;background:var(--hatch);pointer-events:none;
+    background-image:repeating-linear-gradient(45deg,rgba(0,0,0,.28) 0 4px,rgba(255,255,255,.06) 4px 8px);
+    box-shadow:inset 0 0 0 1px rgba(0,0,0,.25);}
+  .marker{width:52%;height:52%;border:2px solid var(--marker);border-radius:5px;
+    background:transparent;pointer-events:none;}
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <h1>Game 25-4</h1>
+    <button id="restart" type="button">Restart</button>
+  </header>
+  <div id="statusbar">
+    <span>Current: <b id="curColor">Black</b></span>
+    <span>Status: <b id="statusText">Playing</b></span>
+    <span>Target: <b>5</b></span>
+    <span class="spacer"></span>
+    <span id="turnmsg">Black to move</span>
+  </div>
+  <div id="boardWrap">
+    <div id="board"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var SIZE = 15;               // 15x15 intersections
+  var TARGET = 5;
+  var CELL = 44;               // px between intersections
+  var PAD = 26;                // px from board edge to first/last line
+  var DIM = PAD*2 + CELL*(SIZE-1);
+
+  // Fixed initial layout (0-based [col,row])
+  var HATCH = [[7,4],[4,7],[10,7],[7,10]];        // preset inert square tiles
+  var MARKERS = [[7,3],[3,7],[11,7],[7,11]];      // blue-gray empty highlight boxes
+  var HOSHI = [[3,3],[11,3],[7,7],[3,11],[11,11]];// star points
+
+  var board = document.getElementById('board');
+  var curColorEl = document.getElementById('curColor');
+  var statusTextEl = document.getElementById('statusText');
+  var turnMsgEl = document.getElementById('turnmsg');
+  var restartBtn = document.getElementById('restart');
+
+  // game state
+  var grid;        // grid[r][c] = null | 'black' | 'white' | 'hatch'
+  var current;     // 'black' | 'white'
+  var status;      // 'playing' | 'black' | 'white'  (winner)
+  var winLine;     // array of [c,r] or null
+
+  var cellEls = []; // DOM nodes for intersections (stones/hatch/marker layer)
+
+  function key(c,r){return c+'_'+r;}
+
+  function buildStaticBoard(){
+    board.style.width = DIM+'px';
+    board.style.height = DIM+'px';
+    board.innerHTML='';
+    cellEls = [];
+    // grid lines (decorative, do not carry per-cell state)
+    for(var i=0;i<SIZE;i++){
+      var v=document.createElement('div');
+      v.className='gline';
+      v.style.left=(PAD+i*CELL)+'px'; v.style.top=PAD+'px';
+      v.style.width='1px'; v.style.height=(CELL*(SIZE-1))+'px';
+      board.appendChild(v);
+      var h=document.createElement('div');
+      h.className='gline';
+      h.style.top=(PAD+i*CELL)+'px'; h.style.left=PAD+'px';
+      h.style.height='1px'; h.style.width=(CELL*(SIZE-1))+'px';
+      board.appendChild(h);
+    }
+    // star points
+    HOSHI.forEach(function(p){
+      var d=document.createElement('div'); d.className='hoshi';
+      d.style.left=(PAD+p[0]*CELL)+'px'; d.style.top=(PAD+p[1]*CELL)+'px';
+      board.appendChild(d);
+    });
+    // per-intersection cell containers (real DOM elements carrying state)
+    for(var r=0;r<SIZE;r++){
+      var row=[];
+      for(var c=0;c<SIZE;c++){
+        var cell=document.createElement('div');
+        cell.className='cell';
+        cell.style.left=(PAD+c*CELL)+'px';
+        cell.style.top=(PAD+r*CELL)+'px';
+        cell.setAttribute('data-col',c);
+        cell.setAttribute('data-row',r);
+        cell.setAttribute('data-state','empty');
+        board.appendChild(cell);
+        row.push(cell);
+      }
+      cellEls.push(row);
+    }
+  }
+
+  function resetGame(){
+    grid=[];
+    for(var r=0;r<SIZE;r++){ grid.push(new Array(SIZE).fill(null)); }
+    HATCH.forEach(function(p){ grid[p[1]][p[0]]='hatch'; });
+    current='black';
+    status='playing';
+    winLine=null;
+    render();
+  }
+
+  function isMarker(c,r){
+    for(var i=0;i<MARKERS.length;i++){ if(MARKERS[i][0]===c && MARKERS[i][1]===r) return true; }
+    return false;
+  }
+
+  function render(illegal){
+    // status bar
+    curColorEl.textContent = current==='black'?'Black':'White';
+    if(status==='playing'){
+      statusTextEl.textContent='Playing';
+      if(illegal){
+        turnMsgEl.textContent='Illegal move: choose an empty intersection.';
+        turnMsgEl.className='illegal';
+      }else{
+        turnMsgEl.textContent=(current==='black'?'Black':'White')+' to move';
+        turnMsgEl.className='';
+      }
+    }else{
+      var w = status==='black'?'Black wins!':'White wins!';
+      statusTextEl.textContent=w;
+      turnMsgEl.textContent=w;
+      turnMsgEl.className='win';
+    }
+    // cells
+    for(var r=0;r<SIZE;r++){
+      for(var c=0;c<SIZE;c++){
+        var cell=cellEls[r][c];
+        var v=grid[r][c];
+        cell.innerHTML='';
+        var st='empty';
+        if(v==='black'||v==='white'){
+          var s=document.createElement('div');
+          s.className='stone '+v;
+          cell.appendChild(s);
+          st=v;
+        }else if(v==='hatch'){
+          var hx=document.createElement('div');
+          hx.className='hatch';
+          cell.appendChild(hx);
+          st='hatch';
+        }else if(isMarker(c,r)){
+          var mk=document.createElement('div');
+          mk.className='marker';
+          cell.appendChild(mk);
+          st='marker';
+        }
+        cell.setAttribute('data-state',st);
+      }
+    }
+    updateState();
+  }
+
+  var DIRS=[[1,0],[0,1],[1,1],[1,-1]];
+  function checkWin(c,r,color){
+    for(var d=0;d<DIRS.length;d++){
+      var dc=DIRS[d][0],dr=DIRS[d][1];
+      var line=[[c,r]];
+      var cc,rr;
+      cc=c+dc; rr=r+dr;
+      while(cc>=0&&cc<SIZE&&rr>=0&&rr<SIZE&&grid[rr][cc]===color){line.push([cc,rr]);cc+=dc;rr+=dr;}
+      cc=c-dc; rr=r-dr;
+      while(cc>=0&&cc<SIZE&&rr>=0&&rr<SIZE&&grid[rr][cc]===color){line.unshift([cc,rr]);cc-=dc;rr-=dr;}
+      if(line.length>=TARGET) return line;
+    }
+    return null;
+  }
+
+  function nearestIntersection(px,py){
+    var c=Math.round((px-PAD)/CELL);
+    var r=Math.round((py-PAD)/CELL);
+    if(c<0)c=0; if(c>SIZE-1)c=SIZE-1;
+    if(r<0)r=0; if(r>SIZE-1)r=SIZE-1;
+    return [c,r];
+  }
+
+  board.addEventListener('click',function(e){
+    if(status!=='playing') return;           // locked after win
+    var rect=board.getBoundingClientRect();
+    var px=e.clientX-rect.left;
+    var py=e.clientY-rect.top;
+    var ci=nearestIntersection(px,py);
+    var c=ci[0],r=ci[1];
+    if(grid[r][c]!==null){                    // occupied (stone or hatch) => illegal
+      render(true);
+      return;
+    }
+    grid[r][c]=current;
+    var line=checkWin(c,r,current);
+    if(line){
+      status=current;
+      winLine=line;
+    }else{
+      current = current==='black'?'white':'black';
+    }
+    render();
+  });
+
+  restartBtn.addEventListener('click',function(){ resetGame(); });
+
+  // expose machine-readable state
+  function updateState(){
+    var stones=[];
+    for(var r=0;r<SIZE;r++) for(var c=0;c<SIZE;c++){
+      var v=grid[r][c];
+      if(v==='black'||v==='white') stones.push({col:c,row:r,color:v});
+    }
+    window.__GAME_STATE__={
+      rows:SIZE, cols:SIZE,
+      target:TARGET,
+      current:current,
+      status: status==='playing'?'playing':(status+'_wins'),
+      winner: status==='playing'?null:status,
+      over: status!=='playing',
+      turnMessage: turnMsgEl.textContent,
+      stones:stones,
+      hatches:HATCH.map(function(p){return {col:p[0],row:p[1]};}),
+      markers:MARKERS.map(function(p){return {col:p[0],row:p[1]};}),
+      hoshi:HOSHI.map(function(p){return {col:p[0],row:p[1]};}),
+      winLine: winLine? winLine.map(function(p){return {col:p[0],row:p[1]};}) : null
+    };
+  }
+
+  buildStaticBoard();
+  resetGame();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 25-5</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: linear-gradient(180deg, #efe9db 0%, #f1eee6 100%);
+    font-family: Georgia, "Times New Roman", serif;
+    color: #2b2b2b;
+  }
+  #app {
+    max-width: 800px;
+    margin: 0 auto;
+    padding: 24px 16px 60px;
+  }
+  header.top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 18px;
+  }
+  h1 {
+    font-size: 44px;
+    font-weight: 700;
+    margin: 8px 0;
+    letter-spacing: 0.5px;
+  }
+  #restart {
+    font-family: inherit;
+    font-size: 17px;
+    padding: 10px 22px;
+    background: #fbf9f3;
+    border: 1px solid #cfcabb;
+    border-radius: 10px;
+    color: #2b2b2b;
+    cursor: pointer;
+  }
+  #restart:hover { background: #fff; }
+  #statusbar {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    background: #faf7ef;
+    border: 1px solid #e6e0d0;
+    border-radius: 12px;
+    padding: 18px 24px;
+    font-size: 17px;
+    margin-bottom: 20px;
+  }
+  #statusbar .seg { color: #5c5c5c; }
+  #statusbar .seg b { color: #1e1e1e; }
+  #msg { margin-left: auto; text-align: right; color: #6b6b6b; }
+  #msg.error { color: #b3261e; }
+  #msg.win { color: #1f7a44; }
+
+  #boardWrap {
+    background: linear-gradient(135deg, #e6b862 0%, #dca94f 100%);
+    border-radius: 14px;
+    padding: 40px;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.12);
+  }
+  #board {
+    position: relative;
+    margin: 0 auto;
+  }
+  .gridline { position: absolute; background: #4a361c; opacity: 0.85; }
+  .star {
+    position: absolute;
+    width: 7px; height: 7px;
+    background: #4a361c;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+  }
+  .zone {
+    position: absolute;
+    pointer-events: none;
+  }
+  .zoneline { position: absolute; background: #5b8fd6; opacity: 0.55; }
+  .center-dot {
+    position: absolute;
+    width: 12px; height: 12px;
+    background: #2f6fd6;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  .cell {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    padding: 0;
+  }
+  .stone {
+    border-radius: 50%;
+    box-shadow: 0 3px 5px rgba(0,0,0,0.35);
+  }
+  .stone.black {
+    background: radial-gradient(circle at 35% 30%, #6a6a6a 0%, #1c1c1c 45%, #000 100%);
+  }
+  .stone.white {
+    background: radial-gradient(circle at 35% 30%, #ffffff 0%, #efefef 55%, #d2d2d2 100%);
+  }
+  .blocked {
+    border-radius: 6px;
+    background:
+      repeating-linear-gradient(45deg, rgba(0,0,0,0.28) 0 4px, rgba(0,0,0,0) 4px 8px),
+      #5a3f22;
+    box-shadow: inset 0 0 6px rgba(0,0,0,0.4);
+  }
+  .locked {
+    box-sizing: border-box;
+    border-radius: 6px;
+    border: 2px solid rgba(90,80,60,0.55);
+    background: rgba(255,255,255,0.12);
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <h1>Game 25-5</h1>
+    <button id="restart">Restart</button>
+  </header>
+  <div id="statusbar">
+    <span class="seg">Current: <b id="current">Black</b></span>
+    <span class="seg">Status: <b id="status">Playing</b></span>
+    <span class="seg">Target: <b id="target">5</b></span>
+    <span id="msg">Black to move</span>
+  </div>
+  <div id="boardWrap">
+    <div id="board"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var SIZE = 15;          // 15x15
+  var TARGET = 5;
+  var CENTER = 7;         // (7,7)
+  var STEP = 50;          // px between intersections
+  var PAD = 25;           // padding inside board so edge points aren't clipped
+  var STONE = 34;         // stone diameter
+  var MARK = 26;          // blocked/locked marker size
+
+  var BLOCKED = [[4,7],[10,7],[7,4],[7,10]];
+  var LOCKED  = [[3,7],[11,7],[7,3],[7,11]];
+  var STARS   = [[3,3],[3,11],[11,3],[11,11]];
+
+  function key(r, c) { return r + "," + c; }
+  var blockedSet = {}, lockedSet = {};
+  BLOCKED.forEach(function (p) { blockedSet[key(p[0], p[1])] = true; });
+  LOCKED.forEach(function (p) { lockedSet[key(p[0], p[1])] = true; });
+
+  var board = document.getElementById("board");
+  var currentEl = document.getElementById("current");
+  var statusEl = document.getElementById("status");
+  var msgEl = document.getElementById("msg");
+  var restartBtn = document.getElementById("restart");
+
+  var state;
+
+  function freshState() {
+    var grid = [];
+    for (var r = 0; r < SIZE; r++) {
+      var row = [];
+      for (var c = 0; c < SIZE; c++) row.push(null);
+      grid.push(row);
+    }
+    return {
+      rows: SIZE,
+      cols: SIZE,
+      target: TARGET,
+      current: "black",
+      status: "playing",   // playing | black_win | white_win
+      moveCount: 0,
+      grid: grid,
+      blocked: BLOCKED.map(function (p) { return { row: p[0], col: p[1] }; }),
+      locked: LOCKED.map(function (p) { return { row: p[0], col: p[1] }; }),
+      stones: [],
+      lastMessage: "Black to move",
+      won: false
+    };
+  }
+
+  function px(idx) { return PAD + idx * STEP; }
+
+  function inCenterZone(r, c) {
+    return r >= CENTER - 2 && r <= CENTER + 2 && c >= CENTER - 2 && c <= CENTER + 2;
+  }
+
+  function buildBoardChrome() {
+    board.innerHTML = "";
+    var full = PAD * 2 + (SIZE - 1) * STEP;
+    board.style.width = full + "px";
+    board.style.height = full + "px";
+
+    // grid lines
+    for (var i = 0; i < SIZE; i++) {
+      var v = document.createElement("div");
+      v.className = "gridline";
+      v.style.left = px(i) + "px";
+      v.style.top = px(0) + "px";
+      v.style.width = "1px";
+      v.style.height = (STEP * (SIZE - 1)) + "px";
+      board.appendChild(v);
+
+      var h = document.createElement("div");
+      h.className = "gridline";
+      h.style.top = px(i) + "px";
+      h.style.left = px(0) + "px";
+      h.style.height = "1px";
+      h.style.width = (STEP * (SIZE - 1)) + "px";
+      board.appendChild(h);
+    }
+
+    // star points
+    STARS.forEach(function (p) {
+      var s = document.createElement("div");
+      s.className = "star";
+      s.style.left = px(p[1]) + "px";
+      s.style.top = px(p[0]) + "px";
+      board.appendChild(s);
+    });
+  }
+
+  function buildZoneOverlay() {
+    var overlay = document.createElement("div");
+    overlay.className = "zone";
+    overlay.id = "zoneOverlay";
+    var lo = CENTER - 2, hi = CENTER + 2;
+    for (var i = lo; i <= hi; i++) {
+      var v = document.createElement("div");
+      v.className = "zoneline";
+      v.style.left = px(i) + "px";
+      v.style.top = px(lo) + "px";
+      v.style.width = "1px";
+      v.style.height = (STEP * (hi - lo)) + "px";
+      overlay.appendChild(v);
+
+      var h = document.createElement("div");
+      h.className = "zoneline";
+      h.style.top = px(i) + "px";
+      h.style.left = px(lo) + "px";
+      h.style.height = "1px";
+      h.style.width = (STEP * (hi - lo)) + "px";
+      overlay.appendChild(h);
+    }
+    board.appendChild(overlay);
+
+    var dot = document.createElement("div");
+    dot.className = "center-dot";
+    dot.id = "centerDot";
+    dot.style.left = px(CENTER) + "px";
+    dot.style.top = px(CENTER) + "px";
+    board.appendChild(dot);
+  }
+
+  function render() {
+    buildBoardChrome();
+
+    // Opening aid: show center dot + 5x5 zone while moves 2-3 restriction can apply
+    // (i.e. before move 1 placed, and before move 3 completes).
+    var showAid = state.status === "playing" && state.moveCount < 3;
+    if (showAid) buildZoneOverlay();
+
+    // blocked markers
+    state.blocked.forEach(function (p) {
+      var el = document.createElement("button");
+      el.className = "cell";
+      el.setAttribute("data-row", p.row);
+      el.setAttribute("data-col", p.col);
+      el.setAttribute("data-type", "blocked");
+      el.style.left = px(p.col) + "px";
+      el.style.top = px(p.row) + "px";
+      el.style.width = MARK + "px";
+      el.style.height = MARK + "px";
+      var m = document.createElement("div");
+      m.className = "blocked";
+      m.style.width = MARK + "px";
+      m.style.height = MARK + "px";
+      el.appendChild(m);
+      el.addEventListener("click", onCellClick);
+      board.appendChild(el);
+    });
+
+    // locked markers
+    state.locked.forEach(function (p) {
+      var el = document.createElement("button");
+      el.className = "cell";
+      el.setAttribute("data-row", p.row);
+      el.setAttribute("data-col", p.col);
+      el.setAttribute("data-type", "locked");
+      el.style.left = px(p.col) + "px";
+      el.style.top = px(p.row) + "px";
+      el.style.width = MARK + "px";
+      el.style.height = MARK + "px";
+      var m = document.createElement("div");
+      m.className = "locked";
+      m.style.width = MARK + "px";
+      m.style.height = MARK + "px";
+      el.appendChild(m);
+      el.addEventListener("click", onCellClick);
+      board.appendChild(el);
+    });
+
+    // clickable intersections + stones
+    for (var r = 0; r < SIZE; r++) {
+      for (var c = 0; c < SIZE; c++) {
+        if (blockedSet[key(r, c)] || lockedSet[key(r, c)]) continue;
+        var color = state.grid[r][c];
+        var el = document.createElement("button");
+        el.className = "cell";
+        el.setAttribute("data-row", r);
+        el.setAttribute("data-col", c);
+        el.style.left = px(c) + "px";
+        el.style.top = px(r) + "px";
+        el.style.width = STONE + "px";
+        el.style.height = STONE + "px";
+        if (color) {
+          el.setAttribute("data-type", "stone");
+          el.setAttribute("data-color", color);
+          var st = document.createElement("div");
+          st.className = "stone " + color;
+          st.style.width = STONE + "px";
+          st.style.height = STONE + "px";
+          el.appendChild(st);
+        } else {
+          el.setAttribute("data-type", "empty");
+        }
+        el.addEventListener("click", onCellClick);
+        board.appendChild(el);
+      }
+    }
+
+    // status texts
+    currentEl.textContent = state.current === "black" ? "Black" : "White";
+    if (state.status === "playing") {
+      statusEl.textContent = "Playing";
+    } else if (state.status === "black_win") {
+      statusEl.textContent = "Black wins!";
+    } else {
+      statusEl.textContent = "White wins!";
+    }
+    msgEl.textContent = state.lastMessage;
+    msgEl.className = state.msgKind || "";
+
+    updateGlobalState();
+  }
+
+  function setMessage(text, kind) {
+    state.lastMessage = text;
+    state.msgKind = kind || "";
+  }
+
+  function onCellClick(ev) {
+    var el = ev.currentTarget;
+    var r = parseInt(el.getAttribute("data-row"), 10);
+    var c = parseInt(el.getAttribute("data-col"), 10);
+    attemptMove(r, c);
+  }
+
+  function attemptMove(r, c) {
+    // terminal lock: ignore silently
+    if (state.status !== "playing") return;
+
+    var moveNum = state.moveCount + 1; // 1-based
+
+    // first move must be center
+    if (moveNum === 1 && !(r === CENTER && c === CENTER)) {
+      setMessage("Illegal move: first move must be center (7,7).", "error");
+      render();
+      return;
+    }
+
+    // blocked / locked
+    if (blockedSet[key(r, c)]) {
+      setMessage("Illegal move: that intersection is blocked.", "error");
+      render();
+      return;
+    }
+    if (lockedSet[key(r, c)]) {
+      setMessage("Illegal move: that intersection is locked.", "error");
+      render();
+      return;
+    }
+
+    // occupied
+    if (state.grid[r][c]) {
+      setMessage("Illegal move: choose an empty intersection.", "error");
+      render();
+      return;
+    }
+
+    // moves 2 & 3 must stay in center 5x5 zone
+    if ((moveNum === 2 || moveNum === 3) && !inCenterZone(r, c)) {
+      setMessage("Illegal move: moves 2-3 must stay inside the center 5x5 zone.", "error");
+      render();
+      return;
+    }
+
+    // place stone
+    var color = state.current;
+    state.grid[r][c] = color;
+    state.stones.push({ row: r, col: c, color: color });
+    state.moveCount = moveNum;
+
+    if (checkWin(r, c, color)) {
+      state.status = color === "black" ? "black_win" : "white_win";
+      state.won = true;
+      setMessage(color === "black" ? "Black wins!" : "White wins!", "win");
+      // current stays on the winner
+      render();
+      return;
+    }
+
+    // switch player
+    state.current = color === "black" ? "white" : "black";
+    setMessage(state.current === "black" ? "Black to move" : "White to move", "");
+    render();
+  }
+
+  function checkWin(r, c, color) {
+    var dirs = [[0,1],[1,0],[1,1],[1,-1]];
+    for (var d = 0; d < dirs.length; d++) {
+      var dr = dirs[d][0], dc = dirs[d][1];
+      var count = 1;
+      var rr = r + dr, cc = c + dc;
+      while (inBounds(rr, cc) && state.grid[rr][cc] === color) { count++; rr += dr; cc += dc; }
+      rr = r - dr; cc = c - dc;
+      while (inBounds(rr, cc) && state.grid[rr][cc] === color) { count++; rr -= dr; cc -= dc; }
+      if (count >= TARGET) return true;
+    }
+    return false;
+  }
+
+  function inBounds(r, c) { return r >= 0 && r < SIZE && c >= 0 && c < SIZE; }
+
+  function updateGlobalState() {
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: state.cols,
+      target: state.target,
+      current: state.current,
+      status: state.status,
+      won: state.won,
+      moveCount: state.moveCount,
+      centerZoneActive: state.status === "playing" && state.moveCount < 3,
+      blocked: state.blocked.map(function (p) { return { row: p.row, col: p.col }; }),
+      locked: state.locked.map(function (p) { return { row: p.row, col: p.col }; }),
+      stones: state.stones.map(function (s) { return { row: s.row, col: s.col, color: s.color }; }),
+      message: state.lastMessage
+    };
+  }
+
+  function restart() {
+    state = freshState();
+    render();
+  }
+
+  restartBtn.addEventListener("click", restart);
+  restart();
+})();
+</script>
+</body>
+</html>

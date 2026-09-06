@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game2-5</title>
+<style>
+  :root{
+    --cell:62px; --gap:6px; --step:68px; /* step = cell+gap */
+    --bg:#eef1f6;
+    --cellbg:#eceef3; --cellbd:#e2e5ec;
+    --gold:#f4c518;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#1f2733;}
+  #wrap{position:relative;max-width:1180px;margin:0 auto;padding:155px 24px 40px;}
+  #title{position:absolute;left:24px;top:112px;font-size:22px;color:#243040;font-weight:500;}
+  #buttons{position:absolute;right:24px;top:106px;display:flex;gap:12px;}
+  button.hdr{font-size:15px;padding:11px 20px;border:none;border-radius:8px;cursor:pointer;color:#fff;font-weight:600;}
+  #undoBtn{background:#1f2a44;}
+  #undoBtn:disabled{background:#9aa4ae;cursor:default;}
+  #restartBtn{background:#1f2a44;}
+
+  #main{display:flex;gap:40px;align-items:flex-start;}
+  /* board */
+  #boardArea{position:relative;}
+  #board{position:relative;
+    width:calc(var(--step)*7 - var(--gap));
+    height:calc(var(--step)*7 - var(--gap));
+  }
+  .cell{position:absolute;width:var(--cell);height:var(--cell);border-radius:9px;background:var(--cellbg);border:1px solid var(--cellbd);}
+  .switch{background:#fff;
+    background-image:repeating-linear-gradient(45deg,#cfe0f5 0 6px,#ffffff 6px 12px);
+    border:1px solid #cbd6e6;}
+  .gateA{background:#e0d4f7;border:1px solid #c9b6ef;display:flex;align-items:center;justify-content:center;color:#7a3fc0;font-size:12px;font-weight:600;}
+  .gateA.open{background:#cfe9d6;border-color:#a9d6b7;color:#2f8a45;}
+  /* target highlight */
+  .target{position:absolute;width:var(--cell);height:var(--cell);border-radius:9px;background:#dfeafc;border:2px dashed #4a83e0;cursor:pointer;z-index:5;}
+  /* pieces */
+  .piece{position:absolute;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;font-weight:700;cursor:pointer;z-index:3;box-shadow:0 1px 2px rgba(0,0,0,.15);user-select:none;}
+  .piece.fixed{cursor:default;}
+  .piece .lab{font-size:20px;line-height:1;}
+  .piece .sub{font-size:10px;font-weight:700;margin-top:5px;letter-spacing:.5px;}
+  .piece.selected{outline:4px solid var(--gold);outline-offset:-1px;z-index:6;}
+  /* exit */
+  #exit{position:absolute;width:38px;height:var(--cell);border-radius:9px;background:#fff;border:2px solid #e23b3b;color:#e23b3b;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:20px;}
+  #exit.open{background:#cfe9d6;border-color:#2f8a45;color:#2f8a45;}
+
+  /* status panel */
+  #status{border-left:1px solid #dfe3ea;padding-left:26px;min-width:260px;}
+  #status .lbl{font-size:12px;letter-spacing:1px;color:#8b95a3;font-weight:600;}
+  #status #gate{font-size:24px;font-weight:600;margin:8px 0 18px;color:#1f2733;}
+  #status .row{font-size:15px;color:#3a4453;margin:10px 0;}
+  #status .row b{color:#1f2733;}
+  #winMsg{margin-top:16px;font-size:18px;font-weight:700;color:#2f8a45;display:none;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="title">Game2-5</div>
+  <div id="buttons">
+    <button class="hdr" id="undoBtn" disabled>Undo</button>
+    <button class="hdr" id="restartBtn">Restart</button>
+  </div>
+  <div id="main">
+    <div id="boardArea">
+      <div id="board"></div>
+      <div id="exit">X</div>
+    </div>
+    <div id="status">
+      <div class="lbl">STATUS</div>
+      <div id="gate">Gate Closed</div>
+      <div class="row">Moves: <b><span id="moves">0</span> / 42</b></div>
+      <div class="row"><span id="statusline">A:closed | D:locked | History: 0</span></div>
+      <div id="winMsg">Gate Open! You Win!</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const ROWS=7, COLS=7, STEP=68, GAP=6, CELL=62;
+  // ---- initial layout ----
+  // orient: 'H' horizontal, 'V' vertical. movable: free to slide. fixed: never moves.
+  function initPieces(){
+    return [
+      {id:'E', label:'E', r:1,c:0,w:3,h:1, color:'#1596a8', orient:'H', movable:false},
+      {id:'U', label:'U', r:2,c:0,w:2,h:1, color:'#16a085', orient:'H', movable:false},
+      {id:'Ad',label:'A', r:2,c:2,w:1,h:2, color:'#206a5d', orient:'V', movable:false},
+      {id:'R', label:'R', r:3,c:0,w:2,h:1, color:'#e02424', orient:'H', movable:false},
+      {id:'B', label:'B', r:1,c:4,w:1,h:3, color:'#e8590c', orient:'V', movable:true},
+      {id:'F', label:'F', r:4,c:4,w:2,h:1, color:'#c01e5c', orient:'H', movable:true},
+      {id:'C', label:'C', r:5,c:4,w:2,h:1, color:'#9333ea', orient:'H', movable:true},
+      {id:'L', label:'L', r:4,c:6,w:1,h:2, color:'#7a1f1f', orient:'V', movable:true},
+      {id:'T', label:'T', r:6,c:3,w:2,h:1, color:'#2f6df6', orient:'H', movable:true},
+      {id:'D', label:'D', sub:'LOCK', r:5,c:2,w:1,h:2, color:'#3a4453', orient:'V', movable:false, lockPiece:true},
+    ];
+  }
+  const GATE_A={r:3,c:3};              // door cell, passable only when A open
+  const SWITCH_A={r:6,c:5};            // occupying opens gate A
+  const SWITCH_D={r:2,c:3};            // occupying unlocks D  (inferred)
+  const EXIT={r:3};                    // exit at right edge, row 3
+
+  let pieces, history, selected;
+  const boardEl=document.getElementById('board');
+
+  function px(n){return n*STEP;}
+
+  // ---- occupancy grid: which cell blocked. gate A cell blocked unless open ----
+  function buildOccupancy(exceptId){
+    const g=Array.from({length:ROWS},()=>Array(COLS).fill(null));
+    for(const p of pieces){
+      if(p.id===exceptId) continue;
+      for(let dr=0;dr<p.h;dr++)for(let dc=0;dc<p.w;dc++){
+        g[p.r+dr][p.c+dc]=p.id;
+      }
+    }
+    return g;
+  }
+  function gateAOpen(){ return isOccupied(SWITCH_A); }
+  function dUnlocked(){ return isOccupied(SWITCH_D); }
+  function isOccupied(cell){
+    for(const p of pieces){
+      if(cell.r>=p.r && cell.r<p.r+p.h && cell.c>=p.c && cell.c<p.c+p.w) return true;
+    }
+    return false;
+  }
+  // a cell is passable for movement if within board, not occupied by another piece,
+  // and (if it's the gate A cell) the gate is open.
+  function cellFree(r,c,occ){
+    if(r<0||r>=ROWS||c<0||c>=COLS) return false;
+    if(occ[r][c]!==null) return false;
+    if(r===GATE_A.r && c===GATE_A.c && !gateAOpen()) return false;
+    return true;
+  }
+
+  function canMove(p){
+    if(!p.movable){
+      if(p.lockPiece && dUnlocked()) return true;   // D becomes movable when unlocked (inferred)
+      return false;
+    }
+    return true;
+  }
+
+  // list of legal target top-left positions (r,c) along orientation
+  function legalTargets(p){
+    const occ=buildOccupancy(p.id);
+    const res=[];
+    if(!canMove(p)) return res;
+    const dirs = p.orient==='H' ? [[0,-1],[0,1]] : [[-1,0],[1,0]];
+    for(const [dr,dc] of dirs){
+      let nr=p.r, nc=p.c;
+      while(true){
+        nr+=dr; nc+=dc;
+        // check the leading edge cells of the piece footprint at new pos
+        let ok=true;
+        for(let a=0;a<p.h;a++)for(let b=0;b<p.w;b++){
+          if(!cellFree(nr+a,nc+b,occ)){ok=false;break;}
+        }
+        // also ensure whole footprint on board
+        if(nr<0||nc<0||nr+p.h>ROWS||nc+p.w>COLS) ok=false;
+        if(!ok) break;
+        res.push({r:nr,c:nc});
+      }
+    }
+    return res;
+  }
+
+  // ---- rendering ----
+  function render(){
+    boardEl.innerHTML='';
+    // background cells
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const d=document.createElement('div');
+      d.className='cell';
+      d.style.left=px(c)+'px'; d.style.top=px(r)+'px';
+      d.dataset.r=r; d.dataset.c=c;
+      if(r===SWITCH_A.r&&c===SWITCH_A.c) d.classList.add('switch');
+      if(r===SWITCH_D.r&&c===SWITCH_D.c) d.classList.add('switch');
+      if(r===GATE_A.r&&c===GATE_A.c){
+        d.classList.add('gateA');
+        if(gateAOpen()){ d.classList.add('open'); d.textContent='open'; }
+        else d.textContent='A';
+      }
+      d.addEventListener('click',()=>onCellClick(r,c));
+      boardEl.appendChild(d);
+    }
+    // pieces
+    for(const p of pieces){
+      const el=document.createElement('div');
+      el.className='piece'+(canMove(p)?'':' fixed')+(selected===p.id?' selected':'');
+      el.style.left=px(p.c)+'px'; el.style.top=px(p.r)+'px';
+      el.style.width=(p.w*STEP-GAP)+'px'; el.style.height=(p.h*STEP-GAP)+'px';
+      el.style.background=p.color;
+      el.dataset.id=p.id; el.dataset.row=p.r; el.dataset.col=p.c;
+      el.dataset.orient=p.orient; el.dataset.movable=canMove(p);
+      const lab=document.createElement('span'); lab.className='lab'; lab.textContent=p.label; el.appendChild(lab);
+      if(p.sub){const s=document.createElement('span'); s.className='sub'; s.textContent=p.sub; el.appendChild(s);}
+      el.addEventListener('click',(e)=>{e.stopPropagation();onPieceClick(p.id);});
+      boardEl.appendChild(el);
+    }
+    // targets for selected
+    if(selected){
+      const p=pieces.find(x=>x.id===selected);
+      for(const t of legalTargets(p)){
+        const d=document.createElement('div');
+        d.className='target';
+        d.style.left=px(t.c)+'px'; d.style.top=px(t.r)+'px';
+        d.style.width=(p.w*STEP-GAP)+'px'; d.style.height=(p.h*STEP-GAP)+'px';
+        d.addEventListener('click',(e)=>{e.stopPropagation();doMove(p,t);});
+        boardEl.appendChild(d);
+      }
+    }
+    // exit position
+    const ex=document.getElementById('exit');
+    ex.style.left=px(COLS)+2+'px';
+    ex.style.top=px(EXIT.r)+'px';
+    ex.classList.toggle('open', won());
+    updateStatus();
+    syncState();
+  }
+
+  function onPieceClick(id){
+    const p=pieces.find(x=>x.id===id);
+    if(won()) return;
+    if(!canMove(p)){ selected=null; render(); return; }
+    selected = (selected===id)? null : id;
+    render();
+  }
+  function onCellClick(r,c){
+    // clicking empty/background deselects (targets handle their own clicks)
+    selected=null; render();
+  }
+  function doMove(p,t){
+    if(won()) return;
+    history.push(pieces.map(x=>({id:x.id,r:x.r,c:x.c})));
+    p.r=t.r; p.c=t.c;
+    selected=null;
+    render();
+  }
+
+  function won(){ return gateAOpen() && dUnlocked(); }
+
+  function undo(){
+    if(history.length===0) return;
+    const snap=history.pop();
+    for(const s of snap){ const p=pieces.find(x=>x.id===s.id); p.r=s.r; p.c=s.c; }
+    selected=null;
+    render();
+  }
+  function restart(){
+    pieces=initPieces(); history=[]; selected=null; render();
+  }
+
+  function updateStatus(){
+    document.getElementById('moves').textContent=history.length;
+    const a=gateAOpen()?'A:open':'A:closed';
+    const d=dUnlocked()?'D:unlocked':'D:locked';
+    document.getElementById('statusline').textContent=`${a} | ${d} | History: ${history.length}`;
+    document.getElementById('gate').textContent = won()?'Gate Open':'Gate Closed';
+    document.getElementById('winMsg').style.display = won()?'block':'none';
+    document.getElementById('undoBtn').disabled = history.length===0;
+  }
+
+  // ---- machine-readable state ----
+  function syncState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      pieces:pieces.map(p=>({id:p.id,label:p.label,row:p.r,col:p.c,w:p.w,h:p.h,
+        orient:p.orient,color:p.color,movable:canMove(p)})),
+      gateA:{row:GATE_A.r,col:GATE_A.c,open:gateAOpen()},
+      switchA:{row:SWITCH_A.r,col:SWITCH_A.c,pressed:gateAOpen()},
+      switchD:{row:SWITCH_D.r,col:SWITCH_D.c,pressed:dUnlocked()},
+      exit:{row:EXIT.r,col:COLS, open:won()},
+      moves:history.length, maxMoves:42, history:history.length,
+      aClosed:!gateAOpen(), dLocked:!dUnlocked(),
+      selected:selected, won:won(),
+      gateStatus: won()?'Gate Open':'Gate Closed'
+    };
+  }
+
+  document.getElementById('undoBtn').addEventListener('click',undo);
+  document.getElementById('restartBtn').addEventListener('click',restart);
+  document.getElementById('board').addEventListener('click',()=>{selected=null;render();});
+
+  restart();
+})();
+</script>
+</body>
+</html>

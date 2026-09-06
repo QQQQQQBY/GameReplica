@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game3-1</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #eef2f5;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1f2d3d;
+  }
+  #app {
+    position: relative;
+    width: 1280px;
+    min-height: 720px;
+    box-sizing: border-box;
+    padding: 100px 0 0 60px;
+  }
+  #title {
+    font-size: 34px;
+    font-weight: 600;
+    color: #1f2d3d;
+    margin: 0 0 40px 0;
+  }
+  /* Status panel top-right */
+  #restart {
+    position: absolute;
+    top: 105px;
+    right: 105px;
+    background: #334155;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    font-size: 16px;
+    font-weight: 600;
+    padding: 12px 24px;
+    cursor: pointer;
+  }
+  #status-panel {
+    position: absolute;
+    top: 160px;
+    right: 105px;
+    width: 190px;
+    border-left: 2px solid #d3dae2;
+    padding-left: 18px;
+    box-sizing: border-box;
+  }
+  #status-label {
+    font-size: 12px;
+    letter-spacing: 1px;
+    color: #64748b;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+  #status-value {
+    font-size: 26px;
+    font-weight: 700;
+    color: #1f2d3d;
+    margin-bottom: 18px;
+  }
+  #tool-fill {
+    display: block;
+    width: 100%;
+    background: #1e293b;
+    color: #ffffff;
+    border: 2px solid #7db3ec;
+    border-radius: 8px;
+    font-size: 16px;
+    font-weight: 600;
+    padding: 12px 0;
+    text-align: center;
+    cursor: pointer;
+    box-sizing: border-box;
+  }
+  /* Board layout */
+  #board {
+    position: relative;
+  }
+  .grid-wrap {
+    display: grid;
+    grid-template-columns: 92px repeat(7, 47px);
+    grid-template-rows: 47px repeat(7, 47px);
+    gap: 0;
+  }
+  .corner { }
+  .col-clue {
+    background: #1e2a3a;
+    color: #9aa6b6;
+    border-radius: 8px;
+    margin: 3px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    line-height: 1.05;
+    box-sizing: border-box;
+  }
+  .row-clue {
+    background: #1e2a3a;
+    color: #9aa6b6;
+    border-radius: 8px;
+    margin: 3px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding-right: 12px;
+    font-size: 13px;
+    letter-spacing: 3px;
+    box-sizing: border-box;
+  }
+  .cell {
+    width: 47px;
+    height: 47px;
+    box-sizing: border-box;
+    background: #f7fafc;
+    border: 1px solid #d8e2ec;
+    cursor: pointer;
+    padding: 0;
+    margin: 0;
+  }
+  .cell.filled {
+    background: #111827;
+    border-color: #111827;
+  }
+  #board.locked .cell {
+    cursor: default;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <h1 id="title">Game3-1</h1>
+  <button id="restart">Restart</button>
+  <div id="status-panel">
+    <div id="status-label">STATUS</div>
+    <div id="status-value">Playing</div>
+    <button id="tool-fill">Fill</button>
+  </div>
+  <div id="board">
+    <div class="grid-wrap" id="grid-wrap"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const ROWS = 7, COLS = 7;
+  // Row clues top->bottom, Col clues left->right (observed)
+  const ROW_CLUES = [[1,1],[2,2],[5],[3],[5],[2,2],[1,1]];
+  const COL_CLUES = [[2,2],[2,2],[3],[3],[3],[2,2],[2,2]];
+
+  const gridWrap = document.getElementById('grid-wrap');
+  const statusValue = document.getElementById('status-value');
+  const boardEl = document.getElementById('board');
+
+  // state: 0 empty, 1 filled
+  let cells = [];       // 2D boolean
+  let cellEls = [];     // 2D DOM refs
+  let solved = false;
+
+  window.__GAME_STATE__ = {
+    rows: ROWS,
+    cols: COLS,
+    rowClues: ROW_CLUES,
+    colClues: COL_CLUES,
+    filled: [],   // array of {row, col}
+    grid: [],     // 2D 0/1
+    status: 'Playing',
+    solved: false
+  };
+
+  function build() {
+    gridWrap.innerHTML = '';
+    cells = [];
+    cellEls = [];
+
+    // top-left corner (empty)
+    const corner = document.createElement('div');
+    corner.className = 'corner';
+    gridWrap.appendChild(corner);
+
+    // column clues row
+    for (let c = 0; c < COLS; c++) {
+      const cc = document.createElement('div');
+      cc.className = 'col-clue';
+      cc.setAttribute('data-col', c);
+      COL_CLUES[c].forEach(n => {
+        const s = document.createElement('span');
+        s.textContent = n;
+        cc.appendChild(s);
+      });
+      gridWrap.appendChild(cc);
+    }
+
+    // rows: clue + cells
+    for (let r = 0; r < ROWS; r++) {
+      const rc = document.createElement('div');
+      rc.className = 'row-clue';
+      rc.setAttribute('data-row', r);
+      rc.textContent = ROW_CLUES[r].join(' ');
+      gridWrap.appendChild(rc);
+
+      cells[r] = [];
+      cellEls[r] = [];
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement('button');
+        cell.className = 'cell';
+        cell.setAttribute('data-row', r);
+        cell.setAttribute('data-col', c);
+        cell.setAttribute('data-filled', '0');
+        cell.addEventListener('click', onCellClick);
+        // suppress context menu (right-click has no effect)
+        cell.addEventListener('contextmenu', e => e.preventDefault());
+        gridWrap.appendChild(cell);
+        cells[r][c] = false;
+        cellEls[r][c] = cell;
+      }
+    }
+  }
+
+  function lineClue(arr) {
+    const clue = [];
+    let cnt = 0;
+    for (const v of arr) {
+      if (v) cnt++;
+      else if (cnt) { clue.push(cnt); cnt = 0; }
+    }
+    if (cnt) clue.push(cnt);
+    return clue.length ? clue : [];
+  }
+
+  function cluesEqual(a, b) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  function checkSolved() {
+    for (let r = 0; r < ROWS; r++) {
+      if (!cluesEqual(lineClue(cells[r]), ROW_CLUES[r])) return false;
+    }
+    for (let c = 0; c < COLS; c++) {
+      const col = [];
+      for (let r = 0; r < ROWS; r++) col.push(cells[r][c]);
+      if (!cluesEqual(lineClue(col), COL_CLUES[c])) return false;
+    }
+    return true;
+  }
+
+  function onCellClick(e) {
+    if (solved) return; // locked
+    const r = +e.currentTarget.getAttribute('data-row');
+    const c = +e.currentTarget.getAttribute('data-col');
+    cells[r][c] = !cells[r][c];
+    applyCell(r, c);
+    evaluate();
+    syncState();
+  }
+
+  function applyCell(r, c) {
+    const el = cellEls[r][c];
+    if (cells[r][c]) {
+      el.classList.add('filled');
+      el.setAttribute('data-filled', '1');
+    } else {
+      el.classList.remove('filled');
+      el.setAttribute('data-filled', '0');
+    }
+  }
+
+  function evaluate() {
+    solved = checkSolved();
+    if (solved) {
+      statusValue.textContent = 'Solved';
+      boardEl.classList.add('locked');
+    } else {
+      statusValue.textContent = 'Playing';
+      boardEl.classList.remove('locked');
+    }
+  }
+
+  function syncState() {
+    const grid = [];
+    const filled = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) {
+        const v = cells[r][c] ? 1 : 0;
+        row.push(v);
+        if (v) filled.push({ row: r, col: c });
+      }
+      grid.push(row);
+    }
+    window.__GAME_STATE__.grid = grid;
+    window.__GAME_STATE__.filled = filled;
+    window.__GAME_STATE__.solved = solved;
+    window.__GAME_STATE__.status = solved ? 'Solved' : 'Playing';
+  }
+
+  function restart() {
+    solved = false;
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++) {
+        cells[r][c] = false;
+        applyCell(r, c);
+      }
+    statusValue.textContent = 'Playing';
+    boardEl.classList.remove('locked');
+    syncState();
+  }
+
+  document.getElementById('restart').addEventListener('click', restart);
+  // Fill button: static current-tool indicator; clicking has no mode change
+  document.getElementById('tool-fill').addEventListener('click', function () { /* no-op tool indicator */ });
+
+  build();
+  syncState();
+})();
+</script>
+</body>
+</html>

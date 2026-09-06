@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_3</title>
+<style>
+  :root{
+    --bg:#0d1117;
+    --board-bg:#080b11;
+    --pipe:#647082;
+    --pipe-on:#1ed2e6;
+    --source:#3282f0;
+    --btn-bg:#161b26;
+    --btn-border:#2b3444;
+    --text:#c7cdd6;
+    --badge-bg:#20304f;
+    --badge-text:#90afda;
+    --fail:#e5484d;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;height:100%;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;align-items:center;
+    padding-top:22px;
+    -webkit-user-select:none;user-select:none;
+  }
+  #title-badge{
+    background:var(--badge-bg);
+    color:var(--badge-text);
+    font-size:14px;
+    padding:5px 14px;
+    border-radius:999px;
+    letter-spacing:.5px;
+    margin-bottom:14px;
+  }
+  #statusbar{
+    width:519px;
+    display:flex;align-items:center;
+    gap:14px;
+    margin-bottom:10px;
+    font-size:14px;
+  }
+  #reset-btn{
+    background:var(--btn-bg);
+    color:#fff;
+    border:1px solid var(--btn-border);
+    border-radius:6px;
+    padding:6px 14px;
+    font-size:14px;
+    cursor:pointer;
+    font-family:inherit;
+  }
+  #reset-btn:hover{background:#1e2532;}
+  #status-text{color:var(--text);white-space:nowrap;}
+  #status-text.failed{color:var(--fail);font-weight:600;}
+  #status-text.won{color:var(--pipe-on);font-weight:600;}
+  #board{
+    width:519px;height:519px;
+    background:var(--board-bg);
+    border-radius:8px;
+    display:grid;
+    grid-template-columns:repeat(7,1fr);
+    grid-template-rows:repeat(7,1fr);
+    position:relative;
+  }
+  .cell{
+    position:relative;
+    width:100%;height:100%;
+    cursor:pointer;
+  }
+  .cell svg{display:block;width:100%;height:100%;}
+  .pipe-stroke{
+    stroke:var(--pipe);
+    stroke-width:10;
+    stroke-linecap:round;
+    fill:none;
+  }
+  .cell[data-powered="true"] .pipe-stroke{stroke:var(--pipe-on);}
+  .endcap{fill:var(--pipe);}
+  .cell[data-powered="true"] .endcap{fill:var(--pipe-on);}
+  .source-square{fill:var(--source);}
+  .cell[data-locked="true"]{cursor:default;}
+</style>
+</head>
+<body>
+  <div id="title-badge">Game9_3</div>
+  <div id="statusbar">
+    <button id="reset-btn">重置</button>
+    <span id="status-text"></span>
+  </div>
+  <div id="board"></div>
+
+<script>
+(function(){
+  "use strict";
+  const N = 7;
+  const SOURCE = {row:3, col:3};
+  const MOVE_LIMIT = 90;
+  // direction indices: 0=Top,1=Right,2=Bottom,3=Left
+  const DIRS = ["T","R","B","L"];
+  const DR = [-1,0,1,0];
+  const DC = [0,1,0,-1];
+  const OPP = [2,3,0,1];
+
+  // Initial board: each cell -> array of open sides (subset of T,R,B,L) in ITS initial orientation.
+  // Observed (0-based row,col). Source at (3,3) has a single arm (L). Endpoints have single side.
+  const INIT = {
+    "0,0":["R","B"], "0,1":["T"], "0,2":["T","B"], "0,3":["B","L"], "0,4":["T","B"], "0,5":["R"], "0,6":["T","L"],
+    "1,0":["T","R","B"], "1,1":["R","B"], "1,2":["T","B"], "1,3":["R","L"], "1,4":["R","L"], "1,5":["T","R"], "1,6":["T","B","L"],
+    "2,0":["R"], "2,1":["R","B"], "2,2":["B","L"], "2,3":["T","R"], "2,4":["T","L"], "2,5":["L"], "2,6":["T","R"],
+    "3,0":["T","L"], "3,1":["T","B"], "3,2":["T","R"], "3,3":["L"], "3,4":["T","R","B"], "3,5":["T","R"], "3,6":["T","B"],
+    "4,0":["R","L"], "4,1":["R","B"], "4,2":["R","B","L"], "4,3":["R"], "4,4":["T","L"], "4,5":["T","L"], "4,6":["L"],
+    "5,0":["B","L"], "5,1":["T","R"], "5,2":["B","L"], "5,3":["T","L"], "5,4":["R","L"], "5,5":["B","L"], "5,6":["B","L"],
+    "6,0":["T","L"], "6,1":["T","L"], "6,2":["R","L"], "6,3":["R","L"], "6,4":["T","L"], "6,5":["T","B","L"], "6,6":["T","B"]
+  };
+
+  // state
+  let cells = [];       // cells[row][col] = {row,col,sides:[bool T,R,B,L], isSource}
+  let moves, status;    // status: 'playing' | 'won' | 'failed'
+  let boardEl = document.getElementById("board");
+  let statusTextEl = document.getElementById("status-text");
+
+  function sidesFromList(list){
+    const arr=[false,false,false,false];
+    list.forEach(s=>{arr[DIRS.indexOf(s)]=true;});
+    return arr;
+  }
+  function rotateCW(sides){
+    // T->R, R->B, B->L, L->T   => new[i] = old[(i-1+4)%4]
+    return [sides[3], sides[0], sides[1], sides[2]];
+  }
+
+  function initState(){
+    cells=[];
+    for(let r=0;r<N;r++){
+      const rowArr=[];
+      for(let c=0;c<N;c++){
+        const key=r+","+c;
+        const list=INIT[key]||[];
+        rowArr.push({
+          row:r, col:c,
+          sides:sidesFromList(list),
+          isSource:(r===SOURCE.row&&c===SOURCE.col)
+        });
+      }
+      cells.push(rowArr);
+    }
+    moves=MOVE_LIMIT;
+    status="playing";
+  }
+
+  // compute powered set via BFS from source, bidirectional matching
+  function computePowered(){
+    const powered=new Set();
+    const startKey=SOURCE.row+","+SOURCE.col;
+    const queue=[[SOURCE.row,SOURCE.col]];
+    powered.add(startKey);
+    while(queue.length){
+      const [r,c]=queue.shift();
+      const cell=cells[r][c];
+      for(let d=0;d<4;d++){
+        if(!cell.sides[d]) continue;
+        const nr=r+DR[d], nc=c+DC[d];
+        if(nr<0||nr>=N||nc<0||nc>=N) continue;
+        const nb=cells[nr][nc];
+        if(!nb.sides[OPP[d]]) continue; // neighbor must open back
+        const nkey=nr+","+nc;
+        if(!powered.has(nkey)){
+          powered.add(nkey);
+          queue.push([nr,nc]);
+        }
+      }
+    }
+    return powered;
+  }
+
+  function buildSVG(cell){
+    // returns SVG markup for the pipe in this cell
+    const cx=50, cy=50;
+    const ends={T:[50,0],R:[100,50],B:[50,100],L:[0,50]};
+    let paths="";
+    const open=[];
+    for(let d=0;d<4;d++) if(cell.sides[d]) open.push(DIRS[d]);
+
+    if(cell.isSource){
+      // arm(s) from center to each open side, plus central square
+      open.forEach(s=>{
+        const [ex,ey]=ends[s];
+        paths+=`<line class="pipe-stroke" x1="${cx}" y1="${cy}" x2="${ex}" y2="${ey}"/>`;
+      });
+      paths+=`<rect class="source-square" x="35" y="35" width="30" height="30" rx="6"/>`;
+      return `<svg viewBox="0 0 100 100">${paths}</svg>`;
+    }
+
+    if(open.length===0){
+      return `<svg viewBox="0 0 100 100"></svg>`;
+    }
+    if(open.length===1){
+      // endpoint: line from center to edge + rounded cap (circle) at center
+      const [ex,ey]=ends[open[0]];
+      paths+=`<line class="pipe-stroke" x1="${cx}" y1="${cy}" x2="${ex}" y2="${ey}"/>`;
+      paths+=`<circle class="endcap" cx="${cx}" cy="${cy}" r="9"/>`;
+      return `<svg viewBox="0 0 100 100">${paths}</svg>`;
+    }
+    // 2,3,4 openings: lines from center to each open edge
+    open.forEach(s=>{
+      const [ex,ey]=ends[s];
+      paths+=`<line class="pipe-stroke" x1="${cx}" y1="${cy}" x2="${ex}" y2="${ey}"/>`;
+    });
+    return `<svg viewBox="0 0 100 100">${paths}</svg>`;
+  }
+
+  function render(){
+    const powered=computePowered();
+    // recount powered
+    let poweredCount=powered.size;
+    // build/refresh DOM
+    boardEl.innerHTML="";
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const cell=cells[r][c];
+        const key=r+","+c;
+        const div=document.createElement("div");
+        div.className="cell";
+        div.dataset.row=r;
+        div.dataset.col=c;
+        div.dataset.powered = powered.has(key) ? "true":"false";
+        div.dataset.sides = DIRS.filter((d,i)=>cell.sides[i]).join("");
+        div.dataset.source = cell.isSource ? "true":"false";
+        div.dataset.locked = (status!=="playing") ? "true":"false";
+        div.innerHTML=buildSVG(cell);
+        boardEl.appendChild(div);
+      }
+    }
+    // win check
+    if(status==="playing" && poweredCount===N*N){
+      status="won";
+    }
+    // status text
+    let stateWord;
+    statusTextEl.className="";
+    if(status==="failed"){
+      statusTextEl.className="failed";
+      statusTextEl.textContent="✕ 失败! 剩余步数不足";
+    } else if(status==="won"){
+      statusTextEl.className="won";
+      statusTextEl.textContent=`${poweredCount}/${N*N} · 剩余: ${moves} · 完成!`;
+    } else {
+      statusTextEl.textContent=`${poweredCount}/${N*N} · 剩余: ${moves} · Playing`;
+    }
+    updateGameState(powered, poweredCount);
+  }
+
+  function updateGameState(powered, poweredCount){
+    const cellsState=[];
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const cell=cells[r][c];
+        cellsState.push({
+          row:r, col:c,
+          sides:DIRS.filter((d,i)=>cell.sides[i]),
+          isSource:cell.isSource,
+          powered:powered.has(r+","+c)
+        });
+      }
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      source:{row:SOURCE.row, col:SOURCE.col},
+      cells:cellsState,
+      poweredCount:poweredCount,
+      total:N*N,
+      movesRemaining:moves,
+      moveLimit:MOVE_LIMIT,
+      status:status,   // 'playing' | 'won' | 'failed'
+      won:(status==="won"),
+      failed:(status==="failed")
+    };
+  }
+
+  function handleCellClick(r,c){
+    if(status!=="playing") return;   // locked after end
+    const cell=cells[r][c];
+    // rotate CW
+    cell.sides=rotateCW(cell.sides);
+    moves-=1;
+    // recompute for win/loss AFTER render
+    render();
+    // failure check: moves exhausted and not won
+    if(moves<=0 && status==="playing"){
+      status="failed";
+      render();
+    }
+  }
+
+  boardEl.addEventListener("click", function(e){
+    const cellDiv=e.target.closest(".cell");
+    if(!cellDiv) return;
+    const r=parseInt(cellDiv.dataset.row,10);
+    const c=parseInt(cellDiv.dataset.col,10);
+    handleCellClick(r,c);
+  });
+  // suppress right-click (no-op, no context menu behaviour that changes state)
+  boardEl.addEventListener("contextmenu", function(e){
+    e.preventDefault();
+  });
+
+  document.getElementById("reset-btn").addEventListener("click", function(){
+    initState();
+    render();
+  });
+
+  // init
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

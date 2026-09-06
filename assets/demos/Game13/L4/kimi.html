@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>记忆翻牌</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; }
+  body { background: #f0f0f0; min-height: 100vh; }
+
+  /* ===== Header bar ===== */
+  .header {
+    background: #2b3350;
+    height: 60px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 24px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+  }
+  .header-left { display: flex; align-items: center; gap: 12px; }
+  .logo-star { color: #f7b731; font-size: 28px; line-height: 1; }
+  .title-wrap { display: flex; flex-direction: column; }
+  .game-title { color: #f7b731; font-size: 22px; font-weight: bold; letter-spacing: 1px; }
+  .game-subtitle { color: #aab0c8; font-size: 12px; }
+  .header-right { display: flex; align-items: center; gap: 22px; }
+  .stat { display: flex; flex-direction: column; align-items: center; min-width: 52px; }
+  .stat-label { color: #aab0c8; font-size: 11px; }
+  .stat-value { color: #ffffff; font-size: 17px; font-weight: bold; }
+  .restart-btn {
+    background: #17a2b8; color: #fff; border: none; border-radius: 8px;
+    padding: 8px 18px; font-size: 14px; cursor: pointer; font-weight: bold;
+    transition: background 0.2s;
+  }
+  .restart-btn:hover { background: #138496; }
+
+  /* ===== Board ===== */
+  .board {
+    display: grid;
+    grid-template-columns: repeat(4, 160px);
+    grid-template-rows: repeat(4, 140px);
+    gap: 10px;
+    justify-content: center;
+    margin-top: 20px;
+    perspective: 1200px;
+  }
+  .card {
+    width: 160px; height: 140px;
+    background: #3b4266;
+    border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+    font-size: 56px;
+    user-select: none;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.15);
+    transition: background 0.25s, transform 0.15s;
+    border: 2px solid #454c74;
+  }
+  .card .mark { color: #8fa3d0; font-size: 54px; font-weight: bold; }
+  .card:hover:not(.flipped):not(.matched) { background: #465080; transform: translateY(-2px); }
+  .card.flipped, .card.matched {
+    background: #ffffff;
+    border-color: #e0e0e0;
+    cursor: default;
+  }
+  .card .face { display: none; }
+  .card.flipped .face, .card.matched .face { display: block; }
+  .card.flipped .mark, .card.matched .mark { display: none; }
+  .card.matched { box-shadow: 0 4px 6px rgba(0,0,0,0.10); }
+
+  /* ===== Win overlay ===== */
+  .overlay {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.55);
+    display: none;
+    align-items: center; justify-content: center;
+    z-index: 100;
+  }
+  .overlay.show { display: flex; }
+  .win-box {
+    background: #2b3350;
+    border-radius: 16px;
+    padding: 40px 56px;
+    text-align: center;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.4);
+  }
+  .win-emoji { font-size: 56px; }
+  .win-title { color: #f7b731; font-size: 32px; font-weight: bold; margin: 12px 0; }
+  .win-detail { color: #c8cede; font-size: 16px; margin-bottom: 24px; }
+  .again-btn {
+    background: #17a2b8; color: #fff; border: none; border-radius: 8px;
+    padding: 12px 36px; font-size: 16px; cursor: pointer; font-weight: bold;
+    transition: background 0.2s;
+  }
+  .again-btn:hover { background: #138496; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-left">
+    <div class="logo-star">★</div>
+    <div class="title-wrap">
+      <div class="game-title">记忆翻牌</div>
+      <div class="game-subtitle">匹配所有卡片</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="stat"><span class="stat-label">步数</span><span class="stat-value" id="moves">0</span></div>
+    <div class="stat"><span class="stat-label">配对</span><span class="stat-value" id="pairs">0/8</span></div>
+    <div class="stat"><span class="stat-label">时间</span><span class="stat-value" id="time">00:00</span></div>
+    <button class="restart-btn" id="restartBtn">重新开始</button>
+  </div>
+</div>
+
+<div class="board" id="board"></div>
+
+<div class="overlay" id="overlay">
+  <div class="win-box">
+    <div class="win-emoji">🎉</div>
+    <div class="win-title">恭喜通关！</div>
+    <div class="win-detail" id="winDetail">你用 0 步完成，用时 00:00</div>
+    <button class="again-btn" id="againBtn">再玩一次</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var EMOJIS = ["🚀", "🌙", "⭐", "❤️", "🌈", "🎈", "🐸", "🍀"];
+  var ROWS = 4, COLS = 4, TOTAL_PAIRS = 8;
+
+  var board = document.getElementById("board");
+  var movesEl = document.getElementById("moves");
+  var pairsEl = document.getElementById("pairs");
+  var timeEl = document.getElementById("time");
+  var overlay = document.getElementById("overlay");
+  var winDetail = document.getElementById("winDetail");
+  var restartBtn = document.getElementById("restartBtn");
+  var againBtn = document.getElementById("againBtn");
+
+  var cards = [];          // DOM refs in row-major order
+  var deck = [];           // emoji per index
+  var state = [];          // "down" | "up" | "matched"
+  var firstPick = -1;
+  var lockBoard = false;
+  var moves = 0, matchedPairs = 0;
+  var seconds = 0, timerId = null, won = false;
+
+  function shuffle(arr) {
+    for (var i = arr.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+    }
+    return arr;
+  }
+
+  function fmt(sec) {
+    var m = Math.floor(sec / 60), s = sec % 60;
+    return (m < 10 ? "0" + m : m) + ":" + (s < 10 ? "0" + s : s);
+  }
+
+  function startTimer() {
+    if (timerId) return;
+    timerId = setInterval(function () {
+      seconds++;
+      timeEl.textContent = fmt(seconds);
+      syncState();
+    }, 1000);
+  }
+
+  function stopTimer() {
+    if (timerId) { clearInterval(timerId); timerId = null; }
+  }
+
+  function buildDeck() {
+    deck = shuffle(EMOJIS.concat(EMOJIS));
+  }
+
+  function render() {
+    board.innerHTML = "";
+    cards = [];
+    for (var idx = 0; idx < ROWS * COLS; idx++) {
+      (function (i) {
+        var r = Math.floor(i / COLS), c = i % COLS;
+        var el = document.createElement("div");
+        el.className = "card";
+        el.dataset.row = r;
+        el.dataset.col = c;
+        el.dataset.symbol = deck[i];
+        el.dataset.state = "down";
+        el.innerHTML = '<span class="mark">?</span><span class="face">' + deck[i] + "</span>";
+        el.addEventListener("click", function () { onCardClick(i); });
+        board.appendChild(el);
+        cards.push(el);
+      })(idx);
+    }
+  }
+
+  function onCardClick(i) {
+    if (won || lockBoard) return;
+    if (state[i] !== "down") return;
+
+    startTimer();
+    flipUp(i);
+
+    if (firstPick === -1) {
+      firstPick = i;
+      syncState();
+      return;
+    }
+
+    // second card
+    moves++;
+    movesEl.textContent = moves;
+    var a = firstPick, b = i;
+    firstPick = -1;
+
+    if (deck[a] === deck[b]) {
+      state[a] = "matched"; state[b] = "matched";
+      cards[a].classList.remove("flipped"); cards[b].classList.remove("flipped");
+      cards[a].classList.add("matched"); cards[b].classList.add("matched");
+      cards[a].dataset.state = "matched"; cards[b].dataset.state = "matched";
+      matchedPairs++;
+      pairsEl.textContent = matchedPairs + "/" + TOTAL_PAIRS;
+      if (matchedPairs === TOTAL_PAIRS) {
+        won = true;
+        stopTimer();
+        winDetail.textContent = "你用 " + moves + " 步完成，用时 " + fmt(seconds);
+        overlay.classList.add("show");
+      }
+    } else {
+      lockBoard = true;
+      setTimeout(function () {
+        flipDown(a); flipDown(b);
+        lockBoard = false;
+        syncState();
+      }, 1000);
+    }
+    syncState();
+  }
+
+  function flipUp(i) {
+    state[i] = "up";
+    cards[i].classList.add("flipped");
+    cards[i].dataset.state = "up";
+  }
+
+  function flipDown(i) {
+    state[i] = "down";
+    cards[i].classList.remove("flipped");
+    cards[i].dataset.state = "down";
+  }
+
+  function reset() {
+    stopTimer();
+    moves = 0; matchedPairs = 0; seconds = 0;
+    firstPick = -1; lockBoard = false; won = false;
+    movesEl.textContent = "0";
+    pairsEl.textContent = "0/" + TOTAL_PAIRS;
+    timeEl.textContent = "00:00";
+    overlay.classList.remove("show");
+    buildDeck();
+    state = [];
+    for (var i = 0; i < ROWS * COLS; i++) state.push("down");
+    render();
+    syncState();
+  }
+
+  function syncState() {
+    var grid = [];
+    for (var r = 0; r < ROWS; r++) {
+      var rowArr = [];
+      for (var c = 0; c < COLS; c++) {
+        var i = r * COLS + c;
+        rowArr.push({ row: r, col: c, symbol: deck[i], state: state[i] });
+      }
+      grid.push(rowArr);
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      totalPairs: TOTAL_PAIRS,
+      grid: grid,
+      moves: moves,
+      matchedPairs: matchedPairs,
+      seconds: seconds,
+      timeText: fmt(seconds),
+      won: won,
+      firstPick: firstPick,
+      lockBoard: lockBoard
+    };
+  }
+
+  restartBtn.addEventListener("click", reset);
+  againBtn.addEventListener("click", reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

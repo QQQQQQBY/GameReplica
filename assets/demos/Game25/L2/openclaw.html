@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 25-2</title>
+<style>
+  :root{
+    --board:#e0b04e;
+    --line:#4a3a1a;
+    --panel:#faf9f2;
+    --panel-border:#e2ddcd;
+    --text:#2b2b2b;
+    --muted:#7a756a;
+  }
+  html,body{margin:0;padding:0;}
+  body{
+    background:linear-gradient(160deg,#eeeee6 0%,#e9e8df 100%);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    color:var(--text);
+    min-height:100vh;
+  }
+  #app{max-width:760px;margin:0 auto;padding:16px 20px 40px;}
+  header.topbar{
+    display:flex;align-items:center;justify-content:space-between;
+    margin:8px 0 18px;
+  }
+  #title{font-size:44px;font-weight:800;margin:0;letter-spacing:-1px;}
+  #restart{
+    background:var(--panel);
+    border:1px solid #d8d3c3;
+    color:#333;
+    font-size:16px;
+    padding:9px 18px;
+    border-radius:9px;
+    cursor:pointer;
+  }
+  #restart:hover{background:#f2f0e6;}
+  #statusbar{
+    display:flex;align-items:center;
+    background:var(--panel);
+    border:1px solid var(--panel-border);
+    border-radius:10px;
+    padding:16px 22px;
+    font-size:16px;
+    gap:10px;
+    margin-bottom:18px;
+  }
+  .status-seg{color:var(--muted);white-space:nowrap;}
+  .status-seg b{color:var(--text);font-weight:700;}
+  #seg-current{flex:0 0 auto;}
+  #seg-status{flex:1 1 auto;margin-left:26px;}
+  #seg-target{flex:0 0 auto;margin-left:26px;}
+  #seg-hint{flex:1 1 auto;text-align:right;color:var(--muted);}
+  #seg-hint.error{color:#c0392b;}
+  #seg-hint.win{color:#2e7d32;font-weight:600;}
+
+  #board-wrap{
+    background:linear-gradient(160deg,#e6ba58,#d9a640);
+    border-radius:14px;
+    padding:56px;
+    box-shadow:0 10px 26px rgba(120,90,20,0.20);
+    display:inline-block;
+    width:100%;
+    box-sizing:border-box;
+  }
+  #board{
+    position:relative;
+    width:620px;
+    height:620px;
+    margin:0 auto;
+  }
+  /* grid lines drawn as thin absolutely positioned divs */
+  .grid-line{position:absolute;background:var(--line);}
+  .gl-h{height:1px;left:0;right:0;}
+  .gl-v{width:1px;top:0;bottom:0;}
+
+  .cell{
+    position:absolute;
+    width:60px;height:60px;
+    transform:translate(-50%,-50%);
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;
+  }
+  .star{
+    width:10px;height:10px;border-radius:50%;
+    background:#4a3a1a;position:absolute;
+    transform:translate(-50%,-50%);
+    pointer-events:none;
+  }
+  .stone{
+    width:52px;height:52px;border-radius:50%;
+    box-shadow:0 3px 5px rgba(0,0,0,0.35);
+  }
+  .stone.black{
+    background:radial-gradient(circle at 35% 30%,#5a5a5a,#111 65%);
+  }
+  .stone.white{
+    background:radial-gradient(circle at 35% 30%,#fff,#dcdcdc 70%);
+    border:1px solid #cfcfcf;
+  }
+  .block{
+    width:50px;height:50px;border-radius:8px;
+    background:#5a4526;
+    border:2px solid #3d2f18;
+    background-image:repeating-linear-gradient(45deg,
+        rgba(0,0,0,0.28) 0 4px, rgba(0,0,0,0) 4px 9px);
+    box-shadow:inset 0 0 6px rgba(0,0,0,0.4);
+    pointer-events:auto;
+  }
+  #board.locked .cell{cursor:default;}
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <h1 id="title">Game 25-2</h1>
+    <button id="restart">Restart</button>
+  </header>
+
+  <div id="statusbar">
+    <span class="status-seg" id="seg-current">Current: <b id="v-current">Black</b></span>
+    <span class="status-seg" id="seg-status">Status: <b id="v-status">Playing</b></span>
+    <span class="status-seg" id="seg-target">Target: <b id="v-target">4</b></span>
+    <span class="status-seg" id="seg-hint">Black to move</span>
+  </div>
+
+  <div id="board-wrap">
+    <div id="board"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var SIZE = 9;          // 9x9 intersections, 0..8
+  var TARGET = 4;        // connect 4
+  var STEP = 620 / (SIZE - 1);   // pixel spacing between intersections
+  // blocked intersections [row,col]
+  var BLOCKED = [[2,4],[4,2],[4,6],[6,4]];
+  // star points row/col in {2,4,6}
+  var STARS = [[2,2],[2,6],[6,2],[6,6],[4,4]];
+
+  var boardEl = document.getElementById('board');
+  var vCurrent = document.getElementById('v-current');
+  var vStatus  = document.getElementById('v-status');
+  var vHint    = document.getElementById('seg-hint');
+
+  var state; // internal
+
+  function isBlocked(r,c){
+    for(var i=0;i<BLOCKED.length;i++){ if(BLOCKED[i][0]===r && BLOCKED[i][1]===c) return true; }
+    return false;
+  }
+
+  function initState(){
+    var grid = [];
+    for(var r=0;r<SIZE;r++){
+      var row=[];
+      for(var c=0;c<SIZE;c++){ row.push(isBlocked(r,c) ? 'block' : null); }
+      grid.push(row);
+    }
+    state = {
+      rows: SIZE, cols: SIZE, target: TARGET,
+      current: 'black',
+      grid: grid,                // 'block' | 'black' | 'white' | null
+      blocked: BLOCKED.map(function(b){return {row:b[0],col:b[1]};}),
+      stones: [],                // {row,col,color}
+      status: 'playing',         // 'playing' | 'black_win' | 'white_win'
+      winner: null,              // null | 'black' | 'white'
+      won: false,
+      lastError: null
+    };
+  }
+
+  function px(i){ return i * STEP; }
+
+  function buildBoard(){
+    boardEl.innerHTML = '';
+    // grid lines
+    for(var i=0;i<SIZE;i++){
+      var h=document.createElement('div');
+      h.className='grid-line gl-h';
+      h.style.top=px(i)+'px';
+      boardEl.appendChild(h);
+      var v=document.createElement('div');
+      v.className='grid-line gl-v';
+      v.style.left=px(i)+'px';
+      boardEl.appendChild(v);
+    }
+    // star points
+    STARS.forEach(function(s){
+      var st=document.createElement('div');
+      st.className='star';
+      st.style.top=px(s[0])+'px';
+      st.style.left=px(s[1])+'px';
+      boardEl.appendChild(st);
+    });
+    // intersection cells (clickable) with data attributes
+    for(var r=0;r<SIZE;r++){
+      for(var c=0;c<SIZE;c++){
+        var cell=document.createElement('div');
+        cell.className='cell';
+        cell.style.top=px(r)+'px';
+        cell.style.left=px(c)+'px';
+        cell.setAttribute('data-row',r);
+        cell.setAttribute('data-col',c);
+        (function(rr,cc){
+          cell.addEventListener('click',function(){ onClick(rr,cc); });
+        })(r,c);
+        boardEl.appendChild(cell);
+      }
+    }
+    renderContents();
+  }
+
+  function renderContents(){
+    // clear existing content in cells
+    var cells=boardEl.querySelectorAll('.cell');
+    cells.forEach(function(cell){
+      cell.innerHTML='';
+      var r=+cell.getAttribute('data-row');
+      var c=+cell.getAttribute('data-col');
+      var v=state.grid[r][c];
+      cell.setAttribute('data-state', v ? v : 'empty');
+      if(v==='block'){
+        var b=document.createElement('div');
+        b.className='block';
+        b.setAttribute('data-blocked','true');
+        cell.appendChild(b);
+      }else if(v==='black' || v==='white'){
+        var s=document.createElement('div');
+        s.className='stone '+v;
+        s.setAttribute('data-color',v);
+        cell.appendChild(s);
+      }
+    });
+    boardEl.classList.toggle('locked', state.won);
+  }
+
+  function checkWin(r,c,color){
+    var dirs=[[0,1],[1,0],[1,1],[1,-1]];
+    for(var d=0;d<dirs.length;d++){
+      var dr=dirs[d][0], dc=dirs[d][1];
+      var count=1;
+      // forward
+      var nr=r+dr, nc=c+dc;
+      while(nr>=0&&nr<SIZE&&nc>=0&&nc<SIZE&&state.grid[nr][nc]===color){count++;nr+=dr;nc+=dc;}
+      // backward
+      nr=r-dr; nc=c-dc;
+      while(nr>=0&&nr<SIZE&&nc>=0&&nc<SIZE&&state.grid[nr][nc]===color){count++;nr-=dr;nc-=dc;}
+      if(count>=TARGET) return true;
+    }
+    return false;
+  }
+
+  function onClick(r,c){
+    if(state.won){ return; }               // board locked after win
+    var v=state.grid[r][c];
+    if(v==='block'){
+      state.lastError='Illegal move: that intersection is blocked.';
+      updateStatus();
+      return;
+    }
+    if(v==='black' || v==='white'){
+      state.lastError='Illegal move: choose an empty intersection.';
+      updateStatus();
+      return;
+    }
+    // place stone
+    var color=state.current;
+    state.grid[r][c]=color;
+    state.stones.push({row:r,col:c,color:color});
+    state.lastError=null;
+    if(checkWin(r,c,color)){
+      state.won=true;
+      state.winner=color;
+      state.status = color+'_win';
+    }else{
+      state.current = (color==='black') ? 'white' : 'black';
+    }
+    renderContents();
+    updateStatus();
+  }
+
+  function cap(s){ return s.charAt(0).toUpperCase()+s.slice(1); }
+
+  function updateStatus(){
+    vCurrent.textContent = cap(state.current);
+    vHint.className='status-seg';
+    if(state.won){
+      var w=cap(state.winner)+' wins!';
+      vStatus.textContent=w;
+      vHint.textContent=w;
+      vHint.classList.add('win');
+    }else{
+      vStatus.textContent='Playing';
+      if(state.lastError){
+        vHint.textContent=state.lastError;
+        vHint.classList.add('error');
+      }else{
+        vHint.textContent=cap(state.current)+' to move';
+      }
+    }
+    syncGlobal();
+  }
+
+  function syncGlobal(){
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: state.cols,
+      target: state.target,
+      current: state.current,
+      status: state.status,     // 'playing' | 'black_win' | 'white_win'
+      winner: state.winner,     // null | 'black' | 'white'
+      won: state.won,
+      blocked: state.blocked.map(function(b){return {row:b.row,col:b.col};}),
+      stones: state.stones.map(function(s){return {row:s.row,col:s.col,color:s.color};}),
+      grid: state.grid.map(function(row){return row.slice();}),
+      lastError: state.lastError
+    };
+  }
+
+  function reset(){
+    initState();
+    buildBoard();
+    updateStatus();
+  }
+
+  document.getElementById('restart').addEventListener('click', reset);
+
+  // init
+  reset();
+})();
+</script>
+</body>
+</html>

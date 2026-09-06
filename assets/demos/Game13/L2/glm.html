@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Tower of Hanoi</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { width:1280px; height:720px; overflow:hidden; background:#eef2f6; font-family: Arial, sans-serif; }
+  body { position:relative; }
+
+  /* ---- Title ---- */
+  #title {
+    position:absolute; left:236px; top:203px;
+    color:#1f2937; font-size:20px; font-weight:800; letter-spacing:2px;
+  }
+
+  /* ---- Reset button (black pill, top-right) ---- */
+  #resetBtn {
+    position:absolute; left:985px; top:196px; width:85px; height:32px;
+    background:#1f2937; border-radius:12px; cursor:pointer;
+    display:flex; align-items:center; justify-content:center;
+    border:2px solid #1f2937;
+  }
+  #resetBtn .icon {
+    width:58px; height:20px; border-radius:6px;
+    background:
+      radial-gradient(circle at 28% 45%, #fbbf24 0 4px, transparent 5px),
+      radial-gradient(circle at 50% 30%, #60a5fa 0 3px, transparent 4px),
+      radial-gradient(circle at 72% 55%, #f472b6 0 4px, transparent 5px),
+      linear-gradient(120deg,#f59e0b,#ea580c);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.4);
+  }
+
+  /* ---- Board ---- */
+  #board { position:absolute; left:0; top:0; width:1280px; height:720px; }
+
+  /* ---- Tower pill ---- */
+  .tower {
+    position:absolute; top:274px; width:160px; height:214px;
+    background:#f4f7fb; border:2px solid #94a3b8; border-radius:16px;
+    cursor:pointer;
+  }
+  .tower .pole {
+    position:absolute; left:50%; top:14px; width:8px; height:186px;
+    margin-left:-4px; background:#94a3b8; border-radius:4px;
+  }
+  .tower.selected { background:#fdf3e3; }
+  .tower:hover:not(.selected) { background:#eaeef4; }
+
+  /* ---- Disk ---- */
+  .disk {
+    position:absolute; height:24px; border-radius:14px; cursor:pointer;
+    box-shadow: inset 0 3px 0 rgba(255,255,255,.5), inset 0 -2px 0 rgba(0,0,0,.15);
+    border:1px solid rgba(0,0,0,.18);
+    transform: translateX(-50%);
+  }
+  .disk.blue   { width:58px;  background:#2563eb; }
+  .disk.teal   { width:82px;  background:#0f766e; }
+  .disk.orange { width:106px; background:#b45309; box-shadow: inset 0 3px 0 rgba(255,255,255,.4), inset 0 -3px 0 #934407; }
+
+  /* ---- Tower number marker ---- */
+  .tmark {
+    position:absolute; top:495px; width:160px; text-align:center;
+    color:#667085; font-size:13px; font-weight:700; font-family:"Courier New",monospace;
+  }
+
+  /* ---- Right info panel ---- */
+  #panel { position:absolute; left:762px; top:265px; width:200px; height:215px; }
+  .plabel {
+    color:#1f2937; font-size:11px; font-weight:700; letter-spacing:2px;
+    font-family:"Courier New",monospace;
+  }
+  .pnum { color:#1f2937; font-size:30px; font-weight:800; font-family:"Courier New",monospace; line-height:1; margin-bottom:4px; }
+  #moveIcon { position:absolute; top:95px; left:14px; width:74px; height:74px; }
+  #moveIcon svg { width:100%; height:100%; }
+</style>
+</head>
+<body>
+  <div id="title">TOWER OF HANOI</div>
+  <div id="resetBtn" title="Reset"><div class="icon"></div></div>
+
+  <div id="board">
+    <div class="tower" id="t0" style="left:220px;"><div class="pole"></div></div>
+    <div class="tower" id="t1" style="left:394px;"><div class="pole"></div></div>
+    <div class="tower" id="t2" style="left:568px;"><div class="pole"></div></div>
+
+    <div class="tmark" style="left:220px;">1</div>
+    <div class="tmark" style="left:394px;">2</div>
+    <div class="tmark" style="left:568px; color:#0f766e;">3</div>
+
+    <div id="panel">
+      <div class="plabel">STEPS</div>
+      <div class="pnum" id="stepCount">0</div>
+      <div class="plabel" style="margin-top:16px;">MINIMUM</div>
+      <div class="pnum" id="minCount">7</div>
+      <div id="moveIcon"></div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+
+  var DISK_SIZES = { blue:0, teal:1, orange:2 }; // 0 = smallest
+  var SLOT_TOP = [386, 415, 444]; // disk top y for slot index 0(top),1(mid),2(bottom)
+  var TOWER_CX = [300, 474, 648]; // tower center x
+
+  // stacks: each = [bottom diskId, ..., top diskId]
+  var towers = [ ['orange','teal','blue'], [], [] ];
+  var selectedTower = -1;
+  var moves = 0;
+  var won = false;
+
+  var board = document.getElementById('board');
+  var stepCountEl = document.getElementById('stepCount');
+  var minCountEl = document.getElementById('minCount');
+
+  function diskSize(id){ return DISK_SIZES[id]; }
+  function topDisk(t){ var s=towers[t]; return s.length? s[s.length-1] : null; }
+  // pos 0 = bottom -> slot index 2; pos 1 -> slot 1; pos 2 -> slot 0
+  function diskTopY(pos){ return SLOT_TOP[ (towers[0].length? 2:2) - pos ]; }
+
+  function render(){
+    var old = board.querySelectorAll('.disk');
+    for (var i=0;i<old.length;i++) old[i].remove();
+
+    for (var t=0;t<3;t++){
+      var towerEl = document.getElementById('t'+t);
+      if (selectedTower===t) towerEl.classList.add('selected');
+      else towerEl.classList.remove('selected');
+
+      var stack = towers[t];
+      for (var pos=0; pos<stack.length; pos++){
+        var id = stack[pos];
+        var disk = document.createElement('div');
+        disk.className = 'disk '+id;
+        disk.dataset.id = id;
+        disk.dataset.tower = t;
+        disk.dataset.pos = pos;
+        // slot index = stackLen-1 - pos ; but for 3 slots: pos0->slot2, pos1->slot1, pos2->slot0
+        var slotIdx = (stack.length-1) - pos; // pos0(bottom)->slot (n-1); but disk sits from bottom up
+        // Actually disks stack from bottom: pos 0 is bottom (slot 2), pos1 middle (slot1), pos2 top (slot0)
+        var slot = 2 - pos;
+        disk.style.top = SLOT_TOP[slot] + 'px';
+        disk.style.left = TOWER_CX[t] + 'px';
+        board.appendChild(disk);
+      }
+    }
+    stepCountEl.textContent = String(moves);
+    updateMoveIcon();
+    updateGameState();
+  }
+
+  function updateGameState(){
+    window.__GAME_STATE__ = {
+      towers: towers.map(function(s){ return s.slice(); }), // each array bottom-first
+      selectedTower: selectedTower,            // -1 = none, else 0..2
+      moves: moves,
+      won: won,
+      diskSize: DISK_SIZES,                    // blue:0, teal:1, orange:2
+      towerCenters: TOWER_CX,                  // [300,474,648]
+      slotTopY: SLOT_TOP,                      // [386,415,444]
+      slotCenterY: [398,427,456]
+    };
+  }
+
+  function updateMoveIcon(){
+    var el = document.getElementById('moveIcon');
+    var svg;
+    if (won){
+      svg = '<svg viewBox="0 0 24 24"><g fill="#1f2937">'+
+            '<rect x="2" y="2" width="20" height="3"/>'+
+            '<rect x="17" y="5" width="3" height="3"/>'+
+            '<rect x="16" y="8" width="3" height="3"/>'+
+            '<rect x="15" y="11" width="3" height="3"/>'+
+            '<rect x="14" y="14" width="3" height="3"/>'+
+            '<rect x="13" y="17" width="3" height="3"/>'+
+            '<rect x="12" y="20" width="3" height="3"/>'+
+            '</g></svg>';
+    } else {
+      var h = Math.min(20, 2 + Math.min(moves,7)*2);
+      svg = '<svg viewBox="0 0 24 24"><g fill="#1f2937">'+
+            '<rect x="6" y="'+(22-h)+'" width="12" height="'+h+'" rx="2"/>'+
+            '</g></svg>';
+    }
+    el.innerHTML = svg;
+  }
+
+  function canMove(from, to){
+    if (from===to) return false;
+    var src = topDisk(from);
+    if (src==null) return false;
+    var dst = topDisk(to);
+    if (dst==null) return true;
+    return diskSize(src) < diskSize(dst);
+  }
+
+  function handleTowerClick(t){
+    if (selectedTower===-1){
+      if (topDisk(t)!=null){ selectedTower = t; }
+      render();
+      return;
+    }
+    if (selectedTower===t){
+      selectedTower = -1;
+      render();
+      return;
+    }
+    if (canMove(selectedTower, t)){
+      var d = towers[selectedTower].pop();
+      towers[t].push(d);
+      moves++;
+      selectedTower = -1;
+      checkWin();
+      render();
+    } else {
+      selectedTower = -1;
+      render();
+    }
+  }
+
+  function checkWin(){
+    won = false;
+    for (var t=1;t<3;t++){
+      if (towers[t].length===3 &&
+          towers[t][0]==='orange' && towers[t][1]==='teal' && towers[t][2]==='blue'){
+        won = true; return;
+      }
+    }
+  }
+
+  for (var i=0;i<3;i++){
+    (function(t){
+      document.getElementById('t'+t).addEventListener('click', function(e){
+        e.stopPropagation();
+        handleTowerClick(t);
+      });
+    })(i);
+  }
+  board.addEventListener('click', function(e){
+    var disk = e.target.closest('.disk');
+    if (disk){
+      e.stopPropagation();
+      handleTowerClick(parseInt(disk.dataset.tower,10));
+    }
+  });
+  document.getElementById('resetBtn').addEventListener('click', function(e){
+    e.stopPropagation();
+    reset();
+  });
+  function reset(){
+    towers = [ ['orange','teal','blue'], [], [] ];
+    selectedTower = -1;
+    moves = 0;
+    won = false;
+    render();
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 25-5</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: linear-gradient(180deg, #f2ede1 0%, #e9e1d0 100%);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: #232323;
+    min-height: 100%;
+  }
+  #app {
+    width: 780px;
+    margin: 0 auto;
+    padding-top: 18px;
+  }
+  #topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 22px;
+  }
+  #title {
+    font-size: 48px;
+    font-weight: 700;
+    letter-spacing: -1px;
+    margin: 0;
+    color: #232323;
+  }
+  #restart {
+    font-size: 16px;
+    background: #fdfcf9;
+    border: 1px solid #d9d2c2;
+    border-radius: 8px;
+    padding: 10px 22px;
+    color: #232323;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  #restart:focus { outline: 2px solid #4a90d9; outline-offset: 1px; }
+  #status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: #fbf8f1;
+    border: 1px solid #e6decb;
+    border-radius: 10px;
+    padding: 18px 28px;
+    margin-bottom: 20px;
+    font-size: 16px;
+  }
+  #status .seg { color: #6b6b6b; }
+  #status .seg b { color: #232323; font-weight: 600; }
+  #message { text-align: right; min-width: 200px; }
+  #message.info { color: #8a8a8a; }
+  #message.error { color: #b23a2e; }
+  #message.win { color: #2e7d46; }
+
+  #board {
+    position: relative;
+    width: 780px;
+    height: 780px;
+    background: radial-gradient(circle at 50% 42%, #e8b862 0%, #e0ab52 55%, #d69f47 100%);
+    border: 1px solid #c79138;
+    border-radius: 14px;
+    box-shadow: 0 6px 18px rgba(120,90,30,0.25);
+  }
+  /* grid lines container */
+  .gridline { position: absolute; background: rgba(90,64,30,0.75); }
+  .star {
+    position: absolute; width: 7px; height: 7px; border-radius: 50%;
+    background: #4a3418; transform: translate(-50%, -50%);
+  }
+  .point {
+    position: absolute; width: 44px; height: 44px;
+    transform: translate(-50%, -50%);
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: none;
+  }
+  #board { cursor: pointer; }
+  /* zone highlight */
+  #zone {
+    position: absolute; pointer-events: none;
+    border: 1.5px solid rgba(90,150,210,0.85);
+    box-sizing: border-box;
+  }
+  .zoneline { position: absolute; background: rgba(90,150,210,0.5); pointer-events: none; }
+  #centerdot {
+    position: absolute; width: 11px; height: 11px; border-radius: 50%;
+    background: #3d7fc4; transform: translate(-50%, -50%); pointer-events: none;
+  }
+
+  .stone {
+    width: 30px; height: 30px; border-radius: 50%;
+    pointer-events: none;
+  }
+  .stone.black {
+    background: radial-gradient(circle at 35% 30%, #6a6a6a 0%, #2b2b2b 55%, #141414 100%);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.4);
+  }
+  .stone.white {
+    background: radial-gradient(circle at 35% 30%, #ffffff 0%, #f2f0ea 60%, #d8d4c8 100%);
+    border: 1px solid #c9c4b4;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.25);
+  }
+  .blocked {
+    width: 32px; height: 32px; border-radius: 5px;
+    background: repeating-linear-gradient(45deg, #3d2c17 0px, #3d2c17 4px, #5c4426 4px, #5c4426 8px);
+    pointer-events: none;
+  }
+  .locked {
+    width: 22px; height: 22px; border-radius: 5px;
+    border: 2px solid #8f8f96;
+    background: transparent;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <h1 id="title">Game 25-5</h1>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="status">
+    <span class="seg">Current: <b id="s-current">Black</b></span>
+    <span class="seg">Status: <b id="s-status">Playing</b></span>
+    <span class="seg">Target: <b id="s-target">5</b></span>
+    <span id="message" class="info">Black to move</span>
+  </div>
+  <div id="board"></div>
+</div>
+
+<script>
+(function () {
+  const SIZE = 15;
+  const TARGET = 5;
+  const CENTER = 7;
+  const PAD = 40;      // px from board edge to first grid line
+  const CELL = 50;     // px between grid lines
+  const ZONE_MIN = 5, ZONE_MAX = 9;
+
+  const BLOCKED = [[4,7],[7,4],[10,7],[7,10]];   // [row,col]
+  const LOCKED  = [[3,7],[7,3],[11,7],[7,11]];
+  const STARS   = [[3,3],[3,11],[11,3],[11,11]];
+
+  const blockedSet = new Set(BLOCKED.map(p => p[0]+','+p[1]));
+  const lockedSet  = new Set(LOCKED.map(p => p[0]+','+p[1]));
+
+  const board = document.getElementById('board');
+  const elCurrent = document.getElementById('s-current');
+  const elStatus  = document.getElementById('s-status');
+  const elMessage = document.getElementById('message');
+
+  let state;
+
+  function coord(i) { return PAD + i * CELL; } // px within board for line index i
+
+  function resetState() {
+    state = {
+      rows: SIZE, cols: SIZE, target: TARGET,
+      current: 'black',
+      status: 'playing',      // 'playing' | 'black_win' | 'white_win'
+      won: false,
+      winner: null,
+      moveNumber: 1,          // number of the NEXT move (1-based)
+      stones: [],             // {row,col,color}
+      grid: {},               // "r,c" -> 'black'|'white'
+      blocked: BLOCKED.map(p => [p[0],p[1]]),
+      locked: LOCKED.map(p => [p[0],p[1]]),
+      zone: { minRow: ZONE_MIN, maxRow: ZONE_MAX, minCol: ZONE_MIN, maxCol: ZONE_MAX },
+      message: 'Black to move'
+    };
+  }
+
+  function buildBoard() {
+    board.innerHTML = '';
+    // grid lines
+    for (let i = 0; i < SIZE; i++) {
+      const v = document.createElement('div');
+      v.className = 'gridline';
+      v.style.left = coord(i) + 'px';
+      v.style.top = coord(0) + 'px';
+      v.style.width = '1px';
+      v.style.height = (CELL * (SIZE - 1)) + 'px';
+      board.appendChild(v);
+      const h = document.createElement('div');
+      h.className = 'gridline';
+      h.style.top = coord(i) + 'px';
+      h.style.left = coord(0) + 'px';
+      h.style.height = '1px';
+      h.style.width = (CELL * (SIZE - 1)) + 'px';
+      board.appendChild(h);
+    }
+    // star points
+    STARS.forEach(([r,c]) => {
+      const s = document.createElement('div');
+      s.className = 'star';
+      s.style.left = coord(c) + 'px';
+      s.style.top = coord(r) + 'px';
+      board.appendChild(s);
+    });
+    // zone highlight
+    const zone = document.createElement('div');
+    zone.id = 'zone';
+    zone.style.left = (coord(ZONE_MIN) - CELL/2) + 'px';
+    zone.style.top = (coord(ZONE_MIN) - CELL/2) + 'px';
+    zone.style.width = (CELL * (ZONE_MAX - ZONE_MIN) + CELL) + 'px';
+    zone.style.height = (CELL * (ZONE_MAX - ZONE_MIN) + CELL) + 'px';
+    board.appendChild(zone);
+    for (let i = ZONE_MIN; i <= ZONE_MAX; i++) {
+      const zv = document.createElement('div');
+      zv.className = 'zoneline';
+      zv.style.left = coord(i) + 'px';
+      zv.style.top = coord(ZONE_MIN) + 'px';
+      zv.style.width = '1px';
+      zv.style.height = (CELL * (ZONE_MAX - ZONE_MIN)) + 'px';
+      board.appendChild(zv);
+      const zh = document.createElement('div');
+      zh.className = 'zoneline';
+      zh.style.top = coord(i) + 'px';
+      zh.style.left = coord(ZONE_MIN) + 'px';
+      zh.style.height = '1px';
+      zh.style.width = (CELL * (ZONE_MAX - ZONE_MIN)) + 'px';
+      board.appendChild(zh);
+    }
+    // center dot
+    const dot = document.createElement('div');
+    dot.id = 'centerdot';
+    dot.style.left = coord(CENTER) + 'px';
+    dot.style.top = coord(CENTER) + 'px';
+    board.appendChild(dot);
+
+    // intersection points (clickable) with blocked/locked/stone children
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const p = document.createElement('div');
+        p.className = 'point';
+        p.style.left = coord(c) + 'px';
+        p.style.top = coord(r) + 'px';
+        p.dataset.row = r;
+        p.dataset.col = c;
+        const key = r + ',' + c;
+        if (blockedSet.has(key)) {
+          const b = document.createElement('div');
+          b.className = 'blocked';
+          b.dataset.type = 'blocked';
+          p.appendChild(b);
+        } else if (lockedSet.has(key)) {
+          const l = document.createElement('div');
+          l.className = 'locked';
+          l.dataset.type = 'locked';
+          p.appendChild(l);
+        }
+        board.appendChild(p);
+      }
+    }
+  }
+
+  function inZone(r, c) {
+    return r >= ZONE_MIN && r <= ZONE_MAX && c >= ZONE_MIN && c <= ZONE_MAX;
+  }
+
+  function onCellClick(r, c) {
+    if (state.won) return;              // E6: board locked after win
+    const key = r + ',' + c;
+    // validation order: occupied -> first-move-center -> blocked -> zone(2,3) -> locked
+    if (state.grid[key]) {
+      return setError('Illegal move: choose an empty intersection.');
+    }
+    if (state.moveNumber === 1 && !(r === CENTER && c === CENTER)) {
+      return setError('Illegal move: first move must be center (7,7).');
+    }
+    if (blockedSet.has(key)) {
+      return setError('Illegal move: that intersection is blocked.');
+    }
+    if ((state.moveNumber === 2 || state.moveNumber === 3) && !inZone(r, c)) {
+      return setError('Illegal move: moves 2-3 must stay inside the center 5x5 zone.');
+    }
+    if (lockedSet.has(key)) {
+      return setError('Illegal move: that intersection is locked.');
+    }
+    placeStone(r, c);
+  }
+
+  function setError(msg) {
+    state.message = msg;
+    elMessage.className = 'error';
+    elMessage.textContent = msg;
+    updateGameState();
+  }
+
+  function placeStone(r, c) {
+    const color = state.current;
+    const key = r + ',' + c;
+    state.grid[key] = color;
+    state.stones.push({ row: r, col: c, color: color });
+
+    const point = board.querySelector('.point[data-row="'+r+'"][data-col="'+c+'"]');
+    const s = document.createElement('div');
+    s.className = 'stone ' + color;
+    s.dataset.color = color;
+    point.appendChild(s);
+
+    if (checkWin(r, c, color)) {
+      state.won = true;
+      state.winner = color;
+      state.status = (color === 'black') ? 'black_win' : 'white_win';
+      const label = (color === 'black' ? 'Black' : 'White') + ' wins!';
+      state.message = label;
+      elStatus.textContent = label;
+      elMessage.className = 'win';
+      elMessage.textContent = label;
+      // hide zone highlight / center dot
+      hideZone();
+      updateGameState();
+      return;
+    }
+
+    // switch player
+    state.moveNumber += 1;
+    state.current = (color === 'black') ? 'white' : 'black';
+    elCurrent.textContent = (state.current === 'black') ? 'Black' : 'White';
+    const mv = (state.current === 'black' ? 'Black' : 'White') + ' to move';
+    state.message = mv;
+    elMessage.className = 'info';
+    elMessage.textContent = mv;
+
+    if (state.moveNumber > 3) hideZone();
+    updateGameState();
+  }
+
+  function hideZone() {
+    const z = document.getElementById('zone');
+    if (z) z.style.display = 'none';
+    document.querySelectorAll('.zoneline').forEach(e => e.style.display = 'none');
+    const dot = document.getElementById('centerdot');
+    if (dot) dot.style.display = 'none';
+  }
+  function showZone() {
+    const z = document.getElementById('zone');
+    if (z) z.style.display = '';
+    document.querySelectorAll('.zoneline').forEach(e => e.style.display = '');
+    const dot = document.getElementById('centerdot');
+    if (dot) dot.style.display = '';
+  }
+
+  function checkWin(r, c, color) {
+    const dirs = [[0,1],[1,0],[1,1],[1,-1]];
+    for (const [dr, dc] of dirs) {
+      let count = 1;
+      for (let sign = -1; sign <= 1; sign += 2) {
+        let rr = r + dr*sign, cc = c + dc*sign;
+        while (rr >= 0 && rr < SIZE && cc >= 0 && cc < SIZE &&
+               state.grid[rr+','+cc] === color) {
+          count++; rr += dr*sign; cc += dc*sign;
+        }
+      }
+      if (count >= TARGET) return true;
+    }
+    return false;
+  }
+
+  function updateGameState() {
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: state.cols,
+      target: state.target,
+      current: state.current,
+      status: state.status,
+      won: state.won,
+      winner: state.winner,
+      moveNumber: state.moveNumber,
+      stones: state.stones.map(s => ({ row: s.row, col: s.col, color: s.color })),
+      blocked: state.blocked.map(p => [p[0], p[1]]),
+      locked: state.locked.map(p => [p[0], p[1]]),
+      zone: { minRow: state.zone.minRow, maxRow: state.zone.maxRow,
+              minCol: state.zone.minCol, maxCol: state.zone.maxCol },
+      center: { row: CENTER, col: CENTER },
+      message: state.message
+    };
+  }
+
+  function restart() {
+    resetState();
+    buildBoard();
+    showZone();
+    elCurrent.textContent = 'Black';
+    elStatus.textContent = 'Playing';
+    elMessage.className = 'info';
+    elMessage.textContent = 'Black to move';
+    updateGameState();
+  }
+
+  document.getElementById('restart').addEventListener('click', restart);
+
+  // click anywhere on the board -> snap to nearest intersection
+  board.addEventListener('click', function (e) {
+    const rect = board.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    let c = Math.round((x - PAD) / CELL);
+    let r = Math.round((y - PAD) / CELL);
+    if (r < 0 || r >= SIZE || c < 0 || c >= SIZE) return;
+    onCellClick(r, c);
+  });
+
+  // init
+  resetState();
+  buildBoard();
+  updateGameState();
+})();
+</script>
+</body>
+</html>

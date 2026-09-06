@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game2-1</title>
+<style>
+  :root{
+    --cell:62px; --gap:5px; --stride:67px;
+  }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; padding:0; }
+  body{
+    background:#eef2f8;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#334155;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{
+    position:relative;
+    margin:132px 0 0 172px;
+    width:930px;
+  }
+  /* header */
+  .header{
+    display:flex; align-items:center; justify-content:space-between;
+    height:44px; margin-bottom:26px;
+  }
+  .title{ font-size:26px; font-weight:400; color:#334155; letter-spacing:.5px; }
+  .btns{ display:flex; gap:14px; }
+  button.game-btn{
+    font-family:inherit; font-size:15px; border:none; border-radius:9px;
+    padding:11px 20px; cursor:pointer; color:#fff; background:#1e293b;
+  }
+  button.game-btn:disabled{ background:#9aa6b2; color:#eef2f8; cursor:default; }
+
+  /* content */
+  .content{ display:flex; align-items:flex-start; }
+  .board-area{ display:flex; align-items:center; }
+
+  .board{
+    position:relative;
+    width:397px; height:397px;
+    display:grid;
+    grid-template-columns:repeat(6,var(--cell));
+    grid-template-rows:repeat(6,var(--cell));
+    gap:var(--gap);
+  }
+  .cell{
+    width:var(--cell); height:var(--cell);
+    background:#eceff4;
+    border:1px solid #dfe4ea;
+    border-radius:6px;
+  }
+  .block{
+    position:absolute;
+    border-radius:8px;
+    display:flex; align-items:center; justify-content:center;
+    color:#fff; font-size:20px; font-weight:500;
+    cursor:pointer;
+    box-shadow:0 2px 4px rgba(0,0,0,.18);
+    user-select:none;
+    z-index:5;
+  }
+  .block.selected{ outline:3px solid #f5c518; outline-offset:0; z-index:7; }
+  .hl{
+    position:absolute;
+    border-radius:6px;
+    z-index:8;
+    cursor:pointer;
+    background:#dbe4f5;
+    border:2px dashed #4a6fd0;
+  }
+  .hl.on-self{
+    background:transparent;
+    border:2px dashed #35548f;
+  }
+
+  /* exit gate */
+  .exit{
+    width:44px; height:62px;
+    margin-left:6px;
+    display:flex; align-items:center; justify-content:center;
+    background:#eaf7ef; border:2px solid #16a34a; border-radius:8px;
+    color:#16a34a; font-size:22px; font-weight:600;
+    align-self:flex-start;
+    margin-top:134px; /* row 2 => 2*67 = 134 */
+    cursor:pointer;
+  }
+  .exit.focus{ background:#12351f; color:#eaf7ef; }
+
+  /* divider + status */
+  .divider{
+    width:1px; align-self:stretch; background:#cbd5e1;
+    margin:0 26px 0 40px; min-height:170px;
+  }
+  .status .label{
+    font-size:12px; letter-spacing:1.5px; color:#94a3b8; font-weight:600;
+  }
+  .status .playing{ font-size:22px; font-weight:700; color:#1e293b; margin:8px 0 18px; }
+  .status .playing.solved{ color:#16a34a; }
+  .status .stat{ font-size:15px; color:#334155; margin:12px 0; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div class="title">Game2-1</div>
+      <div class="btns">
+        <button class="game-btn" id="undoBtn" disabled>Undo</button>
+        <button class="game-btn" id="restartBtn">Restart</button>
+      </div>
+    </div>
+    <div class="content">
+      <div class="board-area">
+        <div class="board" id="board"></div>
+        <div class="exit" id="exit">&gt;</div>
+      </div>
+      <div class="divider"></div>
+      <div class="status">
+        <div class="label">STATUS</div>
+        <div class="playing" id="statusText">Playing</div>
+        <div class="stat">Moves: <span id="movesVal">0</span></div>
+        <div class="stat">History: <span id="historyVal">0</span></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  var ROWS=6, COLS=6, STRIDE=67, CELL=62;
+  var EXIT_ROW=2; // R exits to the right on this row
+
+  // initial layout (row,col = top-left anchor)
+  var INITIAL=[
+    {id:'E',orient:'h',row:0,col:0,len:3,color:'#1391ac'},
+    {id:'A',orient:'v',row:1,col:2,len:2,color:'#0f766e'},
+    {id:'B',orient:'v',row:0,col:4,len:3,color:'#e8590c'},
+    {id:'R',orient:'h',row:2,col:0,len:2,color:'#dc2626'},
+    {id:'F',orient:'h',row:3,col:4,len:2,color:'#be1857'},
+    {id:'C',orient:'h',row:4,col:4,len:2,color:'#7c3aed'},
+    {id:'D',orient:'v',row:4,col:2,len:2,color:'#48556a'}
+  ];
+
+  var pieces=[];
+  var selected=null;
+  var moves=0, history=0, won=false;
+  var undoStack=[];
+
+  var board=document.getElementById('board');
+  var undoBtn=document.getElementById('undoBtn');
+  var restartBtn=document.getElementById('restartBtn');
+  var statusText=document.getElementById('statusText');
+  var movesVal=document.getElementById('movesVal');
+  var historyVal=document.getElementById('historyVal');
+  var exitEl=document.getElementById('exit');
+
+  function clonePieces(src){ return src.map(function(p){return {id:p.id,orient:p.orient,row:p.row,col:p.col,len:p.len,color:p.color};}); }
+
+  function cellsOf(p){
+    var out=[];
+    for(var i=0;i<p.len;i++){
+      if(p.orient==='h') out.push([p.row,p.col+i]);
+      else out.push([p.row+i,p.col]);
+    }
+    return out;
+  }
+  function occupancy(exceptId){
+    var grid={};
+    pieces.forEach(function(p){
+      if(p.id===exceptId) return;
+      cellsOf(p).forEach(function(c){ grid[c[0]+','+c[1]]=p.id; });
+    });
+    return grid;
+  }
+  function inBounds(r,c){ return r>=0&&r<ROWS&&c>=0&&c<COLS; }
+
+  // valid anchor (top-left) positions the piece can slide to along its axis
+  function validAnchors(p){
+    var grid=occupancy(p.id);
+    var res=[];
+    if(p.orient==='h'){
+      // slide left
+      var c=p.col;
+      while(true){ var nc=c-1; if(nc<0) break; if(grid[p.row+','+nc]) break; c=nc; res.push({row:p.row,col:c}); }
+      // slide right (anchor is left cell; check the new rightmost cell)
+      c=p.col;
+      while(true){ var ncr=c+1; var rightCell=ncr+p.len-1; if(rightCell>COLS-1) break; if(grid[p.row+','+rightCell]) break; c=ncr; res.push({row:p.row,col:c}); }
+    } else {
+      var r=p.row;
+      while(true){ var nr=r-1; if(nr<0) break; if(grid[nr+','+p.col]) break; r=nr; res.push({row:r,col:p.col}); }
+      r=p.row;
+      while(true){ var nrd=r+1; var botCell=nrd+p.len-1; if(botCell>ROWS-1) break; if(grid[botCell+','+p.col]) break; r=nrd; res.push({row:r,col:p.col}); }
+    }
+    return res;
+  }
+  // anchors in a single direction (for arrow-key preview)
+  function anchorsInDir(p,dir){
+    return validAnchors(p).filter(function(a){
+      if(dir==='left') return a.col<p.col;
+      if(dir==='right') return a.col>p.col;
+      if(dir==='up') return a.row<p.row;
+      if(dir==='down') return a.row>p.row;
+      return false;
+    });
+  }
+
+  var currentHighlights=[]; // list of {row,col}
+
+  function px(i){ return i*STRIDE; }
+
+  function render(){
+    board.innerHTML='';
+    // background empty cells
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var cell=document.createElement('div');
+        cell.className='cell';
+        cell.setAttribute('data-empty-cell', r+','+c);
+        board.appendChild(cell);
+      }
+    }
+    // blocks
+    pieces.forEach(function(p){
+      var b=document.createElement('div');
+      b.className='block'+(selected===p.id?' selected':'');
+      b.textContent=p.id;
+      b.style.background=p.color;
+      b.style.left=px(p.col)+'px';
+      b.style.top=px(p.row)+'px';
+      if(p.orient==='h'){ b.style.width=(p.len*STRIDE-CELL===0?CELL:(p.len*CELL+(p.len-1)*5))+'px'; b.style.height=CELL+'px'; }
+      else { b.style.width=CELL+'px'; b.style.height=(p.len*CELL+(p.len-1)*5)+'px'; }
+      b.setAttribute('data-piece', p.id);
+      b.setAttribute('data-row', p.row);
+      b.setAttribute('data-col', p.col);
+      b.setAttribute('data-orient', p.orient);
+      b.setAttribute('data-len', p.len);
+      b.addEventListener('click', function(ev){ ev.stopPropagation(); onBlockClick(p.id); });
+      board.appendChild(b);
+    });
+    // highlight overlays
+    currentHighlights.forEach(function(h){
+      var occ=occupancy(null);
+      var onSelf=false;
+      // is this anchor cell currently covered by the selected piece?
+      var sp=getPiece(selected);
+      if(sp){ cellsOf(sp).forEach(function(cc){ if(cc[0]===h.row&&cc[1]===h.col) onSelf=true; }); }
+      var d=document.createElement('div');
+      d.className='hl'+(onSelf?' on-self':'');
+      d.style.left=px(h.col)+'px';
+      d.style.top=px(h.row)+'px';
+      d.style.width=CELL+'px';
+      d.style.height=CELL+'px';
+      d.setAttribute('data-hl', h.row+','+h.col);
+      d.addEventListener('click', function(ev){ ev.stopPropagation(); onHighlightClick(h.row,h.col); });
+      board.appendChild(d);
+    });
+    // status ui
+    movesVal.textContent=moves;
+    historyVal.textContent=history;
+    undoBtn.disabled=(history===0);
+    if(won){ statusText.textContent='Solved!'; statusText.classList.add('solved'); }
+    else { statusText.textContent='Playing'; statusText.classList.remove('solved'); }
+    updateState();
+  }
+
+  function getPiece(id){ for(var i=0;i<pieces.length;i++){ if(pieces[i].id===id) return pieces[i]; } return null; }
+
+  function onBlockClick(id){
+    if(won) return;
+    selected=id;
+    var p=getPiece(id);
+    currentHighlights=validAnchors(p);
+    render();
+  }
+  function onHighlightClick(row,col){
+    if(won||!selected) return;
+    var p=getPiece(selected);
+    // must be a valid anchor
+    var ok=validAnchors(p).some(function(a){return a.row===row&&a.col===col;});
+    if(!ok) return;
+    // record undo
+    undoStack.push({id:p.id, row:p.row, col:p.col});
+    p.row=row; p.col=col;
+    moves++; history++;
+    checkWin();
+    // keep piece selected and refresh highlights
+    currentHighlights=won?[]:validAnchors(p);
+    render();
+  }
+  function onEmptyBoardClick(){ /* clicking empty non-highlight = no-op (keep selection) */ }
+
+  function checkWin(){
+    var R=getPiece('R');
+    // R reaches the exit: horizontal on exit row, right edge at last column
+    if(R && R.orient==='h' && R.row===EXIT_ROW && R.col===COLS-R.len){
+      won=true; selected=null; currentHighlights=[];
+    }
+  }
+
+  function doUndo(){
+    if(history===0||won) return;
+    var last=undoStack.pop();
+    var p=getPiece(last.id);
+    p.row=last.row; p.col=last.col;
+    moves--; history--;
+    selected=last.id;
+    currentHighlights=validAnchors(p);
+    render();
+  }
+  function doRestart(){
+    pieces=clonePieces(INITIAL);
+    selected=null; moves=0; history=0; won=false; undoStack=[];
+    currentHighlights=[];
+    exitEl.classList.remove('focus');
+    render();
+  }
+
+  // keyboard preview (does not move)
+  document.addEventListener('keydown', function(e){
+    if(!selected||won) return;
+    var p=getPiece(selected);
+    var dir=null;
+    if(e.key==='ArrowLeft') dir='left';
+    else if(e.key==='ArrowRight') dir='right';
+    else if(e.key==='ArrowUp') dir='up';
+    else if(e.key==='ArrowDown') dir='down';
+    if(!dir) return;
+    e.preventDefault();
+    if(p.orient==='h' && (dir==='up'||dir==='down')) return;
+    if(p.orient==='v' && (dir==='left'||dir==='right')) return;
+    currentHighlights=anchorsInDir(p,dir);
+    render();
+  });
+
+  board.addEventListener('click', onEmptyBoardClick);
+  undoBtn.addEventListener('click', doUndo);
+  restartBtn.addEventListener('click', doRestart);
+  exitEl.addEventListener('click', function(){
+    // exit marker: only visual focus/pressed, no state change
+    exitEl.classList.add('focus');
+  });
+
+  function updateState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      exitRow:EXIT_ROW,
+      pieces:pieces.map(function(p){
+        return {id:p.id,label:p.id,orient:p.orient,row:p.row,col:p.col,len:p.len,color:p.color};
+      }),
+      player:(function(){var R=getPiece('R');return R?{id:'R',row:R.row,col:R.col,len:R.len,orient:R.orient}:null;})(),
+      selected:selected,
+      moves:moves, history:history,
+      won:won,
+      status: won?'Solved!':'Playing'
+    };
+  }
+
+  // init
+  doRestart();
+})();
+</script>
+</body>
+</html>

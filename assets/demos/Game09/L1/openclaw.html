@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_1</title>
+<style>
+  :root{
+    --bg:#0d1117; --card:#161b22; --card-border:#232a36;
+    --field:#080b11; --pipe:#64748b; --lit:#22d3ee; --source:#3b82f6;
+    --text:#c9d1d9; --muted:#8b98a5; --hl:rgba(120,140,170,0.14);
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex; align-items:center; justify-content:center; min-height:100vh;
+  }
+  .wrap{display:flex;flex-direction:column;align-items:center;}
+  .title-pill{
+    background:#2a2f3a; color:#aeb6c2; font-size:13px; font-weight:600;
+    padding:4px 12px; border-radius:8px; margin-bottom:-8px; position:relative; z-index:2;
+    border:1px solid #333a47;
+  }
+  .card{
+    background:var(--card); border:1px solid var(--card-border);
+    border-radius:16px; padding:20px; width:520px;
+    box-shadow:0 10px 40px rgba(0,0,0,0.4);
+  }
+  .topbar{
+    display:flex; align-items:center; gap:22px; justify-content:center;
+    padding:8px 4px 18px 4px;
+  }
+  .reset-btn{
+    background:#1f2632; color:var(--text); border:1px solid #3a4250;
+    border-radius:8px; padding:8px 18px; font-size:15px; cursor:pointer;
+  }
+  .reset-btn:hover{background:#28303d;}
+  .status{font-size:15px; color:var(--muted); user-select:none;}
+  .status.done{color:#f0c674; font-weight:600;}
+  .field{
+    background:var(--field); border-radius:10px;
+    width:480px; height:480px; position:relative;
+    display:grid; grid-template-columns:repeat(5,1fr); grid-template-rows:repeat(5,1fr);
+  }
+  .cell{
+    position:relative; cursor:pointer;
+  }
+  .cell .hl{
+    position:absolute; inset:6px; border-radius:12px; background:transparent;
+    transition:background .05s;
+  }
+  .cell:hover .hl{background:var(--hl);}
+  /* pipe arms: absolutely positioned bars from center toward an edge */
+  .arm{
+    position:absolute; background:var(--pipe); border-radius:6px;
+  }
+  .cell.lit .arm{background:var(--lit);}
+  .cap{ position:absolute; border-radius:50%; background:var(--pipe); }
+  .cell.lit .cap{ background:var(--lit); }
+  /* source square */
+  .source-box{
+    position:absolute; border-radius:8px; background:var(--source);
+    width:38%; height:38%; left:31%; top:31%; z-index:3;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="title-pill">Game9_1</div>
+  <div class="card">
+    <div class="topbar">
+      <button class="reset-btn" id="resetBtn">重置</button>
+      <div class="status" id="status">1/25 · Playing</div>
+    </div>
+    <div class="field" id="field"></div>
+  </div>
+</div>
+<script>
+(function(){
+  const N=5;
+  const SOURCE={row:2,col:2};
+  // Initial connection sets (from observed reset). Each is array of dirs among 'U','D','L','R'.
+  const INIT=[
+    [['U','R'],['L','R'],['U','D','L'],['L','R'],['U','L']],
+    [['U','R'],['R'],['U','R'],['D','L'],['D']],
+    [['D','L'],['U','D'],['L'],['U','R'],['D','R']],
+    [['U','D'],['U'],['D','L','R'],['D','L'],['U','D']],
+    [['D','L'],['U','D'],['U','L'],['D','L'],['U','R']]
+  ];
+  const CW=['U','R','D','L']; // clockwise order
+  const DELTA={U:[-1,0],D:[1,0],L:[0,-1],R:[0,1]};
+  const OPP={U:'D',D:'U',L:'R',R:'L'};
+
+  function rotateDirs(dirs,k){
+    const idx={U:0,R:1,D:2,L:3};
+    return dirs.map(d=>CW[(idx[d]+k)%4]);
+  }
+  function typeOf(dirs){
+    const n=dirs.length;
+    if(n===1)return 'end';
+    if(n===3)return 'T';
+    if(n===2){const s=dirs.slice().sort().join('');return (s==='DU'||s==='LR')?'straight':'corner';}
+    return 'other';
+  }
+
+  const field=document.getElementById('field');
+  const statusEl=document.getElementById('status');
+  const resetBtn=document.getElementById('resetBtn');
+
+  // state: cells[row][col] = {baseDirs, rot, type, isSource, el, dirs}
+  let cells=[];
+
+  function buildCellDOM(cell){
+    const el=cell.el;
+    // clear
+    el.innerHTML='';
+    const hl=document.createElement('div'); hl.className='hl'; el.appendChild(hl);
+    const size=el.clientWidth||96;
+    const cx=size/2, cy=size/2;
+    const armW=Math.max(10,Math.round(size*0.14)); // pipe thickness
+    const armLen=size/2; // from center to edge
+    const capD=Math.round(armW*1.7);
+    const dirs=cell.dirs;
+    dirs.forEach(d=>{
+      const arm=document.createElement('div');
+      arm.className='arm';
+      arm.setAttribute('data-dir',d);
+      if(d==='U'){arm.style.left=(cx-armW/2)+'px';arm.style.top='0px';arm.style.width=armW+'px';arm.style.height=(armLen)+'px';}
+      if(d==='D'){arm.style.left=(cx-armW/2)+'px';arm.style.top=cy+'px';arm.style.width=armW+'px';arm.style.height=(armLen)+'px';}
+      if(d==='L'){arm.style.left='0px';arm.style.top=(cy-armW/2)+'px';arm.style.height=armW+'px';arm.style.width=(armLen)+'px';}
+      if(d==='R'){arm.style.left=cx+'px';arm.style.top=(cy-armW/2)+'px';arm.style.height=armW+'px';arm.style.width=(armLen)+'px';}
+      el.appendChild(arm);
+    });
+    // center cap for junction visual (except pure straight through-line still fine)
+    const cap=document.createElement('div');
+    cap.className='cap';
+    cap.style.width=capD+'px';cap.style.height=capD+'px';
+    cap.style.left=(cx-capD/2)+'px';cap.style.top=(cy-capD/2)+'px';
+    el.appendChild(cap);
+    // endpoint round head at the open tip of the single-arm 'end' piece
+    if(cell.type==='end' && !cell.isSource){
+      // add a bigger round cap at the edge tip of the arm
+      const d=dirs[0];
+      const head=document.createElement('div');
+      head.className='cap';
+      const hd=Math.round(armW*1.7);
+      let hx=cx,hy=cy;
+      const off=armLen-hd/2;
+      if(d==='U')hy=cy-off; if(d==='D')hy=cy+off;
+      if(d==='L')hx=cx-off; if(d==='R')hx=cx+off;
+      head.style.width=hd+'px';head.style.height=hd+'px';
+      head.style.left=(hx-hd/2)+'px';head.style.top=(hy-hd/2)+'px';
+      el.appendChild(head);
+    }
+    if(cell.isSource){
+      const sb=document.createElement('div'); sb.className='source-box';
+      el.appendChild(sb);
+    }
+  }
+
+  function computeLit(){
+    // BFS from source through mutually-matched connections
+    const lit=Array.from({length:N},()=>Array(N).fill(false));
+    const src=cells[SOURCE.row][SOURCE.col];
+    const stack=[[SOURCE.row,SOURCE.col]];
+    lit[SOURCE.row][SOURCE.col]=true;
+    while(stack.length){
+      const [r,c]=stack.pop();
+      const dirs=cells[r][c].dirs;
+      for(const d of dirs){
+        const [dr,dc]=DELTA[d];
+        const nr=r+dr,nc=c+dc;
+        if(nr<0||nr>=N||nc<0||nc>=N)continue;
+        const nb=cells[nr][nc];
+        if(!nb.dirs.includes(OPP[d]))continue;
+        if(!lit[nr][nc]){lit[nr][nc]=true;stack.push([nr,nc]);}
+      }
+    }
+    return lit;
+  }
+
+  function render(){
+    const lit=computeLit();
+    let count=0;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=cells[r][c];
+      buildCellDOM(cell);
+      if(lit[r][c]){cell.el.classList.add('lit');count++;}
+      else cell.el.classList.remove('lit');
+      cell.el.setAttribute('data-lit',lit[r][c]?'1':'0');
+      cell.el.setAttribute('data-dirs',cell.dirs.slice().sort().join(''));
+    }
+    const won=(count===N*N);
+    if(won){statusEl.textContent='🎉 完成!';statusEl.classList.add('done');}
+    else {statusEl.textContent=count+'/25 · Playing';statusEl.classList.remove('done');}
+    updateState(lit,count,won);
+  }
+
+  function updateState(lit,count,won){
+    const tiles=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=cells[r][c];
+      tiles.push({row:r,col:c,type:cell.isSource?'source':cell.type,
+        connections:cell.dirs.slice().sort(),
+        rotation:((cell.rot%4)+4)%4,
+        lit:!!lit[r][c]});
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      source:{row:SOURCE.row,col:SOURCE.col},
+      tiles:tiles,
+      connectedCount:count,
+      total:N*N,
+      won:won,
+      status: won?'done':'playing'
+    };
+  }
+
+  function initCells(){
+    field.innerHTML='';
+    cells=[];
+    for(let r=0;r<N;r++){
+      cells.push([]);
+      for(let c=0;c<N;c++){
+        const el=document.createElement('div');
+        el.className='cell';
+        el.setAttribute('data-row',r);
+        el.setAttribute('data-col',c);
+        el.addEventListener('click',()=>{
+          const cell=cells[r][c];
+          cell.rot=(cell.rot+1)%4;
+          cell.dirs=rotateDirs(cell.baseDirs,cell.rot);
+          render();
+        });
+        field.appendChild(el);
+        const base=INIT[r][c].slice();
+        const cell={row:r,col:c,baseDirs:base,rot:0,dirs:base.slice(),
+          type:typeOf(base),isSource:(r===SOURCE.row&&c===SOURCE.col),el:el};
+        cells[r].push(cell);
+      }
+    }
+  }
+
+  function reset(){
+    initCells();
+    render();
+  }
+  resetBtn.addEventListener('click',reset);
+
+  // build
+  initCells();
+  // wait a frame for layout so clientWidth is known
+  requestAnimationFrame(()=>{ render(); });
+  // also render immediately as fallback
+  render();
+})();
+</script>
+</body>
+</html>

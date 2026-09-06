@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game9_1</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #0b0f1a;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #cbd5e1;
+    height: 100%;
+  }
+  body { display: flex; flex-direction: column; align-items: center; }
+  .badge {
+    margin-top: 28px;
+    background: #1e2b46;
+    color: #7ea2e6;
+    font-weight: 700;
+    font-size: 13px;
+    padding: 4px 12px;
+    border-radius: 8px;
+    letter-spacing: .3px;
+  }
+  .panel {
+    margin-top: 16px;
+    width: 552px;
+    background: #161a24;
+    border: 1px solid #222838;
+    border-radius: 14px;
+    padding: 20px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.45);
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    padding: 4px 6px 16px 6px;
+  }
+  .reset-btn {
+    background: #232a3a;
+    color: #cdd6e4;
+    border: 1px solid #313a4e;
+    border-radius: 8px;
+    padding: 9px 18px;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  .reset-btn:hover { background: #2b3446; }
+  .status {
+    color: #8a94a6;
+    font-size: 15px;
+  }
+  .board {
+    position: relative;
+    width: 512px;
+    height: 512px;
+    margin: 0 auto;
+    background: #0a0d16;
+    border-radius: 10px;
+  }
+  .cell {
+    position: absolute;
+    width: 102px;
+    height: 102px;
+    cursor: pointer;
+  }
+  .cell .hl {
+    position: absolute;
+    inset: 6px;
+    border-radius: 12px;
+    background: rgba(120,140,180,0.10);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .cell.hover .hl { opacity: 1; }
+  /* pipe arms */
+  .arm {
+    position: absolute;
+    background: #5f6b7a;
+    border-radius: 7px;
+  }
+  .node-dot {
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 16px; height: 16px;
+    margin: -8px 0 0 -8px;
+    border-radius: 50%;
+    background: #5f6b7a;
+  }
+  /* arm geometry: each arm from center reaching to edge */
+  .arm.up    { left: 50%; top: 0;   width: 13px; height: 51px; margin-left: -6.5px; }
+  .arm.down  { left: 50%; top: 51px; width: 13px; height: 51px; margin-left: -6.5px; }
+  .arm.left  { left: 0;   top: 50%; width: 51px; height: 13px; margin-top: -6.5px; }
+  .arm.right { left: 51px; top: 50%; width: 51px; height: 13px; margin-top: -6.5px; }
+
+  /* connected (flow) styling */
+  .cell.on .arm { background: #22d3ee; box-shadow: 0 0 8px rgba(34,211,238,.55); }
+  .cell.on .node-dot { background: #22d3ee; }
+
+  /* source cell */
+  .cell.source .node-dot { display: none; }
+  .cell.source .core {
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 38px; height: 38px;
+    margin: -19px 0 0 -19px;
+    background: #3b82f6;
+    border-radius: 7px;
+    z-index: 2;
+  }
+  .cell.source .arm { background: #22d3ee; box-shadow: 0 0 8px rgba(34,211,238,.55); }
+</style>
+</head>
+<body>
+  <div class="badge">Game9_1</div>
+  <div class="panel">
+    <div class="topbar">
+      <button class="reset-btn" id="resetBtn">重置</button>
+      <div class="status" id="status">1/25 · Playing</div>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+
+<script>
+(function () {
+  const ROWS = 5, COLS = 5, CELL = 102;
+  const OPP = { U: 'D', D: 'U', L: 'R', R: 'L' };
+  // rotation mapping (observed click sequence: Down -> Left -> Up -> Right -> Down)
+  const ROT = { D: 'L', L: 'U', U: 'R', R: 'D' };
+
+  // Initial layout: each cell has a set of openings (best-effort match to original).
+  // Source at (2,2). Openings use U/D/L/R.
+  const INITIAL = [
+    // row 0
+    [['R'],        ['L','R'],   ['L','D'],     ['L','R'],   ['L']],
+    // row 1
+    [['U','R'],    ['L','R'],   ['U','R'],     ['D','L'],   ['D']],
+    // row 2
+    [['U','D'],    ['U','D'],   ['L'],         ['L','R'],   ['U','D']],
+    // row 3
+    [['U','D'],    ['U'],       ['U','R'],     ['U','L'],   ['U','D']],
+    // row 4
+    [['U','R'],    ['U','D'],   ['U','L'],     ['U','R'],   ['U','L']],
+  ];
+  const SOURCE = { row: 2, col: 2 };
+
+  let cells = []; // cells[r][c] = { openings:[], el, arms:{}, source }
+
+  const board = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+
+  function buildCell(r, c) {
+    const el = document.createElement('div');
+    el.className = 'cell';
+    el.style.left = (c * CELL) + 'px';
+    el.style.top = (r * CELL) + 'px';
+    el.dataset.row = r;
+    el.dataset.col = c;
+
+    const hl = document.createElement('div');
+    hl.className = 'hl';
+    el.appendChild(hl);
+
+    const isSource = (r === SOURCE.row && c === SOURCE.col);
+    if (isSource) el.classList.add('source');
+
+    const dot = document.createElement('div');
+    dot.className = 'node-dot';
+    el.appendChild(dot);
+
+    const arms = {};
+    const DIRCLASS = { U:'up', D:'down', L:'left', R:'right' };
+    ['U','D','L','R'].forEach(function (d) {
+      const a = document.createElement('div');
+      a.className = 'arm ' + DIRCLASS[d];
+      a.dataset.dir = d;
+      el.appendChild(a);
+      arms[d] = a;
+    });
+
+    if (isSource) {
+      const core = document.createElement('div');
+      core.className = 'core';
+      el.appendChild(core);
+    }
+
+    el.addEventListener('click', function () { onRotate(r, c); });
+    el.addEventListener('mouseenter', function () { el.classList.add('hover'); });
+    el.addEventListener('mouseleave', function () { el.classList.remove('hover'); });
+
+    board.appendChild(el);
+    return { openings: INITIAL[r][c].slice(), el, arms, source: isSource };
+  }
+
+  function init() {
+    board.innerHTML = '';
+    cells = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) row.push(buildCell(r, c));
+      cells.push(row);
+    }
+    render();
+  }
+
+  function onRotate(r, c) {
+    const cell = cells[r][c];
+    cell.openings = cell.openings.map(function (d) { return ROT[d]; });
+    render();
+  }
+
+  function computeConnected() {
+    // flood fill from source through mutually-facing openings
+    const connected = [];
+    for (let r = 0; r < ROWS; r++) { connected.push(new Array(COLS).fill(false)); }
+    const stack = [[SOURCE.row, SOURCE.col]];
+    connected[SOURCE.row][SOURCE.col] = true;
+    const DELTA = { U: [-1, 0], D: [1, 0], L: [0, -1], R: [0, 1] };
+    while (stack.length) {
+      const [r, c] = stack.pop();
+      const cur = cells[r][c];
+      cur.openings.forEach(function (d) {
+        const [dr, dc] = DELTA[d];
+        const nr = r + dr, nc = c + dc;
+        if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) return;
+        if (connected[nr][nc]) return;
+        const nb = cells[nr][nc];
+        // neighbor must have opening facing back
+        if (nb.openings.indexOf(OPP[d]) !== -1) {
+          connected[nr][nc] = true;
+          stack.push([nr, nc]);
+        }
+      });
+    }
+    return connected;
+  }
+
+  function render() {
+    const connected = computeConnected();
+    let count = 0;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = cells[r][c];
+        // show/hide arms
+        ['U','D','L','R'].forEach(function (d) {
+          cell.arms[d].style.display = (cell.openings.indexOf(d) !== -1) ? 'block' : 'none';
+        });
+        const on = connected[r][c];
+        cell.el.classList.toggle('on', on && !cell.source);
+        if (on) count++;
+      }
+    }
+    const won = (count === ROWS * COLS);
+    statusEl.textContent = count + '/25 · ' + (won ? 'Solved' : 'Playing');
+    updateState(connected, count, won);
+  }
+
+  function updateState(connected, count, won) {
+    const grid = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) {
+        row.push({
+          row: r, col: c,
+          openings: cells[r][c].openings.slice(),
+          isSource: cells[r][c].source,
+          connected: connected[r][c]
+        });
+      }
+      grid.push(row);
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS, cols: COLS,
+      total: ROWS * COLS,
+      connectedCount: count,
+      source: { row: SOURCE.row, col: SOURCE.col },
+      won: won,
+      status: won ? 'Solved' : 'Playing',
+      cells: grid
+    };
+  }
+
+  document.getElementById('resetBtn').addEventListener('click', function () {
+    init();
+  });
+
+  init();
+})();
+</script>
+</body>
+</html>

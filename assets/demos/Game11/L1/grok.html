@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reversi</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #edf5ef;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: #1a1f1c;
+      overflow: hidden;
+      user-select: none;
+    }
+    .app {
+      width: 1280px;
+      height: 720px;
+      margin: 0 auto;
+      position: relative;
+      background: #edf5ef;
+    }
+    .title {
+      position: absolute;
+      left: 284px;
+      top: 122px;
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: 0.2px;
+      color: #1c2420;
+      line-height: 1.1;
+    }
+    .reset-btn {
+      position: absolute;
+      left: 923px;
+      top: 120px;
+      width: 74px;
+      height: 40px;
+      border: none;
+      border-radius: 10px;
+      background: #163528;
+      color: #edf5ef;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 1px 0 rgba(0,0,0,0.08);
+    }
+    .reset-btn:hover { background: #1c4333; }
+    .reset-btn:active { transform: translateY(1px); }
+    .reset-btn svg { width: 22px; height: 22px; display: block; }
+
+    .board-wrap {
+      position: absolute;
+      left: 462px;
+      top: 192px;
+      width: 356px;
+      height: 356px;
+      background: #0e482e;
+      border-radius: 4px;
+      padding: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+    }
+    .board {
+      width: 100%;
+      height: 100%;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      grid-template-rows: repeat(4, 1fr);
+      gap: 4px;
+      background: #0e482e;
+    }
+    .cell {
+      background: #145e3a;
+      position: relative;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 2px;
+    }
+    .cell[data-piece="black"]::after,
+    .cell[data-piece="white"]::after {
+      content: "";
+      width: 62%;
+      height: 62%;
+      border-radius: 50%;
+      display: block;
+      box-shadow: inset 0 -2px 3px rgba(0,0,0,0.18), 0 1px 2px rgba(0,0,0,0.12);
+    }
+    .cell[data-piece="black"]::after {
+      background: radial-gradient(circle at 35% 30%, #2a2f2d 0%, #101916 45%, #0a100e 100%);
+    }
+    .cell[data-piece="white"]::after {
+      background: radial-gradient(circle at 35% 30%, #f4f7f6 0%, #d7e0dd 55%, #c5d0cd 100%);
+    }
+    .cell[data-hint="1"]::before {
+      content: "";
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #7d9542;
+      opacity: 0.95;
+      box-shadow: inset 0 0 0 1px rgba(0,0,0,0.08);
+    }
+    .status {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 580px;
+      text-align: center;
+      font-size: 18px;
+      font-weight: 500;
+      color: #1c2420;
+      letter-spacing: 0.3px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="title">Reversi</div>
+    <button class="reset-btn" id="resetBtn" title="Reset" aria-label="Reset">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 12a9 9 0 1 0 3-6.7" />
+        <polyline points="3 4 3 10 9 10" />
+      </svg>
+    </button>
+    <div class="board-wrap">
+      <div class="board" id="board" aria-label="Reversi board"></div>
+    </div>
+    <div class="status" id="status">Black</div>
+  </div>
+  <script>
+    (function () {
+      const SIZE = 4;
+      const EMPTY = 0, BLACK = 1, WHITE = 2;
+      // Original game only flips orthogonally (no diagonals).
+      const DIRS = [
+        [-1, 0],
+        [0, -1], [0, 1],
+        [1, 0]
+      ];
+
+      let board = [];
+      let current = BLACK;
+      let over = false;
+      let winner = null; // 'black' | 'white' | 'draw' | null
+      let legal = [];
+
+      const boardEl = document.getElementById('board');
+      const statusEl = document.getElementById('status');
+      const resetBtn = document.getElementById('resetBtn');
+      const cells = [];
+
+      function inBounds(r, c) {
+        return r >= 0 && r < SIZE && c >= 0 && c < SIZE;
+      }
+
+      function opponent(p) {
+        return p === BLACK ? WHITE : BLACK;
+      }
+
+      function cloneBoard(b) {
+        return b.map(row => row.slice());
+      }
+
+      function capturesAt(b, r, c, player) {
+        if (b[r][c] !== EMPTY) return [];
+        const opp = opponent(player);
+        const all = [];
+        for (const [dr, dc] of DIRS) {
+          let rr = r + dr, cc = c + dc;
+          const line = [];
+          while (inBounds(rr, cc) && b[rr][cc] === opp) {
+            line.push([rr, cc]);
+            rr += dr; cc += dc;
+          }
+          if (line.length && inBounds(rr, cc) && b[rr][cc] === player) {
+            for (const pos of line) all.push(pos);
+          }
+        }
+        return all;
+      }
+
+      function legalMoves(b, player) {
+        const moves = [];
+        for (let r = 0; r < SIZE; r++) {
+          for (let c = 0; c < SIZE; c++) {
+            if (capturesAt(b, r, c, player).length) moves.push([r, c]);
+          }
+        }
+        return moves;
+      }
+
+      function countPieces(b) {
+        let black = 0, white = 0;
+        for (let r = 0; r < SIZE; r++) {
+          for (let c = 0; c < SIZE; c++) {
+            if (b[r][c] === BLACK) black++;
+            else if (b[r][c] === WHITE) white++;
+          }
+        }
+        return { black, white };
+      }
+
+      function applyMove(r, c) {
+        if (over) return false;
+        const caps = capturesAt(board, r, c, current);
+        if (!caps.length) return false;
+        board[r][c] = current;
+        for (const [rr, cc] of caps) board[rr][cc] = current;
+
+        const next = opponent(current);
+        const nextLegal = legalMoves(board, next);
+        const curLegalAfter = legalMoves(board, current);
+
+        if (nextLegal.length) {
+          current = next;
+          legal = nextLegal;
+        } else if (curLegalAfter.length) {
+          // pass: opponent has no move, current plays again
+          legal = curLegalAfter;
+        } else {
+          // both have no moves -> game over
+          over = true;
+          legal = [];
+          const { black, white } = countPieces(board);
+          if (black > white) winner = 'black';
+          else if (white > black) winner = 'white';
+          else winner = 'draw';
+        }
+        render();
+        syncState();
+        return true;
+      }
+
+      function initBoard() {
+        board = Array.from({ length: SIZE }, () => Array(SIZE).fill(EMPTY));
+        // classic center
+        board[1][1] = WHITE;
+        board[1][2] = BLACK;
+        board[2][1] = BLACK;
+        board[2][2] = WHITE;
+        current = BLACK;
+        over = false;
+        winner = null;
+        legal = legalMoves(board, current);
+      }
+
+      function pieceName(v) {
+        if (v === BLACK) return 'black';
+        if (v === WHITE) return 'white';
+        return 'empty';
+      }
+
+      function render() {
+        const legalSet = new Set(legal.map(([r, c]) => r + ',' + c));
+        for (let r = 0; r < SIZE; r++) {
+          for (let c = 0; c < SIZE; c++) {
+            const el = cells[r][c];
+            const v = board[r][c];
+            el.dataset.piece = pieceName(v);
+            el.dataset.row = String(r);
+            el.dataset.col = String(c);
+            if (v === EMPTY && !over && legalSet.has(r + ',' + c)) {
+              el.dataset.hint = '1';
+              el.classList.add('hint');
+            } else {
+              el.dataset.hint = '0';
+              el.classList.remove('hint');
+            }
+            // class tokens for external readers
+            el.classList.remove('black', 'white', 'empty', 'legal');
+            el.classList.add(pieceName(v));
+            if (el.dataset.hint === '1') el.classList.add('legal');
+          }
+        }
+        if (over) {
+          if (winner === 'black') statusEl.textContent = 'Black wins';
+          else if (winner === 'white') statusEl.textContent = 'White wins';
+          else statusEl.textContent = 'Draw';
+        } else {
+          statusEl.textContent = current === BLACK ? 'Black' : 'White';
+        }
+      }
+
+      function syncState() {
+        const pieces = [];
+        const hints = [];
+        for (let r = 0; r < SIZE; r++) {
+          for (let c = 0; c < SIZE; c++) {
+            const v = board[r][c];
+            if (v !== EMPTY) {
+              pieces.push({ row: r, col: c, color: pieceName(v) });
+            }
+          }
+        }
+        for (const [r, c] of legal) hints.push({ row: r, col: c });
+        const counts = countPieces(board);
+        window.__GAME_STATE__ = {
+          rows: SIZE,
+          cols: SIZE,
+          board: board.map(row => row.map(v => pieceName(v))),
+          cells: board.map((row, r) => row.map((v, c) => ({
+            row: r,
+            col: c,
+            piece: pieceName(v),
+            legal: !over && legal.some(([rr, cc]) => rr === r && cc === c)
+          }))),
+          pieces,
+          legalMoves: hints,
+          currentPlayer: over ? null : (current === BLACK ? 'black' : 'white'),
+          turn: over ? null : (current === BLACK ? 'black' : 'white'),
+          blackCount: counts.black,
+          whiteCount: counts.white,
+          over,
+          gameOver: over,
+          winner,
+          status: statusEl.textContent,
+          moves: null
+        };
+      }
+
+      function buildDOM() {
+        boardEl.innerHTML = '';
+        for (let r = 0; r < SIZE; r++) {
+          cells[r] = [];
+          for (let c = 0; c < SIZE; c++) {
+            const el = document.createElement('div');
+            el.className = 'cell empty';
+            el.dataset.row = String(r);
+            el.dataset.col = String(c);
+            el.dataset.piece = 'empty';
+            el.dataset.hint = '0';
+            el.addEventListener('click', () => {
+              applyMove(r, c);
+            });
+            boardEl.appendChild(el);
+            cells[r][c] = el;
+          }
+        }
+      }
+
+      function reset() {
+        initBoard();
+        render();
+        syncState();
+      }
+
+      resetBtn.addEventListener('click', reset);
+
+      buildDOM();
+      reset();
+    })();
+  </script>
+</body>
+</html>

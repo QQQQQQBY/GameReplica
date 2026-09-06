@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game2-2</title>
+<style>
+  html,body{margin:0;padding:0;background:#f1f4f8;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#2b3440;}
+  #wrap{position:relative;width:1280px;height:720px;}
+  #title{position:absolute;left:172px;top:142px;font-size:26px;color:#2b3440;font-weight:400;}
+  #topbtns{position:absolute;top:132px;left:958px;display:flex;gap:12px;}
+  .tbtn{font-size:16px;padding:12px 20px;border:none;border-radius:9px;cursor:pointer;font-family:inherit;}
+  #undoBtn{background:#9aa4b2;color:#fff;}
+  #undoBtn.enabled{background:#1f2a44;cursor:pointer;}
+  #undoBtn:disabled{cursor:default;}
+  #restartBtn{background:#1f2a44;color:#fff;}
+
+  #boardArea{position:absolute;left:172px;top:188px;}
+  #board{position:relative;width:396px;height:396px;}
+  .cell{position:absolute;width:60px;height:60px;background:#edf0f4;border:1px solid #e2e7ee;border-radius:8px;box-sizing:border-box;}
+  .block{position:absolute;border-radius:9px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;
+         color:#fff;font-weight:700;font-size:22px;cursor:pointer;box-shadow:0 3px 6px rgba(0,0,0,0.18);
+         border:3px solid transparent;user-select:none;}
+  .block.selected{border-color:#f5c518;}
+  .target{position:absolute;width:60px;height:60px;border:2px dashed #3b62d6;background:rgba(80,120,230,0.18);
+          border-radius:8px;box-sizing:border-box;cursor:pointer;z-index:5;}
+
+  #exit{position:absolute;left:408px;top:131px;width:42px;height:62px;background:#e8f5ec;border:2px solid #2f9e56;
+        border-radius:8px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;color:#2f9e56;font-size:22px;font-weight:700;}
+
+  #status{position:absolute;left:640px;top:188px;width:260px;border-left:1px solid #d3dae2;padding-left:24px;height:150px;}
+  #status .lbl{font-size:12px;letter-spacing:1px;color:#8a95a3;font-weight:600;}
+  #status .state{font-size:22px;font-weight:700;margin:8px 0 14px 0;color:#2b3440;}
+  #status .row{font-size:16px;margin:8px 0;color:#2b3440;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="title">Game2-2</div>
+  <div id="topbtns">
+    <button id="undoBtn" class="tbtn" disabled>Undo</button>
+    <button id="restartBtn" class="tbtn">Restart</button>
+  </div>
+  <div id="boardArea">
+    <div id="board"></div>
+    <div id="exit">&gt;</div>
+  </div>
+  <div id="status">
+    <div class="lbl">STATUS</div>
+    <div class="state" id="stateText">Playing</div>
+    <div class="row">Moves: <span id="movesText">0</span></div>
+    <div class="row">History: <span id="historyText">0</span></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const ROWS=6, COLS=6, PITCH=66, INSET=3;
+  const EXIT_ROW=2; // target row; red block exits to the right here
+  // Initial layout. orient 'h' => spans columns (row fixed, col=leftmost). 'v' => spans rows (col fixed, row=topmost).
+  const INITIAL=[
+    {id:'H',label:'H',color:'#9c33d4',orient:'h',len:2,row:0,col:0},
+    {id:'G',label:'G',color:'#5e9e12',orient:'v',len:2,row:0,col:3},
+    {id:'E',label:'E',color:'#0e8db0',orient:'v',len:3,row:0,col:5},
+    {id:'R',label:'R',color:'#dc2626',orient:'h',len:2,row:2,col:0,target:true},
+    {id:'D',label:'D',color:'#48545f',orient:'v',len:2,row:2,col:4},
+    {id:'C',label:'C',color:'#7c3aed',orient:'v',len:2,row:3,col:1},
+    {id:'B',label:'B',color:'#e0620d',orient:'v',len:2,row:4,col:2},
+    {id:'F',label:'F',color:'#bd1f5a',orient:'v',len:2,row:4,col:3},
+    {id:'A',label:'A',color:'#107c70',orient:'h',len:2,row:4,col:4},
+  ];
+
+  const boardEl=document.getElementById('board');
+  const undoBtn=document.getElementById('undoBtn');
+  const restartBtn=document.getElementById('restartBtn');
+  const stateText=document.getElementById('stateText');
+  const movesText=document.getElementById('movesText');
+  const historyText=document.getElementById('historyText');
+
+  let blocks, selectedId, moves, history, undoStack, won;
+
+  function deepClone(arr){return arr.map(b=>Object.assign({},b));}
+
+  function cellsOf(b){
+    const out=[];
+    for(let i=0;i<b.len;i++){
+      if(b.orient==='h') out.push([b.row, b.col+i]);
+      else out.push([b.row+i, b.col]);
+    }
+    return out;
+  }
+  function occupancy(exceptId){
+    const m={};
+    for(const b of blocks){
+      if(b.id===exceptId) continue;
+      for(const [r,c] of cellsOf(b)) m[r+','+c]=b.id;
+    }
+    return m;
+  }
+  function inBounds(r,c){return r>=0&&r<ROWS&&c>=0&&c<COLS;}
+
+  // candidate reference positions (leftmost/topmost) this block can slide to (excluding current)
+  function candidates(b){
+    const occ=occupancy(b.id);
+    const res=[];
+    if(b.orient==='h'){
+      // move left
+      for(let c=b.col-1;c>=0;c--){ if(occ[b.row+','+c]) break; res.push({row:b.row,col:c}); }
+      // move right: new leftmost c means new rightmost c+len-1; the newly entered cell is c+len-1
+      for(let c=b.col+1;c+b.len-1<COLS;c++){ const nr=c+b.len-1; if(occ[b.row+','+nr]) break; res.push({row:b.row,col:c}); }
+    }else{
+      for(let r=b.row-1;r>=0;r--){ if(occ[r+','+b.col]) break; res.push({row:r,col:b.col}); }
+      for(let r=b.row+1;r+b.len-1<ROWS;r++){ const nr=r+b.len-1; if(occ[nr+','+b.col]) break; res.push({row:r,col:b.col}); }
+    }
+    return res;
+  }
+
+  function checkWin(){
+    const t=blocks.find(x=>x.target);
+    if(!t) return false;
+    // red block exits when its rightmost cell reaches the exit column at the exit row
+    if(t.orient==='h' && t.row===EXIT_ROW && (t.col+t.len-1)===COLS-1) return true;
+    return false;
+  }
+
+  function render(){
+    boardEl.innerHTML='';
+    // background cells
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const d=document.createElement('div');
+        d.className='cell';
+        d.style.left=(c*PITCH)+'px';
+        d.style.top=(r*PITCH)+'px';
+        d.dataset.r=r; d.dataset.c=c;
+        boardEl.appendChild(d);
+      }
+    }
+    // blocks
+    for(const b of blocks){
+      const el=document.createElement('div');
+      el.className='block'+(b.id===selectedId?' selected':'');
+      el.dataset.id=b.id;
+      el.dataset.row=b.row; el.dataset.col=b.col;
+      el.dataset.orient=b.orient; el.dataset.len=b.len;
+      el.style.background=b.color;
+      const w=(b.orient==='h'?b.len:1);
+      const h=(b.orient==='v'?b.len:1);
+      el.style.left=(b.col*PITCH+INSET)+'px';
+      el.style.top=(b.row*PITCH+INSET)+'px';
+      el.style.width=(w*PITCH-2*INSET-2)+'px';
+      el.style.height=(h*PITCH-2*INSET-2)+'px';
+      el.textContent=b.label;
+      el.addEventListener('click',function(ev){ev.stopPropagation();onBlockClick(b.id);});
+      boardEl.appendChild(el);
+    }
+    // targets for selected block
+    if(selectedId && !won){
+      const b=blocks.find(x=>x.id===selectedId);
+      if(b){
+        for(const t of candidates(b)){
+          const d=document.createElement('div');
+          d.className='target';
+          d.style.left=(t.col*PITCH)+'px';
+          d.style.top=(t.row*PITCH)+'px';
+          d.addEventListener('click',function(ev){ev.stopPropagation();onTargetClick(b.id,t.row,t.col);});
+          boardEl.appendChild(d);
+        }
+      }
+    }
+    stateText.textContent = won ? 'Solved!' : 'Playing';
+    movesText.textContent = moves;
+    historyText.textContent = history;
+    if(history>0 && !won){ undoBtn.disabled=false; undoBtn.classList.add('enabled'); }
+    else { undoBtn.disabled=true; undoBtn.classList.remove('enabled'); }
+    updateGameState();
+  }
+
+  function onBlockClick(id){
+    if(won) return;
+    selectedId = (selectedId===id)? null : id;
+    render();
+  }
+  function onTargetClick(id,row,col){
+    if(won) return;
+    const b=blocks.find(x=>x.id===id);
+    if(!b) return;
+    // validate candidate
+    const ok=candidates(b).some(t=>t.row===row&&t.col===col);
+    if(!ok) return;
+    undoStack.push({id:b.id, fromRow:b.row, fromCol:b.col});
+    b.row=row; b.col=col;
+    moves++; history++;
+    selectedId=null;
+    won=checkWin();
+    render();
+  }
+  function onEmptyClick(){
+    if(selectedId){ selectedId=null; render(); }
+  }
+  function doUndo(){
+    if(won) return;
+    if(undoStack.length===0) return;
+    const last=undoStack.pop();
+    const b=blocks.find(x=>x.id===last.id);
+    b.row=last.fromRow; b.col=last.fromCol;
+    moves--; history--;
+    selectedId=last.id; // reverted piece becomes selected (shows its targets)
+    render();
+  }
+  function doRestart(){
+    blocks=deepClone(INITIAL);
+    selectedId=null; moves=0; history=0; undoStack=[]; won=false;
+    render();
+  }
+
+  function updateGameState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      exitRow:EXIT_ROW,
+      moves:moves, history:history,
+      selected:selectedId, won:won,
+      status: won?'Solved!':'Playing',
+      blocks: blocks.map(b=>({
+        id:b.id, label:b.label, color:b.color, orient:b.orient, length:b.len,
+        row:b.row, col:b.col, target:!!b.target,
+        cells: cellsOf(b).map(([r,c])=>({row:r,col:c}))
+      }))
+    };
+  }
+
+  // wire buttons and empty-area clicks
+  undoBtn.addEventListener('click',function(ev){ev.stopPropagation();doUndo();});
+  restartBtn.addEventListener('click',function(ev){ev.stopPropagation();doRestart();});
+  boardEl.addEventListener('click',function(){onEmptyClick();});
+  document.getElementById('wrap').addEventListener('click',function(){onEmptyClick();});
+
+  doRestart();
+})();
+</script>
+</body>
+</html>

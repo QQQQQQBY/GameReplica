@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 5-5</title>
+<style>
+  :root{
+    --cyan:#07a9c8; --purp:#8042ef; --red:#e83a3a; --blue:#2b6cee;
+    --grn:#09a070; --orng:#f97b20; --gray:#718197; --frozen:#4669b1;
+    --trap:#fed7aa; --false:#fecaca; --exit:#fde68a; --key:#86efac;
+    --ghost-s:#bfdbfe; --ghost-gt:#c4b5fd; --ghost-p:#fed7aa;
+    --empty:#f8fafc;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:#eef2ff;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#1f2937;
+    -webkit-font-smoothing:antialiased;
+  }
+  #app{padding:34px 0 0 40px;}
+  header{position:relative;max-width:640px;}
+  h1{font-size:40px;font-weight:600;margin:0;color:#1f2937;letter-spacing:.5px;}
+  #status{font-size:16px;font-weight:600;color:#3b4a63;margin-top:6px;height:20px;}
+  #restart{
+    position:absolute;top:8px;right:0;
+    background:#1f2b3c;color:#fff;border:none;border-radius:10px;
+    padding:12px 20px;font-size:16px;font-weight:600;cursor:pointer;
+  }
+  #restart:active{opacity:.85;}
+  #boardCard{
+    margin-top:22px;background:#fdfdfe;border-radius:16px;
+    box-shadow:0 8px 24px rgba(30,50,90,.08);
+    padding:14px;display:inline-block;
+  }
+  #board{
+    display:grid;
+    grid-template-columns:repeat(6,88px);
+    grid-template-rows:repeat(6,88px);
+    gap:5px;
+    background:#e9eef4;
+    border:2px solid #33445c;
+    border-radius:12px;
+    padding:6px;
+    position:relative;
+  }
+  .cell{
+    position:relative;
+    border-radius:8px;
+    background:var(--empty);
+    overflow:hidden;
+  }
+  /* floor markers (striped tiles) */
+  .floor{position:absolute;inset:0;border-radius:8px;display:flex;align-items:center;justify-content:center;}
+  .floor .lbl{font-size:11px;font-weight:700;letter-spacing:.5px;color:#5b6472;opacity:.9;}
+  .stripe{
+    background-image:repeating-linear-gradient(45deg,
+      rgba(255,255,255,.55) 0 8px, transparent 8px 16px);
+  }
+  .vstripe{
+    background-image:repeating-linear-gradient(90deg,
+      rgba(255,255,255,.5) 0 8px, transparent 8px 16px);
+  }
+  .f-trap{background-color:var(--trap);}
+  .f-false{background-color:var(--false);}
+  .f-exit{background-color:var(--exit);}
+  .f-key{background-color:var(--key);}
+  .f-ghost-s{background-color:var(--ghost-s);}
+  .f-ghost-gt{background-color:var(--ghost-gt);}
+  .f-ghost-p{background-color:var(--ghost-p);}
+
+  /* blocks (absolutely positioned over the grid) */
+  .block{
+    position:absolute;
+    border-radius:9px;
+    display:flex;align-items:center;justify-content:center;
+    color:#fff;font-size:34px;font-weight:700;
+    cursor:pointer;
+    border:1px solid rgba(0,0,0,.18);
+    box-shadow:inset 0 2px 6px rgba(255,255,255,.35),
+               inset 0 -3px 8px rgba(0,0,0,.18),
+               0 2px 4px rgba(0,0,0,.15);
+    user-select:none;
+    z-index:2;
+  }
+  .b-cyan{background:linear-gradient(180deg,#1cbedd,#0797b6);}
+  .b-purp{background:linear-gradient(180deg,#9159f5,#7433e6);}
+  .b-red {background:linear-gradient(180deg,#f24b4b,#dd2d2d);}
+  .b-blue{background:linear-gradient(180deg,#3f7bf5,#2160e0);}
+  .b-grn {background:linear-gradient(180deg,#12b483,#088f63);}
+  .b-orng{background:linear-gradient(180deg,#ff8f36,#f36d10);}
+  .b-gray{background:linear-gradient(180deg,#7f8ea3,#66768c);}
+  .b-frozen{background:linear-gradient(180deg,#5679c1,#3a5aa0)!important;}
+  .block.selected{
+    outline:5px solid #1c2636;
+    outline-offset:-2px;
+    z-index:3;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Game 5-5</h1>
+    <div id="status">Locked</div>
+    <button id="restart">Restart</button>
+  </header>
+  <div id="boardCard">
+    <div id="board" tabindex="0"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const N = 6;
+  const CELL = 88, GAP = 5, PAD = 6;
+
+  // ---- Static floor markers: (row,col) -> type ----
+  // types: trap, false, exit, key, ghost-s, ghost-gt, ghost-p
+  const FLOOR = {
+    "3,0":{t:"trap",  lbl:"TRAP"},
+    "4,0":{t:"false", lbl:"FALSE"},
+    "4,1":{t:"false", lbl:"FALSE"},
+    "5,1":{t:"false", lbl:"FALSE"},
+    "4,2":{t:"exit",  lbl:"EXIT"},
+    "4,3":{t:"exit",  lbl:"EXIT"},
+    "5,2":{t:"exit",  lbl:"EXIT"},
+    "5,5":{t:"key",   lbl:"KEY"},
+    "5,0":{t:"ghost-s", lbl:"s"},
+    "5,3":{t:"ghost-gt",lbl:">"},
+    "4,4":{t:"ghost-p", lbl:""},   // orange floor under P
+    "4,5":{t:"ghost-p", lbl:"P"}   // P target
+  };
+
+  // ---- Initial block definitions ----
+  // color classes + fixed(gray walls) + cells (row,col). anchor = min cell.
+  const INITIAL = [
+    {id:"C", color:"cyan",  cells:[[0,0],[1,0]]},
+    {id:"D", color:"purp",  cells:[[0,3],[0,4]]},
+    {id:"E", color:"cyan",  cells:[[1,5],[2,5]]},
+    {id:"T", color:"red",   cells:[[1,1],[1,2],[2,1],[2,2]]},
+    {id:"A", color:"gray",  cells:[[3,2]], fixed:true},
+    {id:"B", color:"gray",  cells:[[3,3]], fixed:true},
+    {id:"F", color:"blue",  cells:[[3,5]]},
+    {id:"S", color:"grn",   cells:[[4,0]]},
+    {id:"K", color:"grn",   cells:[[5,1]]},
+    {id:"P", color:"orng",  cells:[[4,4]]}
+  ];
+
+  let blocks = [];      // working copy
+  let selectedId = null;
+  const boardEl = document.getElementById("board");
+  const statusEl = document.getElementById("status");
+  const blockEls = {};
+
+  function clone(){
+    return INITIAL.map(b=>({
+      id:b.id, color:b.color, fixed:!!b.fixed,
+      frozen:false,
+      cells:b.cells.map(c=>c.slice())
+    }));
+  }
+
+  function buildFloor(){
+    // cells layer
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const cell=document.createElement("div");
+        cell.className="cell";
+        cell.dataset.row=r; cell.dataset.col=c;
+        const key=r+","+c;
+        if(FLOOR[key]){
+          const f=FLOOR[key];
+          const fl=document.createElement("div");
+          const stripeCls = (f.t==="ghost-gt")?"vstripe":"stripe";
+          fl.className="floor "+stripeCls+" f-"+f.t;
+          if(f.lbl){
+            const s=document.createElement("span");
+            s.className="lbl"; s.textContent=f.lbl;
+            fl.appendChild(s);
+          }
+          cell.appendChild(fl);
+        }
+        boardEl.appendChild(cell);
+      }
+    }
+  }
+
+  function px(v){ return PAD + v*(CELL+GAP); }
+
+  function renderBlocks(){
+    for(const b of blocks){
+      let el = blockEls[b.id];
+      if(!el){
+        el=document.createElement("div");
+        el.textContent=b.id;
+        el.dataset.id=b.id;
+        boardEl.appendChild(el);
+        blockEls[b.id]=el;
+      }
+      // bounding box of cells
+      const rows=b.cells.map(c=>c[0]), cols=b.cells.map(c=>c[1]);
+      const r0=Math.min(...rows), c0=Math.min(...cols);
+      const rh=Math.max(...rows)-r0+1, cw=Math.max(...cols)-c0+1;
+      el.className="block b-"+(b.frozen?"frozen":b.color)+(b.id===selectedId?" selected":"");
+      el.style.left = px(c0)+"px";
+      el.style.top  = px(r0)+"px";
+      el.style.width  = (cw*CELL+(cw-1)*GAP)+"px";
+      el.style.height = (rh*CELL+(rh-1)*GAP)+"px";
+    }
+  }
+
+  function occupancy(){
+    const map={};
+    for(const b of blocks){
+      for(const [r,c] of b.cells){ map[r+","+c]=b.id; }
+    }
+    return map;
+  }
+
+  function select(id){
+    selectedId=id;
+    renderBlocks();
+    updateState();
+  }
+
+  function move(dir){
+    if(selectedId==null) return;
+    const b=blocks.find(x=>x.id===selectedId);
+    if(!b || b.fixed || b.frozen) return;
+    const d={up:[-1,0],down:[1,0],left:[0,-1],right:[0,1]}[dir];
+    if(!d) return;
+    const target=b.cells.map(([r,c])=>[r+d[0],c+d[1]]);
+    // bounds
+    for(const [r,c] of target){
+      if(r<0||r>=N||c<0||c>=N) return;
+    }
+    const occ=occupancy();
+    for(const [r,c] of target){
+      const o=occ[r+","+c];
+      if(o!==undefined && o!==b.id) return;
+    }
+    b.cells=target;
+    // trap freeze
+    for(const [r,c] of b.cells){
+      const f=FLOOR[r+","+c];
+      if(f && f.t==="trap"){ b.frozen=true; }
+    }
+    renderBlocks();
+    updateState();
+  }
+
+  function updateState(){
+    const frozen = blocks.filter(b=>b.frozen).map(b=>b.id);
+    statusEl.textContent = frozen.length ? ("Frozen: "+frozen.join(", ")) : "Locked";
+
+    window.__GAME_STATE__ = {
+      rows:N, cols:N,
+      status: frozen.length ? "frozen" : "locked",
+      statusText: statusEl.textContent,
+      selected: selectedId,
+      blocks: blocks.map(b=>{
+        const rows=b.cells.map(c=>c[0]), cols=b.cells.map(c=>c[1]);
+        return {
+          id:b.id, color:b.color, fixed:b.fixed, frozen:b.frozen,
+          selected:b.id===selectedId,
+          cells:b.cells.map(c=>({row:c[0],col:c[1]})),
+          row:Math.min(...rows), col:Math.min(...cols)
+        };
+      }),
+      floor: Object.keys(FLOOR).map(k=>{
+        const [r,c]=k.split(",").map(Number);
+        return {row:r, col:c, type:FLOOR[k].t, label:FLOOR[k].lbl};
+      })
+    };
+  }
+
+  function restart(){
+    blocks=clone();
+    selectedId="T"; // T is selected in the initial screen
+    renderBlocks();
+    updateState();
+  }
+
+  document.getElementById("restart").addEventListener("click",restart);
+
+  // Delegated click handling: works whether the event is dispatched on the
+  // element itself or synthesized on document/body with client coordinates.
+  function handleClickAt(clientX, clientY, targetEl){
+    let el = targetEl;
+    if((!el || !el.dataset || el.dataset.id===undefined) &&
+       clientX!==undefined && clientY!==undefined){
+      el = document.elementFromPoint(clientX, clientY);
+    }
+    if(el){
+      if(el.id==="restart"){ restart(); return; }
+      // climb up to a block element
+      let node=el;
+      while(node && node!==document){
+        if(node.dataset && node.dataset.id!==undefined){ select(node.dataset.id); return; }
+        node=node.parentNode;
+      }
+    }
+  }
+  document.addEventListener("click",(e)=>{
+    handleClickAt(e.clientX, e.clientY, e.target);
+  }, true);
+
+  function handleKey(k){
+    let dir=null;
+    if(k==="ArrowUp") dir="up";
+    else if(k==="ArrowDown") dir="down";
+    else if(k==="ArrowLeft") dir="left";
+    else if(k==="ArrowRight") dir="right";
+    if(dir){ move(dir); return true; }
+    return false;
+  }
+  function keyListener(e){
+    if(handleKey(e.key)){ e.preventDefault(); }
+  }
+  document.addEventListener("keydown", keyListener, true);
+  window.addEventListener("keydown", keyListener, true);
+
+  // build once
+  buildFloor();
+  restart();
+})();
+</script>
+</body>
+</html>

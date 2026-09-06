@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hex Tile Match</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    background:#e8e0d0;
+    font-family: Georgia, 'Times New Roman', serif;
+    display:flex; justify-content:center; align-items:flex-start;
+    min-height:100vh; padding-top:40px;
+    -webkit-user-select:none; user-select:none;
+  }
+  #board { position:relative; width:1280px; height:720px; }
+  .hex {
+    position:absolute; width:120px; height:104px;
+    cursor:pointer;
+  }
+  .hex svg { display:block; }
+  .grid-slot { cursor:pointer; }
+  .grid-slot.empty { cursor:default; }
+  .btn {
+    position:absolute; width:130px; height:46px;
+    background:#f6f2e8; border:2px solid #2b2b2b; border-radius:10px;
+    font-family:inherit; font-size:20px; color:#2b2b2b;
+    cursor:pointer; display:flex; align-items:center; justify-content:center;
+  }
+  .btn:active { transform:translateY(1px); }
+  #turns {
+    position:absolute; right:60px; top:40px;
+    font-size:24px; color:#2b2b2b;
+  }
+  #win-overlay {
+    position:absolute; inset:0; background:rgba(232,224,208,0.92);
+    display:none; align-items:center; justify-content:center; flex-direction:column;
+    z-index:10;
+  }
+  #win-overlay.show { display:flex; }
+  #win-msg { font-size:48px; color:#2b2b2b; margin-bottom:30px; }
+  #play-again { position:static; width:180px; height:52px; font-size:24px; }
+</style>
+</head>
+<body>
+<div id="board">
+  <div id="turns">Turns: 0</div>
+  <div id="tiles"></div>
+  <div id="grid"></div>
+  <button class="btn" id="shuffle-btn" style="left:380px; top:600px;">Shuffle</button>
+  <button class="btn" id="submit-btn" style="left:810px; top:600px;">Submit</button>
+  <div id="win-overlay">
+    <div id="win-msg">You Win!</div>
+    <button class="btn" id="play-again">Play Again</button>
+  </div>
+</div>
+
+<script>
+// ---- Icon glyph paths (simple stroke drawings) ----
+function iconSVG(type) {
+  const s = '#1a1a1a';
+  const sw = 3;
+  const base = 'fill="none" stroke="'+s+'" stroke-width="'+sw+'" stroke-linecap="round" stroke-linejoin="round"';
+  if (type === 'storm') {
+    return `<g ${base}>
+      <path d="M30 62 q-12 0 -12 -12 q0 -11 11 -12 q3 -12 16 -12 q11 0 15 9 q4 -3 9 -3 q11 0 11 11 q0 3 -1 5 q9 2 9 11 q0 11 -12 11 z"/>
+      <path d="M46 62 l-6 12 h7 l-5 12"/>
+    </g>`;
+  }
+  if (type === 'diamond') {
+    return `<g ${base}>
+      <path d="M32 34 h36 l12 16 -24 30 -24 -30 z"/>
+      <path d="M32 34 l12 16 12 -16"/>
+      <path d="M44 50 l12 30 12 -30"/>
+      <path d="M32 34 h36"/>
+    </g>`;
+  }
+  if (type === 'gift') {
+    return `<g ${base}>
+      <rect x="28" y="46" width="44" height="34"/>
+      <rect x="24" y="34" width="52" height="12"/>
+      <path d="M50 34 v46"/>
+      <path d="M50 34 q-14 -16 -4 -16 q8 0 4 16"/>
+      <path d="M50 34 q14 -16 4 -16 q-8 0 -4 16"/>
+    </g>`;
+  }
+  return '';
+}
+
+// flat-top hexagon path (120 wide, 104 tall), inset 4px
+function hexPath(fill, stroke) {
+  const pts = [[34,4],[86,4],[116,52],[86,100],[34,100],[4,52]];
+  const d = pts.map((p,i)=>(i?'L':'M')+p[0]+' '+p[1]).join(' ')+' Z';
+  return `<svg width="120" height="104" viewBox="0 0 120 104">
+    <path d="${d}" fill="${fill}" stroke="${stroke}" stroke-width="3"/>
+  </svg>`;
+}
+
+// honeycomb positions (staggered): 9 slots
+const HONEY_POS = [
+  {x:180,y:255},{x:420,y:255},{x:660,y:255},
+  {x:300,y:325},{x:540,y:325},
+  {x:180,y:395},{x:420,y:395},{x:660,y:395},
+  {x:300,y:465}
+];
+// 3x3 grid slot positions
+const GRID_POS = [];
+for (let r=0;r<3;r++) for (let c=0;c<3;c++)
+  GRID_POS.push({x:390+240*c, y:380+140*r});
+
+// tile types: 3 storm, 3 diamond, 3 gift
+const INITIAL_TILES = ['storm','storm','storm','diamond','diamond','diamond','gift','gift','gift'];
+
+let honey = []; // array of {type} in honeycomb (length up to 9)
+let grid = [];  // length 9, null or {type}
+let turns = 0;
+let won = false;
+
+function firstEmptyGrid() {
+  for (let i=0;i<9;i++) if (!grid[i]) return i;
+  return -1;
+}
+
+function render() {
+  const tilesEl = document.getElementById('tiles');
+  tilesEl.innerHTML = '';
+  honey.forEach((t, i) => {
+    const pos = HONEY_POS[i];
+    const div = document.createElement('div');
+    div.className = 'hex';
+    div.style.left = (pos.x-60)+'px';
+    div.style.top = (pos.y-52)+'px';
+    div.dataset.slot = i;
+    div.dataset.type = t.type;
+    div.innerHTML = hexPath('#f4f0e6','#2b2b2b').replace('</svg>',
+      `<g transform="translate(20,10) scale(0.67)">${iconSVG(t.type)}</g></svg>`);
+    div.addEventListener('click', () => onHoneyClick(i));
+    tilesEl.appendChild(div);
+  });
+
+  const gridEl = document.getElementById('grid');
+  gridEl.innerHTML = '';
+  for (let i=0;i<9;i++) {
+    const pos = GRID_POS[i];
+    const div = document.createElement('div');
+    div.className = 'hex grid-slot' + (grid[i] ? '' : ' empty');
+    div.style.left = (pos.x-60)+'px';
+    div.style.top = (pos.y-52)+'px';
+    div.dataset.slot = i;
+    if (grid[i]) {
+      div.dataset.type = grid[i].type;
+      div.innerHTML = hexPath('#f4f0e6','#2b2b2b').replace('</svg>',
+        `<g transform="translate(20,10) scale(0.67)">${iconSVG(grid[i].type)}</g></svg>`);
+      div.addEventListener('click', () => onGridClick(i));
+    } else {
+      div.dataset.type = 'empty';
+      div.innerHTML = hexPath('none','#6a6a6a');
+      div.addEventListener('click', () => onGridClick(i));
+    }
+    gridEl.appendChild(div);
+  }
+  document.getElementById('turns').textContent = 'Turns: ' + turns;
+  syncState();
+}
+
+function onHoneyClick(i) {
+  if (won) return;
+  const slot = firstEmptyGrid();
+  if (slot < 0) return;
+  const t = honey.splice(i,1)[0];
+  grid[slot] = t;
+  turns = Math.max(0, grid.filter(Boolean).length - 1);
+  render();
+}
+
+function onGridClick(i) {
+  if (won) return;
+  if (!grid[i]) return;
+  honey.push(grid[i]);
+  grid[i] = null;
+  turns = Math.max(0, grid.filter(Boolean).length - 1);
+  render();
+}
+
+function shuffle(arr) {
+  for (let i=arr.length-1;i>0;i--) {
+    const j = Math.floor(Math.random()*(i+1));
+    [arr[i],arr[j]] = [arr[j],arr[i]];
+  }
+}
+
+document.getElementById('shuffle-btn').addEventListener('click', () => {
+  if (won) return;
+  shuffle(honey);
+  render();
+});
+
+document.getElementById('submit-btn').addEventListener('click', () => {
+  if (won) return;
+  if (grid.filter(Boolean).length !== 9) return;
+  const rows = [[0,1,2],[3,4,5],[6,7,8]];
+  const win = rows.every(r => grid[r[0]].type === grid[r[1]].type && grid[r[1]].type === grid[r[2]].type);
+  if (win) {
+    won = true;
+    document.getElementById('win-overlay').classList.add('show');
+  }
+});
+
+document.getElementById('play-again').addEventListener('click', () => {
+  init();
+  document.getElementById('win-overlay').classList.remove('show');
+});
+
+function init() {
+  honey = INITIAL_TILES.map(t => ({type:t}));
+  grid = new Array(9).fill(null);
+  turns = 0;
+  won = false;
+  render();
+}
+
+function syncState() {
+  window.__GAME_STATE__ = {
+    rows: 3,
+    cols: 3,
+    honeycomb: honey.map((t,i) => ({slot:i, type:t.type})),
+    grid: grid.map((t,i) => ({row:Math.floor(i/3), col:i%3, type: t ? t.type : 'empty'})),
+    turns: turns,
+    won: won
+  };
+}
+
+init();
+</script>
+</body>
+</html>

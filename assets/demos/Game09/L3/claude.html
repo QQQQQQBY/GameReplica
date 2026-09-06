@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_3</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: #0a0e15;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+    color: #cdd6e2;
+    -webkit-user-select: none; user-select: none;
+  }
+  body { display: flex; flex-direction: column; align-items: center; padding-top: 22px; }
+
+  #title {
+    display: inline-block;
+    background: #1e2a44;
+    color: #9db7e6;
+    font-size: 13px; font-weight: 700;
+    padding: 4px 12px; border-radius: 6px;
+    letter-spacing: .5px;
+    margin-bottom: 14px;
+  }
+
+  #card {
+    background: #141a24;
+    border: 1px solid #232b38;
+    border-radius: 14px;
+    padding: 20px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.4);
+  }
+
+  #topbar {
+    display: flex; align-items: center; gap: 16px;
+    height: 40px; margin-bottom: 14px; padding: 0 4px;
+  }
+  #resetBtn {
+    background: #1b2230;
+    border: 1px solid #313b4c;
+    color: #dfe6f0;
+    font-size: 15px;
+    padding: 8px 18px; border-radius: 8px; cursor: pointer;
+  }
+  #resetBtn:hover { background: #222c3c; }
+  #status { font-size: 14px; color: #8a94a6; }
+  #status.lost { color: #ef4444; font-weight: 600; }
+  #status.won  { color: #34d399; font-weight: 600; }
+
+  #board {
+    position: relative;
+    background: #0b1017;
+    border-radius: 6px;
+  }
+  #board.locked { opacity: .45; filter: grayscale(.2); }
+
+  .tile {
+    position: absolute;
+    cursor: pointer;
+  }
+  #board.locked .tile { cursor: default; }
+
+  /* selection highlight box */
+  .tile .sel {
+    position: absolute; inset: 4px;
+    border-radius: 8px;
+    background: rgba(255,255,255,0.06);
+    display: none;
+  }
+  .tile.selected .sel { display: block; }
+
+  /* central node dot */
+  .tile .node {
+    position: absolute;
+    border-radius: 50%;
+    background: #5b6572;
+  }
+  .tile.powered .node { background: #25d0e6; }
+
+  /* connector arms */
+  .arm {
+    position: absolute;
+    background: #5b6572;
+    border-radius: 6px;
+    display: none;
+  }
+  .tile.powered .arm { background: #25d0e6; }
+  .tile.on-N .arm.N, .tile.on-E .arm.E, .tile.on-S .arm.S, .tile.on-W .arm.W { display: block; }
+
+  /* source square */
+  .tile .src {
+    position: absolute;
+    background: #3b82f6;
+    border-radius: 6px;
+    display: none;
+    z-index: 2;
+  }
+  .tile.source .src { display: block; }
+  .tile.source .node { display: none; }
+</style>
+</head>
+<body>
+  <div id="title">Game9_3</div>
+  <div id="card">
+    <div id="topbar">
+      <button id="resetBtn">重置</button>
+      <div id="status"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+
+<script>
+(function () {
+  const ROWS = 7, COLS = 7, TOTAL = ROWS * COLS;
+  const CELL = 74;                 // px per cell
+  const BOARD = CELL * COLS;       // 518
+  const ARM = 10;                  // arm thickness
+  const NODE = 14;                 // node dot diameter
+  const SRC = 30;                  // source square size
+  const SOURCE = { row: 3, col: 3 };
+  const MOVES_START = 90;
+
+  // Direction bit masks
+  const N = 1, E = 2, S = 4, W = 8;
+  const DIRS = [
+    { bit: N, dr: -1, dc: 0, opp: S },
+    { bit: E, dr: 0, dc: 1, opp: W },
+    { bit: S, dr: 1, dc: 0, opp: N },
+    { bit: W, dr: 0, dc: -1, opp: E },
+  ];
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const resetBtn = document.getElementById('resetBtn');
+  boardEl.style.width = BOARD + 'px';
+  boardEl.style.height = BOARD + 'px';
+
+  let state = null;      // window.__GAME_STATE__
+  let tileEls = [];      // [row][col] -> element
+  let solvedConns = [];  // [row][col] -> mask of the solved layout (spanning tree)
+
+  // Deterministic PRNG so the fixed level is stable across resets.
+  function makeRng(seed) {
+    let s = seed >>> 0;
+    return function () {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  }
+
+  // Build a random spanning tree over the grid rooted at SOURCE -> connector masks
+  function buildSolved(rng) {
+    const conns = Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
+    const visited = Array.from({ length: ROWS }, () => new Array(COLS).fill(false));
+    const stack = [[SOURCE.row, SOURCE.col]];
+    visited[SOURCE.row][SOURCE.col] = true;
+    while (stack.length) {
+      // randomized DFS for a natural maze
+      const idx = Math.floor(rng() * stack.length);
+      const [r, c] = stack[idx];
+      const nbrs = [];
+      for (const d of DIRS) {
+        const nr = r + d.dr, nc = c + d.dc;
+        if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS && !visited[nr][nc]) {
+          nbrs.push(d);
+        }
+      }
+      if (nbrs.length === 0) { stack.splice(idx, 1); continue; }
+      const d = nbrs[Math.floor(rng() * nbrs.length)];
+      const nr = r + d.dr, nc = c + d.dc;
+      conns[r][c] |= d.bit;
+      conns[nr][nc] |= d.opp;
+      visited[nr][nc] = true;
+      stack.push([nr, nc]);
+    }
+    return conns;
+  }
+
+  function rotateCW(mask) {
+    // N->E->S->W->N
+    let out = 0;
+    if (mask & N) out |= E;
+    if (mask & E) out |= S;
+    if (mask & S) out |= W;
+    if (mask & W) out |= N;
+    return out;
+  }
+
+  function countRotations(mask) {
+    // canonical arm count for scrambling variety (not strictly needed)
+    return 0;
+  }
+
+  function computePowered() {
+    return poweredOf(state.tiles);
+  }
+
+  function poweredOf(tiles) {
+    const powered = Array.from({ length: ROWS }, () => new Array(COLS).fill(false));
+    const q = [[SOURCE.row, SOURCE.col]];
+    powered[SOURCE.row][SOURCE.col] = true;
+    while (q.length) {
+      const [r, c] = q.shift();
+      const m = tiles[r][c].conns;
+      for (const d of DIRS) {
+        if (!(m & d.bit)) continue;
+        const nr = r + d.dr, nc = c + d.dc;
+        if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
+        if (powered[nr][nc]) continue;
+        const nm = tiles[nr][nc].conns;
+        if (nm & d.opp) { powered[nr][nc] = true; q.push([nr, nc]); }
+      }
+    }
+    return powered;
+  }
+
+  function connectedCount(tiles) {
+    const p = poweredOf(tiles);
+    let n = 0;
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) if (p[r][c]) n++;
+    return n;
+  }
+
+  function scrambleFrom(solved, rng) {
+    return Array.from({ length: ROWS }, (_, r) =>
+      new Array(COLS).fill(null).map((_, c) => {
+        let m = solved[r][c];
+        const times = Math.floor(rng() * 4);
+        for (let i = 0; i < times; i++) m = rotateCW(m);
+        return { row: r, col: c, conns: m };
+      })
+    );
+  }
+
+  function maskToArr(m) {
+    return { N: !!(m & N), E: !!(m & E), S: !!(m & S), W: !!(m & W) };
+  }
+
+  function newGame() {
+    // Search a deterministic seed whose scrambled start connects ~5 tiles,
+    // matching the original's initial 5/49. Falls back to closest found.
+    let best = null, bestDiff = Infinity;
+    for (let seed = 1; seed <= 4000; seed++) {
+      const rng = makeRng(0x9e3779b1 ^ (seed * 2654435761));
+      const solved = buildSolved(rng);
+      const tiles = scrambleFrom(solved, rng);
+      const n = connectedCount(tiles);
+      const diff = Math.abs(n - 5);
+      if (diff < bestDiff) { bestDiff = diff; best = { solved, tiles, n }; if (diff === 0) break; }
+    }
+    solvedConns = best.solved;
+    state = {
+      rows: ROWS, cols: COLS, total: TOTAL,
+      source: { row: SOURCE.row, col: SOURCE.col },
+      moves: MOVES_START,
+      connected: 0,
+      status: 'playing',        // 'playing' | 'won' | 'lost'
+      cursor: { row: SOURCE.row, col: SOURCE.col },
+      tiles: best.tiles,
+    };
+    window.__GAME_STATE__ = state;
+    render();
+  }
+
+  function updateDerived() {
+    const powered = computePowered();
+    let n = 0;
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++) {
+        state.tiles[r][c].powered = powered[r][c];
+        if (powered[r][c]) n++;
+      }
+    state.connected = n;
+    if (state.status === 'playing') {
+      if (n === TOTAL) state.status = 'won';
+      else if (state.moves <= 0) state.status = 'lost';
+    }
+  }
+
+  function buildDom() {
+    boardEl.innerHTML = '';
+    tileEls = Array.from({ length: ROWS }, () => new Array(COLS).fill(null));
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const t = document.createElement('div');
+        t.className = 'tile';
+        t.style.left = (c * CELL) + 'px';
+        t.style.top = (r * CELL) + 'px';
+        t.style.width = CELL + 'px';
+        t.style.height = CELL + 'px';
+        t.dataset.row = r; t.dataset.col = c;
+
+        const sel = document.createElement('div'); sel.className = 'sel'; t.appendChild(sel);
+
+        // arms
+        const half = CELL / 2;
+        const armN = document.createElement('div'); armN.className = 'arm N';
+        armN.style.width = ARM + 'px'; armN.style.height = (half + ARM / 2) + 'px';
+        armN.style.left = (half - ARM / 2) + 'px'; armN.style.top = '0px';
+        const armS = document.createElement('div'); armS.className = 'arm S';
+        armS.style.width = ARM + 'px'; armS.style.height = (half + ARM / 2) + 'px';
+        armS.style.left = (half - ARM / 2) + 'px'; armS.style.top = (half - ARM / 2) + 'px';
+        const armE = document.createElement('div'); armE.className = 'arm E';
+        armE.style.height = ARM + 'px'; armE.style.width = (half + ARM / 2) + 'px';
+        armE.style.top = (half - ARM / 2) + 'px'; armE.style.left = (half - ARM / 2) + 'px';
+        const armW = document.createElement('div'); armW.className = 'arm W';
+        armW.style.height = ARM + 'px'; armW.style.width = (half + ARM / 2) + 'px';
+        armW.style.top = (half - ARM / 2) + 'px'; armW.style.left = '0px';
+        t.appendChild(armN); t.appendChild(armE); t.appendChild(armS); t.appendChild(armW);
+
+        const node = document.createElement('div'); node.className = 'node';
+        node.style.width = NODE + 'px'; node.style.height = NODE + 'px';
+        node.style.left = (half - NODE / 2) + 'px'; node.style.top = (half - NODE / 2) + 'px';
+        t.appendChild(node);
+
+        const src = document.createElement('div'); src.className = 'src';
+        src.style.width = SRC + 'px'; src.style.height = SRC + 'px';
+        src.style.left = (half - SRC / 2) + 'px'; src.style.top = (half - SRC / 2) + 'px';
+        t.appendChild(src);
+
+        if (r === SOURCE.row && c === SOURCE.col) t.classList.add('source');
+
+        t.addEventListener('click', onTileClick);
+        t.addEventListener('contextmenu', onTileRightClick);
+
+        boardEl.appendChild(t);
+        tileEls[r][c] = t;
+      }
+    }
+  }
+
+  function render() {
+    updateDerived();
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const t = tileEls[r][c];
+        const tile = state.tiles[r][c];
+        const m = tile.conns;
+        t.classList.toggle('on-N', !!(m & N));
+        t.classList.toggle('on-E', !!(m & E));
+        t.classList.toggle('on-S', !!(m & S));
+        t.classList.toggle('on-W', !!(m & W));
+        t.classList.toggle('powered', !!tile.powered);
+        t.classList.toggle('selected', state.cursor.row === r && state.cursor.col === c);
+        tile.connsArr = maskToArr(m);
+      }
+    }
+    boardEl.classList.toggle('locked', state.status !== 'playing');
+
+    statusEl.classList.remove('lost', 'won');
+    if (state.status === 'lost') {
+      statusEl.textContent = '❌ 失败! 剩余步数不足';
+      statusEl.classList.add('lost');
+    } else if (state.status === 'won') {
+      statusEl.textContent = '🎉 完成! 全部连通';
+      statusEl.classList.add('won');
+    } else {
+      statusEl.textContent = state.connected + '/' + TOTAL + ' · 剩余: ' + state.moves + ' · Playing';
+    }
+  }
+
+  function onTileClick(e) {
+    const r = +this.dataset.row, c = +this.dataset.col;
+    state.cursor = { row: r, col: c };
+    if (state.status !== 'playing') { render(); return; }
+    // rotate 90 CW + consume one move
+    state.tiles[r][c].conns = rotateCW(state.tiles[r][c].conns);
+    state.moves -= 1;
+    render();
+  }
+
+  function onTileRightClick(e) {
+    e.preventDefault();
+    // right-click: select only, no rotation, no cost
+    state.cursor = { row: +this.dataset.row, col: +this.dataset.col };
+    render();
+  }
+
+  function moveCursor(dr, dc) {
+    const nr = Math.max(0, Math.min(ROWS - 1, state.cursor.row + dr));
+    const nc = Math.max(0, Math.min(COLS - 1, state.cursor.col + dc));
+    state.cursor = { row: nr, col: nc };
+    render();
+  }
+
+  document.addEventListener('keydown', function (e) {
+    switch (e.key) {
+      case 'ArrowUp': moveCursor(-1, 0); e.preventDefault(); break;
+      case 'ArrowDown': moveCursor(1, 0); e.preventDefault(); break;
+      case 'ArrowLeft': moveCursor(0, -1); e.preventDefault(); break;
+      case 'ArrowRight': moveCursor(0, 1); e.preventDefault(); break;
+      default: break; // Enter etc: no effect
+    }
+  });
+
+  resetBtn.addEventListener('click', function () { newGame(); });
+
+  buildDom();
+  newGame();
+})();
+</script>
+</body>
+</html>

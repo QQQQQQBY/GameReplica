@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Labyrinth</title>
+<style>
+  :root{
+    --bg:#0d1117;
+    --cell:#080b11;
+    --wall:#64748b;
+    --ball:#3b82f6;
+    --glow:#22d3ee;
+    --traj:#616f88;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{height:100%;}
+  body{
+    background:var(--bg);
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    overflow:hidden;
+    user-select:none;
+    -webkit-user-select:none;
+  }
+  #title{
+    margin-top:22px;
+    font-size:26px;
+    font-weight:600;
+    letter-spacing:1px;
+    color:#9ab0df;
+  }
+  #subtitle{
+    margin-top:14px;
+    font-size:14px;
+    color:#5b6372;
+  }
+  /* Board geometry: 5x5 lattice lines. Cell pitch 104px.
+     Lines at local x = 0,104,208,312,416 ; y = 0,104,208,312,416.
+     Board outer box 432 x 432 (some padding around the 416 span). */
+  #board{
+    position:relative;
+    margin-top:26px;
+    width:432px;
+    height:432px;
+    touch-action:none;
+  }
+  /* Cells: 4x4, each a DOM element carrying coordinates + state */
+  .cell{
+    position:absolute;
+    width:104px;
+    height:104px;
+    background:var(--cell);
+  }
+  /* Wall segments on lattice lines */
+  .wall{
+    position:absolute;
+    background:var(--wall);
+    border-radius:7px;
+    box-shadow:0 0 6px rgba(100,116,139,.55);
+  }
+  .wall.v{ width:14px; height:104px; }
+  .wall.h{ width:104px; height:14px; }
+  /* junction dots to round the lattice corners */
+  .node{
+    position:absolute;
+    width:14px; height:14px;
+    background:var(--wall);
+    border-radius:50%;
+  }
+  /* Ball */
+  #ball{
+    position:absolute;
+    width:36px;
+    height:36px;
+    border-radius:50%;
+    background:radial-gradient(circle at 35% 35%, #7fb0ff 0%, var(--ball) 55%, #2563eb 100%);
+    box-shadow:0 0 14px 3px var(--glow), 0 0 30px 6px rgba(34,211,238,.45);
+    cursor:grab;
+    z-index:5;
+  }
+  #ball.dragging{cursor:grabbing;}
+  /* Trajectory preview dots */
+  .traj{
+    position:absolute;
+    width:6px; height:6px;
+    border-radius:50%;
+    background:var(--traj);
+    opacity:.9;
+    z-index:4;
+    pointer-events:none;
+  }
+</style>
+</head>
+<body>
+  <div id="title">Labyrinth</div>
+  <div id="subtitle">Use arrow keys or WASD to move the ball through the maze</div>
+  <div id="board" aria-label="maze board"></div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ---- Constants matching observed original geometry (1280x720 viewport) ----
+  var COLS = 4, ROWS = 4;           // 4x4 cells, 5x5 lattice lines
+  var PITCH = 104;                  // cell size / lattice spacing
+  var BOARD = 432;                  // board box
+  // The ball starts straddling a lattice line; we model it on a cell and render
+  // at the observed pixel anchor. In board-local coords the ball anchor is:
+  // original ball (629,377); board top-left in viewport ~ (415,158) => local (214,219).
+  // We keep a stable anchor derived from the lattice: near junction of lines 2,2.
+  var ANCHOR = { x: 2*PITCH + 6, y: 2*PITCH + 1 }; // ~ (214,209) board-local
+
+  var board = document.getElementById('board');
+
+  // ---- Maze generation (recursive backtracker) -> wall sets ----
+  // vWall[r][c] = wall on vertical lattice line c between cell (r,c-1)&(r,c); c in 0..COLS
+  // hWall[r][c] = wall on horizontal lattice line r between cell (r-1,c)&(r,c); r in 0..ROWS
+  function genMaze(){
+    var vWall = [], hWall = [], r, c;
+    for(r=0;r<ROWS;r++){ vWall.push(new Array(COLS+1).fill(true)); }
+    for(r=0;r<ROWS+1;r++){ hWall.push(new Array(COLS).fill(true)); }
+    var visited = [];
+    for(r=0;r<ROWS;r++){ visited.push(new Array(COLS).fill(false)); }
+    var stack = [[0,0]];
+    visited[0][0]=true;
+    var dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+    while(stack.length){
+      var cur = stack[stack.length-1];
+      var cr=cur[0], cc=cur[1];
+      var opts=[];
+      for(var i=0;i<4;i++){
+        var nr=cr+dirs[i][0], nc=cc+dirs[i][1];
+        if(nr>=0&&nr<ROWS&&nc>=0&&nc<COLS&&!visited[nr][nc]) opts.push([nr,nc,i]);
+      }
+      if(!opts.length){ stack.pop(); continue; }
+      var pick = opts[Math.floor(Math.random()*opts.length)];
+      var nr2=pick[0], nc2=pick[1], d=pick[2];
+      // knock down wall between (cr,cc) and (nr2,nc2)
+      if(d===0){ hWall[cr][cc]=false; }        // up
+      else if(d===1){ hWall[nr2][nc2]=false; } // down
+      else if(d===2){ vWall[cr][cc]=false; }   // left
+      else { vWall[cr][nc2]=false; }           // right
+      visited[nr2][nc2]=true;
+      stack.push([nr2,nc2]);
+    }
+    // open an entrance and an exit on the outer border for playability
+    hWall[0][0]=false;                 // top entrance
+    hWall[ROWS][COLS-1]=false;         // bottom exit
+    return {vWall:vWall, hWall:hWall};
+  }
+
+  var maze = genMaze();
+
+  // ---- Build DOM: cells ----
+  var cellEls = [];
+  for(var r=0;r<ROWS;r++){
+    for(var c=0;c<COLS;c++){
+      var el = document.createElement('div');
+      el.className = 'cell';
+      el.setAttribute('data-row', r);
+      el.setAttribute('data-col', c);
+      el.style.left = (c*PITCH)+'px';
+      el.style.top  = (r*PITCH)+'px';
+      board.appendChild(el);
+      cellEls.push(el);
+    }
+  }
+
+  // ---- Build DOM: lattice nodes (corners) ----
+  for(var ny=0; ny<=ROWS; ny++){
+    for(var nx=0; nx<=COLS; nx++){
+      var nd = document.createElement('div');
+      nd.className='node';
+      nd.style.left = (nx*PITCH - 7)+'px';
+      nd.style.top  = (ny*PITCH - 7)+'px';
+      board.appendChild(nd);
+    }
+  }
+
+  // ---- Build DOM: walls ----
+  var wallEls = [];
+  function addWall(kind, r, c){
+    var w = document.createElement('div');
+    w.className = 'wall '+kind;
+    w.setAttribute('data-kind', kind);
+    w.setAttribute('data-line', kind==='v'? c : r);
+    w.setAttribute('data-seg',  kind==='v'? r : c);
+    if(kind==='v'){
+      w.style.left = (c*PITCH - 7)+'px';
+      w.style.top  = (r*PITCH)+'px';
+    } else {
+      w.style.left = (c*PITCH)+'px';
+      w.style.top  = (r*PITCH - 7)+'px';
+    }
+    board.appendChild(w);
+    wallEls.push(w);
+  }
+  for(var vr=0; vr<ROWS; vr++)
+    for(var vc=0; vc<=COLS; vc++)
+      if(maze.vWall[vr][vc]) addWall('v', vr, vc);
+  for(var hr=0; hr<=ROWS; hr++)
+    for(var hc=0; hc<COLS; hc++)
+      if(maze.hWall[hr][hc]) addWall('h', hr, hc);
+
+  // ---- Ball ----
+  var ball = document.createElement('div');
+  ball.id='ball';
+  ball.setAttribute('data-anchor-x', ANCHOR.x);
+  ball.setAttribute('data-anchor-y', ANCHOR.y);
+  board.appendChild(ball);
+
+  var state = {
+    rows: ROWS, cols: COLS,
+    pitch: PITCH,
+    ball: { x: ANCHOR.x, y: ANCHOR.y },
+    anchor: { x: ANCHOR.x, y: ANCHOR.y },
+    dragging: false,
+    aim: null,           // {dx,dy} launch vector (slingshot: opposite of pull)
+    trajectory: []       // preview points
+  };
+
+  function placeBall(x,y){
+    state.ball.x=x; state.ball.y=y;
+    ball.style.left = (x-18)+'px';
+    ball.style.top  = (y-18)+'px';
+    ball.setAttribute('data-x', Math.round(x));
+    ball.setAttribute('data-y', Math.round(y));
+  }
+  placeBall(ANCHOR.x, ANCHOR.y);
+
+  // ---- Trajectory preview (slingshot: launch opposite the pull, bounce off walls) ----
+  var trajDots = [];
+  function clearTraj(){
+    for(var i=0;i<trajDots.length;i++) board.removeChild(trajDots[i]);
+    trajDots=[]; state.trajectory=[];
+  }
+  function computeTrajectory(sx, sy, vx, vy){
+    // simple step simulation with wall bounce, in board-local coords
+    var pts=[];
+    var x=sx, y=sy, dx=vx, dy=vy;
+    var steps=140, step=6, rad=18;
+    for(var i=0;i<steps;i++){
+      var nx = x+dx*step, ny = y+dy*step;
+      // bounce on board bounds
+      if(nx < rad){ nx=rad; dx=-dx; }
+      if(nx > BOARD-rad){ nx=BOARD-rad; dx=-dx; }
+      if(ny < rad){ ny=rad; dy=-dy; }
+      if(ny > BOARD-rad){ ny=BOARD-rad; dy=-dy; }
+      // bounce on maze walls (approximate: walls on lattice lines)
+      // vertical lines
+      for(var li=0; li<=COLS; li++){
+        var lx=li*PITCH;
+        if(Math.abs(nx-lx) < rad+7){
+          var cellRow = Math.floor(ny/PITCH);
+          if(cellRow>=0 && cellRow<ROWS && maze.vWall[cellRow] && maze.vWall[cellRow][li]){
+            dx=-dx; nx=x+dx*step;
+          }
+        }
+      }
+      for(var lj=0; lj<=ROWS; lj++){
+        var ly=lj*PITCH;
+        if(Math.abs(ny-ly) < rad+7){
+          var cellCol = Math.floor(nx/PITCH);
+          if(cellCol>=0 && cellCol<COLS && maze.hWall[lj] && maze.hWall[lj][cellCol]!==undefined && maze.hWall[lj][cellCol]){
+            dy=-dy; ny=y+dy*step;
+          }
+        }
+      }
+      x=nx; y=ny;
+      if(i%4===0) pts.push({x:x,y:y});
+    }
+    return pts;
+  }
+  function showTraj(pts){
+    clearTraj();
+    for(var i=0;i<pts.length;i++){
+      var d=document.createElement('div');
+      d.className='traj';
+      d.style.left=(pts[i].x-3)+'px';
+      d.style.top =(pts[i].y-3)+'px';
+      board.appendChild(d);
+      trajDots.push(d);
+      state.trajectory.push({x:Math.round(pts[i].x), y:Math.round(pts[i].y)});
+    }
+  }
+
+  // ---- Drag interaction (slingshot) ----
+  var dragStart=null;
+  function boardPos(ev){
+    var rect=board.getBoundingClientRect();
+    var p = ev.touches ? ev.touches[0] : ev;
+    return { x: p.clientX-rect.left, y: p.clientY-rect.top };
+  }
+  function onDown(ev){
+    var p=boardPos(ev);
+    // only start drag if near the ball
+    if(Math.hypot(p.x-state.ball.x, p.y-state.ball.y) <= 40){
+      state.dragging=true;
+      dragStart={x:state.ball.x, y:state.ball.y};
+      ball.classList.add('dragging');
+      ev.preventDefault();
+    }
+  }
+  function onMove(ev){
+    if(!state.dragging) return;
+    var p=boardPos(ev);
+    // pull vector from ball anchor to pointer
+    var pullX = p.x - dragStart.x;
+    var pullY = p.y - dragStart.y;
+    // stretch ball toward pointer (capped)
+    var maxStretch=60;
+    var len=Math.hypot(pullX,pullY);
+    var s = len>maxStretch? maxStretch/len : 1;
+    placeBall(dragStart.x + pullX*s*0.5, dragStart.y + pullY*s*0.5);
+    // launch is opposite the pull (slingshot)
+    var lvx = -pullX, lvy = -pullY;
+    var n=Math.hypot(lvx,lvy)||1;
+    state.aim = { dx: lvx/n, dy: lvy/n, power: Math.min(len,200) };
+    showTraj(computeTrajectory(dragStart.x, dragStart.y, lvx/n, lvy/n));
+    ev.preventDefault();
+  }
+  function onUp(){
+    if(!state.dragging) return;
+    state.dragging=false;
+    ball.classList.remove('dragging');
+    clearTraj();
+    state.aim=null;
+    // elastic spring back to anchor (observed behavior: ball returns to anchor)
+    springBack();
+  }
+  function springBack(){
+    var start={x:state.ball.x, y:state.ball.y};
+    var t0=null;
+    function frame(ts){
+      if(t0===null) t0=ts;
+      var t=(ts-t0)/180; // ~180ms spring
+      if(t>=1){ placeBall(ANCHOR.x, ANCHOR.y); syncState(); return; }
+      var e = 1-Math.pow(1-t,2); // ease-out
+      placeBall(start.x+(ANCHOR.x-start.x)*e, start.y+(ANCHOR.y-start.y)*e);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  ball.addEventListener('mousedown', onDown);
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+  ball.addEventListener('touchstart', onDown, {passive:false});
+  window.addEventListener('touchmove', onMove, {passive:false});
+  window.addEventListener('touchend', onUp);
+
+  // Keyboard: advertised by the game; in the original no cell movement was observable.
+  // We keep a no-op handler that does not change state (matches observed E2).
+  window.addEventListener('keydown', function(ev){
+    var keys=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','a','s','d','W','A','S','D'];
+    if(keys.indexOf(ev.key)>=0){ ev.preventDefault(); }
+  });
+
+  // ---- External state interface ----
+  function syncState(){
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      pitch: PITCH,
+      boardPx: BOARD,
+      ball: { x: Math.round(state.ball.x), y: Math.round(state.ball.y) },
+      anchor: { x: ANCHOR.x, y: ANCHOR.y },
+      dragging: state.dragging,
+      aim: state.aim,
+      vWall: maze.vWall.map(function(r){return r.slice();}),
+      hWall: maze.hWall.map(function(r){return r.slice();}),
+      trajectory: state.trajectory.slice()
+    };
+  }
+  syncState();
+})();
+</script>
+</body>
+</html>

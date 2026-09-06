@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 5-5</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: linear-gradient(135deg, #eef1fb 0%, #eef7f3 100%);
+    color: #1f2733;
+    min-height: 100vh;
+  }
+  .wrap { padding: 24px 40px; }
+  .topbar { display: flex; align-items: flex-start; justify-content: space-between; max-width: 760px; }
+  h1 { font-size: 40px; font-weight: 700; margin: 0 0 4px 0; color: #1f2733; }
+  #status { font-size: 15px; color: #4a5464; margin: 0; }
+  #restart {
+    background: #12182a; color: #fff; border: none; border-radius: 10px;
+    padding: 12px 22px; font-size: 15px; font-weight: 600; cursor: pointer;
+  }
+  #restart:hover { background: #232b40; }
+
+  #panel {
+    margin-top: 18px; background: #ffffff; border-radius: 16px;
+    padding: 20px; width: 660px;
+    box-shadow: 0 8px 30px rgba(40,50,80,0.08);
+  }
+  #board {
+    position: relative;
+    border: 3px solid #2f3a4d; border-radius: 6px;
+    background: #2f3a4d;
+    --cell: 92px; --gap: 0px;
+    width: calc(var(--cell) * 6);
+    height: calc(var(--cell) * 6);
+  }
+  /* floor grid */
+  .cell {
+    position: absolute; width: var(--cell); height: var(--cell);
+    border: 1px solid #d7dbe3; background: #fafbfc;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.5px;
+  }
+  .cell.empty { }
+  .tile-trap  { background: #ffd9ad; color: #7a4a17; }
+  .tile-false { background: repeating-linear-gradient(45deg,#f9c3c3 0 8px,#fbdada 8px 16px); color: #a23a3a; }
+  .tile-exit  { background: repeating-linear-gradient(45deg,#f5cf3d 0 8px,#f7dd74 8px 16px); color: #8a6a10; }
+  .tile-key   { background: #a7e3b8; color: #1f7a3f; }
+  .tile-open  { background: #cdf4f7; color: #16787f; }
+  .tile-ptarget { background: repeating-linear-gradient(45deg,#f4a95a 0 8px,#f7c48f 8px 16px); color: #8a4a12; }
+  .tile-ptarget.used { opacity: 0.5; }
+  .tile-starget { background: repeating-linear-gradient(45deg,#a9c3f2 0 8px,#c6d8fb 8px 16px); color: #2a4a8a; }
+  .tile-gtarget { background: repeating-linear-gradient(45deg,#cbb6f2 0 8px,#ddccfb 8px 16px); color: #5a3aaa; }
+  .tile-key.used { background: repeating-linear-gradient(45deg,#bfe8cb 0 8px,#d6f1de 8px 16px); opacity: 0.7; }
+
+  /* blocks */
+  .block {
+    position: absolute;
+    border-radius: 8px;
+    border: 2px solid rgba(0,0,0,0.18);
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 700; font-size: 26px;
+    cursor: pointer; user-select: none;
+    box-shadow: inset 0 -4px 8px rgba(0,0,0,0.12), 0 2px 4px rgba(0,0,0,0.15);
+  }
+  .b-teal   { background: linear-gradient(180deg,#12b6cc,#0a91ab); }
+  .b-purple { background: linear-gradient(180deg,#9a5cf0,#7b3fe4); }
+  .b-red    { background: linear-gradient(180deg,#f0564e,#d83c34); border-color:#141414; border-width:3px; }
+  .b-gray   { background: linear-gradient(180deg,#9aa3ad,#7c8791); }
+  .b-blue   { background: linear-gradient(180deg,#3f7ff0,#2b63e4); }
+  .b-slate  { background: linear-gradient(180deg,#7f93b8,#5f74a0); }
+  .b-orange { background: linear-gradient(180deg,#f7842a,#ee6a12); }
+  .b-green  { background: linear-gradient(180deg,#19b46a,#0f9a55); }
+
+  .block.selected { border-color:#12182a; border-width:4px; z-index: 5; }
+  .block.frozen   { border-color:#e0a020; border-width:4px; filter: brightness(0.72) saturate(0.8); }
+  .block.placed-p { background: repeating-linear-gradient(45deg,#f4a95a 0 8px,#f7c48f 8px 16px); color:#8a4a12; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div>
+      <h1>Game 5-5</h1>
+      <p id="status">Locked</p>
+    </div>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="panel">
+    <div id="board"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const ROWS = 6, COLS = 6, CELL = 92;
+  const board = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+
+  // Initial floor tiles (including hidden ones under blocks).
+  // type: one of trap/false/exit/key/open/ptarget/starget/gtarget/empty
+  function initialFloor(){
+    const f = [];
+    for(let r=0;r<ROWS;r++){ f.push(new Array(COLS).fill('empty')); }
+    f[3][0]='trap';
+    f[4][1]='false';
+    f[4][2]='exit'; f[4][3]='exit'; f[5][2]='exit';
+    f[4][5]='ptarget';
+    f[5][0]='starget';
+    f[5][3]='gtarget';
+    f[5][5]='key';
+    // hidden under blocks
+    f[3][3]='open';   // under B
+    f[4][0]='false';  // under S
+    f[5][1]='false';  // under K
+    // under P (4,4) = empty
+    return f;
+  }
+
+  // Block definitions. cells relative offsets. movable=can move at start.
+  function initialBlocks(){
+    return [
+      {id:'C', letter:'C', color:'b-teal',   r:0, c:0, w:1, h:2, movable:true},
+      {id:'D', letter:'D', color:'b-purple', r:0, c:3, w:2, h:1, movable:true},
+      {id:'T', letter:'T', color:'b-red',    r:1, c:1, w:2, h:2, movable:true},
+      {id:'E', letter:'E', color:'b-teal',   r:1, c:5, w:1, h:2, movable:true},
+      {id:'A', letter:'A', color:'b-gray',   r:3, c:2, w:1, h:1, movable:false, locked:true},
+      {id:'B', letter:'B', color:'b-gray',   r:3, c:3, w:1, h:1, movable:false, locked:true},
+      {id:'F', letter:'F', color:'b-blue',   r:3, c:5, w:1, h:1, movable:true},
+      {id:'S', letter:'S', color:'b-slate',  r:4, c:0, w:1, h:1, movable:true},
+      {id:'P', letter:'P', color:'b-orange', r:4, c:4, w:1, h:1, movable:true},
+      {id:'K', letter:'K', color:'b-green',  r:5, c:1, w:1, h:1, movable:true},
+    ];
+  }
+
+  let floor, blocks, selectedId, frozen, keyUsed, ptargetUsed;
+
+  function tileClass(t){
+    switch(t){
+      case 'trap': return 'tile-trap';
+      case 'false': return 'tile-false';
+      case 'exit': return 'tile-exit';
+      case 'key': return 'tile-key';
+      case 'open': return 'tile-open';
+      case 'ptarget': return 'tile-ptarget';
+      case 'starget': return 'tile-starget';
+      case 'gtarget': return 'tile-gtarget';
+      default: return 'empty';
+    }
+  }
+  function tileLabel(t){
+    switch(t){
+      case 'trap': return 'TRAP';
+      case 'false': return 'FALSE';
+      case 'exit': return 'EXIT';
+      case 'key': return 'KEY';
+      case 'open': return 'OPEN';
+      case 'ptarget': return 'P';
+      case 'starget': return 'S';
+      case 'gtarget': return '>';
+      default: return '';
+    }
+  }
+
+  function occupied(){
+    // returns 2D array of block id or null
+    const grid = [];
+    for(let r=0;r<ROWS;r++){ grid.push(new Array(COLS).fill(null)); }
+    for(const b of blocks){
+      for(let dr=0;dr<b.h;dr++){
+        for(let dc=0;dc<b.w;dc++){
+          grid[b.r+dr][b.c+dc]=b.id;
+        }
+      }
+    }
+    return grid;
+  }
+
+  function render(){
+    board.innerHTML='';
+    // floor cells
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const t = floor[r][c];
+        const cell = document.createElement('div');
+        cell.className = 'cell ' + tileClass(t);
+        if(t==='key' && keyUsed) cell.classList.add('used');
+        if(t==='ptarget' && ptargetUsed) cell.classList.add('used');
+        cell.style.left = (c*CELL)+'px';
+        cell.style.top = (r*CELL)+'px';
+        cell.dataset.row = r; cell.dataset.col = c;
+        cell.dataset.tile = t;
+        cell.textContent = tileLabel(t);
+        board.appendChild(cell);
+      }
+    }
+    // blocks
+    for(const b of blocks){
+      const el = document.createElement('div');
+      el.className = 'block ' + b.color;
+      if(b.id===selectedId) el.classList.add('selected');
+      if(frozen[b.id]) el.classList.add('frozen');
+      if(b.id==='P' && ptargetUsed) el.classList.add('placed-p');
+      el.style.left = (b.c*CELL)+'px';
+      el.style.top = (b.r*CELL)+'px';
+      el.style.width = (b.w*CELL)+'px';
+      el.style.height = (b.h*CELL)+'px';
+      el.dataset.id = b.id; el.dataset.row = b.r; el.dataset.col = b.c;
+      el.dataset.locked = b.locked ? 'true':'false';
+      el.dataset.movable = b.movable ? 'true':'false';
+      el.textContent = b.letter;
+      el.addEventListener('click', ()=>selectBlock(b.id));
+      board.appendChild(el);
+    }
+    updateState();
+  }
+
+  function selectBlock(id){
+    selectedId = id;
+    render();
+  }
+
+  function findBlock(id){ return blocks.find(b=>b.id===id); }
+
+  function tryMove(dr, dc){
+    if(!selectedId) return;
+    const b = findBlock(selectedId);
+    if(!b) return;
+    if(!b.movable) return;      // locked/gray blocks don't move
+    if(frozen[b.id]) return;    // frozen blocks don't move
+    const nr = b.r+dr, nc = b.c+dc;
+    // bounds
+    if(nr<0 || nc<0 || nr+b.h>ROWS || nc+b.w>COLS) return;
+    // collision with other blocks
+    const grid = occupied();
+    for(let y=0;y<b.h;y++){
+      for(let x=0;x<b.w;x++){
+        const cell = grid[nr+y][nc+x];
+        if(cell && cell!==b.id) return; // blocked
+      }
+    }
+    b.r = nr; b.c = nc;
+    afterMove(b);
+    render();
+  }
+
+  function afterMove(b){
+    // TRAP freezes any block that lands on it (single-cell landing check)
+    const t = floor[b.r][b.c];
+    if(t==='trap' && b.w===1 && b.h===1){
+      frozen[b.id]=true;
+      b.movable=false;
+      statusEl.textContent = 'Frozen: ' + b.id;
+    }
+    // S onto its target -> turn green
+    if(b.id==='S' && b.r===5 && b.c===0){
+      b.color='b-green';
+    }
+    // P onto its target -> placed; unlock B; consume KEY
+    if(b.id==='P' && b.r===4 && b.c===5){
+      ptargetUsed = true;
+      keyUsed = true;
+      const B = findBlock('B');
+      if(B){ B.locked=false; B.movable=true; B.color='b-blue'; }
+    }
+  }
+
+  function updateState(){
+    const objs = blocks.map(b=>({
+      id:b.id, row:b.r, col:b.c, w:b.w, h:b.h,
+      color:b.color.replace('b-',''),
+      movable: !!b.movable, locked: !!b.locked, frozen: !!frozen[b.id],
+      selected: b.id===selectedId
+    }));
+    const tiles = [];
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      if(floor[r][c]!=='empty') tiles.push({row:r,col:c,type:floor[r][c]});
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS, cols: COLS,
+      status: statusEl.textContent,
+      selected: selectedId || null,
+      keyUsed: keyUsed,
+      pPlaced: ptargetUsed,
+      blocks: objs,
+      tiles: tiles
+    };
+  }
+
+  function reset(){
+    floor = initialFloor();
+    blocks = initialBlocks();
+    selectedId = 'T';   // T selected by default
+    frozen = {};
+    keyUsed = false;
+    ptargetUsed = false;
+    statusEl.textContent = 'Locked';
+    render();
+  }
+
+  document.getElementById('restart').addEventListener('click', reset);
+
+  document.addEventListener('keydown', function(e){
+    let handled = true;
+    switch(e.key){
+      case 'ArrowUp': tryMove(-1,0); break;
+      case 'ArrowDown': tryMove(1,0); break;
+      case 'ArrowLeft': tryMove(0,-1); break;
+      case 'ArrowRight': tryMove(0,1); break;
+      default: handled=false;
+    }
+    if(handled) e.preventDefault();
+  });
+
+  // Board also focusable for keyboard after click
+  board.setAttribute('tabindex','0');
+
+  reset();
+})();
+</script>
+</body>
+</html>

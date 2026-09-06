@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Box Push Puzzle</title>
+<style>
+  html,body{margin:0;padding:0;background:#e7efe8;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #app{display:flex;flex-direction:column;align-items:center;padding-top:56px;}
+  #topbar{display:flex;align-items:center;gap:14px;width:600px;max-width:92vw;}
+  #status{flex:1;background:#fffaf0;border-radius:10px;padding:16px 20px;font-size:18px;color:#3a4a44;box-shadow:0 1px 2px rgba(0,0,0,.05);}
+  #status.win{background:#fce7e1;color:#d8543a;font-weight:600;}
+  button.tb{border:none;border-radius:10px;padding:14px 22px;font-size:18px;cursor:pointer;font-family:inherit;}
+  #undo{background:#b1bdb8;color:#f4f7f5;}
+  #undo:not(:disabled){background:#5c6b66;color:#f4f7f5;}
+  #undo:disabled{cursor:default;background:#b8c3be;color:#dfe6e2;}
+  #restart{background:#26332f;color:#f4f7f5;}
+  #board{margin-top:24px;background:#375f55;padding:8px;border-radius:14px;box-shadow:0 8px 20px rgba(0,0,0,.12);display:grid;gap:4px;}
+  .cell{width:54px;height:54px;border-radius:8px;position:relative;box-sizing:border-box;}
+  .cell.wall{background:#3f7568;}
+  .cell.floor{background:#f4ecd8;}
+  .goalmark{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;border:3px dashed #ef7d65;border-radius:50%;box-sizing:border-box;}
+  .box{position:absolute;left:6px;top:6px;right:6px;bottom:6px;background:#ddaa40;border:3px solid #b8862c;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#5a441a;font-size:22px;font-weight:700;box-sizing:border-box;}
+  .box.ongoal{border-color:#e2664a;color:#b0431f;}
+  .player{position:absolute;left:11px;top:11px;width:32px;height:32px;background:#f7faf6;border:4px solid #63707d;border-radius:50%;box-sizing:border-box;}
+  #controls{margin-top:26px;display:flex;flex-direction:column;align-items:center;gap:12px;}
+  #controls .row{display:flex;gap:12px;}
+  .arrow{width:56px;height:44px;border:1px solid #d5ddd8;background:#fbfdfb;border-radius:10px;font-size:20px;color:#333;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 2px rgba(0,0,0,.06);}
+  .arrow:hover{background:#eef3ef;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <div id="status">Playing · moves 0 · pushes 0</div>
+    <button id="undo" class="tb" disabled>Undo</button>
+    <button id="restart" class="tb">Restart</button>
+  </div>
+  <div id="board"></div>
+  <div id="controls">
+    <div class="row"><button class="arrow" data-dir="U">&uarr;</button></div>
+    <div class="row">
+      <button class="arrow" data-dir="L">&larr;</button>
+      <button class="arrow" data-dir="D">&darr;</button>
+      <button class="arrow" data-dir="R">&rarr;</button>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  var ROWS=7, COLS=7;
+  // 'W'=wall, '.'=floor
+  var MAP=[
+    "WWWWWWW",
+    "W.....W",
+    "W....WW",
+    "WW..X.W",  // X marks box below just for reference; actual objects tracked separately
+    "W.X.W.W",
+    "W....WW",
+    "WWWWWWW"
+  ];
+  // Build wall grid ignoring object markers
+  function isWallChar(ch){return ch==='W';}
+  var WALLS=[];
+  for(var r=0;r<ROWS;r++){WALLS.push([]);for(var c=0;c<COLS;c++){WALLS[r].push(MAP[r][c]==='W');}}
+  var GOALS=[[1,3],[1,4]];
+  var INIT_PLAYER=[4,5];
+  var INIT_BOXES=[[3,4],[4,2]];
+
+  var state, history;
+  function clone(o){return JSON.parse(JSON.stringify(o));}
+
+  function reset(){
+    state={
+      rows:ROWS, cols:COLS,
+      walls: WALLS.map(function(row){return row.map(function(w){return w?1:0;});}),
+      goals: GOALS.map(function(g){return {row:g[0],col:g[1]};}),
+      player:{row:INIT_PLAYER[0],col:INIT_PLAYER[1]},
+      boxes: INIT_BOXES.map(function(b){return {row:b[0],col:b[1]};}),
+      moves:0, pushes:0, won:false
+    };
+    history=[];
+    syncState(); render();
+  }
+
+  function isWall(r,c){ if(r<0||c<0||r>=ROWS||c>=COLS) return true; return !!state.walls[r][c]; }
+  function boxAt(r,c){ for(var i=0;i<state.boxes.length;i++){ if(state.boxes[i].row===r&&state.boxes[i].col===c) return i; } return -1; }
+  function isGoal(r,c){ for(var i=0;i<state.goals.length;i++){ if(state.goals[i].row===r&&state.goals[i].col===c) return true; } return false; }
+  function checkWin(){ return state.boxes.every(function(b){ return isGoal(b.row,b.col); }); }
+
+  var DIRS={U:[-1,0],D:[1,0],L:[0,-1],R:[0,1]};
+  function move(dir){
+    if(state.won) return;
+    var d=DIRS[dir]; if(!d) return;
+    var nr=state.player.row+d[0], nc=state.player.col+d[1];
+    if(isWall(nr,nc)) return;               // E1: into wall, no-op
+    var bi=boxAt(nr,nc);
+    var snapshot=null;
+    if(bi>=0){
+      var br=nr+d[0], bc=nc+d[1];
+      if(isWall(br,bc)) return;              // E2: box against wall
+      if(boxAt(br,bc)>=0) return;            // E3: box against box
+      snapshot={player:clone(state.player),boxes:clone(state.boxes),moves:state.moves,pushes:state.pushes};
+      state.boxes[bi].row=br; state.boxes[bi].col=bc;
+      state.player.row=nr; state.player.col=nc;
+      state.moves++; state.pushes++;
+    } else {
+      snapshot={player:clone(state.player),boxes:clone(state.boxes),moves:state.moves,pushes:state.pushes};
+      state.player.row=nr; state.player.col=nc;
+      state.moves++;
+    }
+    history.push(snapshot);
+    if(checkWin()) state.won=true;
+    syncState(); render();
+  }
+
+  function undo(){
+    if(history.length===0) return;
+    var s=history.pop();
+    state.player=s.player; state.boxes=s.boxes; state.moves=s.moves; state.pushes=s.pushes; state.won=false;
+    syncState(); render();
+  }
+
+  function syncState(){
+    window.__GAME_STATE__={
+      rows:state.rows, cols:state.cols,
+      walls: (function(){var w=[];for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++)if(state.walls[r][c])w.push([r,c]);return w;})(),
+      goals: state.goals.map(function(g){return {row:g.row,col:g.col};}),
+      player:{row:state.player.row,col:state.player.col},
+      boxes: state.boxes.map(function(b){return {row:b.row,col:b.col,onGoal:isGoal(b.row,b.col)};}),
+      moves:state.moves, pushes:state.pushes, won:state.won
+    };
+  }
+
+  var boardEl=document.getElementById('board');
+  var statusEl=document.getElementById('status');
+  var undoBtn=document.getElementById('undo');
+  var restartBtn=document.getElementById('restart');
+
+  function render(){
+    boardEl.style.gridTemplateColumns='repeat('+COLS+',54px)';
+    boardEl.innerHTML='';
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var cell=document.createElement('div');
+        cell.className='cell '+(state.walls[r][c]?'wall':'floor');
+        cell.setAttribute('data-row',r);
+        cell.setAttribute('data-col',c);
+        if(!state.walls[r][c] && isGoal(r,c)){
+          cell.setAttribute('data-goal','true');
+          // goal ring only visible when no box on it
+          if(boxAt(r,c)<0){
+            var gm=document.createElement('div'); gm.className='goalmark'; cell.appendChild(gm);
+          }
+        }
+        var bi=boxAt(r,c);
+        if(bi>=0){
+          var box=document.createElement('div');
+          var on=isGoal(r,c);
+          box.className='box'+(on?' ongoal':'');
+          box.setAttribute('data-box','true');
+          box.setAttribute('data-on-goal',on?'true':'false');
+          box.textContent=on?'✓':'+';
+          cell.appendChild(box);
+        }
+        if(state.player.row===r && state.player.col===c){
+          var p=document.createElement('div'); p.className='player'; p.setAttribute('data-player','true');
+          cell.appendChild(p);
+        }
+        boardEl.appendChild(cell);
+      }
+    }
+    if(state.won){
+      statusEl.textContent='You win! · moves '+state.moves+' · pushes '+state.pushes;
+      statusEl.classList.add('win');
+    } else {
+      statusEl.textContent='Playing · moves '+state.moves+' · pushes '+state.pushes;
+      statusEl.classList.remove('win');
+    }
+    undoBtn.disabled=(history.length===0)||state.won;
+  }
+
+  document.addEventListener('keydown',function(e){
+    var map={ArrowUp:'U',ArrowDown:'D',ArrowLeft:'L',ArrowRight:'R'};
+    if(map[e.key]){ e.preventDefault(); move(map[e.key]); }
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.arrow'),function(btn){
+    btn.addEventListener('click',function(){ move(btn.getAttribute('data-dir')); });
+  });
+  undoBtn.addEventListener('click',undo);
+  restartBtn.addEventListener('click',reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

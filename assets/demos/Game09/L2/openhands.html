@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 92</title>
+<style>
+  :root{
+    --bg:#0d1117;
+    --card:#161b26;
+    --card-border:#232c3b;
+    --cell:#080b11;
+    --cell-hover:#182031;
+    --slate:#64748b;   /* unpowered pipe */
+    --cyan:#22d3ee;    /* powered pipe */
+    --blue:#3b82f6;    /* source */
+    --title:#94a3c8;
+    --muted:#64748b;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    width:1280px;height:720px;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;align-items:flex-start;justify-content:center;
+    color:var(--title);
+    overflow:hidden;
+  }
+  #card{
+    width:553px;height:625px;
+    margin-top:29px;
+    background:var(--card);
+    border:1px solid var(--card-border);
+    border-radius:14px;
+    display:flex;flex-direction:column;align-items:center;
+  }
+  #header{
+    height:87px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:6px;
+  }
+  #title{
+    font-size:26px;font-weight:700;letter-spacing:.5px;
+    color:var(--title);
+  }
+  #status{
+    height:20px;font-size:14px;color:var(--muted);
+    display:flex;gap:22px;align-items:center;
+  }
+  #status .num{color:var(--title);font-weight:700;}
+  #status.win{color:var(--cyan);}
+  #status.win .num{color:var(--cyan);}
+  #win-msg{display:none;color:var(--cyan);font-weight:700;}
+  #status.win #win-msg{display:inline;}
+  #status.win .stat{display:none;}
+  #board{
+    display:grid;
+    grid-template-columns:repeat(6,87px);
+    grid-template-rows:repeat(6,87px);
+  }
+  .cell{
+    width:87px;height:87px;
+    position:relative;
+    background:var(--cell);
+    cursor:pointer;
+  }
+  .cell:hover{background:var(--cell-hover);}
+  .cell svg{position:absolute;inset:0;width:87px;height:87px;display:block;}
+  .arm{stroke:var(--slate);stroke-width:12;stroke-linecap:butt;}
+  .cell.powered .arm{stroke:var(--cyan);}
+  .source-dot{fill:var(--blue);}
+</style>
+</head>
+<body>
+  <div id="card">
+    <div id="header">
+      <div id="title">Game 92</div>
+      <div id="status">
+        <span class="stat">Moves <span class="num" id="moves">0</span></span>
+        <span class="stat">Pipes <span class="num" id="pipes">0</span>/36</span>
+        <span id="win-msg">Solved!</span>
+      </div>
+    </div>
+    <div id="board" aria-label="pipe board"></div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=6, COLS=6, SIZE=87;
+  const SRC={r:3,c:3};
+  // initial pipe connection sets (observed from original reset state)
+  const INIT=[
+    ["DL","UL","R","UD","DLR","DL"],
+    ["LR","UL","LR","DR","R","UD"],
+    ["UDR","DR","D","UDR","UL","UD"],
+    ["UD","LR","DL","D","DR","DR"],
+    ["UD","UD","UL","LR","LR","DR"],
+    ["D","DR","LR","LR","UD","DL"]
+  ];
+  const DIRS=["U","D","L","R"];
+  const DELTA={U:[-1,0],D:[1,0],L:[0,-1],R:[0,1]};
+  const OPP={U:"D",D:"U",L:"R",R:"L"};
+  // clockwise rotation map for a single direction
+  const CW={U:"R",R:"D",D:"L",L:"U"};
+
+  function setFromStr(s){const o={U:false,D:false,L:false,R:false};for(const ch of s)o[ch]=true;return o;}
+  function rotCW(set){const n={U:false,D:false,L:false,R:false};for(const d of DIRS)if(set[d])n[CW[d]]=true;return n;}
+
+  // build grid state
+  const grid=[];
+  for(let r=0;r<ROWS;r++){grid.push([]);for(let c=0;c<COLS;c++){grid[r].push(setFromStr(INIT[r][c]));}}
+  let moves=0;
+
+  // DOM
+  const boardEl=document.getElementById("board");
+  const cellEls=[];
+  const NS="http://www.w3.org/2000/svg";
+  const CEN=SIZE/2;
+  function makeCell(r,c){
+    const div=document.createElement("div");
+    div.className="cell";
+    div.dataset.row=r;div.dataset.col=c;
+    const svg=document.createElementNS(NS,"svg");
+    svg.setAttribute("viewBox",`0 0 ${SIZE} ${SIZE}`);
+    // four arms (center to edge), toggled via visibility
+    const arms={};
+    for(const d of DIRS){
+      const line=document.createElementNS(NS,"line");
+      line.setAttribute("class","arm");
+      line.setAttribute("x1",CEN);line.setAttribute("y1",CEN);
+      const [dr,dc]=DELTA[d];
+      line.setAttribute("x2",CEN+dc*CEN);
+      line.setAttribute("y2",CEN+dr*CEN);
+      svg.appendChild(line);
+      arms[d]=line;
+    }
+    // source dot
+    let dot=null;
+    if(r===SRC.r&&c===SRC.c){
+      dot=document.createElementNS(NS,"circle");
+      dot.setAttribute("class","source-dot");
+      dot.setAttribute("cx",CEN);dot.setAttribute("cy",CEN);dot.setAttribute("r",14);
+      svg.appendChild(dot);
+    }
+    div.appendChild(svg);
+    div.addEventListener("click",()=>onClick(r,c));
+    boardEl.appendChild(div);
+    return {div,arms,dot};
+  }
+  for(let r=0;r<ROWS;r++){cellEls.push([]);for(let c=0;c<COLS;c++){cellEls[r].push(makeCell(r,c));}}
+
+  function computePowered(){
+    const powered=Array.from({length:ROWS},()=>Array(COLS).fill(false));
+    const stack=[[SRC.r,SRC.c]];
+    powered[SRC.r][SRC.c]=true;
+    while(stack.length){
+      const [r,c]=stack.pop();
+      const set=grid[r][c];
+      for(const d of DIRS){
+        if(!set[d])continue;
+        const [dr,dc]=DELTA[d];
+        const nr=r+dr,nc=c+dc;
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS)continue;
+        if(!grid[nr][nc][OPP[d]])continue; // neighbour must point back
+        if(!powered[nr][nc]){powered[nr][nc]=true;stack.push([nr,nc]);}
+      }
+    }
+    return powered;
+  }
+
+  function render(){
+    const powered=computePowered();
+    let count=0;
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const {div,arms}=cellEls[r][c];
+        const set=grid[r][c];
+        for(const d of DIRS){
+          arms[d].style.display=set[d]?"block":"none";
+        }
+        const isP=powered[r][c];
+        div.classList.toggle("powered",isP);
+        if(isP)count++;
+      }
+    }
+    document.getElementById("moves").textContent=moves;
+    document.getElementById("pipes").textContent=count;
+    const won=(count===ROWS*COLS);
+    document.getElementById("status").classList.toggle("win",won);
+    updateState(powered,count,won);
+  }
+
+  function onClick(r,c){
+    grid[r][c]=rotCW(grid[r][c]);
+    moves++;
+    render();
+  }
+
+  function connStr(set){return DIRS.filter(d=>set[d]).join("");}
+  function updateState(powered,count,won){
+    const cells=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      cells.push({row:r,col:c,connections:connStr(grid[r][c]),powered:powered[r][c],isSource:(r===SRC.r&&c===SRC.c)});
+    }
+    window.__GAME_STATE__={
+      rows:ROWS,cols:COLS,
+      source:{row:SRC.r,col:SRC.c},
+      moves:moves,
+      poweredCount:count,
+      total:ROWS*COLS,
+      won:won,
+      cells:cells
+    };
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

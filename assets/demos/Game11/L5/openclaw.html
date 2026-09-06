@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 9-5</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #e7ede4;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: #1c2321;
+  }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    max-width: 1100px; margin: 0 auto;
+    padding: 24px 20px 8px 20px;
+  }
+  h1.title { font-size: 40px; font-weight: 600; margin: 0; color: #1c2321; }
+  .btns { display: flex; gap: 12px; }
+  button.ctl {
+    font-size: 17px; padding: 10px 20px; border: none; border-radius: 10px;
+    cursor: pointer; font-weight: 500;
+  }
+  #passBtn { background: #9aa3a0; color: #1c2321; }
+  #restartBtn { background: #24302c; color: #ffffff; }
+  .scorewrap { display: flex; justify-content: center; margin: 8px 0 18px 0; }
+  #scoreBar {
+    background: #ffffff; border-radius: 14px; padding: 14px 40px;
+    font-size: 18px; color: #1c2321; box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+  }
+  .boardwrap { display: flex; justify-content: center; }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(8, 84px);
+    grid-template-rows: repeat(8, 84px);
+    background: #ffffff;
+    padding: 12px;
+    border-radius: 16px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+  }
+  .cell {
+    position: relative;
+    width: 84px; height: 84px;
+    background: linear-gradient(160deg, #1f7d49 0%, #176437 100%);
+    border: 1px solid #0d3d27;
+    display: flex; align-items: center; justify-content: center;
+    cursor: default;
+  }
+  .cell.playable { cursor: pointer; }
+  /* discs */
+  .disc {
+    width: 62px; height: 62px; border-radius: 50%;
+  }
+  .disc.black {
+    background: radial-gradient(circle at 38% 32%, #555 0%, #111 55%, #000 100%);
+    box-shadow: inset 0 -4px 6px rgba(0,0,0,0.5);
+  }
+  .disc.white {
+    background: radial-gradient(circle at 38% 32%, #ffffff 0%, #f2f2f2 55%, #d9d9d9 100%);
+    box-shadow: inset 0 -4px 6px rgba(0,0,0,0.18);
+  }
+  /* legal move hint dot */
+  .hint {
+    width: 20px; height: 20px; border-radius: 50%;
+    background: radial-gradient(circle at 38% 34%, #ffd24d 0%, #f0b429 70%, #d99b1a 100%);
+    box-shadow: inset 0 -2px 3px rgba(0,0,0,0.25);
+  }
+  /* striped wall */
+  .cell.wall {
+    background: repeating-linear-gradient(45deg,
+      #3c4a57 0px, #3c4a57 10px,
+      #5a6b7a 10px, #5a6b7a 20px);
+    border-color: #2b3540;
+  }
+  /* locked */
+  .cell.locked {
+    background: linear-gradient(160deg, #a9c3dc 0%, #8fb0cf 100%);
+    border-color: #6f93b3;
+    font-size: 34px;
+  }
+  .lockicon { line-height: 1; }
+  /* corner marker */
+  .cell.corner { }
+  .cornerbox {
+    position: absolute; inset: 8px;
+    border: 3px solid #e8b325; border-radius: 4px;
+    pointer-events: none;
+  }
+  .cornernum {
+    position: absolute; top: 4px; right: 6px;
+    color: #e8b325; font-size: 14px; font-weight: 600; line-height: 1;
+  }
+  .statuswrap { text-align: center; margin: 18px 0 30px 0; font-size: 18px; color: #1c2321; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <h1 class="title">Game 9-5</h1>
+    <div class="btns">
+      <button class="ctl" id="passBtn">Pass</button>
+      <button class="ctl" id="restartBtn">Restart</button>
+    </div>
+  </div>
+  <div class="scorewrap">
+    <div id="scoreBar">Score: Black 2 · White 2</div>
+  </div>
+  <div class="boardwrap">
+    <div id="board"></div>
+  </div>
+  <div class="statuswrap"><span id="status">Playing</span></div>
+
+<script>
+(function(){
+  const ROWS = 8, COLS = 8;
+  const EMPTY = 0, BLACK = 1, WHITE = 2, WALL = 3, LOCKED = 4;
+
+  // Fixed level layout (observed). Corners are marker cells but still empty/playable
+  // as normal board squares unless observed otherwise.
+  const WALLS   = [[2,2],[5,5]];
+  const LOCKED_CELLS = [[2,3],[5,4]];
+  const CORNERS = [[0,0],[0,7],[7,0],[7,7]];
+  const CORNER_LABEL = 3;
+
+  const DIRS = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+
+  let grid, current, status; // status: 'playing' | 'over'
+  const boardEl = document.getElementById('board');
+  const scoreEl = document.getElementById('scoreBar');
+  const statusEl = document.getElementById('status');
+
+  function isBlocked(r,c){
+    return grid[r][c] === WALL || grid[r][c] === LOCKED;
+  }
+
+  function init(){
+    grid = [];
+    for(let r=0;r<ROWS;r++){ grid.push(new Array(COLS).fill(EMPTY)); }
+    WALLS.forEach(([r,c])=>{ grid[r][c]=WALL; });
+    LOCKED_CELLS.forEach(([r,c])=>{ grid[r][c]=LOCKED; });
+    // standard center four
+    grid[3][3]=WHITE; grid[3][4]=BLACK;
+    grid[4][3]=BLACK; grid[4][4]=WHITE;
+    current = BLACK;
+    status = 'playing';
+    render();
+  }
+
+  // returns list of [r,c] discs that would flip if `player` plays at (r,c); [] if illegal
+  function flipsFor(r,c,player){
+    if(grid[r][c] !== EMPTY) return [];
+    const opp = player===BLACK?WHITE:BLACK;
+    let all = [];
+    for(const [dr,dc] of DIRS){
+      let line = [];
+      let rr=r+dr, cc=c+dc;
+      while(rr>=0&&rr<ROWS&&cc>=0&&cc<COLS){
+        const v = grid[rr][cc];
+        if(v===opp){ line.push([rr,cc]); rr+=dr; cc+=dc; continue; }
+        if(v===player){ all = all.concat(line); }
+        break; // stop at own, empty, wall, locked
+      }
+    }
+    return all;
+  }
+
+  function legalMoves(player){
+    const moves = [];
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        if(grid[r][c]!==EMPTY) continue;
+        if(flipsFor(r,c,player).length>0) moves.push([r,c]);
+      }
+    }
+    return moves;
+  }
+
+  function counts(){
+    let b=0,w=0;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      if(grid[r][c]===BLACK)b++; else if(grid[r][c]===WHITE)w++;
+    }
+    return {b,w};
+  }
+
+  function play(r,c){
+    if(status!=='playing') return;
+    const flips = flipsFor(r,c,current);
+    if(flips.length===0) return; // illegal
+    grid[r][c]=current;
+    flips.forEach(([fr,fc])=>{ grid[fr][fc]=current; });
+    endTurn();
+  }
+
+  function endTurn(){
+    const opp = current===BLACK?WHITE:BLACK;
+    if(legalMoves(opp).length>0){ current=opp; }
+    else if(legalMoves(current).length>0){ /* opp passes, same player */ }
+    else { status='over'; }
+    render();
+  }
+
+  function pass(){
+    if(status!=='playing') return;
+    const opp = current===BLACK?WHITE:BLACK;
+    if(legalMoves(opp).length>0){ current=opp; }
+    else if(legalMoves(current).length===0){ status='over'; }
+    render();
+  }
+
+  function isCorner(r,c){ return CORNERS.some(([cr,cc])=>cr===r&&cc===c); }
+
+  function render(){
+    boardEl.innerHTML='';
+    const legal = status==='playing' ? legalMoves(current) : [];
+    const legalSet = new Set(legal.map(([r,c])=>r+','+c));
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.dataset.row=r; cell.dataset.col=c;
+        const v=grid[r][c];
+        if(v===WALL){ cell.classList.add('wall'); cell.dataset.type='wall'; }
+        else if(v===LOCKED){
+          cell.classList.add('locked'); cell.dataset.type='locked';
+          const l=document.createElement('span'); l.className='lockicon'; l.textContent='🔒';
+          cell.appendChild(l);
+        } else {
+          cell.dataset.type='cell';
+          if(v===BLACK){ const d=document.createElement('div'); d.className='disc black'; d.dataset.piece='black'; cell.appendChild(d); }
+          else if(v===WHITE){ const d=document.createElement('div'); d.className='disc white'; d.dataset.piece='white'; cell.appendChild(d); }
+          else if(legalSet.has(r+','+c)){
+            cell.classList.add('playable');
+            const h=document.createElement('div'); h.className='hint'; cell.appendChild(h);
+          }
+        }
+        if(isCorner(r,c)){
+          cell.classList.add('corner'); cell.dataset.corner='1';
+          const box=document.createElement('div'); box.className='cornerbox'; cell.appendChild(box);
+          const num=document.createElement('div'); num.className='cornernum'; num.textContent=CORNER_LABEL; cell.appendChild(num);
+        }
+        cell.addEventListener('click',()=>{ play(r,c); });
+        boardEl.appendChild(cell);
+      }
+    }
+    const {b,w}=counts();
+    scoreEl.textContent='Score: Black '+b+' · White '+w;
+    if(status==='over'){
+      let msg = b>w?'Black wins':(w>b?'White wins':'Draw');
+      statusEl.textContent = msg;
+    } else {
+      statusEl.textContent='Playing';
+    }
+    updateState(legal);
+  }
+
+  function typeName(v){
+    return v===EMPTY?'empty':v===BLACK?'black':v===WHITE?'white':v===WALL?'wall':'locked';
+  }
+
+  function updateState(legal){
+    const cells=[];
+    const black=[], white=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const v=grid[r][c];
+      cells.push({row:r,col:c,type:typeName(v)});
+      if(v===BLACK)black.push({row:r,col:c});
+      if(v===WHITE)white.push({row:r,col:c});
+    }
+    const {b,w}=counts();
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      current: status==='playing' ? (current===BLACK?'black':'white') : null,
+      status: status,
+      score:{black:b, white:w},
+      black, white,
+      walls: WALLS.map(([r,c])=>({row:r,col:c})),
+      locked: LOCKED_CELLS.map(([r,c])=>({row:r,col:c})),
+      corners: CORNERS.map(([r,c])=>({row:r,col:c,label:CORNER_LABEL})),
+      legalMoves: (legal||[]).map(([r,c])=>({row:r,col:c})),
+      cells,
+      won: status==='over'
+    };
+  }
+
+  document.getElementById('passBtn').addEventListener('click', pass);
+  document.getElementById('restartBtn').addEventListener('click', init);
+
+  init();
+})();
+</script>
+</body>
+</html>

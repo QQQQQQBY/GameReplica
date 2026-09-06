@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>滑动方块</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 720px; }
+  body {
+    background: #f2f5f9;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: #1f2937;
+    position: relative;
+  }
+  .stage {
+    position: absolute;
+    left: 172px;
+    top: 190px;
+    width: 472px;   /* 7 * 67 + 5 */
+    height: 407px;   /* 6 * 67 + 5 */
+  }
+  .board {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    background: #eef2f7;
+    border-radius: 6px;
+  }
+  /* grid lines */
+  .grid-bg {
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(to right, rgba(120,140,170,0.10) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(120,140,170,0.10) 1px, transparent 1px);
+    background-size: 67px 67px;
+    border-radius: 6px;
+  }
+  .cell {
+    position: absolute;
+    width: 67px;
+    height: 67px;
+    cursor: default;
+    border-radius: 8px;
+    transition: background 0.05s linear;
+  }
+  .cell.target {
+    background: #d1ddf5;
+    cursor: pointer;
+  }
+  .block {
+    position: absolute;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: left 0.08s ease, top 0.08s ease;
+    box-shadow: inset 0 0 0 2px rgba(0,0,0,0.06);
+  }
+  .block .marker {
+    position: absolute;
+    top: 0; left: 0; width: 62px; height: 62px;
+    border: 3px solid #2563eb;
+    border-radius: 6px;
+    display: none;
+  }
+  .block .marker::after {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    background: #152b40;
+    border-radius: 4px;
+  }
+  .block.selected .marker { display: block; }
+
+  /* badges */
+  .badge {
+    position: absolute;
+    top: 133px;
+    height: 41px;
+    border-radius: 21px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    user-select: none;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    transition: background 0.05s linear, color 0.05s linear;
+  }
+  .badge.left  { left: 957px; width: 64px; background: #c4cbd3; color: #475569; }
+  .badge.left.active { background: #94a0ad; color: #f2f5f9; }
+  .badge.right { left: 1029px; width: 79px; background: #243b53; color: #f2f5f9; }
+  .badge svg { display:block; }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <div class="board" id="board">
+      <div class="grid-bg"></div>
+    </div>
+  </div>
+
+  <div class="badge left" id="badgeLeft" title="切换">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+  </div>
+  <div class="badge right" id="badgeRight" title="重置">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+  </div>
+
+<script>
+(function(){
+  const CELL = 67;      // grid spacing
+  const BSIZE = 62;      // block tile size (gap ~5px)
+  const COLS = 7;
+  const ROWS = 6;
+  const PAD = (CELL - BSIZE) / 2; // ~2.5 inner padding
+
+  // block definitions: id, color, border, cells [[r,c]...]
+  const INITIAL = [
+    { id:'cyan',   color:'#0891b2', border:'#06748e', cells:[[0,0],[0,1],[0,2]] },
+    { id:'orange', color:'#ea580c', border:'#bb4609', cells:[[0,4],[1,4],[2,4]] },
+    { id:'teal',   color:'#0f766e', border:'#0c5e58', cells:[[1,2],[2,2]] },
+    { id:'red',    color:'#dc2626', border:'#aa1d1e', cells:[[2,0],[2,1]] },
+    { id:'green',  color:'#16a34a', border:'#0f766e', cells:[[2,6]], narrow:true },
+    { id:'magenta',color:'#be185d', border:'#98134a', cells:[[3,4],[3,5]] },
+    { id:'purple', color:'#7c3aed', border:'#632ebd', cells:[[4,4],[4,5]] },
+    { id:'gray',   color:'#475569', border:'#384454', cells:[[4,2],[5,2]] },
+  ];
+
+  const board = document.getElementById('board');
+  // state
+  let blocks = [];          // list of block objects
+  let occupied = {};        // key "r,c" -> block id
+  let selectedId = null;
+  let targets = [];         // list of {r,c} highlighted empty cells
+
+  function key(r,c){ return r+','+c; }
+  function inBounds(r,c){ return r>=0 && r<ROWS && c>=0 && c<COLS; }
+
+  function rebuildOccupied(){
+    occupied = {};
+    for(const b of blocks){
+      for(const [r,c] of b.cells){ occupied[key(r,c)] = b.id; }
+    }
+  }
+
+  function blockLeft(b){
+    return Math.min(...b.cells.map(c=>c[1])) * CELL + PAD;
+  }
+  function blockTop(b){
+    return Math.min(...b.cells.map(c=>c[0])) * CELL + PAD;
+  }
+  function blockWidth(b){
+    const cs = b.cells.map(c=>c[1]);
+    return (Math.max(...cs)-Math.min(...cs)+1) * CELL - 2*PAD;
+  }
+  function blockHeight(b){
+    const rs = b.cells.map(c=>c[0]);
+    return (Math.max(...rs)-Math.min(...rs)+1) * CELL - 2*PAD;
+  }
+  // anchor cell for marker: middle cell along the longer axis
+  function anchorCell(b){
+    // pick cell closest to the block's geometric center
+    const rs = b.cells.map(c=>c[0]), cs=b.cells.map(c=>c[1]);
+    const cr = (Math.min(...rs)+Math.max(...rs))/2;
+    const cc = (Math.min(...cs)+Math.max(...cs))/2;
+    let best=b.cells[0], bd=1e9;
+    for(const cell of b.cells){
+      const d=Math.abs(cell[0]-cr)+Math.abs(cell[1]-cc);
+      if(d<bd){bd=d;best=cell;}
+    }
+    return best;
+  }
+
+  function render(){
+    // clear blocks/targets dom (keep grid-bg)
+    const old = board.querySelectorAll('.block, .cell');
+    old.forEach(n=>n.remove());
+
+    // render target cells
+    for(const t of targets){
+      const d=document.createElement('div');
+      d.className='cell target';
+      d.style.left=(t.c*CELL+PAD)+'px';
+      d.style.top=(t.r*CELL+PAD)+'px';
+      d.style.width=BSIZE+'px';
+      d.style.height=BSIZE+'px';
+      d.dataset.r=t.r; d.dataset.c=t.c;
+      d.addEventListener('click',()=>moveSelectedTo(t.r,t.c));
+      board.appendChild(d);
+    }
+    // render blocks
+    for(const b of blocks){
+      const el=document.createElement('div');
+      el.className='block'+(b.id===selectedId?' selected':'');
+      el.style.background=b.color;
+      el.style.border='2px solid '+b.border;
+      el.style.left=blockLeft(b)+'px';
+      el.style.top=blockTop(b)+'px';
+      el.style.width=(b.narrow?36:blockWidth(b))+'px';
+      el.style.height=blockHeight(b)+'px';
+      if(b.narrow){ el.style.left=(b.cells[0][1]*CELL + 3)+'px'; }
+      // marker placed on anchor cell (clicking it slides block one step along axis)
+      const an=anchorCell(b);
+      const m=document.createElement('div');
+      m.className='marker';
+      m.style.left=((an[1]-Math.min(...b.cells.map(c=>c[1])))*CELL)+'px';
+      m.style.top=((an[0]-Math.min(...b.cells.map(c=>c[0])))*CELL)+'px';
+      m.style.width=BSIZE+'px';
+      m.style.height=BSIZE+'px';
+      m.style.pointerEvents='auto';
+      m.style.cursor='pointer';
+      m.addEventListener('click',(e)=>{ e.stopPropagation(); if(b.id===selectedId){ moveOneStep(b.id); } });
+      el.appendChild(m);
+      el.addEventListener('click',(e)=>{ e.stopPropagation(); selectBlock(b.id); });
+      board.appendChild(el);
+    }
+  }
+
+  function selectBlock(id){
+    if(selectedId===id){ selectedId=null; targets=[]; render(); return; }
+    selectedId=id; targets=[];
+    const b=blocks.find(x=>x.id===id);
+    const an=anchorCell(b);
+    // For each of 4 directions, count contiguous reachable empty steps; collect them.
+    const axisList=[];
+    const slideAxis=(dr,dc)=>{
+      const cells=[]; let step=1;
+      while(step<=10){
+        const newPos=b.cells.map(([r,c])=>[r+dr*step,c+dc*step]);
+        const ok=newPos.every(([r,c])=> inBounds(r,c) && (!occupied[key(r,c)] || occupied[key(r,c)]===id));
+        if(!ok) break;
+        for(const [r,c] of newPos){ if(!occupied[key(r,c)]) cells.push({r,c,dr,dc,step}); }
+        step++;
+      }
+      axisList.push({dr,dc,cells});
+    };
+    slideAxis(0,-1); slideAxis(0,1);
+    slideAxis(-1,0); slideAxis(1,0);
+    // Prefer the direction with the most reachable cells (matches original: show the "open" side).
+    // Keep all directions that have >=1 cell, but only those tied to the maximum count on each axis pair.
+    // Simpler: show every direction that has cells (targets). If both directions of an axis have cells,
+    // keep only the one with more (the open side).
+    function pickAxis(d1,d2){
+      const a=axisList.find(x=>x.dr===d1[0]&&x.dc===d1[1]);
+      const b2=axisList.find(x=>x.dr===d2[0]&&x.dc===d2[1]);
+      const na=a?a.cells.length:0, nb=b2?b2.cells.length:0;
+      const out=[];
+      if(na>0&&na>=nb) out.push(a);
+      if(nb>0&&nb>na) out.push(b2);
+      return out;
+    }
+    for(const o of pickAxis([0,-1],[0,1])) for(const c of o.cells) targets.push(c);
+    for(const o of pickAxis([-1,0],[1,0])) for(const c of o.cells) targets.push(c);
+    render();
+  }
+
+  function moveSelectedTo(r,c){
+    if(!selectedId) return;
+    const b=blocks.find(x=>x.id===selectedId);
+    const t=targets.find(x=>x.r===r&&x.c===c);
+    if(!t) return;
+    // slide block so anchor aligns to clicked target cell
+    const an=anchorCell(b);
+    const dr=(t.r-an[0])*1;  // not used directly; use step
+    b.cells=b.cells.map(([rr,cc])=>[rr+t.dr*t.step,cc+t.dc*t.step]);
+    selectedId=null; targets=[];
+    rebuildOccupied(); render(); publishState();
+  }
+
+  // clicking the marker: slide one step along the block's long axis toward open side
+  function moveOneStep(id){
+    const b=blocks.find(x=>x.id===id);
+    // determine long axis
+    const rs=b.cells.map(c=>c[0]), cs=b.cells.map(c=>c[1]);
+    const wr=Math.max(...rs)-Math.min(...rs);
+    const wc=Math.max(...cs)-Math.min(...cs);
+    let dirs;
+    if(wc>=wr){ dirs=[[0,1],[0,-1]]; } else { dirs=[[1,0],[-1,0]]; }
+    for(const [dr,dc] of dirs){
+      const newPos=b.cells.map(([r,c])=>[r+dr,c+dc]);
+      const ok=newPos.every(([r,c])=> inBounds(r,c) && (!occupied[key(r,c)] || occupied[key(r,c)]===id));
+      if(ok){
+        b.cells=newPos; selectedId=null; targets=[];
+        rebuildOccupied(); render(); publishState();
+        return;
+      }
+    }
+  }
+
+  // ---------- controls ----------
+  document.getElementById('badgeRight').addEventListener('click',()=>{
+    selectedId=null; targets=[];
+    resetBoard();
+  });
+  document.getElementById('badgeLeft').addEventListener('click',function(){
+    this.classList.toggle('active');
+    publishState();
+  });
+
+  function resetBoard(){
+    blocks = INITIAL.map(b=>({ ...b, cells: b.cells.map(c=>[...c]) }));
+    rebuildOccupied(); render(); publishState();
+  }
+
+  // ---------- global state ----------
+  function publishState(){
+    const out = {
+      cols: COLS, rows: ROWS, cellPx: CELL,
+      selected: selectedId,
+      targets: targets.map(t=>({r:t.r,c:t.c})),
+      blocks: blocks.map(b=>({
+        id: b.id, color: b.color, narrow: !!b.narrow,
+        cells: b.cells.map(c=>({r:c[0],c:c[1]}))
+      })),
+      badgeLeftActive: document.getElementById('badgeLeft').classList.contains('active')
+    };
+    window.__GAME_STATE__ = out;
+  }
+
+  resetBoard();
+  window.__GAME_STATE__ = window.__GAME_STATE__ || {};
+  publishState();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Rush Hour</title>
+<style>
+  :root {
+    --bg: #f2f5f9;
+    --panel: #e8edf4;
+    --cell: #eef2f7;
+    --cell-hl: #d1ddf5;
+    --text: #243b53;
+    --muted: #64748b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--bg);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--text);
+    overflow: hidden;
+    user-select: none;
+  }
+  .app {
+    width: 1280px;
+    height: 720px;
+    margin: 0 auto;
+    position: relative;
+    background: var(--bg);
+  }
+  .title {
+    position: absolute;
+    top: 40px; left: 0; right: 0;
+    text-align: center;
+    font-size: 28px;
+    font-weight: 700;
+  }
+  .layout {
+    position: absolute;
+    inset: 0;
+    display: block;
+  }
+  .board-wrap {
+    position: absolute;
+    left: 160px;
+    top: 178px;
+    width: 414px;
+    height: 414px;
+  }
+  .board {
+    width: 414px;
+    height: 414px;
+    background: #e6ebf2;
+    border-radius: 24px;
+    box-shadow: 0 12px 32px rgba(36,59,83,0.08);
+    padding: 12px;
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    grid-template-rows: repeat(6, 1fr);
+    gap: 9px;
+    position: relative;
+  }
+  .cell {
+    background: var(--cell);
+    border-radius: 12px;
+    position: relative;
+    cursor: pointer;
+    z-index: 1;
+  }
+  .cell.highlight {
+    background: var(--cell-hl);
+    box-shadow: inset 0 0 0 2px rgba(37,99,235,0.22);
+  }
+  /* piece painted on the covering cells via absolute block spanning */
+  .piece {
+    position: absolute;
+    border-radius: 14px;
+    cursor: pointer;
+    z-index: 3;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.14);
+    transition: left 100ms ease, top 100ms ease, box-shadow 100ms ease;
+  }
+  .piece.selected {
+    z-index: 6;
+    box-shadow: 0 0 0 3px #facc15, 0 0 0 6px #2563eb, 0 8px 18px rgba(0,0,0,0.2);
+  }
+  .piece-red { background: #dc2626; }
+  .piece-purple { background: #9333ea; }
+  .piece-lime { background: #65a30d; }
+  .piece-cyan { background: #0891b2; }
+  .piece-violet { background: #7c3aed; }
+  .piece-orange { background: #ea580c; }
+  .piece-rose { background: #be185d; }
+  .piece-teal { background: #0f766e; }
+  .piece-slate { background: #475569; }
+
+  .exit {
+    position: absolute;
+    right: -16px;
+    top: 154px;
+    width: 16px;
+    height: 56px;
+    background: #16a34a;
+    border-radius: 0 10px 10px 0;
+    cursor: pointer;
+    z-index: 2;
+    box-shadow: 0 2px 8px rgba(22,163,74,0.35);
+  }
+
+  .side {
+    position: absolute;
+    left: 700px;
+    top: 130px;
+    width: 320px;
+  }
+  .moves-label {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .moves-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: 6px;
+  }
+  .moves-value {
+    font-size: 64px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    min-width: 80px;
+  }
+  .btn-reset {
+    border: none;
+    background: #243b53;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 10px 16px;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  .hint {
+    margin-top: 18px;
+    font-size: 14px;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+  .win-banner {
+    display: none;
+    margin-top: 16px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: #ecfdf5;
+    color: #065f46;
+    font-weight: 700;
+    font-size: 20px;
+  }
+  .win-banner.show { display: block; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="title">Rush Hour</div>
+  <div class="layout">
+    <div class="board-wrap">
+      <div class="board" id="board"></div>
+      <div class="exit" id="exit" title="Exit"></div>
+    </div>
+    <div class="side">
+      <div class="moves-label">Moves</div>
+      <div class="moves-row">
+        <div class="moves-value" id="movesValue">0</div>
+        <button class="btn-reset" id="btnReset" type="button">Reset</button>
+      </div>
+      <div class="hint">Click a car, then an empty cell on its row or column to slide it. Free the red car to the green exit.</div>
+      <div class="win-banner" id="winBanner">You win!</div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  const ROWS = 6, COLS = 6;
+  // board padding 12, gap 9, inner 390 → cell = (390 - 45)/6 = 57.5
+  const PAD = 12, GAP = 9;
+  const INNER = 414 - PAD * 2;
+  const CS = (INNER - GAP * 5) / 6;
+
+  const INITIAL = [
+    { id: 'R', color: 'red',    orient: 'h', len: 2, row: 2, col: 0 },
+    { id: 'P', color: 'purple', orient: 'h', len: 2, row: 0, col: 0 },
+    { id: 'G', color: 'lime',   orient: 'v', len: 2, row: 0, col: 3 },
+    { id: 'C', color: 'cyan',   orient: 'v', len: 3, row: 0, col: 5 },
+    { id: 'Y', color: 'slate',  orient: 'v', len: 2, row: 2, col: 4 },
+    { id: 'V', color: 'violet', orient: 'v', len: 2, row: 3, col: 1 },
+    { id: 'O', color: 'orange', orient: 'v', len: 2, row: 4, col: 2 },
+    { id: 'M', color: 'rose',   orient: 'v', len: 2, row: 4, col: 3 },
+    { id: 'T', color: 'teal',   orient: 'h', len: 2, row: 4, col: 4 },
+  ];
+
+  const boardEl = document.getElementById('board');
+  const movesEl = document.getElementById('movesValue');
+  const winEl = document.getElementById('winBanner');
+  const btnReset = document.getElementById('btnReset');
+  const exitEl = document.getElementById('exit');
+
+  let pieces = [];
+  let selectedId = null;
+  let moves = 0;
+  let won = false;
+  /** @type {HTMLElement[]} */
+  let cells = [];
+
+  function cloneInit() {
+    return INITIAL.map(p => ({ ...p, exited: false }));
+  }
+
+  function buildGrid() {
+    boardEl.innerHTML = '';
+    cells = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const el = document.createElement('div');
+        el.className = 'cell empty';
+        el.dataset.row = String(r);
+        el.dataset.col = String(c);
+        el.dataset.cell = 'empty';
+        el.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          handleCellClick(r, c);
+        });
+        boardEl.appendChild(el);
+        cells.push(el);
+      }
+    }
+  }
+
+  function idx(r, c) { return r * COLS + c; }
+
+  function bodyCells(p) {
+    const out = [];
+    if (p.exited) return out;
+    if (p.orient === 'h') {
+      for (let i = 0; i < p.len; i++) out.push([p.row, p.col + i]);
+    } else {
+      for (let i = 0; i < p.len; i++) out.push([p.row + i, p.col]);
+    }
+    return out;
+  }
+
+  function occMap() {
+    const m = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+    for (const p of pieces) {
+      for (const [r, c] of bodyCells(p)) {
+        if (r >= 0 && r < ROWS && c >= 0 && c < COLS) m[r][c] = p.id;
+      }
+    }
+    return m;
+  }
+
+  function pathClear(p, nr, nc, map) {
+    if (p.orient === 'h') {
+      if (nr !== p.row) return false;
+      if (nc < 0 || nc + p.len > COLS) return false;
+      if (nc === p.col) return false;
+      if (nc > p.col) {
+        for (let c = p.col + p.len; c < nc + p.len; c++) {
+          if (map[nr][c] && map[nr][c] !== p.id) return false;
+        }
+      } else {
+        for (let c = nc; c < p.col; c++) {
+          if (map[nr][c] && map[nr][c] !== p.id) return false;
+        }
+      }
+      return true;
+    }
+    if (nc !== p.col) return false;
+    if (nr < 0 || nr + p.len > ROWS) return false;
+    if (nr === p.row) return false;
+    if (nr > p.row) {
+      for (let r = p.row + p.len; r < nr + p.len; r++) {
+        if (map[r][nc] && map[r][nc] !== p.id) return false;
+      }
+    } else {
+      for (let r = nr; r < p.row; r++) {
+        if (map[r][nc] && map[r][nc] !== p.id) return false;
+      }
+    }
+    return true;
+  }
+
+  function validOrigins(p) {
+    const map = occMap();
+    const list = [];
+    if (p.orient === 'h') {
+      for (let c = 0; c <= COLS - p.len; c++) {
+        if (pathClear(p, p.row, c, map)) list.push([p.row, c]);
+      }
+    } else {
+      for (let r = 0; r <= ROWS - p.len; r++) {
+        if (pathClear(p, r, p.col, map)) list.push([r, p.col]);
+      }
+    }
+    return list;
+  }
+
+  function redCanReachExit(p, map) {
+    if (p.id !== 'R' || p.row !== 2 || p.exited) return false;
+    for (let c = p.col + p.len; c < COLS; c++) {
+      if (map[2][c]) return false;
+    }
+    return true;
+  }
+
+  function posStyle(p) {
+    const left = PAD + p.col * (CS + GAP);
+    const top = PAD + p.row * (CS + GAP);
+    const w = p.orient === 'h' ? p.len * CS + (p.len - 1) * GAP : CS;
+    const h = p.orient === 'v' ? p.len * CS + (p.len - 1) * GAP : CS;
+    return { left, top, width: w, height: h };
+  }
+
+  function clearPieceNodes() {
+    boardEl.querySelectorAll('.piece').forEach(n => n.remove());
+  }
+
+  function render() {
+    const map = occMap();
+    // cells
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const el = cells[idx(r, c)];
+        const id = map[r][c];
+        el.className = 'cell';
+        el.dataset.row = String(r);
+        el.dataset.col = String(c);
+        if (id) {
+          const p = pieces.find(x => x.id === id);
+          el.dataset.cell = 'piece';
+          el.dataset.piece = id;
+          el.dataset.color = p.color;
+          el.dataset.orient = p.orient;
+          el.classList.add('occupied', 'piece-' + p.color);
+          if (id === 'R') el.classList.add('target');
+          if (selectedId === id) el.classList.add('selected');
+        } else {
+          el.dataset.cell = 'empty';
+          delete el.dataset.piece;
+          delete el.dataset.color;
+          delete el.dataset.orient;
+          el.classList.add('empty');
+        }
+      }
+    }
+
+    // highlights
+    if (selectedId && !won) {
+      const p = pieces.find(x => x.id === selectedId);
+      if (p && !p.exited) {
+        const targets = validOrigins(p);
+        const mark = new Set();
+        for (const [tr, tc] of targets) {
+          if (p.orient === 'h') {
+            const a = Math.min(p.col, tc);
+            const b = Math.max(p.col + p.len - 1, tc + p.len - 1);
+            for (let c = a; c <= b; c++) {
+              if (!map[tr][c] || map[tr][c] === p.id) mark.add(tr + ',' + c);
+            }
+          } else {
+            const a = Math.min(p.row, tr);
+            const b = Math.max(p.row + p.len - 1, tr + p.len - 1);
+            for (let r = a; r <= b; r++) {
+              if (!map[r][tc] || map[r][tc] === p.id) mark.add(r + ',' + tc);
+            }
+          }
+        }
+        const m = occMap();
+        if (redCanReachExit(p, m)) {
+          for (let c = p.col + p.len; c < COLS; c++) mark.add('2,' + c);
+        }
+        for (const key of mark) {
+          const [r, c] = key.split(',').map(Number);
+          if (map[r][c] === p.id) continue;
+          cells[idx(r, c)].classList.add('highlight');
+        }
+      }
+    }
+
+    // piece DOM nodes (for visuals + data-row/col contract on objects)
+    clearPieceNodes();
+    for (const p of pieces) {
+      if (p.exited) continue;
+      const el = document.createElement('div');
+      el.className = 'piece piece-' + p.color + (selectedId === p.id ? ' selected' : '');
+      el.dataset.piece = p.id;
+      el.dataset.row = String(p.row);
+      el.dataset.col = String(p.col);
+      el.dataset.orient = p.orient;
+      el.dataset.len = String(p.len);
+      el.dataset.color = p.color;
+      el.dataset.w = String(p.orient === 'h' ? p.len : 1);
+      el.dataset.h = String(p.orient === 'v' ? p.len : 1);
+      if (p.id === 'R') el.dataset.target = 'true';
+      const st = posStyle(p);
+      el.style.left = st.left + 'px';
+      el.style.top = st.top + 'px';
+      el.style.width = st.width + 'px';
+      el.style.height = st.height + 'px';
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        selectPiece(p.id);
+      });
+      boardEl.appendChild(el);
+    }
+
+    movesEl.textContent = String(moves);
+    winEl.classList.toggle('show', won);
+    syncState(map);
+  }
+
+  function syncState(map) {
+    const grid = map.map(row => row.slice());
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      moves,
+      won,
+      selected: selectedId,
+      pieces: pieces.map(p => ({
+        id: p.id,
+        color: p.color,
+        orient: p.orient,
+        len: p.len,
+        row: p.row,
+        col: p.col,
+        exited: !!p.exited,
+        w: p.orient === 'h' ? p.len : 1,
+        h: p.orient === 'v' ? p.len : 1,
+      })),
+      grid,
+      red: (() => {
+        const r = pieces.find(p => p.id === 'R');
+        return r ? { row: r.row, col: r.col, exited: !!r.exited } : null;
+      })(),
+    };
+  }
+
+  function selectPiece(id) {
+    if (won) return;
+    selectedId = id;
+    render();
+  }
+
+  function doWinCheck() {
+    const red = pieces.find(p => p.id === 'R');
+    if (!red) return;
+    if (red.exited || (red.row === 2 && red.col >= 4)) {
+      won = true;
+      selectedId = null;
+    }
+  }
+
+  function applyMove(p, nr, nc) {
+    p.row = nr;
+    p.col = nc;
+    moves += 1;
+    doWinCheck();
+  }
+
+  function tryExitRed(p) {
+    const map = occMap();
+    if (!redCanReachExit(p, map)) return false;
+    if (p.col + p.len < COLS) {
+      applyMove(p, 2, COLS - p.len);
+      return true;
+    }
+    // flush with right edge → leave board
+    p.exited = true;
+    p.col = COLS;
+    moves += 1;
+    doWinCheck();
+    return true;
+  }
+
+  function handleCellClick(r, c) {
+    if (won) return;
+    const map = occMap();
+    const id = map[r][c];
+    if (id) {
+      selectPiece(id);
+      return;
+    }
+    if (!selectedId) return;
+    const p = pieces.find(x => x.id === selectedId);
+    if (!p || p.exited) return;
+
+    if (p.orient === 'h') {
+      if (r !== p.row) return;
+      // click empty on row: treat as new origin if valid
+      if (c >= p.col && c < p.col + p.len) return;
+      let dest = c;
+      if (dest + p.len > COLS) {
+        // toward / past exit
+        if (p.id === 'R' && p.row === 2 && c >= p.col + p.len) {
+          if (tryExitRed(p)) { render(); return; }
+        }
+        return;
+      }
+      if (pathClear(p, r, dest, map)) {
+        applyMove(p, r, dest);
+        if (won) selectedId = null;
+        render();
+      }
+      return;
+    }
+
+    // vertical
+    if (c !== p.col) return;
+    if (r >= p.row && r < p.row + p.len) return;
+    let dest = r;
+    if (dest + p.len > ROWS) return;
+    if (pathClear(p, dest, c, map)) {
+      applyMove(p, dest, c);
+      if (won) selectedId = null;
+      render();
+    }
+  }
+
+  exitEl.addEventListener('click', () => {
+    if (won) return;
+    const p = pieces.find(x => x.id === 'R');
+    if (!p) return;
+    selectedId = 'R';
+    if (tryExitRed(p)) {
+      if (won) selectedId = null;
+    }
+    render();
+  });
+
+  function reset() {
+    pieces = cloneInit();
+    selectedId = null;
+    moves = 0;
+    won = false;
+    render();
+  }
+
+  btnReset.addEventListener('click', reset);
+  movesEl.addEventListener('click', reset);
+
+  buildGrid();
+  reset();
+})();
+</script>
+</body>
+</html>

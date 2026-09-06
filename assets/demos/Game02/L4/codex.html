@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game2-4</title>
+<style>
+  :root{
+    --cell:60px; --gap:8px; --pad:14px;
+    --board-bg:#e9edf1; --cell-bg:#eef1f4; --cell-border:#dfe4ea;
+    --page-bg:#eef2f7; --title:#1f2937;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--title);}
+  .wrap{max-width:1120px;margin:96px auto 40px;padding:0 24px;}
+  .topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;}
+  h1{font-size:24px;font-weight:500;margin:0;color:var(--title);}
+  .btns{display:flex;gap:12px;}
+  button.act{font-size:16px;padding:12px 20px;border:none;border-radius:8px;cursor:pointer;color:#fff;font-weight:500;}
+  #undoBtn{background:#1f3550;}
+  #undoBtn:disabled{background:#9aa4b2;cursor:default;}
+  #restartBtn{background:#1f3550;}
+  .main{display:flex;gap:32px;align-items:flex-start;}
+  .board-area{position:relative;}
+  .board{position:relative;display:grid;
+    grid-template-columns:repeat(7,var(--cell));
+    grid-template-rows:repeat(7,var(--cell));
+    gap:var(--gap);}
+  .cell{background:var(--cell-bg);border:1px solid var(--cell-border);border-radius:8px;}
+  .cell.switch{background:#e4ecfb;border-color:#9fbdf4;
+    background-image:repeating-linear-gradient(-45deg,transparent 0 6px,#c7d8f6 6px 12px);}
+  .cell.triggered{background:#d7ecdd;border-color:#a7d3b4;background-image:none;}
+  .gate{position:absolute;border-radius:8px;display:flex;align-items:center;justify-content:center;
+    font-size:15px;font-weight:600;}
+  .gate.closed{background:#e6ddff;border:1px solid #c9b8ff;color:#6d4bd6;}
+  .gate.open{background:#d7ecdd;border:1px solid #a7d3b4;color:#2f8a4d;font-size:12px;}
+  .piece{position:absolute;border-radius:9px;display:flex;align-items:center;justify-content:center;
+    color:#fff;font-size:22px;font-weight:600;cursor:pointer;user-select:none;
+    box-shadow:0 1px 2px rgba(0,0,0,.12);}
+  .piece.selected{outline:4px solid #f4c414;outline-offset:-1px;z-index:5;}
+  .piece.stuck{cursor:default;}
+  .target{position:absolute;border:2px dashed #4d7ef0;background:rgba(90,140,240,.14);
+    border-radius:8px;cursor:pointer;z-index:6;}
+  .exit{position:absolute;display:flex;align-items:center;justify-content:center;
+    border-radius:8px;font-size:22px;font-weight:700;cursor:pointer;}
+  .exit.closed{border:2px solid #e02323;color:#e02323;}
+  .exit.open{border:2px solid #2f8a4d;color:#2f8a4d;}
+  .exit.active{background:#166534;color:#fff;border-color:#166534;}
+  .panel{border-left:1px solid #d7dde5;padding-left:24px;min-width:230px;}
+  .panel .label{font-size:12px;letter-spacing:1px;color:#8b95a3;font-weight:600;}
+  .panel .status{font-size:26px;font-weight:600;margin:6px 0 18px;}
+  .panel .line{font-size:15px;margin:8px 0;color:#374151;}
+  .panel .line b{font-weight:700;}
+  .win{color:#2f8a4d;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <h1>Game2-4</h1>
+    <div class="btns">
+      <button id="undoBtn" class="act" disabled>Undo</button>
+      <button id="restartBtn" class="act">Restart</button>
+    </div>
+  </div>
+  <div class="main">
+    <div class="board-area">
+      <div class="board" id="board"></div>
+    </div>
+    <div class="panel">
+      <div class="label">STATUS</div>
+      <div class="status" id="statusText">Gate Closed</div>
+      <div class="line">Moves: <b id="movesText">0</b></div>
+      <div class="line">A:<span id="aGateText">closed</span> | History: <b id="historyText">0</b></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  var ROWS=7, COLS=7, CELL=60, GAP=8, PAD=0;
+  var STEP=CELL+GAP;
+  var board=document.getElementById('board');
+
+  // Initial layout (0-based row,col)
+  function initialPieces(){
+    return [
+      {id:'E', color:'#0f8ea8', orient:'h', len:2, row:1, col:0, minTop:0, maxTop:6},
+      {id:'U', color:'#0f9d8a', orient:'h', len:2, row:2, col:0, minLeft:0, maxLeft:6},
+      {id:'R', color:'#e02323', orient:'h', len:2, row:3, col:0, hero:true, minLeft:0, maxLeft:6},
+      {id:'A', color:'#0f6b5f', orient:'v', len:2, row:2, col:2, minTop:2, maxTop:3},
+      {id:'B', color:'#e8590c', orient:'v', len:3, row:1, col:4, minTop:0, maxTop:4},
+      {id:'F', color:'#b5175a', orient:'h', len:2, row:4, col:4, minLeft:0, maxLeft:5},
+      {id:'C', color:'#8b3cf0', orient:'h', len:2, row:5, col:4, minLeft:0, maxLeft:5},
+      {id:'D', color:'#3b4652', orient:'v', len:2, row:5, col:2, minTop:4, maxTop:5},
+      {id:'T', color:'#2a5fe0', orient:'h', len:2, row:6, col:3, minLeft:0, maxLeft:5}
+    ];
+  }
+  // Gate (special 1x1 cell) that opens when A-switch triggered
+  var gateCell={row:3, col:3};
+  // switches: switch(2,3) -> main gate (exit); switch(6,5) -> A gate
+  var switches=[
+    {row:2, col:3, kind:'main'},
+    {row:6, col:5, kind:'a'}
+  ];
+  var exitRow=3; // exit on right side, same row as R
+
+  var pieces, selected, moves, history, undoStack;
+  var mainOpen, aOpen, mainTriggered, aTriggered, won;
+
+  function reset(){
+    pieces=initialPieces();
+    selected=null; moves=0; history=0; undoStack=[];
+    mainOpen=false; aOpen=false; mainTriggered=false; aTriggered=false; won=false;
+    render();
+  }
+
+  function px(n){ return n*STEP; }
+
+  // occupancy of a piece as list of [r,c]
+  function cellsOf(p){
+    var out=[];
+    for(var i=0;i<p.len;i++){
+      if(p.orient==='h') out.push([p.row,p.col+i]);
+      else out.push([p.row+i,p.col]);
+    }
+    return out;
+  }
+  function occupied(exceptId){
+    var map={};
+    pieces.forEach(function(p){
+      if(p.id===exceptId) return;
+      cellsOf(p).forEach(function(c){ map[c[0]+','+c[1]]=p.id; });
+    });
+    // closed A-gate blocks its cell; open gate does NOT block
+    if(!aOpen){ map[gateCell.row+','+gateCell.col]='#gate'; }
+    return map;
+  }
+  function inBoard(r,c){ return r>=0&&r<ROWS&&c>=0&&c<COLS; }
+
+  // legal anchor positions (row/col start) reachable by sliding
+  function legalTargets(p){
+    var occ=occupied(p.id);
+    var res=[];
+    if(p.orient==='h'){
+      var minL=(p.minLeft!=null?p.minLeft:0), maxL=(p.maxLeft!=null?p.maxLeft:COLS-p.len);
+      // move left
+      var c=p.col-1;
+      while(c>=minL){
+        if(occ[p.row+','+c]) break;
+        res.push({row:p.row,col:c}); c--;
+      }
+      // move right (rightmost new cell = col+len)
+      c=p.col+1;
+      while(c<=maxL){
+        var rc=p.row+','+(c+p.len-1);
+        if(occ[rc]) break;
+        res.push({row:p.row,col:c}); c++;
+      }
+      // hero exit: if on exit row and path to right edge clear and gates open
+      if(p.hero && p.row===exitRow && mainOpen){
+        // check every cell from col+len .. COLS-1 clear (gate cell only passable if aOpen)
+        var clear=true;
+        for(var cc=p.col+p.len; cc<COLS; cc++){
+          if(occ[p.row+','+cc]){ clear=false; break; }
+        }
+        if(clear){ res.push({row:p.row,col:COLS, exit:true}); }
+      }
+    } else {
+      var minT=(p.minTop!=null?p.minTop:0), maxT=(p.maxTop!=null?p.maxTop:ROWS-p.len);
+      var r=p.row-1;
+      while(r>=minT){
+        if(occ[r+','+p.col]) break;
+        res.push({row:r,col:p.col}); r--;
+      }
+      r=p.row+1;
+      while(r<=maxT){
+        var rc2=(r+p.len-1)+','+p.col;
+        if(occ[rc2]) break;
+        res.push({row:r,col:p.col}); r++;
+      }
+    }
+    return res;
+  }
+
+  function triggerSwitchesAfterMove(){
+    switches.forEach(function(s){
+      var covered=pieces.some(function(p){
+        return cellsOf(p).some(function(c){ return c[0]===s.row&&c[1]===s.col; });
+      });
+      if(covered){
+        if(s.kind==='main'){ mainTriggered=true; mainOpen=true; }
+        if(s.kind==='a'){ aTriggered=true; aOpen=true; }
+      }
+    });
+  }
+
+  function movePiece(p,t){
+    if(t.exit){
+      // hero slides out
+      undoStack.push(snapshot());
+      p.col=COLS; // off-board marker
+      p.exited=true;
+      moves++; history++; won=true;
+      selected=null; render(); return;
+    }
+    undoStack.push(snapshot());
+    p.row=t.row; p.col=t.col;
+    moves++; history++;
+    triggerSwitchesAfterMove();
+    selected=null; render();
+  }
+
+  function snapshot(){
+    return {
+      pieces:JSON.parse(JSON.stringify(pieces)),
+      moves:moves, history:history,
+      mainOpen:mainOpen, aOpen:aOpen,
+      mainTriggered:mainTriggered, aTriggered:aTriggered, won:won
+    };
+  }
+  function restore(s){
+    pieces=JSON.parse(JSON.stringify(s.pieces));
+    moves=s.moves; history=s.history;
+    mainOpen=s.mainOpen; aOpen=s.aOpen;
+    mainTriggered=s.mainTriggered; aTriggered=s.aTriggered; won=s.won;
+  }
+  function undo(){
+    if(!undoStack.length) return;
+    restore(undoStack.pop());
+    selected=null; render();
+  }
+
+  function selectPiece(p){
+    if(won) return;
+    if(p.exited) return;
+    if(selected===p.id){ selected=null; render(); return; }
+    selected=p.id; render();
+  }
+
+  function render(){
+    board.innerHTML='';
+    // background cells
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var cell=document.createElement('div');
+        cell.className='cell';
+        cell.style.gridColumn=(c+1); cell.style.gridRow=(r+1);
+        cell.setAttribute('data-cell', r+'-'+c);
+        // switch decorations
+        switches.forEach(function(s){
+          if(s.row===r&&s.col===c){
+            if((s.kind==='main'&&mainTriggered)||(s.kind==='a'&&aTriggered)){
+              cell.className='cell triggered';
+            } else {
+              cell.className='cell switch';
+            }
+          }
+        });
+        cell.addEventListener('click', onEmptyClick);
+        board.appendChild(cell);
+      }
+    }
+    // gate cell overlay
+    var g=document.createElement('div');
+    g.className='gate '+(aOpen?'open':'closed');
+    g.style.width=CELL+'px'; g.style.height=CELL+'px';
+    g.style.left=px(gateCell.col)+'px'; g.style.top=px(gateCell.row)+'px';
+    g.setAttribute('data-gate', aOpen?'open':'closed');
+    g.textContent=aOpen?'open':'A';
+    board.appendChild(g);
+
+    // targets for selected
+    if(selected){
+      var sp=pieces.filter(function(p){return p.id===selected;})[0];
+      if(sp && !sp.exited){
+        legalTargets(sp).forEach(function(t){
+          var d=document.createElement('div');
+          d.className='target';
+          var w,h,left,top;
+          if(sp.orient==='h'){ w=sp.len*CELL+(sp.len-1)*GAP; h=CELL;
+            left=px(t.exit?t.col:t.col); top=px(sp.row);
+            if(t.exit){ left=px(COLS)+6; w=CELL-6; }
+          } else { w=CELL; h=sp.len*CELL+(sp.len-1)*GAP; left=px(sp.col); top=px(t.row); }
+          d.style.width=w+'px'; d.style.height=h+'px';
+          d.style.left=left+'px'; d.style.top=top+'px';
+          d.setAttribute('data-target', t.exit?'exit':(t.row+'-'+t.col));
+          d.addEventListener('click', function(ev){ ev.stopPropagation(); movePiece(sp,t); });
+          board.appendChild(d);
+        });
+      }
+    }
+
+    // pieces
+    pieces.forEach(function(p){
+      if(p.exited) return;
+      var el=document.createElement('div');
+      var stuck=(!won && legalTargets(p).length===0);
+      el.className='piece'+(selected===p.id?' selected':'')+(stuck?' stuck':'');
+      var w,h;
+      if(p.orient==='h'){ w=p.len*CELL+(p.len-1)*GAP; h=CELL; }
+      else { w=CELL; h=p.len*CELL+(p.len-1)*GAP; }
+      el.style.width=w+'px'; el.style.height=h+'px';
+      el.style.left=px(p.col)+'px'; el.style.top=px(p.row)+'px';
+      el.style.background=p.color;
+      el.textContent=p.id;
+      el.setAttribute('data-piece', p.id);
+      el.setAttribute('data-row', p.row);
+      el.setAttribute('data-col', p.col);
+      el.setAttribute('data-orient', p.orient);
+      el.setAttribute('data-len', p.len);
+      el.addEventListener('click', function(ev){ ev.stopPropagation(); selectPiece(p); });
+      board.appendChild(el);
+    });
+
+    // exit
+    var ex=document.createElement('div');
+    ex.className='exit '+(mainOpen?'open':'closed');
+    ex.style.width=(CELL-8)+'px'; ex.style.height=CELL+'px';
+    ex.style.left=(px(COLS)+2)+'px'; ex.style.top=px(exitRow)+'px';
+    ex.setAttribute('data-exit', mainOpen?'open':'closed');
+    ex.textContent=mainOpen?'>':'X';
+    ex.addEventListener('click', function(){
+      ex.classList.add('active');
+      setTimeout(function(){ ex.classList.remove('active'); },200);
+    });
+    board.appendChild(ex);
+
+    // board sizing
+    board.style.width=(COLS*CELL+(COLS-1)*GAP)+'px';
+    board.style.height=(ROWS*CELL+(ROWS-1)*GAP)+'px';
+
+    // panel
+    document.getElementById('statusText').textContent = won ? 'Solved!' : (mainOpen ? 'Playing' : 'Gate Closed');
+    document.getElementById('statusText').className = 'status'+(won?' win':'');
+    document.getElementById('movesText').textContent=moves;
+    document.getElementById('historyText').textContent=history;
+    document.getElementById('aGateText').textContent=aOpen?'open':'closed';
+    document.getElementById('undoBtn').disabled=(undoStack.length===0);
+
+    updateState();
+  }
+
+  function onEmptyClick(){ if(selected){ selected=null; render(); } }
+
+  function updateState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      pieces:pieces.map(function(p){
+        return {id:p.id, orient:p.orient, len:p.len, row:p.row, col:p.col,
+                hero:!!p.hero, exited:!!p.exited};
+      }),
+      gate:{row:gateCell.row, col:gateCell.col, open:aOpen},
+      switches:switches.map(function(s){
+        return {row:s.row, col:s.col, kind:s.kind,
+                triggered:(s.kind==='main'?mainTriggered:aTriggered)};
+      }),
+      exit:{row:exitRow, col:COLS, open:mainOpen},
+      selected:selected,
+      moves:moves, history:history,
+      mainGateOpen:mainOpen, aGateOpen:aOpen,
+      status: won ? 'Solved!' : (mainOpen ? 'Playing' : 'Gate Closed'),
+      won:won
+    };
+  }
+
+  document.getElementById('undoBtn').addEventListener('click', undo);
+  document.getElementById('restartBtn').addEventListener('click', reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

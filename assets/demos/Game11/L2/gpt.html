@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game 11 Replica</title>
+<style>
+  :root{
+    --page:#edf7ee;
+    --green:#15764d;
+    --green2:#116a45;
+    --grid:#063a29;
+    --ink:#063521;
+    --yellow:#e9c24b;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--page);font-family:Arial, Helvetica, sans-serif;color:var(--ink)}
+  #game{
+    position:relative;
+    width:1280px;height:720px;
+    background:var(--page);
+    user-select:none;
+  }
+  .title{
+    position:absolute;left:282px;top:32px;
+    font-size:42px;line-height:1;font-weight:900;letter-spacing:.5px;
+    color:#0b3d29;
+    text-shadow:0 2px 0 rgba(255,255,255,.35);
+  }
+  .top-panel{
+    position:absolute;left:856px;top:34px;width:58px;height:42px;
+    border-radius:22px;background:#f4f7f3;
+    box-shadow:inset 0 -2px 0 rgba(0,0,0,.09), 0 1px 0 rgba(255,255,255,.6);
+    border:1px solid rgba(7,57,38,.08);
+    display:flex;align-items:center;justify-content:center;
+    color:#0e4b33;font-weight:800;font-size:13px;
+  }
+  .reset-btn{
+    position:absolute;left:922px;top:34px;width:76px;height:42px;
+    border:0;border-radius:22px;background:#073b28;color:#edf8ef;
+    box-shadow:inset 0 -2px 0 rgba(0,0,0,.25), 0 1px 0 rgba(255,255,255,.22);
+    font-size:13px;font-weight:900;letter-spacing:.2px;cursor:pointer;
+  }
+  .reset-btn:active{transform:translateY(1px)}
+  #board{
+    position:absolute;left:376px;top:106px;width:528px;height:528px;
+    padding:6px;border-radius:7px;background:#0a442f;
+    display:grid;grid-template-columns:repeat(6,86px);grid-template-rows:repeat(6,86px);
+    box-shadow:0 0 0 1px rgba(4,45,31,.85);
+  }
+  .cell{
+    position:relative;width:86px;height:86px;
+    background:linear-gradient(135deg,#1d7d51 0%,#126e48 100%);
+    border-right:2px solid #073923;border-bottom:2px solid #073923;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .cell:nth-child(6n){border-right:0}
+  .cell:nth-last-child(-n+6){border-bottom:0}
+  .piece{
+    width:50px;height:50px;border-radius:50%;position:absolute;left:18px;top:18px;
+    transition:none;
+  }
+  .piece.black{
+    background:radial-gradient(circle at 35% 30%,#1e241f 0%,#101711 44%,#07100a 78%);
+    box-shadow:inset 0 2px 4px rgba(255,255,255,.07), inset 0 -4px 8px rgba(0,0,0,.45), 0 1px 2px rgba(0,0,0,.35);
+  }
+  .piece.white{
+    background:radial-gradient(circle at 35% 30%,#ffffff 0%,#f4f6f3 45%,#dfe6df 82%);
+    box-shadow:inset 0 2px 4px rgba(255,255,255,.9), inset 0 -4px 8px rgba(0,0,0,.12), 0 1px 2px rgba(0,0,0,.18);
+  }
+  .hint{
+    width:16px;height:16px;border-radius:50%;position:absolute;left:35px;top:35px;
+    background:var(--yellow);box-shadow:0 1px 0 rgba(0,0,0,.16), inset 0 1px 0 rgba(255,255,255,.25);
+    pointer-events:none;
+  }
+  .footer{
+    position:absolute;left:0;right:0;top:660px;text-align:center;
+    color:#0b3f2a;font-size:25px;line-height:1;font-weight:900;
+    letter-spacing:.2px;
+  }
+  .footer span{display:inline-block;min-width:100px}
+</style>
+</head>
+<body>
+<div id="game" aria-label="Game 11">
+  <div class="title">Game 11</div>
+  <div class="top-panel" aria-hidden="true">Player</div>
+  <button class="reset-btn" id="resetButton" type="button">Reset</button>
+  <div id="board" role="grid" aria-label="6 by 6 reversi board"></div>
+  <div class="footer"><span id="statusText">Playing</span></div>
+</div>
+<script>
+(function(){
+  const ROWS = 6, COLS = 6;
+  const EMPTY = null;
+  const DIRS = [-1,0,1].flatMap(dr => [-1,0,1].map(dc => [dr,dc])).filter(([dr,dc]) => dr || dc);
+  const boardEl = document.getElementById('board');
+  const statusText = document.getElementById('statusText');
+  const resetButton = document.getElementById('resetButton');
+  const cells = [];
+  const state = {
+    rows: ROWS,
+    cols: COLS,
+    board: [],
+    currentPlayer: 'black',
+    legalMoves: [],
+    counts: {black:2, white:2},
+    moves: 0,
+    gameOver: false,
+    winner: null,
+    lastMove: null
+  };
+  window.__GAME_STATE__ = state;
+
+  function makeBoard(){
+    boardEl.innerHTML = '';
+    cells.length = 0;
+    for(let r=0;r<ROWS;r++){
+      cells[r] = [];
+      for(let c=0;c<COLS;c++){
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.row = String(r);
+        cell.dataset.col = String(c);
+        cell.dataset.state = 'empty';
+        cell.setAttribute('role','gridcell');
+        cell.addEventListener('click', () => onCellClick(r,c));
+        boardEl.appendChild(cell);
+        cells[r][c] = cell;
+      }
+    }
+  }
+
+  function resetGame(){
+    state.board = Array.from({length:ROWS}, () => Array(COLS).fill(EMPTY));
+    state.board[2][2] = 'white';
+    state.board[2][3] = 'black';
+    state.board[3][2] = 'black';
+    state.board[3][3] = 'white';
+    state.currentPlayer = 'black';
+    state.moves = 0;
+    state.gameOver = false;
+    state.winner = null;
+    state.lastMove = null;
+    updateLegalMoves();
+    render();
+  }
+
+  function inside(r,c){ return r>=0 && r<ROWS && c>=0 && c<COLS; }
+  function opponent(p){ return p === 'black' ? 'white' : 'black'; }
+
+  function flipsFor(player, r, c){
+    if(!inside(r,c) || state.board[r][c]) return [];
+    const other = opponent(player);
+    const flips = [];
+    for(const [dr,dc] of DIRS){
+      const run = [];
+      let rr = r + dr, cc = c + dc;
+      while(inside(rr,cc) && state.board[rr][cc] === other){
+        run.push([rr,cc]); rr += dr; cc += dc;
+      }
+      if(run.length && inside(rr,cc) && state.board[rr][cc] === player){
+        flips.push(...run);
+      }
+    }
+    return flips;
+  }
+
+  function legalMovesFor(player){
+    const moves = [];
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const flips = flipsFor(player,r,c);
+        if(flips.length) moves.push({row:r, col:c, flips:flips.map(([row,col]) => ({row,col}))});
+      }
+    }
+    return moves;
+  }
+
+  function updateCounts(){
+    let black = 0, white = 0;
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      if(state.board[r][c] === 'black') black++;
+      if(state.board[r][c] === 'white') white++;
+    }
+    state.counts = {black, white};
+  }
+
+  function updateLegalMoves(){
+    state.legalMoves = legalMovesFor(state.currentPlayer);
+    updateCounts();
+    if(!state.legalMoves.length){
+      state.gameOver = true;
+      if(state.counts.black > state.counts.white) state.winner = 'black';
+      else if(state.counts.white > state.counts.black) state.winner = 'white';
+      else state.winner = 'draw';
+    } else {
+      state.gameOver = false;
+      state.winner = null;
+    }
+  }
+
+  function applyMove(r,c){
+    const move = state.legalMoves.find(m => m.row === r && m.col === c);
+    if(!move) return false;
+    state.board[r][c] = state.currentPlayer;
+    for(const f of move.flips){ state.board[f.row][f.col] = state.currentPlayer; }
+    state.lastMove = {row:r, col:c, player:state.currentPlayer, flipped:move.flips};
+    state.moves += 1;
+    state.currentPlayer = opponent(state.currentPlayer);
+    updateLegalMoves();
+    return true;
+  }
+
+  function onCellClick(r,c){
+    if(state.gameOver){ resetGame(); return; }
+    if(applyMove(r,c)) render();
+  }
+
+  function render(){
+    const legalKey = new Set(state.legalMoves.map(m => `${m.row},${m.col}`));
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell = cells[r][c];
+        cell.innerHTML = '';
+        const piece = state.board[r][c];
+        const visualState = piece || (legalKey.has(`${r},${c}`) ? 'hint' : 'empty');
+        cell.dataset.state = visualState;
+        cell.dataset.piece = piece || '';
+        cell.dataset.legal = legalKey.has(`${r},${c}`) ? 'true' : 'false';
+        cell.className = 'cell' + (legalKey.has(`${r},${c}`) ? ' legal' : '') + (piece ? ' occupied' : '');
+        if(piece){
+          const p = document.createElement('div');
+          p.className = 'piece ' + piece;
+          p.dataset.color = piece;
+          cell.appendChild(p);
+        } else if(legalKey.has(`${r},${c}`)){
+          const h = document.createElement('div');
+          h.className = 'hint';
+          h.dataset.forPlayer = state.currentPlayer;
+          cell.appendChild(h);
+        }
+      }
+    }
+    statusText.textContent = 'Playing';
+    syncStateShape();
+  }
+
+  function syncStateShape(){
+    state.boardObjects = [];
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      state.boardObjects.push({row:r, col:c, piece:state.board[r][c], legal:state.legalMoves.some(m => m.row===r && m.col===c)});
+    }
+    state.legalMoves = state.legalMoves.map(m => ({row:m.row, col:m.col, flips:m.flips.map(f => ({row:f.row, col:f.col}))}));
+  }
+
+  makeBoard();
+  resetButton.addEventListener('click', resetGame);
+  window.addEventListener('keydown', () => {}, false);
+  resetGame();
+})();
+</script>
+</body>
+</html>

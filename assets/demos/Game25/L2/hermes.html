@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 25-2</title>
+<style>
+  :root{
+    --bg:#f3efe5;
+    --board:#e5ba65;
+    --board-edge:#d8a94f;
+    --line:#5a3d1c;
+    --obstacle:#4a3216;
+    --panel:#fef9ef;
+    --panel-border:#e3dccb;
+    --label:#8a7d68;
+    --value:#2b2620;
+    --btn:#e0dad0;
+    --win:#3f9a3f;
+    --err:#b5432f;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    font-family:"Segoe UI",Helvetica,Arial,sans-serif;
+    color:var(--value);
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1000px;margin:0 auto;padding:18px 20px 40px;}
+  .header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;}
+  .title{font-size:40px;font-weight:800;color:#241f19;letter-spacing:.5px;}
+  .restart{
+    background:var(--btn);
+    border:1px solid #cfc7b7;
+    border-radius:12px;
+    padding:10px 20px;
+    font-size:16px;
+    color:#2b2620;
+    cursor:pointer;
+  }
+  .restart:hover{background:#d6cfbf;}
+  .status{
+    background:var(--panel);
+    border:1px solid var(--panel-border);
+    border-radius:14px;
+    padding:14px 20px;
+    display:flex;
+    align-items:center;
+    gap:34px;
+    font-size:18px;
+    margin-bottom:18px;
+    box-shadow:0 1px 2px rgba(0,0,0,.03);
+  }
+  .field .label{color:var(--label);margin-right:6px;}
+  .field .val{color:var(--value);font-weight:600;}
+  .msg{margin-left:auto;color:var(--label);font-size:17px;}
+  .msg.error{color:var(--err);font-weight:600;}
+  .msg.win{color:var(--win);font-weight:700;}
+
+  .board-wrap{display:flex;justify-content:center;}
+  .board{
+    position:relative;
+    background:radial-gradient(circle at 50% 40%, #ebc271 0%, #e5ba65 55%, #d8a94f 100%);
+    border-radius:14px;
+    box-shadow:0 6px 18px rgba(120,80,20,.18);
+    padding:0;
+  }
+  /* grid lines drawn via pseudo elements per line for decoration; intersections are DOM cells */
+  .point{
+    position:absolute;
+    width:70px;height:70px;
+    transform:translate(-50%,-50%);
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;
+    background:transparent;
+    border:0;padding:0;
+  }
+  .point.locked{cursor:default;}
+  .line-h,.line-v{position:absolute;background:var(--line);}
+  .line-h{height:2px;}
+  .line-v{width:2px;}
+  .star{
+    position:absolute;width:12px;height:12px;border-radius:50%;
+    background:#3a260f;transform:translate(-50%,-50%);pointer-events:none;
+  }
+  .stone{
+    width:62px;height:62px;border-radius:50%;
+    pointer-events:none;
+  }
+  .stone.black{
+    background:radial-gradient(circle at 36% 32%, #6a6a6a 0%, #3a3a3a 45%, #1c1c1c 100%);
+    box-shadow:0 3px 5px rgba(0,0,0,.35);
+  }
+  .stone.white{
+    background:radial-gradient(circle at 36% 32%, #ffffff 0%, #f4f4f0 55%, #d8d6cc 100%);
+    box-shadow:0 3px 5px rgba(0,0,0,.25);
+  }
+  .obstacle{
+    width:60px;height:60px;border-radius:8px;
+    background:var(--obstacle);
+    background-image:repeating-linear-gradient(45deg, rgba(255,255,255,.06) 0 4px, rgba(0,0,0,.10) 4px 8px);
+    box-shadow:0 2px 3px rgba(0,0,0,.3);
+    pointer-events:none;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div class="title">Game 25-2</div>
+    <button class="restart" id="restartBtn">Restart</button>
+  </div>
+  <div class="status">
+    <div class="field"><span class="label">Current:</span><span class="val" id="curVal">Black</span></div>
+    <div class="field"><span class="label">Status:</span><span class="val" id="statusVal">Playing</span></div>
+    <div class="field"><span class="label">Target:</span><span class="val" id="targetVal">4</span></div>
+    <div class="msg" id="msg">Black to move</div>
+  </div>
+  <div class="board-wrap">
+    <div class="board" id="board"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const N = 9;              // 9x9 intersections (0..8)
+  const TARGET = 4;
+  const CELL = 83;          // px spacing between lines
+  const MARGIN = 42;        // board margin around outer lines
+  const OBSTACLES = [[2,4],[4,2],[4,6],[6,4]];   // [row,col]
+  const STARS = [[2,2],[2,6],[6,2],[6,6],[4,4]]; // hoshi
+
+  const boardEl = document.getElementById('board');
+  const curVal = document.getElementById('curVal');
+  const statusVal = document.getElementById('statusVal');
+  const msg = document.getElementById('msg');
+  const restartBtn = document.getElementById('restartBtn');
+
+  const boardPx = MARGIN*2 + CELL*(N-1);
+  boardEl.style.width = boardPx + 'px';
+  boardEl.style.height = boardPx + 'px';
+
+  let state; // grid[r][c] = null | 'black' | 'white'
+
+  function isObstacle(r,c){ return OBSTACLES.some(o=>o[0]===r && o[1]===c); }
+
+  function coord(i){ return MARGIN + i*CELL; }
+
+  function buildStatic(){
+    boardEl.innerHTML='';
+    // grid lines (decorative)
+    for(let i=0;i<N;i++){
+      const h=document.createElement('div'); h.className='line-h';
+      h.style.left=MARGIN+'px'; h.style.top=(coord(i)-1)+'px'; h.style.width=(CELL*(N-1))+'px';
+      boardEl.appendChild(h);
+      const v=document.createElement('div'); v.className='line-v';
+      v.style.top=MARGIN+'px'; v.style.left=(coord(i)-1)+'px'; v.style.height=(CELL*(N-1))+'px';
+      boardEl.appendChild(v);
+    }
+    // star points (decorative)
+    STARS.forEach(([r,c])=>{
+      const s=document.createElement('div'); s.className='star';
+      s.style.left=coord(c)+'px'; s.style.top=coord(r)+'px';
+      boardEl.appendChild(s);
+    });
+    // interactive intersection points (DOM per intersection)
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const p=document.createElement('button');
+        p.className='point';
+        p.style.left=coord(c)+'px';
+        p.style.top=coord(r)+'px';
+        p.dataset.row=r;
+        p.dataset.col=c;
+        p.setAttribute('aria-label','r'+r+'c'+c);
+        p.addEventListener('click',()=>onPointClick(r,c));
+        if(isObstacle(r,c)){
+          const o=document.createElement('div'); o.className='obstacle'; o.dataset.type='obstacle';
+          p.appendChild(o);
+          p.dataset.state='obstacle';
+        } else {
+          p.dataset.state='empty';
+        }
+        boardEl.appendChild(p);
+      }
+    }
+  }
+
+  function pointAt(r,c){
+    return boardEl.querySelector('.point[data-row="'+r+'"][data-col="'+c+'"]');
+  }
+
+  function newGame(){
+    state = {
+      rows:N, cols:N, target:TARGET,
+      current:'black',
+      grid: Array.from({length:N},()=>Array(N).fill(null)),
+      obstacles: OBSTACLES.map(o=>({row:o[0],col:o[1]})),
+      status:'playing',      // 'playing' | 'black_wins' | 'white_wins'
+      winner:null,
+      message:'',
+      messageType:'info',
+      stones:[]
+    };
+    // clear stones from DOM
+    boardEl.querySelectorAll('.point').forEach(p=>{
+      const r=+p.dataset.row, c=+p.dataset.col;
+      if(isObstacle(r,c)){ p.dataset.state='obstacle'; }
+      else { p.dataset.state='empty'; p.innerHTML=''; p.classList.remove('locked'); }
+    });
+    setMessage('Black to move','info');
+    render();
+    exposeState();
+  }
+
+  function setMessage(text,type){
+    state.message=text; state.messageType=type;
+    msg.textContent=text;
+    msg.className='msg'+(type==='error'?' error':(type==='win'?' win':''));
+  }
+
+  function placeStone(r,c,color){
+    const p=pointAt(r,c);
+    const s=document.createElement('div');
+    s.className='stone '+color;
+    s.dataset.color=color;
+    p.appendChild(s);
+    p.dataset.state=color;
+  }
+
+  function checkWin(r,c,color){
+    const dirs=[[0,1],[1,0],[1,1],[1,-1]];
+    for(const [dr,dc] of dirs){
+      let count=1;
+      for(const sign of [1,-1]){
+        let rr=r+dr*sign, cc=c+dc*sign;
+        while(rr>=0&&rr<N&&cc>=0&&cc<N&&state.grid[rr][cc]===color){
+          count++; rr+=dr*sign; cc+=dc*sign;
+        }
+      }
+      if(count>=TARGET) return true;
+    }
+    return false;
+  }
+
+  function onPointClick(r,c){
+    if(state.status!=='playing') return;            // E3: locked after win
+    if(isObstacle(r,c)){                             // E1
+      setMessage('Illegal move: that intersection is blocked.','error');
+      exposeState(); return;
+    }
+    if(state.grid[r][c]!==null){                     // E2
+      setMessage('Illegal move: choose an empty intersection.','error');
+      exposeState(); return;
+    }
+    const color=state.current;
+    state.grid[r][c]=color;
+    placeStone(r,c,color);
+    if(checkWin(r,c,color)){
+      state.status = color==='black'?'black_wins':'white_wins';
+      state.winner = color;
+      const label = color==='black'?'Black wins!':'White wins!';
+      statusVal.textContent=label;
+      setMessage(label,'win');
+      lockBoard();
+    } else {
+      state.current = color==='black'?'white':'black';
+      const nextLabel = state.current==='black'?'Black':'White';
+      setMessage(nextLabel+' to move','info');       // C4: clears prior error
+    }
+    render();
+    exposeState();
+  }
+
+  function lockBoard(){
+    boardEl.querySelectorAll('.point').forEach(p=>p.classList.add('locked'));
+  }
+
+  function render(){
+    curVal.textContent = state.current==='black'?'Black':'White';
+    if(state.status==='playing'){
+      statusVal.textContent='Playing';
+    }
+  }
+
+  function exposeState(){
+    const stones=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      if(state.grid[r][c]) stones.push({row:r,col:c,color:state.grid[r][c]});
+    }
+    window.__GAME_STATE__={
+      rows:state.rows,
+      cols:state.cols,
+      target:state.target,
+      current:state.current,
+      status:state.status,          // 'playing' | 'black_wins' | 'white_wins'
+      winner:state.winner,
+      obstacles:state.obstacles.map(o=>({row:o.row,col:o.col})),
+      stars:STARS.map(s=>({row:s[0],col:s[1]})),
+      stones:stones,
+      grid:state.grid.map(row=>row.map(v=>v)),
+      message:state.message,
+      messageType:state.messageType,
+      gameOver:state.status!=='playing'
+    };
+  }
+
+  restartBtn.addEventListener('click',()=>{ newGame(); });
+
+  buildStatic();
+  newGame();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Game2-5</title>
+<style>
+  :root{
+    --bg:#f0f4f8; --cell:#eef2f7; --cellborder:#d7dee8;
+    --E:#0891b2; --U:#0d9488; --A:#0f766e; --B:#ea580c; --R:#dc2626;
+    --F:#be185d; --C:#7c3aee; --L:#7f1d1d; --D:#4b5563; --T:#2563eb;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1e293b;}
+  .wrap{max-width:1120px;margin:0 auto;padding:100px 40px 40px;}
+  .title{font-size:26px;font-weight:600;margin:0 0 20px;}
+  .topbar{position:absolute;top:100px;right:40px;display:flex;gap:12px;}
+  button.ctl{border:none;border-radius:10px;padding:14px 22px;font-size:15px;font-weight:600;cursor:pointer;}
+  #undo{background:#94a3b8;color:#fff;}
+  #undo.enabled{background:#1e293b;}
+  #undo:not(.enabled){cursor:default;}
+  #restart{background:#1e293b;color:#fff;}
+  .layout{display:flex;gap:40px;align-items:flex-start;}
+  .boardZone{position:relative;}
+  #board{position:relative;display:grid;grid-template-columns:repeat(7,62px);grid-template-rows:repeat(7,62px);gap:5px;}
+  .cell{background:var(--cell);border:1px solid var(--cellborder);border-radius:8px;}
+  .cell.switch{background:repeating-linear-gradient(45deg,#dbe3f4,#dbe3f4 5px,#eef3fb 5px,#eef3fb 10px);border-color:#c3d0e6;}
+  .cell.switch.active{background:#c9e5d9;border-color:#7cc4a3;}
+  .gate{background:#d9caf0;border:1px solid #c3b0e6;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:700;color:#6b46c1;font-size:20px;}
+  .gate.open{background:#c9e5d9;border-color:#5aa17f;color:#2f6d4f;font-size:13px;}
+  .exit{position:absolute;width:52px;height:52px;border:2px solid #ef4444;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#ef4444;font-weight:700;font-size:22px;background:transparent;}
+  .block{position:absolute;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:22px;cursor:pointer;user-select:none;transition:none;box-shadow:inset 0 0 0 0 transparent;}
+  .block.locked{cursor:default;}
+  .block .lock{position:absolute;bottom:5px;font-size:9px;font-weight:700;letter-spacing:1px;}
+  .block.sel{outline:4px solid #f4c020;outline-offset:1px;z-index:5;}
+  .anchor{position:absolute;border:2px dashed #1e3a5f;border-radius:6px;background:rgba(30,58,95,.18);pointer-events:none;z-index:6;}
+  .ghost{position:absolute;border:2px dashed #3b82f6;border-radius:8px;background:rgba(59,130,246,.10);pointer-events:none;z-index:4;cursor:pointer;}
+  .status{padding-top:2px;min-width:260px;border-left:1px solid #e2e8f0;padding-left:26px;}
+  .status .lbl{font-size:12px;letter-spacing:1px;color:#94a3b8;font-weight:600;}
+  .status h2{font-size:24px;margin:6px 0 18px;font-weight:600;}
+  .status .row{margin:10px 0;font-size:15px;color:#334155;}
+  .num{color:#2563eb;font-weight:600;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 class="title">Game2-5</h1>
+  <div class="topbar">
+    <button id="undo" class="ctl">Undo</button>
+    <button id="restart" class="ctl">Restart</button>
+  </div>
+  <div class="layout">
+    <div class="boardZone">
+      <div id="board"></div>
+      <div class="exit" id="exit">X</div>
+    </div>
+    <div class="status">
+      <div class="lbl">STATUS</div>
+      <h2 id="gateTitle">Gate Closed</h2>
+      <div class="row">Moves: <span class="num" id="moves">0</span> / 42</div>
+      <div class="row" id="flags">A:closed | D:locked | History: 0</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const N=7, SIZE=62, GAP=5, STEP=SIZE+GAP;
+  const board=document.getElementById('board');
+
+  // initial block definitions (0-based row,col; orientation h/v; len)
+  const INIT=[
+    {id:'E',color:'--E',r:1,c:0,len:3,dir:'h',locked:true},
+    {id:'U',color:'--U',r:2,c:0,len:2,dir:'h',locked:true},
+    {id:'A',color:'--A',r:2,c:2,len:2,dir:'v',locked:true},
+    {id:'R',color:'--R',r:3,c:0,len:2,dir:'h',locked:true},
+    {id:'B',color:'--B',r:1,c:4,len:3,dir:'v',locked:false},
+    {id:'F',color:'--F',r:4,c:4,len:2,dir:'h',locked:false},
+    {id:'L',color:'--L',r:4,c:6,len:2,dir:'v',locked:false},
+    {id:'C',color:'--C',r:5,c:4,len:2,dir:'h',locked:false},
+    {id:'D',color:'--D',r:5,c:2,len:2,dir:'v',locked:true,lock:true},
+    {id:'T',color:'--T',r:6,c:3,len:2,dir:'h',locked:false},
+  ];
+  const SWITCHES=[{r:2,c:3,gate:'A'},{r:6,c:5,gate:'D'}];
+  const GATE={r:3,c:3};   // "A" door marker cell
+  const EXIT={r:3};        // exit at row 3, right of grid
+
+  let blocks, history, switchesOn, gates, moves, selected;
+  let destMap={};
+
+  function deepInit(){
+    blocks=INIT.map(b=>Object.assign({},b));
+    history=[];
+    switchesOn={A:false,D:false};
+    gates={A:false,D:false}; // false=closed/locked
+    moves=0;
+    selected=null;
+  }
+
+  // build static cells
+  const cellEls={};
+  function buildCells(){
+    board.innerHTML='';
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const d=document.createElement('div');
+      d.className='cell';
+      d.dataset.r=r; d.dataset.c=c;
+      const sw=SWITCHES.find(s=>s.r===r&&s.c===c);
+      if(sw){d.classList.add('switch');d.dataset.switch=sw.gate;}
+      board.appendChild(d);
+      cellEls[r+'_'+c]=d;
+    }
+  }
+  buildCells();
+  // position exit relative to board
+  const exitEl=document.getElementById('exit');
+  function placeExit(){
+    exitEl.style.left=(N*STEP+8)+'px';
+    exitEl.style.top=(EXIT.r*STEP+ (SIZE-52)/2)+'px';
+  }
+
+  function cellsOf(b){
+    const arr=[];
+    for(let i=0;i<b.len;i++){
+      if(b.dir==='h') arr.push([b.r,b.c+i]); else arr.push([b.r+i,b.c]);
+    }
+    return arr;
+  }
+  function occupied(exceptId){
+    const set=new Set();
+    for(const b of blocks){ if(b.id===exceptId)continue; for(const [r,c] of cellsOf(b)) set.add(r+'_'+c); }
+    return set;
+  }
+  function passable(r,c){
+    // gate cell A is passable only when open
+    if(r===GATE.r&&c===GATE.c) return gates.A;
+    return true;
+  }
+  function switchAt(r,c){ return SWITCHES.find(s=>s.r===r&&s.c===c); }
+
+  // reachable destination positions (as block top-left placements) for a movable block
+  function reachable(b){
+    if(b.locked) return [];
+    const occ=occupied(b.id);
+    const res=[];
+    const dr=b.dir==='v'?1:0, dc=b.dir==='h'?1:0;
+    for(const sgn of [-1,1]){
+      let r=b.r, c=b.c;
+      while(true){
+        const nr=r+sgn*dr, nc=c+sgn*dc;
+        // leading cell that would be newly occupied
+        const lead = sgn>0 ? [nr+dr*(b.len-1), nc+dc*(b.len-1)] : [nr,nc];
+        if(lead[0]<0||lead[0]>=N||lead[1]<0||lead[1]>=N) break;
+        if(occ.has(lead[0]+'_'+lead[1])) break;
+        if(!passable(lead[0],lead[1])) break;
+        // cannot land on a switch's own cell? switches ARE walls for landing (observed T couldn't sit? actually T DID sit on switch to trigger)
+        // Observed: T could move onto the (6,5) switch to trigger it -> switch is a valid landing that triggers gate.
+        r=nr; c=nc;
+        res.push({r,c});
+      }
+    }
+    return res;
+  }
+
+  const blockEls={};
+  function render(){
+    // remove old block/ghost/anchor overlays
+    document.querySelectorAll('.block,.ghost,.anchor,.gate').forEach(e=>e.remove());
+    // gate marker
+    const g=document.createElement('div');
+    g.className='gate'+(gates.A?' open':'');
+    g.style.width=SIZE+'px';g.style.height=SIZE+'px';
+    g.style.position='absolute';
+    g.style.left=(GATE.c*STEP)+'px';g.style.top=(GATE.r*STEP)+'px';
+    g.textContent=gates.A?'open':'A';
+    g.dataset.gate='A';
+    board.appendChild(g);
+    // switches active styling
+    for(const s of SWITCHES){
+      const el=cellEls[s.r+'_'+s.c];
+      if(switchesOn[s.gate]) el.classList.add('active'); else el.classList.remove('active');
+    }
+    // blocks
+    for(const b of blocks){
+      const el=document.createElement('div');
+      el.className='block'+(b.locked?' locked':'')+(selected===b.id?' sel':'');
+      el.dataset.id=b.id;
+      el.dataset.row=b.r; el.dataset.col=b.c; el.dataset.dir=b.dir; el.dataset.len=b.len;
+      el.dataset.locked=b.locked?'1':'0';
+      const w=(b.dir==='h'?b.len:1), h=(b.dir==='v'?b.len:1);
+      el.style.width=(w*SIZE+(w-1)*GAP)+'px';
+      el.style.height=(h*SIZE+(h-1)*GAP)+'px';
+      el.style.left=(b.c*STEP)+'px';
+      el.style.top=(b.r*STEP)+'px';
+      el.style.background='var('+b.color+')';
+      el.textContent=b.id;
+      if(b.lock){const lk=document.createElement('span');lk.className='lock';lk.textContent='LOCK';el.appendChild(lk);}
+      board.appendChild(el);
+      blockEls[b.id]=el;
+    }
+    // selection overlays
+    destMap={};
+    if(selected){
+      const b=blocks.find(x=>x.id===selected);
+      // anchor (a dashed cell inside the block)
+      const anc=b.dir==='h'?(b.c+(b.len>1?1:0)):b.c, anr=b.dir==='v'?(b.r+(b.len>1?1:0)):b.r;
+      const an=document.createElement('div');
+      an.className='anchor';
+      an.style.width=(SIZE-14)+'px';an.style.height=(SIZE-14)+'px';
+      an.style.left=(anc*STEP+7)+'px';an.style.top=(anr*STEP+7)+'px';
+      board.appendChild(an);
+      // ghosts for reachable; record dest cell -> placement
+      for(const pos of reachable(b)){
+        for(let i=0;i<b.len;i++){
+          const rr=b.dir==='v'?pos.r+i:pos.r, cc=b.dir==='h'?pos.c+i:pos.c;
+          const key=rr+'_'+cc;
+          destMap[key]={r:pos.r,c:pos.c};
+          const gh=document.createElement('div');
+          gh.className='ghost';
+          gh.style.width=SIZE+'px';gh.style.height=SIZE+'px';
+          gh.style.left=(cc*STEP)+'px';gh.style.top=(rr*STEP)+'px';
+          gh.dataset.destR=pos.r;gh.dataset.destC=pos.c;
+          board.appendChild(gh);
+        }
+      }
+    }
+    placeExit();
+    updateStatus();
+    updateState();
+  }
+
+  function selectBlock(id){
+    selected=id;
+    render();
+  }
+
+  function moveTo(id,r,c){
+    const b=blocks.find(x=>x.id===id);
+    if(b.locked) return;
+    if(b.r===r&&b.c===c) return;
+    history.push(blocks.map(x=>Object.assign({},x)).concat([{__sw:Object.assign({},switchesOn),__ga:Object.assign({},gates)}]));
+    b.r=r;b.c=c;
+    moves++;
+    checkSwitches();
+    selected=id;
+    render();
+  }
+
+  function checkSwitches(){
+    for(const s of SWITCHES){
+      // a block covering the switch cell triggers it (latching)
+      let covered=false;
+      for(const b of blocks){ for(const [r,c] of cellsOf(b)){ if(r===s.r&&c===s.c){covered=true;} } }
+      if(covered && !switchesOn[s.gate]){
+        switchesOn[s.gate]=true;
+        gates[s.gate]=true; // open the corresponding gate/lock
+      }
+    }
+  }
+
+  function undo(){
+    if(history.length===0) return;
+    const snap=history.pop();
+    const meta=snap.pop();
+    blocks=snap.map(x=>Object.assign({},x));
+    switchesOn=Object.assign({},meta.__sw);
+    gates=Object.assign({},meta.__ga);
+    moves=Math.max(0,moves-1);
+    selected=null;
+    render();
+  }
+
+  function restart(){ deepInit(); render(); }
+
+  function updateStatus(){
+    document.getElementById('moves').textContent=moves;
+    const aState=gates.A?'open':'closed';
+    const dState=gates.D?'open':'locked';
+    document.getElementById('flags').textContent=`A:${aState} | D:${dState} | History: ${history.length}`;
+    const allOpen=gates.A&&gates.D;
+    document.getElementById('gateTitle').textContent=allOpen?'Gate Open':'Gate Closed';
+    const undoBtn=document.getElementById('undo');
+    if(history.length>0) undoBtn.classList.add('enabled'); else undoBtn.classList.remove('enabled');
+  }
+
+  function updateState(){
+    window.__GAME_STATE__={
+      rows:N, cols:N, movesMax:42, moves:moves, history:history.length,
+      gateTitle:(gates.A&&gates.D)?'Gate Open':'Gate Closed',
+      gates:{A:gates.A?'open':'closed', D:gates.D?'open':'locked'},
+      switches:SWITCHES.map(s=>({row:s.r,col:s.c,gate:s.gate,active:!!switchesOn[s.gate]})),
+      gateMarker:{row:GATE.r,col:GATE.c,open:gates.A,label:'A'},
+      exit:{row:EXIT.r,side:'right'},
+      selected:selected,
+      blocks:blocks.map(b=>({
+        id:b.id,row:b.r,col:b.c,len:b.len,dir:b.dir,locked:!!b.locked,
+        cells:cellsOf(b).map(([r,c])=>({row:r,col:c}))
+      })),
+      won:false
+    };
+  }
+
+  document.getElementById('undo').addEventListener('click',undo);
+  document.getElementById('restart').addEventListener('click',restart);
+  board.addEventListener('click',function(ev){
+    const bl=ev.target.closest('.block');
+    if(bl){ selectBlock(bl.dataset.id); return; }
+    // figure out clicked cell from coordinates
+    const rect=board.getBoundingClientRect();
+    const x=ev.clientX-rect.left, y=ev.clientY-rect.top;
+    const c=Math.floor(x/STEP), r=Math.floor(y/STEP);
+    if(selected && destMap[r+'_'+c]){ const d=destMap[r+'_'+c]; moveTo(selected,d.r,d.c); return; }
+    selected=null; render();
+  });
+
+  deepInit();
+  render();
+})();
+</script>
+</body>
+</html>

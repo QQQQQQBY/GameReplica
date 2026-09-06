@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 1024 — Nonogram</title>
+<style>
+  :root{
+    --bg:#eef2f6;
+    --card:#f4f7fb;
+    --navy:#243b53;
+    --clue:#64748b;
+    --fill:#111827;
+    --gridline:#64748b;
+    --dark:#1f2937;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{height:100%;}
+  body{
+    background:var(--bg);
+    font-family:"Segoe UI",Arial,Helvetica,sans-serif;
+    position:relative;
+    overflow:hidden;
+  }
+  /* ---- top-left title badge ---- */
+  .title-badge{
+    position:absolute;left:60px;top:112px;
+    color:var(--navy);
+    font-weight:800;
+    font-size:30px;
+    letter-spacing:.5px;
+    line-height:1.1;
+    user-select:none;
+  }
+  .title-badge .sub{
+    display:block;font-size:14px;font-weight:600;color:var(--clue);margin-top:2px;
+  }
+  /* ---- right attribution + controls ---- */
+  .side{
+    position:absolute;left:1000px;top:110px;width:230px;
+    user-select:none;
+  }
+  .by-badge{
+    display:inline-block;
+    background:var(--navy);color:#fff;
+    font-weight:700;font-size:15px;
+    padding:10px 16px;border-radius:8px;
+    margin-bottom:14px;
+  }
+  .reset-btn{
+    display:flex;align-items:center;justify-content:center;
+    width:176px;height:46px;
+    background:#0f172a;border:3px solid #93c5fd;border-radius:10px;
+    cursor:pointer;
+  }
+  .reset-btn svg{width:22px;height:22px;stroke:#fff;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;}
+  .solved-msg{
+    margin-top:46px;
+    color:var(--dark);
+    font-size:34px;font-weight:800;letter-spacing:.5px;
+    display:none;align-items:center;gap:8px;
+  }
+  .solved-msg.show{display:flex;}
+  .solved-msg .check{color:var(--dark);font-size:34px;line-height:1;}
+  /* ---- nonogram grid ---- */
+  .board{
+    position:absolute;left:72px;top:227px;
+    user-select:none;
+  }
+  .grid{position:relative;background:var(--gridline);width:436px;height:380px;}
+  .cell{
+    position:absolute;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .corner{background:var(--bg);left:0;top:0;width:104px;height:48px;}
+  .colhdr,.rowhdr{
+    background:var(--navy);color:var(--clue);
+    font-weight:700;
+  }
+  .colhdr{
+    top:0;height:48px;width:46px;
+    flex-direction:column;justify-content:center;
+    font-size:15px;line-height:1.0;
+  }
+  .rowhdr{
+    left:0;width:104px;height:47px;
+    flex-direction:row;justify-content:center;align-items:center;
+    font-size:15px;gap:9px;
+  }
+  .colhdr span,.rowhdr span{display:block;}
+  .body-cell{
+    width:46px;height:46px;
+    background:var(--card);
+    cursor:pointer;
+    transition:none;
+  }
+  .body-cell.filled{background:var(--fill);}
+  .board.locked .body-cell{cursor:default;}
+</style>
+</head>
+<body>
+  <div class="title-badge">Game 1024<span class="sub">nonogram puzzle</span></div>
+
+  <div class="side">
+    <div class="by-badge">by 1024</div>
+    <div class="reset-btn" id="resetBtn" title="Reset">
+      <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+    </div>
+    <div class="solved-msg" id="solvedMsg"><span class="check">&#10003;</span>Solved!</div>
+  </div>
+
+  <div class="board" id="board">
+    <div class="grid" id="grid"></div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  var N = 7;
+  // Clues (from observation)
+  var COL_CLUES = [[2,2],[2,2],[3],[3],[3],[2,2],[2,2]];
+  var ROW_CLUES = [[1,1],[2,2],[5],[3],[5],[2,2],[1,1]];
+  // Hidden solution (1 = filled), 0-based [row][col]
+  var SOLUTION = [
+    [1,0,0,0,0,0,1],
+    [1,1,0,0,0,1,1],
+    [0,1,1,1,1,1,0],
+    [0,0,1,1,1,0,0],
+    [0,1,1,1,1,1,0],
+    [1,1,0,0,0,1,1],
+    [1,0,0,0,0,0,1]
+  ];
+
+  var gridEl = document.getElementById('grid');
+  var boardEl = document.getElementById('board');
+  var solvedMsg = document.getElementById('solvedMsg');
+  var resetBtn = document.getElementById('resetBtn');
+
+  // state[row][col] : 0 empty, 1 filled
+  var state = [];
+  var won = false;
+
+  function initState(){
+    state = [];
+    for (var r=0;r<N;r++){ state.push(new Array(N).fill(0)); }
+    won = false;
+  }
+
+  // Geometry (px, relative to .board at left:72,top:227)
+  // column headers: y 0..48, body col c starts x = 106 + c*47 (2px header gap, 1px cell gap)
+  // row headers: x 0..104, body row r starts y = 50 + r*47
+  // Match original exact box positions (relative to board at left:72,top:227).
+  // body col c occupies x=106..151 (46px), gap 1, next 153..198...  (bodyX = 106 + c*47)
+  // body row r occupies y=50..94 (45px), gap 2, next 97..141...      (bodyY = 50 + r*47)
+  function bodyX(c){ return 106 + c*47; }
+  function bodyY(r){ return 50 + r*47; }
+
+  function buildGrid(){
+    gridEl.innerHTML = '';
+    // top-left corner
+    var corner = document.createElement('div');
+    corner.className = 'cell corner';
+    corner.setAttribute('data-corner','true');
+    gridEl.appendChild(corner);
+    // column headers
+    for (var c=0;c<N;c++){
+      var ch = document.createElement('div');
+      ch.className = 'cell colhdr';
+      ch.setAttribute('data-col', c);
+      ch.style.left = bodyX(c) + 'px';
+      COL_CLUES[c].forEach(function(num){
+        var s = document.createElement('span');
+        s.textContent = num;
+        ch.appendChild(s);
+      });
+      gridEl.appendChild(ch);
+    }
+    // rows: row-header + 7 body cells
+    for (var r=0;r<N;r++){
+      var rh = document.createElement('div');
+      rh.className = 'cell rowhdr';
+      rh.setAttribute('data-row', r);
+      rh.style.top = bodyY(r) + 'px';
+      ROW_CLUES[r].forEach(function(num){
+        var s = document.createElement('span');
+        s.textContent = num;
+        rh.appendChild(s);
+      });
+      gridEl.appendChild(rh);
+      for (var c2=0;c2<N;c2++){
+        var cell = document.createElement('div');
+        cell.className = 'cell body-cell';
+        cell.setAttribute('data-row', r);
+        cell.setAttribute('data-col', c2);
+        cell.setAttribute('data-state', 'empty');
+        cell.style.left = bodyX(c2) + 'px';
+        cell.style.top = bodyY(r) + 'px';
+        (function(rr,cc,el){
+          el.addEventListener('click', function(){ onCellClick(rr,cc); });
+        })(r,c2,cell);
+        gridEl.appendChild(cell);
+      }
+    }
+  }
+
+  function cellEl(r,c){
+    return gridEl.querySelector('.body-cell[data-row="'+r+'"][data-col="'+c+'"]');
+  }
+
+  function onCellClick(r,c){
+    if (won) return;               // board locked after win
+    state[r][c] = state[r][c] ? 0 : 1;
+    render();
+    checkWin();
+  }
+
+  function render(){
+    for (var r=0;r<N;r++){
+      for (var c=0;c<N;c++){
+        var el = cellEl(r,c);
+        if (state[r][c]){
+          el.classList.add('filled');
+          el.setAttribute('data-state','filled');
+        } else {
+          el.classList.remove('filled');
+          el.setAttribute('data-state','empty');
+        }
+      }
+    }
+    solvedMsg.classList.toggle('show', won);
+    boardEl.classList.toggle('locked', won);
+    updateGameState();
+  }
+
+  function checkWin(){
+    for (var r=0;r<N;r++){
+      for (var c=0;c<N;c++){
+        if (state[r][c] !== SOLUTION[r][c]) return;
+      }
+    }
+    won = true;
+    render();
+  }
+
+  function filledCells(){
+    var out = [];
+    for (var r=0;r<N;r++) for (var c=0;c<N;c++) if (state[r][c]) out.push({row:r,col:c});
+    return out;
+  }
+
+  function updateGameState(){
+    window.__GAME_STATE__ = {
+      rows: N,
+      cols: N,
+      colClues: COL_CLUES.map(function(a){return a.slice();}),
+      rowClues: ROW_CLUES.map(function(a){return a.slice();}),
+      grid: state.map(function(row){return row.slice();}), // 0 empty, 1 filled
+      filled: filledCells(),
+      filledCount: filledCells().length,
+      won: won
+    };
+  }
+
+  function reset(){
+    initState();
+    render();
+  }
+
+  resetBtn.addEventListener('click', function(){ reset(); });
+
+  // expose a reset for external harness parity with server /reset (page reload also works)
+  window.__RESET__ = reset;
+
+  initState();
+  buildGrid();
+  render();
+})();
+</script>
+</body>
+</html>

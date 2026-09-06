@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Game13-4</title>
+  <style>
+    :root { --ink: #1f2937; --muted: #667085; --line: #cbd5e1; --paper: #f4f7fb; --rod: #94a3b8; --sel: #b45309; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #eef2f6; color: var(--ink); font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    main { width: min(96vw, 900px); padding: 24px; }
+    .topbar { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 18px; }
+    h1 { margin: 0; font-size: 30px; line-height: 1.1; letter-spacing: 0; }
+    button { border: 0; border-radius: 8px; background: #243b53; color: white; padding: 10px 14px; font: inherit; font-weight: 800; cursor: pointer; }
+    .layout { display: grid; grid-template-columns: auto 190px; gap: 24px; align-items: start; }
+    #board { display: flex; align-items: flex-end; gap: 14px; padding: 12px 6px 4px; }
+    .peg { position: relative; width: 160px; height: 214px; display: flex; flex-direction: column-reverse; justify-content: flex-start; align-items: center; gap: 3px; cursor: pointer; border: 2px solid transparent; border-radius: 10px; padding-bottom: 16px; background: var(--paper); }
+    .peg:hover { border-color: var(--line); }
+    .peg.selected { border-color: var(--sel); background: #fdf3e3; }
+    .peg::before { content: ""; position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); width: 8px; height: 176px; background: var(--rod); border-radius: 4px 4px 0 0; }
+    .peg::after { content: ""; position: absolute; bottom: 6px; left: 6%; width: 88%; height: 8px; background: var(--rod); border-radius: 4px; }
+    .disk { position: relative; z-index: 1; height: 26px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 13px; font-weight: 800; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.18); }
+    .peg-labels { display: flex; gap: 14px; padding: 6px 6px 0; }
+    .peg-label { width: 160px; text-align: center; font-size: 15px; font-weight: 800; color: var(--muted); }
+    .peg-label .goal { color: #0f766e; }
+    .panel { border-left: 1px solid var(--line); padding-left: 18px; }
+    .label { margin: 0 0 6px; color: var(--muted); font-size: 13px; font-weight: 900; text-transform: uppercase; }
+    .status { margin: 0 0 14px; font-size: 24px; font-weight: 900; }
+    .moves { margin: 0 0 14px; font-size: 20px; font-weight: 900; }
+    .message { margin: 0; min-height: 40px; font-size: 14px; font-weight: 600; color: #b91c1c; }
+    @media (max-width: 860px) { main { padding: 16px; } .layout { grid-template-columns: 1fr; } .panel { border-left: 0; padding-left: 0; } }
+  </style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <h1>Game13-4</h1>
+    <button id="restart" type="button">Restart</button>
+  </div>
+  <section class="layout">
+    <div>
+      <div id="board"></div>
+      <div id="labels" class="peg-labels"></div>
+    </div>
+    <aside class="panel">
+      <p class="label">Status</p>
+      <p id="status" class="status">Playing</p>
+      <p class="label">Moves</p>
+      <p id="moves" class="moves">0</p>
+      <p id="message" class="message"></p>
+    </aside>
+  </section>
+</main>
+<script>
+const CONFIG = {
+  pegs: ["A", "B", "C"],
+  diskCount: 6,
+  goalPeg: "C",
+  colorRule: true,
+  colors: {"1": "red", "2": "blue", "3": "red", "4": "blue", "5": "red", "6": "blue"},
+  moveLimit: null
+};
+const DISK_COLORS = ["#2563eb", "#0f766e", "#b45309", "#7c3aed", "#0e7490"];
+const COLOR_MAP = { red: "#b91c1c", blue: "#1d4ed8" };
+let state;
+let selected;
+let message;
+const board = document.getElementById("board");
+const labels = document.getElementById("labels");
+const statusEl = document.getElementById("status");
+const movesEl = document.getElementById("moves");
+const messageEl = document.getElementById("message");
+document.getElementById("restart").addEventListener("click", restart);
+function restart() {
+  const pegs = {};
+  CONFIG.pegs.forEach(name => { pegs[name] = []; });
+  for (let size = CONFIG.diskCount; size >= 1; size -= 1) pegs.A.push(size);
+  state = { game: "hanoi", pegOrder: CONFIG.pegs.slice(), pegs, diskCount: CONFIG.diskCount, goalPeg: CONFIG.goalPeg, colorRule: CONFIG.colorRule, colors: CONFIG.colors, moveLimit: CONFIG.moveLimit, moves: 0, status: "playing" };
+  selected = null;
+  message = "";
+  render();
+}
+function syncState() { window.__GAME_STATE__ = structuredClone(state); }
+function isWin() { return state.pegs[CONFIG.goalPeg].length === CONFIG.diskCount; }
+function validateMove(from, to) {
+  const src = state.pegs[from];
+  const dst = state.pegs[to];
+  const disk = src[src.length - 1];
+  if (dst.length > 0) {
+    const top = dst[dst.length - 1];
+    if (top < disk) return false;
+    if (CONFIG.colorRule && CONFIG.colors[String(top)] === CONFIG.colors[String(disk)]) return false;
+  }
+  return true;
+}
+function onPegClick(name) {
+  if (state.status !== "playing") return;
+  if (selected === null) {
+    if (state.pegs[name].length === 0) {
+      message = "Invalid move";
+    } else {
+      selected = name;
+      message = "";
+    }
+    render();
+    return;
+  }
+  if (selected === name) {
+    selected = null;
+    message = "";
+    render();
+    return;
+  }
+  const from = selected;
+  selected = null;
+  if (!validateMove(from, name)) {
+    message = "Invalid move";
+    render();
+    return;
+  }
+  state.pegs[name].push(state.pegs[from].pop());
+  state.moves += 1;
+  message = "";
+  if (isWin()) {
+    state.status = "solved";
+  } else if (CONFIG.moveLimit !== null && state.moves >= CONFIG.moveLimit) {
+    state.status = "lost";
+    message = "Game Over";
+  }
+  render();
+}
+function render() {
+  board.innerHTML = "";
+  labels.innerHTML = "";
+  CONFIG.pegs.forEach(name => {
+    const peg = document.createElement("div");
+    peg.className = "peg" + (selected === name ? " selected" : "");
+    peg.dataset.peg = name;
+    if (name === CONFIG.goalPeg) peg.dataset.goal = "1";
+    state.pegs[name].forEach(size => {
+      const disk = document.createElement("div");
+      disk.className = "disk";
+      disk.dataset.size = String(size);
+      if (CONFIG.colorRule) {
+        disk.dataset.color = CONFIG.colors[String(size)];
+        disk.style.background = COLOR_MAP[CONFIG.colors[String(size)]];
+      } else {
+        disk.style.background = DISK_COLORS[(size - 1) % DISK_COLORS.length];
+      }
+      disk.style.width = (34 + size * 24) + "px";
+      disk.textContent = String(size);
+      peg.appendChild(disk);
+    });
+    peg.addEventListener("click", () => onPegClick(name));
+    board.appendChild(peg);
+    const label = document.createElement("div");
+    label.className = "peg-label";
+    label.textContent = name;
+    if (name === CONFIG.goalPeg) {
+      const mark = document.createElement("span");
+      mark.className = "goal";
+      mark.textContent = " ⚑";
+      label.appendChild(mark);
+    }
+    labels.appendChild(label);
+  });
+  statusEl.textContent = state.status === "solved" ? "Solved" : state.status === "lost" ? "Game Over" : "Playing";
+  movesEl.textContent = CONFIG.moveLimit !== null ? state.moves + " / " + CONFIG.moveLimit : String(state.moves);
+  messageEl.textContent = message;
+  syncState();
+}
+restart();
+</script>
+</body>
+</html>

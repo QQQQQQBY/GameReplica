@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Game 5 Replica</title>
+<style>
+  :root {
+    --bg: #f2f5f9;
+    --ink: #1f2d3d;
+    --muted: #9aa8b3;
+    --grid-left: 166px;
+    --grid-top: 157px;
+    --cell: 67px;
+    --piece: 61px;
+    --gap: 6px;
+    --select: #f8c810;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+  body {
+    background: var(--bg);
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    color: var(--ink);
+    user-select: none;
+  }
+  .stage {
+    width: 1280px;
+    height: 720px;
+    position: relative;
+    background: var(--bg);
+    transform-origin: top left;
+  }
+  .title {
+    position: absolute;
+    left: 172px;
+    top: 108px;
+    font-size: 33px;
+    line-height: 38px;
+    font-weight: 800;
+    color: var(--ink);
+    letter-spacing: -0.7px;
+  }
+  .buttons { position: absolute; top: 100px; height: 42px; display: flex; gap: 9px; }
+  .buttons.primary { left: 957px; }
+  button {
+    border: 0;
+    border-radius: 22px;
+    height: 41px;
+    padding: 0 22px;
+    font-size: 15px;
+    line-height: 41px;
+    font-weight: 800;
+    background: var(--ink);
+    color: #fff;
+    cursor: pointer;
+    box-shadow: none;
+  }
+  button:disabled {
+    background: #98a7b3;
+    color: #e8eef3;
+    cursor: default;
+  }
+  #resetBtn { min-width: 79px; }
+  #undoBtn { min-width: 64px; }
+  .help {
+    position: absolute;
+    left: 722px;
+    top: 185px;
+    width: 230px;
+    color: var(--ink);
+    font-size: 18px;
+    line-height: 1.5;
+    font-weight: 750;
+    letter-spacing: -0.35px;
+  }
+  .help .headline { font-size: 20px; margin-bottom: 18px; }
+  .help p { margin: 0 0 18px; }
+  .board {
+    position: absolute;
+    left: var(--grid-left);
+    top: var(--grid-top);
+    width: calc(var(--cell) * 7);
+    height: calc(var(--cell) * 7);
+    background: transparent;
+  }
+  .cell {
+    position: absolute;
+    width: var(--piece);
+    height: var(--piece);
+    border-radius: 12px;
+    pointer-events: auto;
+  }
+  .cell.empty { background: transparent; }
+  .cell.reachable {
+    border: 6px solid var(--select);
+    background: transparent;
+    z-index: 3;
+  }
+  .piece {
+    position: absolute;
+    border-radius: 12px;
+    overflow: hidden;
+    cursor: pointer;
+    z-index: 5;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.18);
+    transition: none;
+  }
+  .piece.horizontal { height: var(--piece); }
+  .piece.vertical { width: var(--piece); }
+  .piece[data-color="cyan"] { background: #0097b2; }
+  .piece[data-color="teal"] { background: #007f6f; }
+  .piece[data-color="red"] { background: #e23434; }
+  .piece[data-color="lavender"] { background: #d6ccf8; }
+  .piece[data-color="orange"] { background: #ef5a00; }
+  .piece[data-color="magenta"] { background: #b81655; }
+  .piece[data-color="maroon"] { background: #7e1819; }
+  .piece[data-color="slate"] { background: #2d3c4d; }
+  .piece[data-color="purple"] { background: #7b39eb; }
+  .piece[data-color="blue"] { background: #306fe6; }
+  .piece.selected {
+    outline: 6px solid var(--select);
+    outline-offset: 0;
+    z-index: 10;
+  }
+  .piece.selected::after {
+    content: "";
+    position: absolute;
+    inset: 8px;
+    border-radius: 8px;
+    opacity: 0.5;
+    background: repeating-linear-gradient(90deg, rgba(31,45,61,0.95) 0 8px, rgba(48,111,230,0.85) 8px 17px, rgba(31,45,61,0.95) 17px 25px);
+    mix-blend-mode: multiply;
+  }
+  .piece.vertical.selected::after {
+    background: repeating-linear-gradient(0deg, rgba(31,45,61,0.9) 0 8px, rgba(48,111,230,0.75) 8px 17px, rgba(31,45,61,0.9) 17px 25px);
+  }
+  .status {
+    position: absolute;
+    left: 722px;
+    top: 455px;
+    width: 230px;
+    min-height: 40px;
+    font-weight: 800;
+    font-size: 18px;
+    color: var(--ink);
+  }
+  .status.win { color: #e23434; }
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <div class="title">Game 5</div>
+  <div class="buttons primary">
+    <button id="undoBtn" type="button" disabled>Undo</button>
+    <button id="resetBtn" type="button">Reset</button>
+  </div>
+  <div class="help" aria-label="instructions">
+    <div class="headline">Get the red car out</div>
+    <p>Click a car, then click an open space in its row or column to slide it.</p>
+    <p>Cars keep their direction and cannot pass through another car.</p>
+  </div>
+  <div class="board" id="board" aria-label="sliding block board"></div>
+  <div class="status" id="status"></div>
+</div>
+<script>
+(() => {
+  const CELL = 67;
+  const PIECE = 61;
+  const initialPieces = [
+    { id: 'cyan', color: 'cyan', orientation: 'horizontal', row: 1, col: 0, length: 3, target: false },
+    { id: 'tealH', color: 'teal', orientation: 'horizontal', row: 2, col: 0, length: 2, target: false },
+    { id: 'tealV', color: 'teal', orientation: 'vertical', row: 2, col: 2, length: 2, target: false },
+    { id: 'target', color: 'red', orientation: 'horizontal', row: 3, col: 0, length: 2, target: true },
+    { id: 'lavender', color: 'lavender', orientation: 'vertical', row: 2, col: 3, length: 2, target: false },
+    { id: 'orange', color: 'orange', orientation: 'vertical', row: 1, col: 4, length: 3, target: false },
+    { id: 'magenta', color: 'magenta', orientation: 'horizontal', row: 4, col: 4, length: 2, target: false },
+    { id: 'maroon', color: 'maroon', orientation: 'vertical', row: 4, col: 6, length: 2, target: false },
+    { id: 'slate', color: 'slate', orientation: 'vertical', row: 5, col: 2, length: 2, target: false },
+    { id: 'purple', color: 'purple', orientation: 'horizontal', row: 5, col: 4, length: 2, target: false },
+    { id: 'blue', color: 'blue', orientation: 'horizontal', row: 6, col: 3, length: 2, target: false }
+  ];
+
+  const state = {
+    rows: 7,
+    cols: 7,
+    selectedId: null,
+    moves: 0,
+    won: false,
+    pieces: clonePieces(initialPieces),
+    history: []
+  };
+
+  const board = document.getElementById('board');
+  const undoBtn = document.getElementById('undoBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const status = document.getElementById('status');
+
+  function clonePieces(pieces) {
+    return pieces.map(p => ({...p}));
+  }
+
+  function occupiedMap(exceptId = null) {
+    const map = new Map();
+    for (const p of state.pieces) {
+      if (p.id === exceptId) continue;
+      for (const cell of cellsFor(p)) map.set(`${cell.row},${cell.col}`, p.id);
+    }
+    return map;
+  }
+
+  function cellsFor(p) {
+    const out = [];
+    for (let i = 0; i < p.length; i++) {
+      out.push({ row: p.row + (p.orientation === 'vertical' ? i : 0), col: p.col + (p.orientation === 'horizontal' ? i : 0) });
+    }
+    return out;
+  }
+
+  function pieceAt(row, col) {
+    return state.pieces.find(p => cellsFor(p).some(c => c.row === row && c.col === col));
+  }
+
+  function posToCell(ev) {
+    const rect = board.getBoundingClientRect();
+    const x = ev.clientX - rect.left;
+    const y = ev.clientY - rect.top;
+    return { col: Math.floor(x / CELL), row: Math.floor(y / CELL) };
+  }
+
+  function reachablePositions(piece) {
+    const occ = occupiedMap(piece.id);
+    const positions = [];
+    if (piece.orientation === 'horizontal') {
+      for (let c = piece.col - 1; c >= 0; c--) {
+        if (occ.has(`${piece.row},${c}`)) break;
+        positions.push({ row: piece.row, col: c });
+      }
+      for (let c = piece.col + 1; c <= state.cols - piece.length; c++) {
+        const leading = c + piece.length - 1;
+        if (occ.has(`${piece.row},${leading}`)) break;
+        positions.push({ row: piece.row, col: c });
+      }
+    } else {
+      for (let r = piece.row - 1; r >= 0; r--) {
+        if (occ.has(`${r},${piece.col}`)) break;
+        positions.push({ row: r, col: piece.col });
+      }
+      for (let r = piece.row + 1; r <= state.rows - piece.length; r++) {
+        const leading = r + piece.length - 1;
+        if (occ.has(`${leading},${piece.col}`)) break;
+        positions.push({ row: r, col: piece.col });
+      }
+    }
+    return positions;
+  }
+
+  function canMoveTo(piece, row, col) {
+    return reachablePositions(piece).some(p => p.row === row && p.col === col);
+  }
+
+  function tryMoveSelectedToCell(row, col) {
+    if (!state.selectedId || state.won) return false;
+    const p = state.pieces.find(item => item.id === state.selectedId);
+    if (!p) return false;
+    let targetRow = p.row;
+    let targetCol = p.col;
+    if (p.orientation === 'horizontal' && row === p.row) {
+      if (col < p.col) targetCol = col;
+      else if (col >= p.col + p.length) targetCol = col - p.length + 1;
+      else return false;
+    } else if (p.orientation === 'vertical' && col === p.col) {
+      if (row < p.row) targetRow = row;
+      else if (row >= p.row + p.length) targetRow = row - p.length + 1;
+      else return false;
+    } else {
+      return false;
+    }
+    if (!canMoveTo(p, targetRow, targetCol)) return false;
+    state.history.push({ pieces: clonePieces(state.pieces), selectedId: state.selectedId, moves: state.moves, won: state.won });
+    p.row = targetRow;
+    p.col = targetCol;
+    state.moves += 1;
+    if (p.id === 'target' && p.col + p.length >= state.cols) state.won = true;
+    update();
+    return true;
+  }
+
+  function selectPiece(id) {
+    if (state.won) return;
+    state.selectedId = id;
+    update();
+  }
+
+  function undo() {
+    const prev = state.history.pop();
+    if (!prev) return;
+    state.pieces = clonePieces(prev.pieces);
+    state.selectedId = prev.selectedId;
+    state.moves = prev.moves;
+    state.won = prev.won;
+    update();
+  }
+
+  function reset() {
+    state.pieces = clonePieces(initialPieces);
+    state.selectedId = null;
+    state.moves = 0;
+    state.won = false;
+    state.history = [];
+    update();
+  }
+
+  function renderCells() {
+    for (let r = 0; r < state.rows; r++) {
+      for (let c = 0; c < state.cols; c++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell empty';
+        cell.dataset.row = String(r);
+        cell.dataset.col = String(c);
+        cell.style.left = `${c * CELL}px`;
+        cell.style.top = `${r * CELL}px`;
+        cell.addEventListener('click', ev => {
+          ev.stopPropagation();
+          const targetPiece = pieceAt(r, c);
+          if (targetPiece) selectPiece(targetPiece.id);
+          else tryMoveSelectedToCell(r, c);
+        });
+        board.appendChild(cell);
+      }
+    }
+  }
+
+  function renderPieces() {
+    for (const p of state.pieces) {
+      const el = document.createElement('div');
+      el.className = `piece ${p.orientation}` + (p.id === state.selectedId ? ' selected' : '');
+      el.dataset.id = p.id;
+      el.dataset.color = p.color;
+      el.dataset.row = String(p.row);
+      el.dataset.col = String(p.col);
+      el.dataset.orientation = p.orientation;
+      el.dataset.length = String(p.length);
+      el.style.left = `${p.col * CELL + 6}px`;
+      el.style.top = `${p.row * CELL + 6}px`;
+      el.style.width = `${(p.orientation === 'horizontal' ? p.length * CELL : CELL) - 6}px`;
+      el.style.height = `${(p.orientation === 'vertical' ? p.length * CELL : CELL) - 6}px`;
+      el.addEventListener('click', ev => {
+        ev.stopPropagation();
+        if (state.selectedId && state.selectedId !== p.id) {
+          const cell = posToCell(ev);
+          const moved = tryMoveSelectedToCell(cell.row, cell.col);
+          if (!moved) selectPiece(p.id);
+        } else selectPiece(p.id);
+      });
+      el.addEventListener('dragstart', ev => ev.preventDefault());
+      board.appendChild(el);
+    }
+  }
+
+  function renderHighlights() {
+    if (!state.selectedId || state.won) return;
+    const p = state.pieces.find(item => item.id === state.selectedId);
+    if (!p) return;
+    for (const pos of reachablePositions(p)) {
+      for (let i = 0; i < p.length; i++) {
+        const r = pos.row + (p.orientation === 'vertical' ? i : 0);
+        const c = pos.col + (p.orientation === 'horizontal' ? i : 0);
+        const cell = document.createElement('div');
+        cell.className = 'cell reachable';
+        cell.dataset.row = String(r);
+        cell.dataset.col = String(c);
+        cell.dataset.targetRow = String(pos.row);
+        cell.dataset.targetCol = String(pos.col);
+        cell.style.left = `${c * CELL + 6}px`;
+        cell.style.top = `${r * CELL + 6}px`;
+        cell.addEventListener('click', ev => {
+          ev.stopPropagation();
+          tryMoveSelectedToCell(pos.row, pos.col);
+        });
+        board.appendChild(cell);
+      }
+    }
+  }
+
+  function updateGameStateObject() {
+    const pieces = state.pieces.map(p => ({
+      id: p.id,
+      color: p.color,
+      orientation: p.orientation,
+      row: p.row,
+      col: p.col,
+      length: p.length,
+      target: !!p.target,
+      cells: cellsFor(p)
+    }));
+    const occupied = [];
+    for (const p of pieces) for (const c of p.cells) occupied.push({ row: c.row, col: c.col, pieceId: p.id });
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: state.cols,
+      selectedId: state.selectedId,
+      moves: state.moves,
+      won: state.won,
+      pieces,
+      occupied,
+      canUndo: state.history.length > 0
+    };
+  }
+
+  function update() {
+    board.innerHTML = '';
+    renderCells();
+    renderHighlights();
+    renderPieces();
+    undoBtn.disabled = state.history.length === 0;
+    status.textContent = state.won ? 'Solved!' : '';
+    status.className = 'status' + (state.won ? ' win' : '');
+    updateGameStateObject();
+  }
+
+  board.addEventListener('click', () => {});
+  undoBtn.addEventListener('click', undo);
+  resetBtn.addEventListener('click', reset);
+  window.addEventListener('keydown', () => {});
+  update();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Box Pusher</title>
+<style>
+  :root{
+    --bg:#e7efe8;
+    --wall:#3b6f62;
+    --floor:#f4ecd8;
+    --box:#e3b042;
+    --box-border:#a9761f;
+    --player-ring:#26364a;
+    --player-fill:#fafcf6;
+    --goal:#ef8368;
+    --status-bg:#fefbef;
+    --status-border:#e2ddc7;
+    --status-text:#2b3a30;
+    --win-bg:#f8d8cb;
+    --win-text:#a23b2a;
+    --undo-off:#abb8b2;
+    --undo-on:#65766f;
+    --restart:#26332c;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    min-height:100vh;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding-top:56px;
+    user-select:none;
+  }
+  #topbar{
+    display:flex;
+    align-items:center;
+    gap:14px;
+    margin-bottom:20px;
+  }
+  #status{
+    width:560px;
+    padding:16px 20px;
+    background:var(--status-bg);
+    border:1px solid var(--status-border);
+    border-radius:10px;
+    font-size:17px;
+    color:var(--status-text);
+    letter-spacing:.2px;
+  }
+  #status.win{
+    background:var(--win-bg);
+    border-color:#f0c3b4;
+    color:var(--win-text);
+    font-weight:600;
+  }
+  button.ctrl{
+    font-size:16px;
+    padding:12px 20px;
+    border:none;
+    border-radius:10px;
+    cursor:pointer;
+    font-family:inherit;
+  }
+  #undo{ background:var(--undo-on); color:#eef2ef; }
+  #undo:disabled{ background:var(--undo-off); color:#e7edea; cursor:default; }
+  #restart{ background:var(--restart); color:#ffffff; }
+
+  #board{
+    background:var(--wall);
+    border-radius:16px;
+    padding:8px;
+    display:grid;
+    gap:4px;
+    box-shadow:0 18px 30px rgba(40,60,50,.18);
+  }
+  .cell{
+    width:55px;height:55px;
+    position:relative;
+    border-radius:8px;
+  }
+  .cell.wall{ background:var(--wall); }
+  .cell.floor{ background:var(--floor); }
+
+  .goal-mark{
+    position:absolute;
+    left:50%;top:50%;
+    width:56%;height:56%;
+    transform:translate(-50%,-50%);
+    border:3px dashed var(--goal);
+    border-radius:50%;
+  }
+  .box{
+    position:absolute;
+    left:50%;top:50%;
+    width:72%;height:72%;
+    transform:translate(-50%,-50%);
+    background:var(--box);
+    border:3px solid var(--box-border);
+    border-radius:9px;
+    box-shadow:0 3px 0 rgba(120,80,20,.35);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    color:#7a531a;
+    font-size:24px;
+    font-weight:700;
+    line-height:1;
+  }
+  .box.on-goal{
+    box-shadow:0 0 0 6px rgba(245,224,120,.75), 0 3px 0 rgba(120,80,20,.35);
+  }
+  .player{
+    position:absolute;
+    left:50%;top:50%;
+    width:66%;height:66%;
+    transform:translate(-50%,-50%);
+    background:var(--player-fill);
+    border:6px solid var(--player-ring);
+    border-radius:50%;
+  }
+
+  #pad{
+    margin-top:22px;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:12px;
+  }
+  #pad .row{ display:flex; gap:12px; }
+  button.dir{
+    width:52px;height:52px;
+    background:#ffffff;
+    border:1px solid #dfe4df;
+    border-radius:10px;
+    font-size:20px;
+    cursor:pointer;
+    color:#2b3a30;
+  }
+</style>
+</head>
+<body>
+  <div id="topbar">
+    <div id="status">Playing · moves 0 · pushes 0</div>
+    <button id="undo" class="ctrl" disabled>Undo</button>
+    <button id="restart" class="ctrl">Restart</button>
+  </div>
+
+  <div id="board"></div>
+
+  <div id="pad">
+    <div class="row"><button class="dir" data-dir="up">↑</button></div>
+    <div class="row">
+      <button class="dir" data-dir="left">←</button>
+      <button class="dir" data-dir="down">↓</button>
+      <button class="dir" data-dir="right">→</button>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=7, COLS=7;
+  // 1 = floor, 0 = wall
+  const FLOORS = new Set([
+    "1,1","1,2","1,3","1,4","1,5",
+    "2,1","2,2","2,3","2,4",
+    "3,2","3,3","3,4","3,5",
+    "4,1","4,2","4,3","4,5",
+    "5,1","5,2","5,3","5,4"
+  ]);
+  const GOALS = [[1,3],[1,4]];
+  const INIT_BOXES = [[3,4],[4,2]];
+  const INIT_PLAYER = [4,5];
+
+  const DIRS = { up:[-1,0], down:[1,0], left:[0,-1], right:[0,1] };
+
+  let player, boxes, moves, pushes, won, history;
+
+  const boardEl = document.getElementById("board");
+  const statusEl = document.getElementById("status");
+  const undoEl = document.getElementById("undo");
+  const restartEl = document.getElementById("restart");
+
+  boardEl.style.gridTemplateColumns = `repeat(${COLS}, 55px)`;
+
+  function isFloor(r,c){ return FLOORS.has(r+","+c); }
+  function isGoal(r,c){ return GOALS.some(g=>g[0]===r&&g[1]===c); }
+  function boxAt(r,c){ return boxes.findIndex(b=>b[0]===r&&b[1]===c); }
+
+  function reset(){
+    player = INIT_PLAYER.slice();
+    boxes = INIT_BOXES.map(b=>b.slice());
+    moves = 0; pushes = 0; won = false;
+    history = [];
+    render();
+  }
+
+  function checkWin(){
+    return GOALS.every(g => boxes.some(b=>b[0]===g[0]&&b[1]===g[1]));
+  }
+
+  function move(dir){
+    if(won) return;
+    const [dr,dc]=DIRS[dir];
+    const nr=player[0]+dr, nc=player[1]+dc;
+    if(!isFloor(nr,nc)) return;               // wall -> invalid
+    const bi=boxAt(nr,nc);
+    if(bi>=0){
+      const br=nr+dr, bc=nc+dc;
+      if(!isFloor(br,bc)) return;             // box behind wall -> invalid
+      if(boxAt(br,bc)>=0) return;             // box behind box -> invalid
+      // valid push
+      history.push({player:player.slice(), boxes:boxes.map(b=>b.slice()), moves, pushes});
+      boxes[bi]=[br,bc];
+      player=[nr,nc];
+      moves++; pushes++;
+    } else {
+      history.push({player:player.slice(), boxes:boxes.map(b=>b.slice()), moves, pushes});
+      player=[nr,nc];
+      moves++;
+    }
+    if(checkWin()) won=true;
+    render();
+  }
+
+  function undo(){
+    if(won) return;
+    if(history.length===0) return;
+    const s=history.pop();
+    player=s.player; boxes=s.boxes; moves=s.moves; pushes=s.pushes;
+    render();
+  }
+
+  function render(){
+    boardEl.innerHTML="";
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement("div");
+        const floor=isFloor(r,c);
+        cell.className="cell "+(floor?"floor":"wall");
+        cell.dataset.row=r; cell.dataset.col=c;
+        if(floor && isGoal(r,c) && boxAt(r,c)<0){
+          const g=document.createElement("div");
+          g.className="goal-mark";
+          cell.appendChild(g);
+        }
+        const bi=boxAt(r,c);
+        if(bi>=0){
+          const b=document.createElement("div");
+          const onGoal=isGoal(r,c);
+          b.className="box"+(onGoal?" on-goal":"");
+          b.dataset.onGoal=onGoal;
+          b.textContent=onGoal?"✓":"+";
+          cell.appendChild(b);
+        }
+        if(player[0]===r && player[1]===c){
+          const p=document.createElement("div");
+          p.className="player";
+          cell.appendChild(p);
+        }
+        boardEl.appendChild(cell);
+      }
+    }
+    if(won){
+      statusEl.className="win";
+      statusEl.textContent=`You win! · moves ${moves} · pushes ${pushes}`;
+    }else{
+      statusEl.className="";
+      statusEl.textContent=`Playing · moves ${moves} · pushes ${pushes}`;
+    }
+    undoEl.disabled = won || history.length===0;
+
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      player:{row:player[0], col:player[1]},
+      boxes:boxes.map(b=>({row:b[0], col:b[1], onGoal:isGoal(b[0],b[1])})),
+      goals:GOALS.map(g=>({row:g[0], col:g[1]})),
+      walls:(function(){const w=[];for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)if(!isFloor(r,c))w.push([r,c]);return w;})(),
+      moves, pushes, won
+    };
+  }
+
+  // input
+  document.addEventListener("keydown",e=>{
+    const map={ArrowUp:"up",ArrowDown:"down",ArrowLeft:"left",ArrowRight:"right"};
+    if(map[e.key]){ e.preventDefault(); move(map[e.key]); }
+  });
+  document.querySelectorAll(".dir").forEach(btn=>{
+    btn.addEventListener("click",()=>move(btn.dataset.dir));
+  });
+  undoEl.addEventListener("click",undo);
+  restartEl.addEventListener("click",reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

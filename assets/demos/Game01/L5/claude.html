@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Key &amp; Box Sokoban</title>
+<style>
+  :root{
+    --cell: 58px;
+    --floor: #efe7d4;
+    --wall: #4c7a60;
+    --wall2: #43715a;
+  }
+  *{ box-sizing: border-box; }
+  html,body{ margin:0; padding:0; }
+  body{
+    background:#e7ede4;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color:#2b3630;
+    display:flex; flex-direction:column; align-items:center;
+    padding: 18px 12px 40px;
+    min-height:100vh;
+  }
+  /* ---- top bar ---- */
+  .topbar{
+    display:flex; align-items:center; gap:14px;
+    width: 690px; max-width:96vw;
+    margin-bottom: 14px;
+  }
+  #status{
+    flex:1;
+    background:#fbf7ea;
+    border:1px solid #e6ddc4;
+    border-radius:12px;
+    padding:14px 18px;
+    font-size:16px;
+    color:#3a3a34;
+    box-shadow: 0 1px 2px rgba(0,0,0,.03);
+  }
+  #status.win{
+    background:#f9e2da;
+    border-color:#f0c9bd;
+    color:#b23a2e;
+    font-weight:600;
+  }
+  .btn{
+    border:none; border-radius:10px; cursor:pointer;
+    font-size:15px; padding:11px 20px; font-weight:600;
+  }
+  #undo{ background:#3c4a3f; color:#fff; }
+  #undo:disabled{ background:#cfd6cc; color:#98a197; cursor:default; }
+  #restart{ background:#2f3e33; color:#fff; }
+
+  /* ---- board ---- */
+  #board{
+    position:relative;
+    width: calc(var(--cell) * 11);
+    height: calc(var(--cell) * 11);
+    border-radius:16px;
+    overflow:hidden;
+    box-shadow: 0 6px 18px rgba(40,60,45,.15);
+  }
+  .cell{
+    position:absolute; width:var(--cell); height:var(--cell);
+  }
+  .cell.floor{ background:var(--floor); box-shadow: inset 0 0 0 1px rgba(120,110,80,.10); }
+  .cell.wall{
+    background:var(--wall);
+    background-image: linear-gradient(135deg, rgba(255,255,255,.05), rgba(0,0,0,.10));
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.08);
+  }
+
+  /* ---- entities (absolute over grid) ---- */
+  .ent{
+    position:absolute; width:var(--cell); height:var(--cell);
+    display:flex; align-items:center; justify-content:center;
+    pointer-events:none;
+    font-weight:800;
+  }
+  .inner{
+    width:78%; height:78%;
+    display:flex; align-items:center; justify-content:center;
+    border-radius:9px;
+    color:#fff; font-size:22px;
+  }
+  /* targets */
+  .target .ring{
+    width:62%; height:62%; border-radius:50%;
+    border:3px dashed #999; background:transparent;
+  }
+  .target.red   .ring{ border-color:#cf5147; }
+  .target.blue  .ring{ border-color:#3f7fc0; }
+  .target.orange.ring, .target.orange .ring{ border-color:#d99a2c; }
+  .target.green .ring{ border-color:#4fa06f; }
+
+  /* boxes */
+  .box .inner{ box-shadow: inset 0 -6px 0 rgba(0,0,0,.30); }
+  .box.red    .inner{ background:#c0392b; }
+  .box.blue   .inner{ background:#2f6fb0; }
+  .box.orange .inner{ background:#d19a1e; }
+  .box.green  .inner{ background:#3f9060; }
+  .box.brown  .inner{ background:#a9743f; }
+  .box.done .inner{ box-shadow: inset 0 -6px 0 rgba(0,0,0,.30), 0 0 0 3px rgba(232,192,74,.75); }
+
+  /* keys */
+  .key .inner{
+    width:66%; height:66%; border-radius:50%;
+    background: radial-gradient(circle at 38% 32%, #e6bd44, #d7a521);
+    border:3px solid #a97f16; color:#4a3708; font-size:20px;
+  }
+  .key.collected .inner{ background: radial-gradient(circle at 38% 32%, #ecc95f, #d7a521); }
+
+  /* doors */
+  .door .inner{ background:#5b4b8c; box-shadow: inset 0 -5px 0 rgba(0,0,0,.28); color:#fff; font-size:22px; }
+  .door.open .inner{
+    background:#c3e2d0; color:#33604a; box-shadow: inset 0 0 0 2px #7fbf9c;
+    font-size:20px;
+  }
+
+  /* player */
+  .player .inner{
+    width:60%; height:60%; border-radius:50%;
+    background:#ffffff; border:4px solid #26323f; box-shadow:none;
+  }
+
+  /* ---- d-pad ---- */
+  #dpad{
+    margin-top:28px;
+    display:grid;
+    grid-template-columns: repeat(3, 60px);
+    grid-template-rows: repeat(2, 52px);
+    gap:8px;
+    justify-content:center;
+  }
+  .pad{
+    background:#fdfdfb; border:1px solid #d9d9d0; border-radius:10px;
+    font-size:20px; color:#333; cursor:pointer;
+    box-shadow: 0 2px 3px rgba(0,0,0,.06);
+    display:flex; align-items:center; justify-content:center;
+  }
+  #padUp{ grid-column:2; grid-row:1; }
+  #padLeft{ grid-column:1; grid-row:2; }
+  #padDown{ grid-column:2; grid-row:2; }
+  #padRight{ grid-column:3; grid-row:2; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div id="status"></div>
+    <button id="undo" class="btn">Undo</button>
+    <button id="restart" class="btn">Restart</button>
+  </div>
+
+  <div id="board"></div>
+
+  <div id="dpad">
+    <button class="pad" id="padUp">&#8593;</button>
+    <button class="pad" id="padLeft">&#8592;</button>
+    <button class="pad" id="padDown">&#8595;</button>
+    <button class="pad" id="padRight">&#8594;</button>
+  </div>
+
+<script>
+(function(){
+  const ROWS = 11, COLS = 11;
+
+  // ---- initial layout (row, col) ----
+  function initialState(){
+    return {
+      rows: ROWS, cols: COLS,
+      player: { row:6, col:6 },
+      boxes: [
+        { row:3, col:1, color:'red',    kind:'goal' },
+        { row:3, col:3, color:'blue',   kind:'goal' },
+        { row:3, col:5, color:'orange', kind:'goal' },
+        { row:3, col:7, color:'green',  kind:'goal' },
+        { row:6, col:4, color:'brown',  kind:'crate' }
+      ],
+      targets: [
+        { row:1, col:1, color:'red' },
+        { row:1, col:3, color:'blue' },
+        { row:1, col:5, color:'orange' },
+        { row:1, col:7, color:'green' }
+      ],
+      keys: [
+        { id:'A', row:5, col:1, collected:false },
+        { id:'B', row:5, col:8, collected:false }
+      ],
+      doors: [
+        { id:'A', row:2, col:4, open:false },
+        { id:'B', row:7, col:5, open:false }
+      ],
+      moves: 0, pushes: 0, won: false
+    };
+  }
+
+  let state = initialState();
+  let history = [];
+
+  const boardEl  = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const undoEl   = document.getElementById('undo');
+
+  // ---- static grid of cells (built once) ----
+  function buildGrid(){
+    boardEl.innerHTML = '';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell = document.createElement('div');
+        const isWall = (r===0||r===ROWS-1||c===0||c===COLS-1);
+        cell.className = 'cell ' + (isWall ? 'wall' : 'floor');
+        cell.dataset.row = r; cell.dataset.col = c;
+        cell.style.left = (c*58)+'px';
+        cell.style.top  = (r*58)+'px';
+        boardEl.appendChild(cell);
+      }
+    }
+  }
+  buildGrid();
+
+  // overlay layer for entities
+  const layer = document.createElement('div');
+  layer.id = 'entlayer';
+  boardEl.appendChild(layer);
+
+  // ---- helpers ----
+  function isBorder(r,c){ return (r===0||r===ROWS-1||c===0||c===COLS-1); }
+  function doorAt(r,c){ return state.doors.find(d=>d.row===r&&d.col===c); }
+  function closedDoorAt(r,c){ const d=doorAt(r,c); return d && !d.open; }
+  function boxAt(r,c){ return state.boxes.find(b=>b.row===r&&b.col===c); }
+  function keyAt(r,c){ return state.keys.find(k=>k.row===r&&k.col===c&&!k.collected); }
+  function blocked(r,c){ return isBorder(r,c) || closedDoorAt(r,c); }
+
+  function collectKeyIfAny(r,c){
+    const k = keyAt(r,c);
+    if(k){
+      k.collected = true;
+      const d = state.doors.find(d=>d.id===k.id);
+      if(d) d.open = true;
+    }
+  }
+
+  function targetAt(r,c){ return state.targets.find(t=>t.row===r&&t.col===c); }
+  function boxOnTarget(b){
+    if(b.kind!=='goal') return false;
+    const t = targetAt(b.row,b.col);
+    return !!(t && t.color===b.color);
+  }
+
+  function snapshot(){ return JSON.parse(JSON.stringify(state)); }
+
+  function move(dr,dc){
+    if(state.won) return;
+    const p = state.player;
+    const nr = p.row+dr, nc = p.col+dc;
+    if(blocked(nr,nc)) return;                 // wall / closed door
+
+    const b = boxAt(nr,nc);
+    if(b){
+      const br = nr+dr, bc = nc+dc;
+      if(blocked(br,bc) || boxAt(br,bc)) return; // can't push into wall/door/box
+      // commit push
+      history.push(snapshot());
+      b.row = br; b.col = bc;
+      state.pushes++;
+      collectKeyIfAny(br,bc);
+      p.row = nr; p.col = nc;
+      state.moves++;
+      collectKeyIfAny(nr,nc);
+    } else {
+      history.push(snapshot());
+      p.row = nr; p.col = nc;
+      state.moves++;
+      collectKeyIfAny(nr,nc);
+    }
+    checkWin();
+    render();
+  }
+
+  function checkWin(){
+    const boxesDone = state.boxes.filter(b=>b.kind==='goal').every(boxOnTarget);
+    const keysDone  = state.keys.every(k=>k.collected);
+    state.won = boxesDone && keysDone;
+  }
+
+  function undo(){
+    if(state.won || history.length===0) return;
+    state = history.pop();
+    render();
+  }
+
+  function restart(){
+    state = initialState();
+    history = [];
+    render();
+  }
+
+  // ---- render ----
+  function mkEnt(r,c,cls){
+    const e = document.createElement('div');
+    e.className = 'ent '+cls;
+    e.style.left = (c*58)+'px';
+    e.style.top  = (r*58)+'px';
+    e.dataset.row = r; e.dataset.col = c;
+    return e;
+  }
+
+  function render(){
+    layer.innerHTML = '';
+
+    // targets
+    state.targets.forEach(t=>{
+      const e = mkEnt(t.row,t.col,'target '+t.color);
+      e.dataset.kind='target'; e.dataset.color=t.color;
+      const ring = document.createElement('div');
+      ring.className='ring';
+      e.appendChild(ring);
+      layer.appendChild(e);
+    });
+
+    // doors
+    state.doors.forEach(d=>{
+      const e = mkEnt(d.row,d.col,'door '+(d.open?'open':''));
+      e.dataset.kind='door'; e.dataset.id=d.id; e.dataset.open=d.open;
+      const inner = document.createElement('div');
+      inner.className='inner';
+      inner.textContent = d.open ? 'O' : d.id;
+      e.appendChild(inner);
+      layer.appendChild(e);
+    });
+
+    // keys
+    state.keys.forEach(k=>{
+      const e = mkEnt(k.row,k.col,'key '+(k.collected?'collected':''));
+      e.dataset.kind='key'; e.dataset.id=k.id; e.dataset.collected=k.collected;
+      const inner = document.createElement('div');
+      inner.className='inner';
+      inner.textContent = k.collected ? '✓' : k.id;
+      e.appendChild(inner);
+      layer.appendChild(e);
+    });
+
+    // boxes
+    state.boxes.forEach(b=>{
+      const done = boxOnTarget(b);
+      const e = mkEnt(b.row,b.col,'box '+b.color+(done?' done':''));
+      e.dataset.kind='box'; e.dataset.color=b.color; e.dataset.onTarget=done;
+      const inner = document.createElement('div');
+      inner.className='inner';
+      inner.textContent = b.color==='brown' ? 'K' : (done ? '✓' : '+');
+      e.appendChild(inner);
+      layer.appendChild(e);
+    });
+
+    // player
+    const pe = mkEnt(state.player.row, state.player.col, 'player');
+    pe.dataset.kind='player';
+    const pin = document.createElement('div'); pin.className='inner';
+    pe.appendChild(pin);
+    layer.appendChild(pe);
+
+    // status text
+    const keysCollected = state.keys.filter(k=>k.collected).length;
+    const doorsOpen = state.doors.filter(d=>d.open).length;
+    if(state.won){
+      statusEl.classList.add('win');
+      statusEl.textContent = `You win! · moves ${state.moves} · pushes ${state.pushes}`;
+    } else {
+      statusEl.classList.remove('win');
+      statusEl.textContent = `Playing · moves ${state.moves} · pushes ${state.pushes} · keys ${keysCollected}/${state.keys.length} · doors ${doorsOpen}/${state.doors.length}`;
+    }
+    undoEl.disabled = state.won || history.length===0;
+
+    updateGameState(keysCollected, doorsOpen);
+  }
+
+  function updateGameState(keysCollected, doorsOpen){
+    window.__GAME_STATE__ = {
+      rows: state.rows, cols: state.cols,
+      player: { row: state.player.row, col: state.player.col },
+      boxes: state.boxes.map(b=>({ row:b.row, col:b.col, color:b.color, kind:b.kind, onTarget: boxOnTarget(b) })),
+      targets: state.targets.map(t=>({ row:t.row, col:t.col, color:t.color })),
+      keys: state.keys.map(k=>({ id:k.id, row:k.row, col:k.col, collected:k.collected })),
+      doors: state.doors.map(d=>({ id:d.id, row:d.row, col:d.col, open:d.open })),
+      moves: state.moves,
+      pushes: state.pushes,
+      keysCollected: keysCollected,
+      doorsOpen: doorsOpen,
+      won: state.won
+    };
+  }
+
+  // ---- input ----
+  document.addEventListener('keydown', function(ev){
+    let handled = true;
+    switch(ev.key){
+      case 'ArrowUp':    move(-1,0); break;
+      case 'ArrowDown':  move(1,0);  break;
+      case 'ArrowLeft':  move(0,-1); break;
+      case 'ArrowRight': move(0,1);  break;
+      default: handled = false;
+    }
+    if(handled) ev.preventDefault();
+  });
+
+  document.getElementById('padUp').addEventListener('click',   ()=>move(-1,0));
+  document.getElementById('padDown').addEventListener('click', ()=>move(1,0));
+  document.getElementById('padLeft').addEventListener('click', ()=>move(0,-1));
+  document.getElementById('padRight').addEventListener('click',()=>move(0,1));
+  undoEl.addEventListener('click', undo);
+  document.getElementById('restart').addEventListener('click', restart);
+
+  render();
+})();
+</script>
+</body>
+</html>

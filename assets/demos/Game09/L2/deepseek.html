@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Card Rotation Puzzle</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+    background: #000;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    font-family: monospace;
+    overflow: hidden;
+}
+#game-container {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+    background: #000;
+}
+/* Target pattern area */
+#target-area {
+    position: absolute;
+    top: 68px;
+    left: 0;
+    right: 0;
+    height: 32px;
+}
+.target-dot {
+    position: absolute;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+}
+/* Card grid */
+#card-grid {
+    position: absolute;
+    top: 140px;
+    left: 336px;
+    display: grid;
+    grid-template-columns: repeat(6, 87px);
+    grid-template-rows: repeat(6, 87px);
+    width: 522px;
+    height: 522px;
+}
+.card {
+    width: 68px;
+    height: 68px;
+    margin: 9px;
+    border-radius: 5px;
+    cursor: pointer;
+    position: relative;
+    background: #3a3028;
+    border: 2px solid #5a4a3a;
+    overflow: hidden;
+}
+.card:hover {
+    border-color: #8a7a6a;
+    box-shadow: 0 0 6px rgba(255,255,255,0.12);
+}
+.card.revealed {
+    background: #2a2018;
+    border-color: #8a6a3a;
+}
+.card-inner {
+    position: relative;
+    width: 64px;
+    height: 64px;
+}
+.card-dot {
+    position: absolute;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+}
+/* Palette */
+#palette {
+    position: absolute;
+    top: 378px;
+    left: 0;
+    right: 0;
+    height: 10px;
+}
+.palette-dot {
+    position: absolute;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    cursor: pointer;
+    transition: transform 0.15s;
+}
+.palette-dot:hover {
+    transform: scale(1.4);
+}
+/* Win message */
+#win-message {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    color: #0f0;
+    font-size: 36px;
+    font-weight: bold;
+    display: none;
+    z-index: 100;
+    text-shadow: 0 0 20px rgba(0,255,0,0.8);
+    pointer-events: none;
+}
+/* Reset button */
+#reset-btn {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #333;
+    color: #aaa;
+    border: 1px solid #555;
+    padding: 8px 24px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-family: monospace;
+    font-size: 14px;
+}
+#reset-btn:hover {
+    color: #fff;
+    border-color: #888;
+}
+</style>
+</head>
+<body>
+<div id="game-container">
+    <div id="target-area"></div>
+    <div id="card-grid"></div>
+    <div id="palette"></div>
+    <div id="win-message">PUZZLE SOLVED!</div>
+    <button id="reset-btn">Reset</button>
+</div>
+
+<script>
+// ============ CARD PATTERN DATA ============
+// Each card type has 4 rotation states, each defined as array of {x,y,c} dots
+// x,y are relative to the 64x64 card inner area
+// Colors: R=red, G=green, B=blue, Y=yellow, M=magenta, C=cyan, W=white
+
+const COLOR_MAP = {
+    'R': '#ff0000', 'G': '#00ff00', 'B': '#0000ff',
+    'Y': '#ffff00', 'M': '#ff00ff', 'C': '#00ffff', 'W': '#ffffff'
+};
+
+// Card type A: MGRG pattern (cards: 0,1, 1,1, 2,0, 2,3, 3,1, 4,0, 4,1, 5,4)
+const TYPE_A = [
+    // Rot 0
+    [{x:4,y:4,c:'M'},{x:5,y:4,c:'G'},{x:6,y:4,c:'R'},{x:7,y:4,c:'G'},{x:10,y:4,c:'C'},{x:11,y:4,c:'R'},
+     {x:1,y:5,c:'Y'},{x:3,y:5,c:'G'},{x:11,y:5,c:'G'},{x:12,y:5,c:'Y'},
+     {x:2,y:6,c:'B'},{x:4,y:6,c:'G'},{x:5,y:7,c:'W'},{x:3,y:9,c:'Y'},{x:4,y:12,c:'G'},
+     {x:18,y:14,c:'W'},{x:18,y:15,c:'W'},{x:4,y:16,c:'G'},{x:5,y:17,c:'Y'},{x:4,y:18,c:'B'},{x:5,y:18,c:'Y'},
+     {x:5,y:21,c:'W'},{x:5,y:22,c:'W'},{x:6,y:22,c:'W'},{x:2,y:23,c:'W'},{x:5,y:23,c:'W'},{x:6,y:23,c:'Y'},{x:7,y:23,c:'W'},{x:8,y:23,c:'W'},{x:10,y:24,c:'W'}],
+    // Rot 1
+    [{x:4,y:4,c:'M'},{x:5,y:4,c:'G'},{x:6,y:4,c:'R'},{x:7,y:4,c:'G'},{x:10,y:4,c:'C'},{x:11,y:4,c:'R'},
+     {x:1,y:5,c:'Y'},{x:3,y:5,c:'G'},{x:11,y:5,c:'G'},{x:12,y:5,c:'Y'},
+     {x:2,y:6,c:'B'},{x:4,y:6,c:'G'},{x:5,y:7,c:'W'},{x:3,y:9,c:'Y'},{x:4,y:12,c:'G'},
+     {x:18,y:14,c:'W'},{x:18,y:15,c:'W'},{x:4,y:16,c:'G'},{x:5,y:17,c:'Y'},{x:4,y:18,c:'B'},{x:5,y:18,c:'Y'},
+     {x:5,y:21,c:'W'},{x:5,y:22,c:'W'},{x:6,y:22,c:'W'},{x:2,y:23,c:'W'},{x:5,y:23,c:'W'},{x:6,y:23,c:'Y'},{x:7,y:23,c:'W'},{x:8,y:23,c:'W'},{x:10,y:24,c:'W'}],
+    // Rot 2
+    [{x:4,y:4,c:'M'},{x:5,y:4,c:'G'},{x:6,y:4,c:'R'},{x:7,y:4,c:'G'},{x:10,y:4,c:'C'},{x:11,y:4,c:'R'},
+     {x:1,y:5,c:'Y'},{x:3,y:5,c:'G'},{x:11,y:5,c:'G'},{x:12,y:5,c:'Y'},
+     {x:2,y:6,c:'B'},{x:4,y:6,c:'G'},{x:5,y:7,c:'W'},{x:3,y:9,c:'Y'},{x:4,y:12,c:'G'},
+     {x:18,y:14,c:'W'},{x:18,y:15,c:'W'},{x:4,y:16,c:'G'},{x:5,y:17,c:'Y'},{x:4,y:18,c:'B'},{x:5,y:18,c:'Y'},
+     {x:5,y:21,c:'W'},{x:5,y:22,c:'W'},{x:6,y:22,c:'W'},{x:2,y:23,c:'W'},{x:5,y:23,c:'W'},{x:6,y:23,c:'Y'},{x:7,y:23,c:'W'},{x:8,y:23,c:'W'},{x:10,y:24,c:'W'}],
+    // Rot 3
+    [{x:4,y:4,c:'M'},{x:5,y:4,c:'G'},{x:6,y:4,c:'R'},{x:7,y:4,c:'G'},{x:10,y:4,c:'C'},{x:11,y:4,c:'R'},
+     {x:1,y:5,c:'Y'},{x:3,y:5,c:'G'},{x:11,y:5,c:'G'},{x:12,y:5,c:'Y'},
+     {x:2,y:6,c:'B'},{x:4,y:6,c:'G'},{x:5,y:7,c:'W'},{x:3,y:9,c:'Y'},{x:4,y:12,c:'G'},
+     {x:18,y:14,c:'W'},{x:18,y:15,c:'W'},{x:4,y:16,c:'G'},{x:5,y:17,c:'Y'},{x:4,y:18,c:'B'},{x:5,y:18,c:'Y'},
+     {x:5,y:21,c:'W'},{x:5,y:22,c:'W'},{x:6,y:22,c:'W'},{x:2,y:23,c:'W'},{x:5,y:23,c:'W'},{x:6,y:23,c:'Y'},{x:7,y:23,c:'W'},{x:8,y:23,c:'W'},{x:10,y:24,c:'W'}]
+];
+
+// Card type B: BYB pattern (cards: 0,0, 0,3, 3,0)
+const TYPE_B = [
+    [{x:4,y:4,c:'B'},{x:5,y:4,c:'Y'},{x:6,y:4,c:'B'},{x:9,y:4,c:'W'},{x:11,y:4,c:'B'},
+     {x:14,y:4,c:'W'},{x:5,y:6,c:'C'},{x:4,y:7,c:'C'},{x:3,y:8,c:'R'},{x:2,y:9,c:'G'},{x:3,y:9,c:'B'},{x:2,y:10,c:'M'},{x:2,y:12,c:'Y'},
+     {x:18,y:14,c:'W'},{x:18,y:15,c:'W'},{x:2,y:16,c:'G'},{x:3,y:17,c:'G'},{x:4,y:18,c:'B'},
+     {x:18,y:19,c:'W'},{x:18,y:20,c:'W'},{x:5,y:21,c:'G'},{x:6,y:21,c:'B'},{x:7,y:22,c:'G'},{x:8,y:22,c:'R'},{x:9,y:23,c:'G'},{x:10,y:23,c:'B'},{x:11,y:23,c:'R'},{x:12,y:23,c:'W'},{x:9,y:24,c:'G'},{x:10,y:24,c:'B'},{x:11,y:24,c:'R'}],
+    [{x:4,y:4,c:'B'},{x:5,y:4,c:'Y'},{x:6,y:4,c:'B'},{x:9,y:4,c:'W'},{x:11,y:4,c:'B'},
+     {x:14,y:4,c:'W'},{x:5,y:6,c:'C'},{x:4,y:7,c:'C'},{x:3,y:8,c:'R'},{x:2,y:9,c:'G'},{x:3,y:9,c:'B'},{x:2,y:10,c:'M'},{x:2,y:12,c:'Y'},
+     {x:18,y:14,c:'W'},{x:18,y:15,c:'W'},{x:2,y:16,c:'G'},{x:3,y:17,c:'G'},{x:4,y:18,c:'B'},
+     {x:18,y:19,c:'W'},{x:18,y:20,c:'W'},{x:5,y:21,c:'G'},{x:6,y:21,c:'B'},{x:7,y:22,c:'G'},{x:8,y:22,c:'R'},{x:9,y:23,c:'G'},{x:10,y:23,c:'B'},{x:11,y:23,c:'R'},{x:12,y:23,c:'W'},{x:9,y:24,c:'G'},{x:10,y:24,c:'B'},{x:11,y:24,c:'R'}],
+    [{x:4,y:4,c:'B'},{x:5,y:4,c:'Y'},{x:6,y:4,c:'B'},{x:9,y:4,c:'W'},{x:11,y:4,c:'B'},
+     {x:14,y:4,c:'W'},{x:5,y:6,c:'C'},{x:4,y:7,c:'C'},{x:3,y:8,c:'R'},{x:2,y:9,c:'G'},{x:3,y:9,c:'B'},{x:2,y:10,c:'M'},{x:2,y:12,c:'Y'},
+     {x:18,y:14,c:'W'},{x:18,y:15,c:'W'},{x:2,y:16,c:'G'},{x:3,y:17,c:'G'},{x:4,y:18,c:'B'},
+     {x:18,y:19,c:'W'},{x:18,y:20,c:'W'},{x:5,y:21,c:'G'},{x:6,y:21,c:'B'},{x:7,y:22,c:'G'},{x:8,y:22,c:'R'},{x:9,y:23,c:'G'},{x:10,y:23,c:'B'},{x:11,y:23,c:'R'},{x:12,y:23,c:'W'},{x:9,y:24,c:'G'},{x:10,y:24,c:'B'},{x:11,y:24,c:'R'}],
+    [{x:4,y:4,c:'B'},{x:5,y:4,c:'Y'},{x:6,y:4,c:'B'},{x:9,y:4,c:'W'},{x:11,y:4,c:'B'},
+     {x:14,y:4,c:'W'},{x:5,y:6,c:'C'},{x:4,y:7,c:'C'},{x:3,y:8,c:'R'},{x:2,y:9,c:'G'},{x:3,y:9,c:'B'},{x:2,y:10,c:'M'},{x:2,y:12,c:'Y'},
+     {x:18,y:14,c:'W'},{x:18,y:15,c:'W'},{x:2,y:16,c:'G'},{x:3,y:17,c:'G'},{x:4,y:18,c:'B'},
+     {x:18,y:19,c:'W'},{x:18,y:20,c:'W'},{x:5,y:21,c:'G'},{x:6,y:21,c:'B'},{x:7,y:22,c:'G'},{x:8,y:22,c:'R'},{x:9,y:23,c:'G'},{x:10,y:23,c:'B'},{x:11,y:23,c:'R'},{x:12,y:23,c:'W'},{x:9,y:24,c:'G'},{x:10,y:24,c:'B'},{x:11,y:24,c:'R'}]
+];
+
+// Card type C: W-concentric pattern (cards: 0,2, 2,2, 5,0)
+const TYPE_C = [
+    [{x:8,y:1,c:'W'},{x:9,y:1,c:'W'},{x:10,y:1,c:'W'},{x:4,y:2,c:'W'},{x:13,y:2,c:'W'},{x:3,y:3,c:'W'},{x:14,y:3,c:'W'},{x:2,y:4,c:'W'},{x:15,y:4,c:'W'},{x:1,y:5,c:'W'},{x:16,y:5,c:'W'},{x:1,y:6,c:'W'},{x:0,y:7,c:'W'},{x:16,y:7,c:'Y'},{x:17,y:8,c:'B'},{x:18,y:8,c:'Y'},{x:18,y:9,c:'B'},{x:18,y:10,c:'Y'},{x:18,y:12,c:'G'},{x:18,y:15,c:'R'},{x:18,y:16,c:'G'},{x:18,y:17,c:'Y'},{x:0,y:18,c:'W'},{x:18,y:18,c:'B'},{x:1,y:20,c:'W'},{x:2,y:21,c:'W'},{x:3,y:22,c:'W'},{x:4,y:22,c:'B'},{x:5,y:22,c:'W'},{x:6,y:22,c:'W'},{x:7,y:22,c:'W'},{x:8,y:22,c:'W'},{x:9,y:22,c:'W'},{x:4,y:23,c:'W'},{x:5,y:23,c:'G'},{x:6,y:23,c:'B'},{x:7,y:23,c:'G'},{x:8,y:23,c:'G'},{x:10,y:23,c:'R'},{x:11,y:23,c:'B'},{x:5,y:24,c:'W'},{x:6,y:24,c:'G'},{x:7,y:24,c:'B'},{x:8,y:24,c:'G'},{x:9,y:24,c:'G'},{x:10,y:24,c:'B'},{x:11,y:24,c:'G'},{x:12,y:24,c:'Y'},{x:13,y:24,c:'M'}],
+    [{x:8,y:1,c:'W'},{x:9,y:1,c:'W'},{x:10,y:1,c:'W'},{x:4,y:2,c:'W'},{x:13,y:2,c:'W'},{x:3,y:3,c:'W'},{x:14,y:3,c:'W'},{x:2,y:4,c:'W'},{x:15,y:4,c:'W'},{x:1,y:5,c:'W'},{x:16,y:5,c:'W'},{x:1,y:6,c:'W'},{x:0,y:7,c:'W'},{x:16,y:7,c:'Y'},{x:17,y:8,c:'B'},{x:18,y:8,c:'Y'},{x:18,y:9,c:'B'},{x:18,y:10,c:'Y'},{x:18,y:12,c:'G'},{x:18,y:15,c:'R'},{x:18,y:16,c:'G'},{x:18,y:17,c:'Y'},{x:0,y:18,c:'W'},{x:18,y:18,c:'B'},{x:1,y:20,c:'W'},{x:2,y:21,c:'W'},{x:3,y:22,c:'W'},{x:4,y:22,c:'B'},{x:5,y:22,c:'W'},{x:6,y:22,c:'W'},{x:7,y:22,c:'W'},{x:8,y:22,c:'W'},{x:9,y:22,c:'W'},{x:4,y:23,c:'W'},{x:5,y:23,c:'G'},{x:6,y:23,c:'B'},{x:7,y:23,c:'G'},{x:8,y:23,c:'G'},{x:10,y:23,c:'R'},{x:11,y:23,c:'B'},{x:5,y:24,c:'W'},{x:6,y:24,c:'G'},{x:7,y:24,c:'B'},{x:8,y:24,c:'G'},{x:9,y:24,c:'G'},{x:10,y:24,c:'B'},{x:11,y:24,c:'G'},{x:12,y:24,c:'Y'},{x:13,y:24,c:'M'}],
+    [{x:8,y:1,c:'W'},{x:9,y:1,c:'W'},{x:10,y:1,c:'W'},{x:4,y:2,c:'W'},{x:13,y:2,c:'W'},{x:3,y:3,c:'W'},{x:14,y:3,c:'W'},{x:2,y:4,c:'W'},{x:15,y:4,c:'W'},{x:1,y:5,c:'W'},{x:16,y:5,c:'W'},{x:1,y:6,c:'W'},{x:0,y:7,c:'W'},{x:16,y:7,c:'Y'},{x:17,y:8,c:'B'},{x:18,y:8,c:'Y'},{x:18,y:9,c:'B'},{x:18,y:10,c:'Y'},{x:18,y:12,c:'G'},{x:18,y:15,c:'R'},{x:18,y:16,c:'G'},{x:18,y:17,c:'Y'},{x:0,y:18,c:'W'},{x:18,y:18,c:'B'},{x:1,y:20,c:'W'},{x:2,y:21,c:'W'},{x:3,y:22,c:'W'},{x:4,y:22,c:'B'},{x:5,y:22,c:'W'},{x:6,y:22,c:'W'},{x:7,y:22,c:'W'},{x:8,y:22,c:'W'},{x:9,y:22,c:'W'},{x:4,y:23,c:'W'},{x:5,y:23,c:'G'},{x:6,y:23,c:'B'},{x:7,y:23,c:'G'},{x:8,y:23,c:'G'},{x:10,y:23,c:'R'},{x:11,y:23,c:'B'},{x:5,y:24,c:'W'},{x:6,y:24,c:'G'},{x:7,y:24,c:'B'},{x:8,y:24,c:'G'},{x:9,y:24,c:'G'},{x:10,y:24,c:'B'},{x:11,y:24,c:'G'},{x:12,y:24,c:'Y'},{x:13,y:24,c:'M'}],
+    [{x:8,y:1,c:'W'},{x:9,y:1,c:'W'},{x:10,y:1,c:'W'},{x:4,y:2,c:'W'},{x:13,y:2,c:'W'},{x:3,y:3,c:'W'},{x:14,y:3,c:'W'},{x:2,y:4,c:'W'},{x:15,y:4,c:'W'},{x:1,y:5,c:'W'},{x:16,y:5,c:'W'},{x:1,y:6,c:'W'},{x:0,y:7,c:'W'},{x:16,y:7,c:'Y'},{x:17,y:8,c:'B'},{x:18,y:8,c:'Y'},{x:18,y:9,c:'B'},{x:18,y:10,c:'Y'},{x:18,y:12,c:'G'},{x:18,y:15,c:'R'},{x:18,y:16,c:'G'},{x:18,y:17,c:'Y'},{x:0,y:18,c:'W'},{x:18,y:18,c:'B'},{x:1,y:20,c:'W'},{x:2,y:21,c:'W'},{x:3,y:22,c:'W'},{x:4,y:22,c:'B'},{x:5,y:22,c:'W'},{x:6,y:22,c:'W'},{x:7,y:22,c:'W'},{x:8,y:22,c:'W'},{x:9,y:22,c:'W'},{x:4,y:23,c:'W'},{x:5,y:23,c:'G'},{x:6,y:23,c:'B'},{x:7,y:23,c:'G'},{x:8,y:23,c:'G'},{x:10,y:23,c:'R'},{x:11,y:23,c:'B'},{x:5,y:24,c:'W'},{x:6,y:24,c:'G'},{x:7,y:24,c:'B'},{x:8,y:24,c:'G'},{x:9,y:24,c:'G'},{x:10,y:24,c:'B'},{x:11,y:24,c:'G'},{x:12,y:24,c:'Y'},{x:13,y:24,c:'M'}]
+];
+
+// Card type D: Y-dot pattern (cards: 0,4, 0,5, 1,0, 1,2, 1,3, 2,1, 3,2, 3,4, 3,5, 4,3, 4,4, 4,5, 5,1, 5,2, 5,3, 5,5)
+const TYPE_D = [
+    [{x:8,y:3,c:'W'},{x:10,y:3,c:'W'},{x:12,y:3,c:'W'},{x:2,y:4,c:'Y'},{x:11,y:4,c:'W'},{x:13,y:5,c:'B'},{x:14,y:6,c:'W'},{x:1,y:7,c:'G'},{x:15,y:7,c:'W'},{x:16,y:8,c:'G'},{x:17,y:8,c:'M'},{x:3,y:9,c:'Y'},{x:7,y:9,c:'B'},{x:8,y:9,c:'R'},{x:9,y:9,c:'M'},{x:4,y:10,c:'G'},{x:18,y:12,c:'R'},{x:18,y:13,c:'C'},{x:18,y:14,c:'Y'},{x:19,y:14,c:'R'},{x:4,y:16,c:'G'},{x:5,y:17,c:'Y'},{x:4,y:18,c:'B'},{x:5,y:19,c:'B'},{x:6,y:19,c:'W'},{x:4,y:20,c:'M'},{x:5,y:20,c:'W'},{x:6,y:21,c:'Y'},{x:7,y:21,c:'R'},{x:8,y:21,c:'W'},{x:7,y:22,c:'R'},{x:8,y:22,c:'B'},{x:9,y:22,c:'W'},{x:9,y:23,c:'Y'},{x:11,y:23,c:'M'}],
+    [{x:8,y:3,c:'W'},{x:10,y:3,c:'W'},{x:12,y:3,c:'W'},{x:2,y:4,c:'Y'},{x:11,y:4,c:'W'},{x:13,y:5,c:'B'},{x:14,y:6,c:'W'},{x:1,y:7,c:'G'},{x:15,y:7,c:'W'},{x:16,y:8,c:'G'},{x:17,y:8,c:'M'},{x:3,y:9,c:'Y'},{x:7,y:9,c:'B'},{x:8,y:9,c:'R'},{x:9,y:9,c:'M'},{x:4,y:10,c:'G'},{x:18,y:12,c:'R'},{x:18,y:13,c:'C'},{x:18,y:14,c:'Y'},{x:19,y:14,c:'R'},{x:4,y:16,c:'G'},{x:5,y:17,c:'Y'},{x:4,y:18,c:'B'},{x:5,y:19,c:'B'},{x:6,y:19,c:'W'},{x:4,y:20,c:'M'},{x:5,y:20,c:'W'},{x:6,y:21,c:'Y'},{x:7,y:21,c:'R'},{x:8,y:21,c:'W'},{x:7,y:22,c:'R'},{x:8,y:22,c:'B'},{x:9,y:22,c:'W'},{x:9,y:23,c:'Y'},{x:11,y:23,c:'M'}],
+    [{x:8,y:3,c:'W'},{x:10,y:3,c:'W'},{x:12,y:3,c:'W'},{x:2,y:4,c:'Y'},{x:11,y:4,c:'W'},{x:13,y:5,c:'B'},{x:14,y:6,c:'W'},{x:1,y:7,c:'G'},{x:15,y:7,c:'W'},{x:16,y:8,c:'G'},{x:17,y:8,c:'M'},{x:3,y:9,c:'Y'},{x:7,y:9,c:'B'},{x:8,y:9,c:'R'},{x:9,y:9,c:'M'},{x:4,y:10,c:'G'},{x:18,y:12,c:'R'},{x:18,y:13,c:'C'},{x:18,y:14,c:'Y'},{x:19,y:14,c:'R'},{x:4,y:16,c:'G'},{x:5,y:17,c:'Y'},{x:4,y:18,c:'B'},{x:5,y:19,c:'B'},{x:6,y:19,c:'W'},{x:4,y:20,c:'M'},{x:5,y:20,c:'W'},{x:6,y:21,c:'Y'},{x:7,y:21,c:'R'},{x:8,y:21,c:'W'},{x:7,y:22,c:'R'},{x:8,y:22,c:'B'},{x:9,y:22,c:'W'},{x:9,y:23,c:'Y'},{x:11,y:23,c:'M'}],
+    [{x:8,y:3,c:'W'},{x:10,y:3,c:'W'},{x:12,y:3,c:'W'},{x:2,y:4,c:'Y'},{x:11,y:4,c:'W'},{x:13,y:5,c:'B'},{x:14,y:6,c:'W'},{x:1,y:7,c:'G'},{x:15,y:7,c:'W'},{x:16,y:8,c:'G'},{x:17,y:8,c:'M'},{x:3,y:9,c:'Y'},{x:7,y:9,c:'B'},{x:8,y:9,c:'R'},{x:9,y:9,c:'M'},{x:4,y:10,c:'G'},{x:18,y:12,c:'R'},{x:18,y:13,c:'C'},{x:18,y:14,c:'Y'},{x:19,y:14,c:'R'},{x:4,y:16,c:'G'},{x:5,y:17,c:'Y'},{x:4,y:18,c:'B'},{x:5,y:19,c:'B'},{x:6,y:19,c:'W'},{x:4,y:20,c:'M'},{x:5,y:20,c:'W'},{x:6,y:21,c:'Y'},{x:7,y:21,c:'R'},{x:8,y:21,c:'W'},{x:7,y:22,c:'R'},{x:8,y:22,c:'B'},{x:9,y:22,c:'W'},{x:9,y:23,c:'Y'},{x:11,y:23,c:'M'}]
+];
+
+// Card type E: Sparse W pattern (cards: 1,4)
+const TYPE_E = [
+    [{x:9,y:1,c:'W'},{x:10,y:1,c:'W'},{x:11,y:1,c:'W'},{x:10,y:2,c:'W'},{x:14,y:3,c:'W'},{x:16,y:16,c:'W'},{x:16,y:17,c:'W'},{x:0,y:18,c:'W'},{x:16,y:18,c:'B'},{x:16,y:19,c:'R'},{x:1,y:20,c:'W'},{x:2,y:21,c:'W'},{x:3,y:22,c:'W'}],
+    [{x:9,y:1,c:'W'},{x:10,y:1,c:'W'},{x:11,y:1,c:'W'},{x:10,y:2,c:'W'},{x:14,y:3,c:'W'},{x:16,y:16,c:'W'},{x:16,y:17,c:'W'},{x:0,y:18,c:'W'},{x:16,y:18,c:'B'},{x:16,y:19,c:'R'},{x:1,y:20,c:'W'},{x:2,y:21,c:'W'},{x:3,y:22,c:'W'}],
+    [{x:9,y:1,c:'W'},{x:10,y:1,c:'W'},{x:11,y:1,c:'W'},{x:10,y:2,c:'W'},{x:14,y:3,c:'W'},{x:16,y:16,c:'W'},{x:16,y:17,c:'W'},{x:0,y:18,c:'W'},{x:16,y:18,c:'B'},{x:16,y:19,c:'R'},{x:1,y:20,c:'W'},{x:2,y:21,c:'W'},{x:3,y:22,c:'W'}],
+    [{x:9,y:1,c:'W'},{x:10,y:1,c:'W'},{x:11,y:1,c:'W'},{x:10,y:2,c:'W'},{x:14,y:3,c:'W'},{x:16,y:16,c:'W'},{x:16,y:17,c:'W'},{x:0,y:18,c:'W'},{x:16,y:18,c:'B'},{x:16,y:19,c:'R'},{x:1,y:20,c:'W'},{x:2,y:21,c:'W'},{x:3,y:22,c:'W'}]
+];
+
+// Card type F: Empty (card 3,3)
+const TYPE_F = [[],[],[],[]];
+
+// All card types
+const CARD_TYPES = [TYPE_A, TYPE_B, TYPE_C, TYPE_D, TYPE_E, TYPE_F];
+
+// Board layout: which type is at each position
+// 0=A, 1=B, 2=C, 3=D, 4=E, 5=F
+const BOARD_LAYOUT = [
+    [1, 0, 2, 1, 3, 3],
+    [3, 0, 3, 3, 4, 3],
+    [0, 3, 2, 0, 3, 3],
+    [1, 0, 3, 5, 3, 3],
+    [0, 0, 3, 3, 3, 3],
+    [2, 3, 3, 3, 0, 3]
+];
+
+// ============ GAME STATE ============
+const ROWS = 6;
+const COLS = 6;
+
+let gameState = { rows: ROWS, cols: COLS, cards: [], moves: 0, won: false };
+
+function initGameState() {
+    gameState.cards = [];
+    for (let r = 0; r < ROWS; r++) {
+        gameState.cards[r] = [];
+        for (let c = 0; c < COLS; c++) {
+            gameState.cards[r][c] = { type: BOARD_LAYOUT[r][c], rotation: 0, revealed: false };
+        }
+    }
+    gameState.moves = 0;
+    gameState.won = false;
+    updateGlobalState();
+}
+
+// ============ DOM ============
+const cardGrid = document.getElementById('card-grid');
+const targetArea = document.getElementById('target-area');
+const paletteEl = document.getElementById('palette');
+const winMsg = document.getElementById('win-message');
+
+function createCards() {
+    cardGrid.innerHTML = '';
+    for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+            const card = document.createElement('div');
+            card.className = 'card';
+            card.dataset.row = r;
+            card.dataset.col = c;
+            card.addEventListener('click', () => handleClick(r, c));
+            card.addEventListener('contextmenu', e => { e.preventDefault(); handleRightClick(r, c); });
+            const inner = document.createElement('div');
+            inner.className = 'card-inner';
+            card.appendChild(inner);
+            cardGrid.appendChild(card);
+        }
+    }
+}
+
+function renderCard(r, c) {
+    const cardEl = cardGrid.children[r * COLS + c];
+    const inner = cardEl.querySelector('.card-inner');
+    const card = gameState.cards[r][c];
+    inner.innerHTML = '';
+
+    if (card.revealed) {
+        cardEl.classList.add('revealed');
+        const dots = CARD_TYPES[card.type][card.rotation];
+        for (const d of dots) {
+            const dot = document.createElement('div');
+            dot.className = 'card-dot';
+            dot.style.left = d.x + 'px';
+            dot.style.top = d.y + 'px';
+            dot.style.backgroundColor = COLOR_MAP[d.c] || '#fff';
+            inner.appendChild(dot);
+        }
+    } else {
+        cardEl.classList.remove('revealed');
+    }
+
+    cardEl.dataset.rotation = card.rotation;
+    cardEl.dataset.revealed = card.revealed ? '1' : '0';
+    cardEl.dataset.type = card.type;
+}
+
+function renderAll() {
+    for (let r = 0; r < ROWS; r++)
+        for (let c = 0; c < COLS; c++)
+            renderCard(r, c);
+    updateGlobalState();
+}
+
+// ============ TARGET PATTERN ============
+function renderTarget() {
+    targetArea.innerHTML = '';
+    const targetDots = [
+        // Left group
+        {x:16,y:0,c:'R'},{x:18,y:0,c:'B'},
+        {x:10,y:1,c:'B'},{x:13,y:1,c:'G'},
+        {x:17,y:2,c:'B'},{x:22,y:2,c:'G'},
+        {x:15,y:3,c:'R'},
+        {x:9,y:4,c:'B'},{x:12,y:4,c:'G'},{x:21,y:4,c:'G'},
+        {x:16,y:5,c:'B'},{x:22,y:5,c:'B'},
+        {x:14,y:6,c:'R'},{x:20,y:6,c:'G'},
+        {x:21,y:7,c:'B'},
+        {x:8,y:8,c:'B'},{x:11,y:8,c:'G'},
+        {x:13,y:9,c:'R'},{x:15,y:9,c:'B'},{x:19,y:9,c:'G'},
+        {x:20,y:10,c:'B'},
+        {x:12,y:11,c:'R'},
+        {x:17,y:13,c:'G'},
+        // Right group
+        {x:581,y:0,c:'B'},{x:583,y:0,c:'R'},
+        {x:586,y:1,c:'G'},{x:589,y:1,c:'B'},
+        {x:577,y:2,c:'G'},{x:582,y:2,c:'B'},
+        {x:584,y:3,c:'R'},
+        {x:578,y:4,c:'G'},{x:587,y:4,c:'G'},{x:590,y:4,c:'B'},
+        {x:577,y:5,c:'B'},{x:583,y:5,c:'B'},
+        {x:579,y:6,c:'G'},{x:585,y:6,c:'R'},
+        {x:580,y:7,c:'G'},{x:584,y:7,c:'B'},{x:586,y:7,c:'R'},
+        {x:580,y:8,c:'B'},
+        {x:577,y:9,c:'R'},{x:581,y:9,c:'G'},{x:585,y:9,c:'B'},{x:589,y:9,c:'G'},{x:592,y:9,c:'B'},
+        {x:582,y:11,c:'G'},
+        // Center
+        {x:240,y:0,c:'W'},{x:241,y:0,c:'W'},{x:242,y:0,c:'W'},{x:243,y:0,c:'W'},{x:244,y:0,c:'W'},
+        {x:198,y:1,c:'W'},{x:199,y:1,c:'W'},{x:200,y:1,c:'B'},{x:244,y:1,c:'W'},{x:245,y:1,c:'W'},
+        {x:196,y:2,c:'W'},{x:197,y:2,c:'W'},{x:198,y:2,c:'W'},{x:241,y:2,c:'W'},{x:242,y:2,c:'W'},{x:243,y:2,c:'W'},
+        {x:194,y:3,c:'W'},{x:195,y:3,c:'W'},{x:244,y:3,c:'W'},{x:245,y:3,c:'W'},
+        {x:193,y:4,c:'W'},{x:245,y:4,c:'G'},{x:246,y:4,c:'W'},
+        {x:193,y:5,c:'W'},{x:246,y:5,c:'W'},
+        {x:192,y:7,c:'W'},{x:247,y:7,c:'W'},
+        {x:191,y:8,c:'W'},{x:248,y:8,c:'W'},
+        {x:191,y:9,c:'B'},{x:247,y:9,c:'B'},{x:248,y:9,c:'W'},
+        {x:191,y:10,c:'W'},{x:192,y:10,c:'W'},{x:247,y:10,c:'W'},{x:248,y:10,c:'W'},
+    ];
+    for (const d of targetDots) {
+        const dot = document.createElement('div');
+        dot.className = 'target-dot';
+        dot.style.left = d.x + 'px';
+        dot.style.top = d.y + 'px';
+        dot.style.backgroundColor = COLOR_MAP[d.c];
+        targetArea.appendChild(dot);
+    }
+}
+
+// ============ PALETTE ============
+function renderPalette() {
+    paletteEl.innerHTML = '';
+    const colors = ['B','G','R','B','G','B','R'];
+    const positions = [7, 9, 12, 13, 17, 18, 21];
+    for (let i = 0; i < colors.length; i++) {
+        const dot = document.createElement('div');
+        dot.className = 'palette-dot';
+        dot.style.left = positions[i] + 'px';
+        dot.style.backgroundColor = COLOR_MAP[colors[i]];
+        paletteEl.appendChild(dot);
+    }
+}
+
+// ============ INTERACTIONS ============
+function handleClick(r, c) {
+    if (gameState.won) return;
+    const card = gameState.cards[r][c];
+    card.revealed = true;
+    card.rotation = (card.rotation + 1) % 4;
+    gameState.moves++;
+    renderAll();
+    checkWin();
+}
+
+function handleRightClick(r, c) {
+    if (gameState.won) return;
+    const card = gameState.cards[r][c];
+    card.revealed = true;
+    card.rotation = (card.rotation + 3) % 4;
+    gameState.moves++;
+    renderAll();
+    checkWin();
+}
+
+function checkWin() {
+    // Win when all cards are revealed and at rotation 0
+    let allZero = true;
+    for (let r = 0; r < ROWS; r++)
+        for (let c = 0; c < COLS; c++)
+            if (!gameState.cards[r][c].revealed || gameState.cards[r][c].rotation !== 0)
+                allZero = false;
+    if (allZero) {
+        gameState.won = true;
+        winMsg.style.display = 'block';
+    }
+    updateGlobalState();
+}
+
+function updateGlobalState() {
+    window.__GAME_STATE__ = {
+        rows: ROWS, cols: COLS,
+        cards: gameState.cards.map((row, ri) =>
+            row.map((card, ci) => ({
+                row: ri, col: ci, type: card.type,
+                rotation: card.rotation, revealed: card.revealed
+            }))
+        ),
+        moves: gameState.moves, won: gameState.won
+    };
+}
+
+// ============ INIT ============
+function init() {
+    initGameState();
+    createCards();
+    renderTarget();
+    renderPalette();
+    renderAll();
+    document.getElementById('reset-btn').addEventListener('click', () => {
+        initGameState();
+        renderAll();
+        winMsg.style.display = 'none';
+    });
+}
+
+init();
+</script>
+</body>
+</html>

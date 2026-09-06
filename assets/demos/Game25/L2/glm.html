@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Gomoku 25-9</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; }
+  body {
+    background: #f3efe5;
+    font-family: "Trebuchet MS", "Segoe UI", Verdana, Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+
+  /* ---------- App frame ---------- */
+  #app {
+    width: 1280px;
+    height: 720px;
+    position: relative;
+    background: #f3efe5;
+  }
+
+  /* ---------- Header ---------- */
+  #header {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 149px;
+    background: #eddfc3;
+    border-bottom: 2px solid #b7893f;
+  }
+  #title {
+    position: absolute;
+    top: 26px; left: 258px;
+    font-size: 26px;
+    font-weight: bold;
+    color: #21180e;
+    letter-spacing: 1px;
+    user-select: none;
+  }
+  /* Restart control (top-right) */
+  #restart {
+    position: absolute;
+    top: 24px; left: 948px;
+    width: 84px; height: 34px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 19px;
+    font-weight: bold;
+    color: #21180e;
+    cursor: pointer;
+    user-select: none;
+    border: 2px solid transparent;
+    border-radius: 12px;
+  }
+  #restart:hover {
+    border: 2px solid #5a3e1c;
+    background: #f5e9cf;
+  }
+
+  /* ---------- Status strip (white band) ---------- */
+  #statusStrip {
+    position: absolute;
+    top: 81px; left: 0; right: 0;
+    height: 51px;
+    background: #fffaf0;
+    display: flex;
+    align-items: center;
+    padding-left: 245px;
+  }
+  .label {
+    position: absolute;
+    top: 13px;
+    height: 26px;
+    font-size: 19px;
+    font-weight: bold;
+    color: #21180e;
+    line-height: 26px;
+    user-select: none;
+    white-space: nowrap;
+  }
+  #labelCurrent { left: 245px; }
+  #labelStatus  { left: 450px; }
+  #labelTarget  { left: 640px; }
+  #labelMove    { left: 835px; }
+
+  /* ---------- Board ---------- */
+  #board {
+    position: absolute;
+    top: 149px; left: 249px;
+    width: 781px;
+    height: 570px;
+    background: linear-gradient(135deg, #e7bc67 0%, #e2b660 40%, #ddb056 75%, #dbab52 100%);
+    border: 1px solid #b7893f;
+  }
+  /* grid lines drawn with a cell overlay */
+  #grid {
+    position: absolute;
+    top: 0; left: 0;
+    width: 780px;
+    height: 570px;
+    pointer-events: none;
+  }
+  /* horizontal grid lines: 7 lines at y = 0, 83, 166, 249, 333, 416, 500 (within 570 height, 6 rows) */
+  .hline { position: absolute; left: 0; width: 780px; height: 2px; background: #785223; }
+  .vline { position: absolute; top: 0; height: 570px; width: 2px; background: #785223; }
+  /* intersection dot markers */
+  .dot {
+    position: absolute;
+    width: 2px; height: 2px;
+    background: #6f4a1e;
+    pointer-events: none;
+  }
+  /* invisible click cells covering each cell (so clicks snap to nearest intersection) */
+  #clickLayer {
+    position: absolute;
+    top: 0; left: 0;
+    width: 780px; height: 570px;
+  }
+  .clickcell {
+    position: absolute;
+    cursor: pointer;
+  }
+  /* stones */
+  .stone {
+    position: absolute;
+    width: 66px; height: 66px;
+    border-radius: 50%;
+    pointer-events: none;
+    transform: translate(-50%, -50%);
+  }
+  .stone.black {
+    /* dithered dark-brown stone: bands of #4a3216 and #6b4a22 */
+    background:
+      repeating-linear-gradient(135deg, #4a3216 0px, #4a3216 3px, #6b4a22 3px, #6b4a22 6px),
+      radial-gradient(circle, #4a3216 60%, #3f2c14 88%, #785223 100%);
+    box-shadow: inset 0 0 0 1px #3f2c14, 0 1px 2px rgba(0,0,0,0.3);
+  }
+  .stone.white {
+    background: radial-gradient(circle at 40% 35%, #fdfdfb 0%, #fcfcf9 45%, #f4f4ee 72%, #ecebe3 88%, #6f4c21 100%);
+    box-shadow: 1px 1px 3px rgba(60,40,10,0.35);
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <div id="title">Gomoku 25-9</div>
+    <div id="restart" role="button" aria-label="Restart">Restart</div>
+  </div>
+  <div id="statusStrip">
+    <div id="labelCurrent" class="label">Current: Black</div>
+    <div id="labelStatus"  class="label">Status: Playing</div>
+    <div id="labelTarget"  class="label">Target: 4</div>
+    <div id="labelMove"    class="label">Black to move</div>
+  </div>
+  <div id="board">
+    <div id="grid"></div>
+    <div id="clickLayer"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  // -------- Geometry (must match observed original) --------
+  // Board is 780x570 px starting at (250,149) in the page.
+  // 9 columns of intersections (x 0..8), 7 rows (y 0..6).
+  // Intersection pixel positions inside the board element:
+  var COLS = 9, ROWS = 7;
+  var BOARD_W = 780, BOARD_H = 570;
+  // x positions: left margin 56, then spacing 83; y positions: top margin 57, spacing 83 (approx)
+  // Observed intersection pixel coords (page space): x=[306,389,472,556,640,722,806,889,972], y=[206,289,372,456,539,622,706]
+  // Board origin page = (250,149). So inside-board: x=[56,139,222,306,390,472,556,639,722], y=[57,140,223,307,390,473,557]
+  var X = [57,140,223,307,391,473,557,640,723];
+  var Y = [57,140,223,307,390,473,557];
+  var CELL = 83;
+
+  // -------- State --------
+  // board[r][c] = 0 empty, 1 black, 2 white
+  var board, current, status, winner, illegalMsg;
+
+  function initState(){
+    board = [];
+    for (var r=0;r<ROWS;r++){ board.push(new Array(COLS).fill(0)); }
+    // initial 4 black stones: (4,2),(2,4),(6,4),(4,6)  -> (col,row)
+    board[2][4] = 1; // (col=4,row=2)
+    board[4][2] = 1; // (col=2,row=4)
+    board[4][6] = 1; // (col=6,row=4)
+    board[6][4] = 1; // (col=4,row=6)
+    current = 1;       // Black to move first
+    status = 'playing';
+    winner = 0;
+    illegalMsg = null;
+  }
+
+  // -------- DOM build --------
+  var gridEl = document.getElementById('grid');
+  var clickLayer = document.getElementById('clickLayer');
+
+  function buildGrid(){
+    gridEl.innerHTML = '';
+    // vertical lines at each X
+    for (var c=0;c<COLS;c++){
+      var v = document.createElement('div');
+      v.className = 'vline';
+      v.style.left = (X[c]-1) + 'px';
+      gridEl.appendChild(v);
+    }
+    // horizontal lines at each Y
+    for (var r=0;r<ROWS;r++){
+      var h = document.createElement('div');
+      h.className = 'hline';
+      h.style.top = (Y[r]-1) + 'px';
+      gridEl.appendChild(h);
+    }
+    // intersection dots
+    for (var r=0;r<ROWS;r++){
+      for (var c=0;c<COLS;c++){
+        var d = document.createElement('div');
+        d.className = 'dot';
+        d.style.left = (X[c]-1) + 'px';
+        d.style.top = (Y[r]-1) + 'px';
+        gridEl.appendChild(d);
+      }
+    }
+  }
+
+  function buildClickCells(){
+    clickLayer.innerHTML = '';
+    // 8x6 click cells, each 83x83, positioned to cover the board.
+    // Each cell's nearest-intersection snap happens on click.
+    for (var r=0;r<ROWS-1;r++){
+      for (var c=0;c<COLS-1;c++){
+        var cell = document.createElement('div');
+        cell.className = 'clickcell';
+        cell.style.left = (X[c]) + 'px';
+        cell.style.top = (Y[r]) + 'px';
+        cell.style.width = CELL + 'px';
+        cell.style.height = CELL + 'px';
+        (function(cellEl, cr, cc){
+          cellEl.addEventListener('click', function(ev){
+            var rect = cellEl.getBoundingClientRect();
+            var lx = ev.clientX - rect.left; // within cell
+            var ly = ev.clientY - rect.top;
+            // nearest intersection among the 4 corners of this cell
+            var bestC = cc, bestR = cr, bestD = 1e9;
+            var candC = [cc, cc+1];
+            var candR = [cr, cr+1];
+            for (var i=0;i<candC.length;i++){
+              for (var j=0;j<candR.length;j++){
+                var dx = lx - ( (candC[i]===cc ? 0 : CELL) );
+                var dy = ly - ( (candR[j]===cr ? 0 : CELL) );
+                var d = dx*dx + dy*dy;
+                if (d < bestD){ bestD = d; bestC = candC[i]; bestR = candR[j]; }
+              }
+            }
+            handleClick(bestC, bestR);
+          });
+        })(cell, r, c);
+        clickLayer.appendChild(cell);
+      }
+    }
+    // Also handle clicks in the border gutters (left of col0, right of col8, etc.)
+    // Add full-board click fallback on the clickLayer itself.
+    clickLayer.addEventListener('click', function(ev){
+      // if a child already handled, this still fires (bubbles). Snap to nearest intersection globally.
+      var rect = clickLayer.getBoundingClientRect();
+      var lx = ev.clientX - rect.left;
+      var ly = ev.clientY - rect.top;
+      // find nearest intersection
+      var bestC=0,bestR=0,bestD=1e9;
+      for (var c=0;c<COLS;c++){ for (var r=0;r<ROWS;r++){
+        var dx=lx-X[c], dy=ly-Y[r]; var d=dx*dx+dy*dy;
+        if(d<bestD){bestD=d;bestC=c;bestR=r;}
+      }}
+      // Avoid double-handling: only act if the target is the clickLayer itself (gutter)
+      if (ev.target === clickLayer) handleClick(bestC, bestR);
+    });
+  }
+
+  // -------- Render stones --------
+  var boardEl = document.getElementById('board');
+  function renderStones(){
+    // remove old stones
+    var old = boardEl.querySelectorAll('.stone');
+    for (var i=0;i<old.length;i++) old[i].parentNode.removeChild(old[i]);
+    for (var r=0;r<ROWS;r++){
+      for (var c=0;c<COLS;c++){
+        if (board[r][c]){
+          var s = document.createElement('div');
+          s.className = 'stone ' + (board[r][c]===1 ? 'black' : 'white');
+          s.style.left = X[c] + 'px';
+          s.style.top = Y[r] + 'px';
+          boardEl.appendChild(s);
+        }
+      }
+    }
+  }
+
+  // -------- Labels --------
+  function colorName(v){ return v===1 ? 'Black' : 'White'; }
+  function renderLabels(){
+    document.getElementById('labelCurrent').textContent = 'Current: ' + colorName(current);
+    document.getElementById('labelTarget').textContent = 'Target: 4';
+    var statusEl = document.getElementById('labelStatus');
+    var moveEl = document.getElementById('labelMove');
+    if (status === 'won'){
+      statusEl.textContent = 'Status: ' + colorName(winner) + ' wins!';
+      moveEl.textContent = colorName(winner) + ' wins!';
+    } else if (illegalMsg){
+      statusEl.textContent = 'Status: Playing';
+      moveEl.textContent = illegalMsg;
+    } else {
+      statusEl.textContent = 'Status: Playing';
+      moveEl.textContent = colorName(current) + ' to move';
+    }
+  }
+
+  // -------- Game logic --------
+  function inBounds(c,r){ return c>=0 && c<COLS && r>=0 && r<ROWS; }
+
+  function checkWin(col, row, color){
+    var dirs = [[1,0],[0,1],[1,1],[1,-1]];
+    for (var d=0;d<dirs.length;d++){
+      var dc=dirs[d][0], dr=dirs[d][1];
+      var count=1;
+      // forward
+      for (var k=1;k<4;k++){ var nc=col+dc*k, nr=row+dr*k; if(inBounds(nc,nr)&&board[nr][nc]===color) count++; else break; }
+      // backward
+      for (var k=1;k<4;k++){ var nc=col-dc*k, nr=row-dr*k; if(inBounds(nc,nr)&&board[nr][nc]===color) count++; else break; }
+      if (count>=4) return true;
+    }
+    return false;
+  }
+
+  function handleClick(col, row){
+    if (status === 'won'){
+      // board locked
+      return;
+    }
+    if (board[row][col] !== 0){
+      // illegal: occupied
+      illegalMsg = 'Illegal move: that intersection is occupied';
+      renderLabels();
+      syncGameState();
+      return;
+    }
+    // legal placement
+    board[row][col] = current;
+    illegalMsg = null;
+    if (checkWin(col, row, current)){
+      status = 'won';
+      winner = current;
+      // turn stays as the winner? Observed: after black win, "Current: Black" (winner).
+      // We set current to winner for the label.
+      current = winner;
+    } else {
+      current = (current === 1) ? 2 : 1; // switch turn
+    }
+    renderStones();
+    renderLabels();
+    syncGameState();
+  }
+
+  // -------- Restart --------
+  function restart(){
+    initState();
+    renderStones();
+    renderLabels();
+    syncGameState();
+  }
+  document.getElementById('restart').addEventListener('click', function(ev){
+    ev.stopPropagation();
+    restart();
+  });
+
+  // -------- Global state exposure --------
+  // window.__GAME_STATE__ is an object that exists on load and is kept in sync.
+  function syncGameState(){
+    var stones = [];
+    for (var r=0;r<ROWS;r++){
+      for (var c=0;c<COLS;c++){
+        if (board[r][c]){
+          stones.push({col:c, row:r, color: board[r][c]===1?'black':'white'});
+        }
+      }
+    }
+    var boardMatrix = [];
+    for (var r=0;r<ROWS;r++){
+      var row = [];
+      for (var c=0;c<COLS;c++) row.push(board[r][c]===0?'empty':(board[r][c]===1?'black':'white'));
+      boardMatrix.push(row);
+    }
+    window.__GAME_STATE__ = {
+      cols: COLS,
+      rows: ROWS,
+      current: current===1?'black':'white',
+      status: status,
+      winner: winner===0?null:(winner===1?'black':'white'),
+      target: 4,
+      illegal: illegalMsg,
+      stones: stones,
+      board: boardMatrix
+    };
+  }
+
+  // -------- Init --------
+  initState();
+  buildGrid();
+  buildClickCells();
+  renderStones();
+  renderLabels();
+  syncGameState();
+})();
+</script>
+</body>
+</html>

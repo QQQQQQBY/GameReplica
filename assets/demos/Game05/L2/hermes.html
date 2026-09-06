@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 5-2</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: linear-gradient(135deg, #eff3fe 0%, #eefdfe 100%);
+    color: #0f172a;
+  }
+  #app {
+    min-height: 100%;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 28px 20px;
+  }
+  #header {
+    width: 560px; max-width: 92vw;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    margin-bottom: 18px;
+  }
+  #titlebox { text-align: left; }
+  #title { font-size: 34px; font-weight: 800; letter-spacing: -0.5px; color: #0f172a; }
+  #subtitle { font-size: 16px; font-weight: 600; color: #334155; margin-top: 2px; }
+  #restart {
+    background: #0f172a; color: #fff; border: none;
+    font-size: 15px; font-weight: 600; padding: 10px 20px;
+    border-radius: 10px; cursor: pointer;
+  }
+  #restart:hover { background: #1e293b; }
+  #panel {
+    background: #fdfdff;
+    border-radius: 18px;
+    box-shadow: 0 10px 30px rgba(15,23,42,0.10);
+    padding: 14px;
+  }
+  #board {
+    position: relative;
+    background: #f8fafc;
+    border: 3px solid #334155;
+    border-radius: 8px;
+    /* size set by JS */
+  }
+  .cell {
+    position: absolute;
+    background: #f8fafc;
+    border: 1px solid #dbe3ee;
+  }
+  .exit {
+    position: absolute;
+    background-color: #facc15;
+    background-image: repeating-linear-gradient(45deg,
+        rgba(0,0,0,0.14) 0, rgba(0,0,0,0.14) 8px,
+        rgba(0,0,0,0) 8px, rgba(0,0,0,0) 16px);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 700; color: #713f12; letter-spacing: 1px;
+    border: 1px solid #e2e8f0;
+  }
+  .block {
+    position: absolute;
+    border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 30px; font-weight: 800; color: #ffffff;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.25);
+    box-shadow: 0 3px 6px rgba(15,23,42,0.18);
+    cursor: pointer;
+    border: 3px solid transparent;
+    transition: left 0.08s linear, top 0.08s linear;
+  }
+  .block.selected {
+    border: 3px solid #0f172a;
+    box-shadow: 0 0 0 2px rgba(15,23,42,0.35), 0 4px 10px rgba(15,23,42,0.30);
+  }
+  .block.C { background: linear-gradient(#06afcf, #079bbb); }
+  .block.D { background: linear-gradient(#8a55f3, #7a3fe8); }
+  .block.T { background: linear-gradient(#ee4242, #de2a2a); }
+  .block.A, .block.B { background: linear-gradient(#3b7cf4, #2258cf); }
+  #instructions {
+    margin-top: 16px; font-size: 15px; color: #64748b; text-align: center;
+    width: 560px; max-width: 92vw;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <div id="titlebox">
+      <div id="title">Game 5-2</div>
+      <div id="subtitle">Unlocked</div>
+    </div>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="panel">
+    <div id="board"></div>
+  </div>
+  <div id="instructions">Select a block, then use the arrow keys to move it one cell at a time.</div>
+</div>
+
+<script>
+(function () {
+  var ROWS = 5, COLS = 4, CELL = 95, GAP = 0;
+
+  // Initial level layout (0-based row,col; top-left of each block).
+  var INITIAL = [
+    { id: 'C', cls: 'C', w: 1, h: 2, row: 0, col: 0 },
+    { id: 'D', cls: 'D', w: 2, h: 1, row: 0, col: 2 },
+    { id: 'T', cls: 'T', w: 2, h: 2, row: 1, col: 1 },
+    { id: 'A', cls: 'A', w: 1, h: 1, row: 3, col: 1 },
+    { id: 'B', cls: 'B', w: 1, h: 1, row: 3, col: 2 }
+  ];
+  // EXIT tiles (fixed goal cells).
+  var EXITS = [ { row: 4, col: 1 }, { row: 4, col: 2 } ];
+  // Target position (top-left) of the T block that counts as win.
+  var GOAL_T = { row: 3, col: 1 };
+
+  var board = document.getElementById('board');
+  var subtitle = document.getElementById('subtitle');
+  var restartBtn = document.getElementById('restart');
+
+  var blocks = [];      // live block objects
+  var blockEls = {};    // id -> element
+  var selectedId = null;
+  var won = false;
+
+  function cloneInitial() {
+    return INITIAL.map(function (b) {
+      return { id: b.id, cls: b.cls, w: b.w, h: b.h, row: b.row, col: b.col };
+    });
+  }
+
+  function buildBoardStatic() {
+    board.style.width = (COLS * CELL) + 'px';
+    board.style.height = (ROWS * CELL) + 'px';
+    // empty cell grid
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.style.left = (c * CELL) + 'px';
+        cell.style.top = (r * CELL) + 'px';
+        cell.style.width = CELL + 'px';
+        cell.style.height = CELL + 'px';
+        cell.setAttribute('data-row', r);
+        cell.setAttribute('data-col', c);
+        board.appendChild(cell);
+      }
+    }
+    // exit tiles
+    EXITS.forEach(function (e) {
+      var el = document.createElement('div');
+      el.className = 'exit';
+      el.style.left = (e.col * CELL) + 'px';
+      el.style.top = (e.row * CELL) + 'px';
+      el.style.width = CELL + 'px';
+      el.style.height = CELL + 'px';
+      el.setAttribute('data-role', 'exit');
+      el.setAttribute('data-row', e.row);
+      el.setAttribute('data-col', e.col);
+      el.textContent = 'EXIT';
+      board.appendChild(el);
+    });
+  }
+
+  function createBlockEls() {
+    blocks.forEach(function (b) {
+      var el = document.createElement('div');
+      el.className = 'block ' + b.cls;
+      el.style.width = (b.w * CELL) + 'px';
+      el.style.height = (b.h * CELL) + 'px';
+      el.textContent = b.id;
+      el.setAttribute('data-id', b.id);
+      el.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        selectBlock(b.id);
+      });
+      board.appendChild(el);
+      blockEls[b.id] = el;
+    });
+  }
+
+  function positionBlocks() {
+    blocks.forEach(function (b) {
+      var el = blockEls[b.id];
+      el.style.left = (b.col * CELL) + 'px';
+      el.style.top = (b.row * CELL) + 'px';
+      el.setAttribute('data-row', b.row);
+      el.setAttribute('data-col', b.col);
+      if (b.id === selectedId) { el.classList.add('selected'); }
+      else { el.classList.remove('selected'); }
+    });
+  }
+
+  function getBlock(id) {
+    for (var i = 0; i < blocks.length; i++) if (blocks[i].id === id) return blocks[i];
+    return null;
+  }
+
+  function occupies(b) {
+    var cells = [];
+    for (var dr = 0; dr < b.h; dr++)
+      for (var dc = 0; dc < b.w; dc++)
+        cells.push([b.row + dr, b.col + dc]);
+    return cells;
+  }
+
+  function selectBlock(id) {
+    selectedId = id;
+    positionBlocks();
+    updateState();
+  }
+
+  function canMove(b, dr, dc) {
+    var nr = b.row + dr, nc = b.col + dc;
+    // bounds
+    if (nr < 0 || nc < 0 || nr + b.h > ROWS || nc + b.w > COLS) return false;
+    // build occupancy of all OTHER blocks
+    var occ = {};
+    blocks.forEach(function (o) {
+      if (o.id === b.id) return;
+      occupies(o).forEach(function (cell) { occ[cell[0] + ',' + cell[1]] = true; });
+    });
+    // check the new cells
+    for (var ddr = 0; ddr < b.h; ddr++) {
+      for (var ddc = 0; ddc < b.w; ddc++) {
+        var cr = nr + ddr, cc = nc + ddc;
+        if (occ[cr + ',' + cc]) return false;
+      }
+    }
+    return true;
+  }
+
+  function move(dr, dc) {
+    if (won) return;              // board locked after win
+    if (!selectedId) return;
+    var b = getBlock(selectedId);
+    if (!b) return;
+    if (!canMove(b, dr, dc)) return;  // invalid move: no change
+    b.row += dr; b.col += dc;
+    positionBlocks();
+    checkWin();
+    updateState();
+  }
+
+  function checkWin() {
+    var t = getBlock('T');
+    if (t && t.row === GOAL_T.row && t.col === GOAL_T.col) {
+      won = true;
+      subtitle.textContent = 'You Win';
+    }
+  }
+
+  function updateState() {
+    var state = {
+      rows: ROWS, cols: COLS,
+      selected: selectedId,
+      won: won,
+      status: won ? 'You Win' : 'Unlocked',
+      exits: EXITS.map(function (e) { return { row: e.row, col: e.col }; }),
+      goal: { block: 'T', row: GOAL_T.row, col: GOAL_T.col },
+      blocks: blocks.map(function (b) {
+        return { id: b.id, row: b.row, col: b.col, w: b.w, h: b.h };
+      })
+    };
+    window.__GAME_STATE__ = state;
+  }
+
+  function restart() {
+    blocks = cloneInitial();
+    // reset element positions/labels
+    blocks.forEach(function (b) { /* els reused */ });
+    won = false;
+    selectedId = 'T';   // T is selected by default at start
+    subtitle.textContent = 'Unlocked';
+    positionBlocks();
+    updateState();
+  }
+
+  // key handling
+  document.addEventListener('keydown', function (ev) {
+    var k = ev.key;
+    var handled = true;
+    if (k === 'ArrowUp') move(-1, 0);
+    else if (k === 'ArrowDown') move(1, 0);
+    else if (k === 'ArrowLeft') move(0, -1);
+    else if (k === 'ArrowRight') move(0, 1);
+    else handled = false;
+    if (handled) ev.preventDefault();
+  });
+
+  // clicking empty board area does nothing (selection persists)
+  board.addEventListener('click', function () { /* ignore */ });
+
+  restartBtn.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    restart();
+  });
+
+  // init
+  buildBoardStatic();
+  blocks = cloneInitial();
+  createBlockEls();
+  selectedId = 'T';
+  positionBlocks();
+  updateState();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game3-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef2f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1f2937;
+  }
+  #app { position: relative; width: 100%; min-height: 720px; }
+  .title {
+    position: absolute; left: 72px; top: 48px;
+    font-size: 28px; font-weight: 400; letter-spacing: 1px; color: #1f2937;
+  }
+  .restart {
+    position: absolute; right: 72px; top: 44px;
+    background: #243b53; color: #fff; border: none; border-radius: 6px;
+    padding: 12px 26px; font-size: 15px; cursor: pointer;
+  }
+  .restart:hover { background: #2b4763; }
+
+  /* board layout */
+  .board {
+    position: absolute; left: 74px; top: 130px;
+    display: grid;
+    grid-template-columns: 103px repeat(10, 47px);
+    grid-template-rows: 76px repeat(10, 47px);
+  }
+  .corner { }
+  .clue {
+    background: #243b53; color: #7c8ba1;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; line-height: 1.25; border: 1px solid #1c2f43;
+  }
+  .clue.col { flex-direction: column; }
+  .clue.row { flex-direction: row; gap: 6px; padding: 0 12px; justify-content: flex-end; }
+
+  .cell {
+    background: #f4f7fb; border: 1px solid #d7e0ec;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; user-select: none;
+    font-size: 22px; font-weight: 700;
+  }
+  .cell.filled { background: #111827; }
+  .cell.given-fill { background: #0f172a; box-shadow: inset 0 0 0 2px #3a4a63; cursor: default; }
+  .cell.mark { background: #e2e8f0; color: #94a3b8; cursor: pointer; }
+  .cell.mark::after { content: "X"; }
+  .cell.given-empty { background: #f8fafc; box-shadow: inset 0 0 0 2px #cdd8e6; cursor: default; }
+  .cell.error { background: #ef4444; color: #ffffff; cursor: default; }
+  .cell.error::after { content: "!"; }
+  .board.locked .cell:not(.given-fill):not(.given-empty) { cursor: default; }
+
+  /* status panel */
+  .panel { position: absolute; left: 1037px; top: 100px; width: 172px; }
+  .panel .label {
+    font-size: 11px; letter-spacing: 1.5px; color: #94a3b8; font-weight: 600;
+  }
+  .panel .status {
+    font-size: 24px; font-weight: 700; color: #1f2937; margin: 8px 0 16px;
+  }
+  .panel .errors { font-size: 15px; color: #374151; margin-bottom: 16px; }
+  .modebtn {
+    display: block; width: 100%; background: #243b53; color: #fff; border: none;
+    border-radius: 6px; padding: 12px 0; font-size: 15px; cursor: pointer;
+    margin-bottom: 12px;
+  }
+  .modebtn.selected { background: #0f172a; box-shadow: 0 0 0 3px #93c5fd; }
+  .panel .divider {
+    position: absolute; left: -18px; top: 4px; width: 1px; height: 210px;
+    background: #d9e0e8;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="title">Game3-3</div>
+  <button class="restart" id="restart">Restart</button>
+  <div class="board" id="board"></div>
+  <div class="panel">
+    <div class="divider"></div>
+    <div class="label">STATUS</div>
+    <div class="status" id="statusText">Playing</div>
+    <div class="errors">Errors: <span id="errCount">0</span> / <span id="errMax">8</span></div>
+    <button class="modebtn selected" id="btnFill">Fill</button>
+    <button class="modebtn" id="btnMark">Mark Empty</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var ROWS = 10, COLS = 10, MAX_ERRORS = 8;
+
+  // Row / column clues (observed)
+  var COL_CLUES = [[6],[2,2,2],[2,2,2],[1,5,1],[1,1,2,1],[1,4,1,1],[1,5,1],[2,2,2],[2,2,2],[6]];
+  var ROW_CLUES = [[6],[2,2],[2,3,2],[1,1,2,1],[4,5],[4,5],[1,2,1,1],[2,3,2],[2,2],[6]];
+
+  // Target solution (1 = must be filled). Ring pattern.
+  var SOLUTION = [
+    [0,0,1,1,1,1,1,1,0,0],
+    [0,1,1,0,0,0,0,1,1,0],
+    [1,1,0,1,1,1,0,0,1,1],
+    [1,0,0,1,0,1,1,0,0,1],
+    [1,1,1,1,0,1,1,1,1,1],
+    [1,1,1,1,0,1,1,1,1,1],
+    [1,0,0,1,1,0,1,0,0,1],
+    [1,1,0,0,1,1,1,0,1,1],
+    [0,1,1,0,0,0,0,1,1,0],
+    [0,0,1,1,1,1,1,1,0,0]
+  ];
+
+  // Pre-given locked hint cells
+  var GIVEN_FILL = [[0,2],[4,0],[5,9],[9,7]];
+  var GIVEN_EMPTY = [[1,4],[3,1],[6,8],[8,5]];
+
+  // Cell state model: each cell has base = 'given-fill' | 'given-empty' | null
+  // and user = 'empty' | 'filled' | 'mark' | 'error'
+  var base = [];
+  var user = [];
+  var cellEls = [];
+
+  var mode = "fill"; // 'fill' | 'mark'
+  var errors = 0;
+  var status = "Playing"; // Playing | Solved | Game Over
+
+  var boardEl = document.getElementById("board");
+  var statusEl = document.getElementById("statusText");
+  var errCountEl = document.getElementById("errCount");
+  var btnFill = document.getElementById("btnFill");
+  var btnMark = document.getElementById("btnMark");
+
+  function isGiven(r, c) { return base[r][c] !== null; }
+
+  function initModel() {
+    base = []; user = [];
+    for (var r = 0; r < ROWS; r++) {
+      base.push(new Array(COLS).fill(null));
+      user.push(new Array(COLS).fill("empty"));
+    }
+    GIVEN_FILL.forEach(function (p) { base[p[0]][p[1]] = "given-fill"; });
+    GIVEN_EMPTY.forEach(function (p) { base[p[0]][p[1]] = "given-empty"; });
+    errors = 0;
+    status = "Playing";
+  }
+
+  function buildBoard() {
+    boardEl.innerHTML = "";
+    cellEls = [];
+
+    // top-left corner
+    var corner = document.createElement("div");
+    corner.className = "corner";
+    boardEl.appendChild(corner);
+
+    // column clue headers
+    for (var c = 0; c < COLS; c++) {
+      var ch = document.createElement("div");
+      ch.className = "clue col";
+      ch.setAttribute("data-col-clue", c);
+      COL_CLUES[c].forEach(function (n) {
+        var s = document.createElement("span");
+        s.textContent = n;
+        ch.appendChild(s);
+      });
+      boardEl.appendChild(ch);
+    }
+
+    // rows: row clue header + cells
+    for (var r = 0; r < ROWS; r++) {
+      var rh = document.createElement("div");
+      rh.className = "clue row";
+      rh.setAttribute("data-row-clue", r);
+      ROW_CLUES[r].forEach(function (n) {
+        var s = document.createElement("span");
+        s.textContent = n;
+        rh.appendChild(s);
+      });
+      boardEl.appendChild(rh);
+
+      var rowEls = [];
+      for (var c2 = 0; c2 < COLS; c2++) {
+        var cell = document.createElement("div");
+        cell.className = "cell";
+        cell.setAttribute("data-row", r);
+        cell.setAttribute("data-col", c2);
+        (function (rr, cc) {
+          cell.addEventListener("click", function () { onCellClick(rr, cc); });
+        })(r, c2);
+        boardEl.appendChild(cell);
+        rowEls.push(cell);
+      }
+      cellEls.push(rowEls);
+    }
+  }
+
+  function onCellClick(r, c) {
+    if (status !== "Playing") return;      // locked after end
+    if (isGiven(r, c)) return;             // locked hint cells
+
+    if (mode === "fill") {
+      var st = user[r][c];
+      if (st === "error") return;          // errors are permanent
+      if (st === "filled") {
+        user[r][c] = "empty";              // toggle off
+      } else {
+        // empty or mark -> attempt fill
+        if (SOLUTION[r][c] === 1) {
+          user[r][c] = "filled";
+        } else {
+          user[r][c] = "error";
+          errors++;
+        }
+      }
+    } else { // mark mode
+      var st2 = user[r][c];
+      if (st2 === "error") return;
+      if (st2 === "mark") {
+        user[r][c] = "empty";
+      } else if (st2 === "filled") {
+        user[r][c] = "mark";               // replace fill annotation
+      } else {
+        user[r][c] = "mark";
+      }
+    }
+
+    checkEnd();
+    render();
+    updateState();
+  }
+
+  function checkEnd() {
+    if (errors >= MAX_ERRORS) {
+      status = "Game Over";
+      return;
+    }
+    // win: every solution-filled cell is filled (given-fill counts as filled)
+    var won = true;
+    for (var r = 0; r < ROWS && won; r++) {
+      for (var c = 0; c < COLS; c++) {
+        if (SOLUTION[r][c] === 1) {
+          var filled = (base[r][c] === "given-fill") || (user[r][c] === "filled");
+          if (!filled) { won = false; break; }
+        }
+      }
+    }
+    if (won) status = "Solved";
+  }
+
+  function cellStateName(r, c) {
+    if (base[r][c] === "given-fill") return "given-fill";
+    if (base[r][c] === "given-empty") return "given-empty";
+    return user[r][c]; // empty | filled | mark | error
+  }
+
+  function render() {
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var el = cellEls[r][c];
+        el.className = "cell";
+        var s = cellStateName(r, c);
+        if (s === "filled") el.classList.add("filled");
+        else if (s === "mark") el.classList.add("mark");
+        else if (s === "error") el.classList.add("error");
+        else if (s === "given-fill") el.classList.add("given-fill");
+        else if (s === "given-empty") el.classList.add("given-empty");
+        el.setAttribute("data-state", s);
+      }
+    }
+    statusEl.textContent = status;
+    errCountEl.textContent = errors;
+    boardEl.classList.toggle("locked", status !== "Playing");
+    btnFill.classList.toggle("selected", mode === "fill");
+    btnMark.classList.toggle("selected", mode === "mark");
+  }
+
+  function updateState() {
+    var cells = [];
+    for (var r = 0; r < ROWS; r++) {
+      var row = [];
+      for (var c = 0; c < COLS; c++) {
+        row.push(cellStateName(r, c));
+      }
+      cells.push(row);
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      mode: mode,
+      errors: errors,
+      maxErrors: MAX_ERRORS,
+      status: status,           // "Playing" | "Solved" | "Game Over"
+      won: status === "Solved",
+      gameOver: status === "Game Over",
+      rowClues: ROW_CLUES,
+      colClues: COL_CLUES,
+      solution: SOLUTION,
+      cells: cells,             // 2D array of state names, 0-based [row][col]
+      givenFill: GIVEN_FILL,
+      givenEmpty: GIVEN_EMPTY
+    };
+  }
+
+  function setMode(m) {
+    mode = m;
+    render();
+    updateState();
+  }
+
+  function restart() {
+    initModel();
+    // keep current mode as-is? original resets nothing about mode besides staying Fill by default.
+    // Observed: after Restart the Fill button is selected.
+    mode = "fill";
+    render();
+    updateState();
+  }
+
+  btnFill.addEventListener("click", function () { setMode("fill"); });
+  btnMark.addEventListener("click", function () { setMode("mark"); });
+  document.getElementById("restart").addEventListener("click", restart);
+
+  // init
+  initModel();
+  buildBoard();
+  render();
+  updateState();
+})();
+</script>
+</body>
+</html>

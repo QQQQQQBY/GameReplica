@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game 25 Replica</title>
+<style>
+  :root{
+    --page:#f3efe5;
+    --ink:#2d261c;
+    --wood1:#e5b95f;
+    --wood2:#d9a34a;
+    --line:#795223;
+  }
+  html,body{ margin:0; min-height:1040px; background:var(--page); color:var(--ink); font-family:Arial, Helvetica, sans-serif; }
+  .wrap{ width:880px; margin:18px auto 80px; }
+  .top{ height:52px; position:relative; }
+  h1{ margin:0 0 0 50px; line-height:48px; font-size:45px; font-weight:900; letter-spacing:-1.5px; color:#241d15; }
+  #resetBtn{ position:absolute; right:58px; top:9px; min-width:72px; height:35px; padding:0 16px; border:0; border-radius:18px; background:#fffaf0; color:#2b251e; font-weight:700; font-size:14px; box-shadow:0 1px 0 rgba(120,80,30,.13), inset 0 -1px 0 rgba(0,0,0,.04); cursor:pointer; }
+  #resetBtn:active{ transform:translateY(1px); }
+  .status{ margin:9px 40px 12px; height:48px; border-radius:24px; background:#fffaf0; display:grid; grid-template-columns:1fr 1fr 1.05fr 1fr; align-items:center; padding:0 28px; box-sizing:border-box; font-size:14px; font-weight:700; color:#2d281f; box-shadow:inset 0 0 0 1px rgba(120,80,30,.03); }
+  .status span{ white-space:nowrap; }
+  .status .turn-dot{ display:inline-block; width:14px; height:14px; border-radius:50%; vertical-align:-2px; margin:0 6px; box-shadow:inset -2px -2px 4px rgba(0,0,0,.2); }
+  .status .turn-dot.black{ background:#1e1a16; }
+  .status .turn-dot.white{ background:#f3e6c9; border:1px solid #ab8b54; box-sizing:border-box; }
+  .boardShell{ margin-left:40px; width:800px; }
+  #board{ position:relative; width:800px; height:800px; overflow:visible; border-radius:0; background:
+      linear-gradient(135deg, rgba(255,244,194,.35), rgba(189,124,39,.14)),
+      linear-gradient(135deg,var(--wood1),var(--wood2));
+    box-sizing:border-box; }
+  .grid-line{ position:absolute; background:rgba(120,82,35,.98); pointer-events:none; z-index:1; }
+  .grid-line.v{ top:0; width:2px; height:800px; }
+  .grid-line.h{ left:0; width:800px; height:2px; }
+  .point{ position:absolute; width:46px; height:46px; margin:-23px 0 0 -23px; border:0; padding:0; background:transparent; border-radius:50%; cursor:pointer; z-index:2; }
+  .point[data-state="empty"]:focus{ outline:none; }
+  .point[data-state="empty"] .stone{ display:none; }
+  .stone{ position:absolute; left:2px; top:2px; width:42px; height:42px; border-radius:50%; pointer-events:none; }
+  .point[data-state="fixed"]{ cursor:default; }
+  .point[data-state="fixed"] .stone{ display:block; width:40px; height:40px; left:3px; top:3px; background:
+      repeating-linear-gradient(28deg, rgba(255,210,118,.18) 0 5px, rgba(34,21,10,.13) 5px 10px),
+      radial-gradient(circle at 33% 28%, #5b3919 0 20%, #2f2112 42%, #120d09 76%, #0a0806 100%);
+      box-shadow:0 2px 2px rgba(0,0,0,.25), inset 4px 4px 7px rgba(236,188,88,.12), inset -4px -5px 8px rgba(0,0,0,.35); }
+  .point[data-state="black"] .stone{ display:block; background:radial-gradient(circle at 33% 25%, #685538 0 10%, #27211b 35%, #0e0d0c 65%, #020202 100%); box-shadow:0 4px 3px rgba(40,20,0,.4), inset 5px 5px 7px rgba(255,235,175,.10), inset -5px -6px 9px rgba(0,0,0,.6); }
+  .point[data-state="white"] .stone{ display:block; background:radial-gradient(circle at 32% 27%, #fff8e9 0 18%, #eadbbd 45%, #c7a66a 75%, #8e6b36 100%); box-shadow:0 4px 3px rgba(45,25,0,.26), inset 5px 5px 8px rgba(255,255,255,.48), inset -6px -7px 10px rgba(112,77,25,.32); }
+  .point[data-state="black"], .point[data-state="white"]{ cursor:default; }
+</style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="top" aria-label="header">
+      <h1>Game 25</h1>
+      <button id="resetBtn" type="button">Reset</button>
+    </section>
+    <section class="status" aria-live="polite">
+      <span id="turnText">Turn <b>Black</b><i class="turn-dot black"></i></span>
+      <span id="blackText">Black 0</span>
+      <span id="whiteText">White 0</span>
+      <span id="messageText">Game in progress</span>
+    </section>
+    <section class="boardShell">
+      <div id="board" role="grid" aria-label="Game board"></div>
+    </section>
+  </main>
+<script>
+(function(){
+  const rows = 16;
+  const cols = 16;
+  const spacing = 50;
+  const fixedMarkers = [
+    {col:8,row:5}, {col:5,row:8}, {col:11,row:8}, {col:8,row:11}
+  ];
+  const board = document.getElementById('board');
+  const resetBtn = document.getElementById('resetBtn');
+  const turnText = document.getElementById('turnText');
+  const blackText = document.getElementById('blackText');
+  const whiteText = document.getElementById('whiteText');
+  const messageText = document.getElementById('messageText');
+
+  let state;
+
+  function markerKey(p){ return p.row + ',' + p.col; }
+  function emptyBoard(){
+    return Array.from({length: rows}, () => Array(cols).fill('empty'));
+  }
+  function initialState(){
+    const grid = emptyBoard();
+    fixedMarkers.forEach(p => grid[p.row][p.col] = 'fixed');
+    return {
+      rows, cols,
+      currentPlayer: 'black',
+      gameOver: false,
+      winner: null,
+      moveCount: 0,
+      blackCount: 0,
+      whiteCount: 0,
+      fixedMarkers: fixedMarkers.map(p => ({row:p.row, col:p.col})),
+      stones: [],
+      grid
+    };
+  }
+  function expose(){
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: state.cols,
+      currentPlayer: state.currentPlayer,
+      gameOver: state.gameOver,
+      winner: state.winner,
+      moveCount: state.moveCount,
+      blackCount: state.blackCount,
+      whiteCount: state.whiteCount,
+      fixedMarkers: state.fixedMarkers.map(p => ({row:p.row, col:p.col})),
+      stones: state.stones.map(s => ({row:s.row, col:s.col, color:s.color})),
+      grid: state.grid.map(row => row.slice())
+    };
+  }
+  function renderBoard(){
+    board.innerHTML = '';
+    for(let i=0;i<cols;i++){
+      const v = document.createElement('span');
+      v.className = 'grid-line v';
+      v.style.left = (i * spacing - 1) + 'px';
+      board.appendChild(v);
+    }
+    for(let i=0;i<rows;i++){
+      const h = document.createElement('span');
+      h.className = 'grid-line h';
+      h.style.top = (i * spacing - 1) + 'px';
+      board.appendChild(h);
+    }
+    for(let r=0;r<rows;r++){
+      for(let c=0;c<cols;c++){
+        const pt = document.createElement('button');
+        pt.type = 'button';
+        pt.className = 'point';
+        pt.style.left = (c * spacing) + 'px';
+        pt.style.top = (r * spacing) + 'px';
+        pt.dataset.row = String(r);
+        pt.dataset.col = String(c);
+        pt.dataset.state = state.grid[r][c];
+        pt.setAttribute('role','gridcell');
+        pt.setAttribute('aria-label', `row ${r} col ${c} ${state.grid[r][c]}`);
+        const stone = document.createElement('span');
+        stone.className = 'stone';
+        pt.appendChild(stone);
+        pt.addEventListener('click', () => playAt(r,c));
+        board.appendChild(pt);
+      }
+    }
+  }
+  function updatePoint(r,c){
+    const pt = board.querySelector(`.point[data-row="${r}"][data-col="${c}"]`);
+    if(!pt) return;
+    pt.dataset.state = state.grid[r][c];
+    pt.setAttribute('aria-label', `row ${r} col ${c} ${state.grid[r][c]}`);
+  }
+  function renderStatus(){
+    const dotClass = state.currentPlayer === 'black' ? 'black' : 'white';
+    if(state.gameOver){
+      const name = state.winner === 'black' ? 'Black' : 'White';
+      turnText.innerHTML = `Winner <b>${name}</b><i class="turn-dot ${dotClass}"></i>`;
+      messageText.textContent = name + ' wins';
+    } else {
+      const name = state.currentPlayer === 'black' ? 'Black' : 'White';
+      turnText.innerHTML = `Turn <b>${name}</b><i class="turn-dot ${dotClass}"></i>`;
+      messageText.textContent = 'Game in progress';
+    }
+    blackText.textContent = 'Black ' + state.blackCount;
+    whiteText.textContent = 'White ' + state.whiteCount;
+    expose();
+  }
+  function countRun(row,col,color,dr,dc){
+    let total = 1;
+    for(const sign of [-1,1]){
+      let r=row + dr*sign, c=col + dc*sign;
+      while(r>=0 && r<rows && c>=0 && c<cols && state.grid[r][c] === color){
+        total++; r += dr*sign; c += dc*sign;
+      }
+    }
+    return total;
+  }
+  function didWin(row,col,color){
+    return [[1,0],[0,1],[1,1],[1,-1]].some(([dr,dc]) => countRun(row,col,color,dr,dc) >= 5);
+  }
+  function playAt(r,c){
+    if(state.gameOver) { expose(); return; }
+    if(r<0 || c<0 || r>=rows || c>=cols) { expose(); return; }
+    if(state.grid[r][c] !== 'empty') { expose(); return; }
+    const color = state.currentPlayer;
+    state.grid[r][c] = color;
+    state.stones.push({row:r, col:c, color});
+    state.moveCount++;
+    if(color === 'black') state.blackCount++; else state.whiteCount++;
+    updatePoint(r,c);
+    if(didWin(r,c,color)){
+      state.gameOver = true;
+      state.winner = color;
+    } else {
+      state.currentPlayer = color === 'black' ? 'white' : 'black';
+    }
+    renderStatus();
+  }
+  function reset(){
+    state = initialState();
+    renderBoard();
+    renderStatus();
+  }
+  resetBtn.addEventListener('click', reset);
+  state = initialState();
+  renderBoard();
+  renderStatus();
+})();
+</script>
+</body>
+</html>

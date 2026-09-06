@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Block Puzzle</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #f0f3fe;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 100vh;
+    position: relative;
+    padding-top: 151px;
+  }
+
+  /* Reset button — top right, dark rounded square (matches ~950–995, 77–113) */
+  #reset-btn {
+    position: fixed;
+    top: 77px;
+    left: 50%;
+    margin-left: 310px; /* 640 + 310 = 950 on 1280 canvas */
+    width: 46px;
+    height: 36px;
+    border: none;
+    border-radius: 10px;
+    background: #0f172a;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.25);
+    z-index: 20;
+  }
+  #reset-btn:hover { background: #0f172a; }
+  #reset-btn:active { transform: scale(0.96); }
+  #reset-btn svg { width: 22px; height: 22px; fill: #e2e8f0; }
+
+  /* Board frame */
+  #board-wrap {
+    position: relative;
+    width: 380px;
+    height: 472px;
+    background: #334155;
+    border-radius: 18px;
+    padding: 10px;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
+  }
+
+  #board {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    background: #e8eef5;
+    border-radius: 12px;
+    overflow: hidden;
+  }
+
+  /* 4x5 cell grid under pieces for DOM contract */
+  #grid {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    grid-template-rows: repeat(5, 1fr);
+    z-index: 1;
+  }
+  .cell {
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    background: #f8fafc;
+  }
+  .cell[data-empty="0"] {
+    background: transparent;
+  }
+
+  /* Pieces layer */
+  #pieces {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+  }
+
+  .piece {
+    position: absolute;
+    border-radius: 14px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: left 120ms ease, top 120ms ease, box-shadow 120ms ease;
+    box-shadow:
+      inset 0 2px 0 rgba(255,255,255,0.35),
+      inset 0 -3px 6px rgba(0,0,0,0.12),
+      0 3px 8px rgba(15, 23, 42, 0.18);
+    border: 2px solid rgba(255,255,255,0.2);
+  }
+  .piece.selected {
+    outline: 3px solid #0f172a;
+    outline-offset: 2px;
+    box-shadow:
+      inset 0 2px 0 rgba(255,255,255,0.4),
+      0 0 0 3px rgba(15,23,42,0.15),
+      0 6px 14px rgba(15, 23, 42, 0.28);
+    z-index: 5;
+  }
+  .piece.red {
+    background: linear-gradient(160deg, #ff6b6b 0%, #e11d1d 55%, #c40e0e 100%);
+  }
+  .piece.cyan {
+    background: linear-gradient(160deg, #2dd4e0 0%, #0891b2 55%, #0e7490 100%);
+  }
+  .piece.purple {
+    background: linear-gradient(160deg, #c084fc 0%, #843bf2 55%, #6d28d9 100%);
+  }
+  .piece.blue {
+    background: linear-gradient(160deg, #5b8def 0%, #2563eb 50%, #1e40af 100%);
+  }
+  .piece.gold {
+    background: linear-gradient(160deg, #fde68a 0%, #f5c542 50%, #d97706 100%);
+  }
+
+  /* Sheen */
+  .piece::after {
+    content: "";
+    position: absolute;
+    left: 10%;
+    right: 10%;
+    top: 8%;
+    height: 28%;
+    border-radius: 10px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.35), rgba(255,255,255,0));
+    pointer-events: none;
+  }
+
+  #status {
+    margin-top: 22px;
+    min-height: 28px;
+    text-align: center;
+    color: #1e293b;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+  #status.win {
+    color: #b45309;
+    font-size: 18px;
+  }
+
+  #hint {
+    margin-top: 6px;
+    color: #334155;
+    font-size: 13px;
+    opacity: 0.85;
+    text-align: center;
+    max-width: 420px;
+    line-height: 1.35;
+  }
+</style>
+</head>
+<body>
+  <button id="reset-btn" title="Reset" aria-label="Reset">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 5V2L8 6l4 4V7c2.76 0 5 2.24 5 5a5 5 0 0 1-8.66 3.54l-1.42 1.42A7 7 0 0 0 19 12c0-3.87-3.13-7-7-7zm-5 7c0-.7.13-1.37.36-2L5.7 8.34A6.97 6.97 0 0 0 5 12c0 3.87 3.13 7 7 7v3l4-4-4-4v3a5 5 0 0 1-5-5z"/>
+    </svg>
+  </button>
+
+  <div id="board-wrap">
+    <div id="board">
+      <div id="grid"></div>
+      <div id="pieces"></div>
+    </div>
+  </div>
+  <div id="status"></div>
+  <div id="hint">Click a block, then use arrow keys to slide it. Move the red block to the bottom center.</div>
+
+<script>
+(function () {
+  const ROWS = 5;
+  const COLS = 4;
+
+  /** @type {{id:string,name:string,color:string,c:number,r:number,w:number,h:number}[]} */
+  const INITIAL = [
+    { id: 'C',  name: 'cyan',   color: 'cyan',   c: 0, r: 0, w: 1, h: 2 },
+    { id: 'P',  name: 'purple', color: 'purple', c: 2, r: 0, w: 2, h: 1 },
+    { id: 'R',  name: 'red',    color: 'red',    c: 1, r: 1, w: 2, h: 2 },
+    { id: 'B',  name: 'blue',   color: 'blue',   c: 1, r: 3, w: 2, h: 1 },
+    { id: 'Y1', name: 'gold',   color: 'gold',   c: 1, r: 4, w: 1, h: 1 },
+    { id: 'Y2', name: 'gold',   color: 'gold',   c: 2, r: 4, w: 1, h: 1 },
+  ];
+
+  let pieces = [];
+  let selectedId = null;
+  let won = false;
+  let moves = 0;
+
+  const gridEl = document.getElementById('grid');
+  const piecesEl = document.getElementById('pieces');
+  const statusEl = document.getElementById('status');
+  const resetBtn = document.getElementById('reset-btn');
+
+  // Build 4x5 cell DOM
+  /** @type {HTMLElement[][]} */
+  const cellEls = [];
+  for (let r = 0; r < ROWS; r++) {
+    cellEls[r] = [];
+    for (let c = 0; c < COLS; c++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.dataset.row = String(r);
+      cell.dataset.col = String(c);
+      cell.dataset.x = String(c);
+      cell.dataset.y = String(r);
+      cell.dataset.empty = '1';
+      cell.dataset.role = 'empty';
+      gridEl.appendChild(cell);
+      cellEls[r][c] = cell;
+    }
+  }
+
+  function cloneInitial() {
+    return INITIAL.map(p => ({ ...p }));
+  }
+
+  function occupancy() {
+    /** @type {Record<string, string>} */
+    const occ = {};
+    for (const p of pieces) {
+      for (let dr = 0; dr < p.h; dr++) {
+        for (let dc = 0; dc < p.w; dc++) {
+          occ[`${p.c + dc},${p.r + dr}`] = p.id;
+        }
+      }
+    }
+    return occ;
+  }
+
+  function canMove(p, dc, dr) {
+    if (won) return false;
+    const occ = occupancy();
+    // free current cells
+    for (let y = 0; y < p.h; y++) {
+      for (let x = 0; x < p.w; x++) {
+        delete occ[`${p.c + x},${p.r + y}`];
+      }
+    }
+    const nc = p.c + dc;
+    const nr = p.r + dr;
+    if (nc < 0 || nr < 0 || nc + p.w > COLS || nr + p.h > ROWS) return false;
+    for (let y = 0; y < p.h; y++) {
+      for (let x = 0; x < p.w; x++) {
+        if (occ[`${nc + x},${nr + y}`]) return false;
+      }
+    }
+    return true;
+  }
+
+  function checkWin() {
+    const red = pieces.find(p => p.id === 'R');
+    // Goal: red 2x2 at bottom-center (col 1, row 3)
+    return !!(red && red.c === 1 && red.r === 3 && red.w === 2 && red.h === 2);
+  }
+
+  function updateCells() {
+    // reset
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = cellEls[r][c];
+        cell.dataset.empty = '1';
+        cell.dataset.role = 'empty';
+        cell.className = 'cell empty';
+        delete cell.dataset.piece;
+        delete cell.dataset.pieceId;
+        delete cell.dataset.color;
+      }
+    }
+    for (const p of pieces) {
+      for (let dr = 0; dr < p.h; dr++) {
+        for (let dc = 0; dc < p.w; dc++) {
+          const cell = cellEls[p.r + dr][p.c + dc];
+          cell.dataset.empty = '0';
+          cell.dataset.role = p.color;
+          cell.dataset.piece = p.color;
+          cell.dataset.pieceId = p.id;
+          cell.dataset.color = p.color;
+          cell.className = `cell occupied ${p.color}` + (selectedId === p.id ? ' selected' : '');
+          if (p.color === 'red') cell.classList.add('red');
+        }
+      }
+    }
+  }
+
+  function renderPieces() {
+    const board = document.getElementById('board');
+    const bw = board.clientWidth;
+    const bh = board.clientHeight;
+    const cellW = bw / COLS;
+    const cellH = bh / ROWS;
+    const pad = 4;
+
+    piecesEl.innerHTML = '';
+    for (const p of pieces) {
+      const el = document.createElement('div');
+      el.className = 'piece ' + p.color + (selectedId === p.id ? ' selected' : '');
+      el.dataset.pieceId = p.id;
+      el.dataset.piece = p.color;
+      el.dataset.color = p.color;
+      el.dataset.row = String(p.r);
+      el.dataset.col = String(p.c);
+      el.dataset.w = String(p.w);
+      el.dataset.h = String(p.h);
+      el.dataset.orient = p.w >= p.h ? 'h' : 'v';
+      if (p.w === p.h) el.dataset.orient = 'square';
+
+      el.style.left = (p.c * cellW + pad) + 'px';
+      el.style.top = (p.r * cellH + pad) + 'px';
+      el.style.width = (p.w * cellW - pad * 2) + 'px';
+      el.style.height = (p.h * cellH - pad * 2) + 'px';
+
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (won) return;
+        selectedId = p.id;
+        sync();
+      });
+
+      piecesEl.appendChild(el);
+    }
+  }
+
+  function updateStatus() {
+    if (won) {
+      statusEl.textContent = 'You win!';
+      statusEl.className = 'win';
+    } else {
+      statusEl.textContent = moves > 0 ? `Moves: ${moves}` : '';
+      statusEl.className = '';
+    }
+  }
+
+  function publishState() {
+    const occ = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) {
+        const owner = pieces.find(p =>
+          c >= p.c && c < p.c + p.w && r >= p.r && r < p.r + p.h
+        );
+        row.push(owner ? owner.color : 'empty');
+      }
+      occ.push(row);
+    }
+
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      moves,
+      won,
+      selected: selectedId,
+      pieces: pieces.map(p => ({
+        id: p.id,
+        name: p.name,
+        color: p.color,
+        row: p.r,
+        col: p.c,
+        w: p.w,
+        h: p.h,
+      })),
+      // 0-based board occupancy by color keyword
+      board: occ,
+      red: (() => {
+        const r = pieces.find(p => p.id === 'R');
+        return r ? { row: r.r, col: r.c, w: r.w, h: r.h } : null;
+      })(),
+    };
+  }
+
+  function sync() {
+    updateCells();
+    renderPieces();
+    updateStatus();
+    publishState();
+  }
+
+  function tryMove(dc, dr) {
+    if (won || !selectedId) return;
+    const p = pieces.find(x => x.id === selectedId);
+    if (!p) return;
+    if (!canMove(p, dc, dr)) return;
+    p.c += dc;
+    p.r += dr;
+    moves += 1;
+    if (checkWin()) {
+      won = true;
+    }
+    sync();
+  }
+
+  function doReset() {
+    pieces = cloneInitial();
+    selectedId = null;
+    won = false;
+    moves = 0;
+    sync();
+  }
+
+  // Keyboard
+  window.addEventListener('keydown', (e) => {
+    const map = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1],
+    };
+    if (map[e.key]) {
+      e.preventDefault();
+      tryMove(map[e.key][0], map[e.key][1]);
+    }
+  });
+
+  resetBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    doReset();
+  });
+
+  // Click empty board deselects
+  document.getElementById('board').addEventListener('click', () => {
+    if (won) return;
+    selectedId = null;
+    sync();
+  });
+
+  // Keep layout correct on resize
+  window.addEventListener('resize', () => renderPieces());
+
+  // init
+  doReset();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 5-4</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: linear-gradient(135deg, #eef2f9 0%, #e9f2f6 100%);
+    color: #1f2937;
+  }
+  #app { max-width: 980px; margin: 0 auto; padding: 28px 24px; }
+  .header { display: flex; align-items: flex-start; justify-content: space-between; }
+  .title { font-size: 40px; font-weight: 600; letter-spacing: -0.5px; }
+  .subtitle { margin-top: 6px; font-size: 16px; color: #6b7280; }
+  .subtitle.won { color: #059669; font-weight: 600; }
+  #restart {
+    background: #1f2937; color: #fff; border: none; border-radius: 8px;
+    font-size: 15px; font-weight: 600; padding: 12px 22px; cursor: pointer;
+  }
+  #restart:hover { background: #111827; }
+
+  .card {
+    margin-top: 22px; background: #ffffff; border-radius: 16px;
+    padding: 26px; box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+  }
+  /* board */
+  #board {
+    position: relative; margin: 0 auto;
+    background: #f4f6f8;
+    border: 2px solid #334155;
+    border-radius: 8px;
+    box-shadow: inset 0 2px 6px rgba(0,0,0,0.06);
+  }
+  .cell {
+    position: absolute;
+    background: #fbfbfc;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+  }
+  /* floor label tiles (striped) */
+  .tile {
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.3px;
+    text-transform: none;
+  }
+  .tile-EXIT {
+    background-color: #facc15;
+    background-image: repeating-linear-gradient(45deg, rgba(255,255,255,0.35) 0 8px, rgba(255,255,255,0) 8px 16px);
+    color: #7c5a08;
+  }
+  .tile-FALSE {
+    background-color: #fecaca;
+    background-image: repeating-linear-gradient(45deg, rgba(255,255,255,0.5) 0 8px, rgba(255,255,255,0) 8px 16px);
+    color: #b91c1c;
+  }
+  .tile-s {
+    background-color: #bfdbfe;
+    background-image: repeating-linear-gradient(45deg, rgba(255,255,255,0.5) 0 8px, rgba(255,255,255,0) 8px 16px);
+    color: #1d4ed8;
+  }
+  .tile-KEY {
+    background-color: #bbf7d0;
+    background-image: repeating-linear-gradient(45deg, rgba(255,255,255,0.5) 0 8px, rgba(255,255,255,0) 8px 16px);
+    color: #15803d;
+  }
+  .tile-GT {
+    background-color: #ddd6fe;
+    background-image: repeating-linear-gradient(90deg, rgba(255,255,255,0.5) 0 8px, rgba(255,255,255,0) 8px 16px);
+    color: #6d28d9;
+  }
+
+  /* movable / fixed blocks */
+  .block {
+    position: absolute;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 10px;
+    color: #fff; font-weight: 800; font-size: 30px;
+    cursor: pointer; user-select: none;
+    border: 2px solid rgba(0,0,0,0.12);
+    box-shadow: inset 0 2px 4px rgba(255,255,255,0.35), 0 2px 4px rgba(0,0,0,0.12);
+  }
+  .block.teal   { background: linear-gradient(180deg, #22c3d6, #0e9bb0); }
+  .block.purple { background: linear-gradient(180deg, #8b5cf6, #7c3aed); }
+  .block.red    { background: linear-gradient(180deg, #f05252, #dc2626); }
+  .block.slate  { background: linear-gradient(180deg, #94a3b8, #64748b); }
+  .block.blue   { background: linear-gradient(180deg, #4f8ef7, #2563eb); }
+  .block.green  { background: linear-gradient(180deg, #10b981, #059669); }
+
+  .block.selected { border: 3px solid #111827; box-shadow: 0 0 0 1px #111827, inset 0 2px 4px rgba(255,255,255,0.3); }
+  .block.on-exit  { outline: 3px dashed #eab308; outline-offset: -5px; }
+  .block.fixed { cursor: not-allowed; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="header">
+    <div>
+      <div class="title">Game 5-4</div>
+      <div class="subtitle" id="status">Locked</div>
+    </div>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="card">
+    <div id="board"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var ROWS = 6, COLS = 5;
+  var CELL = 92, GAP = 0, PAD = 6; // board padding
+
+  // Floor labels by "r,c". Special: GT ('>') is a wall.
+  var FLOOR = {
+    "4,0": "FALSE", "4,1": "FALSE", "4,2": "EXIT", "4,3": "EXIT",
+    "5,0": "s", "5,1": "FALSE", "5,2": "EXIT", "5,3": "GT", "5,4": "KEY"
+  };
+  var WALL_TILES = { "5,3": true }; // '>' blocks all blocks
+
+  // Target zone for inferred win (red T): bottom-center 2x2 EXIT/> region.
+  var WIN_CELLS = ["4,2", "4,3", "5,2", "5,3"];
+
+  // Initial block definitions. Each: id, color, label, row, col, w(cols), h(rows), fixed
+  function initialBlocks() {
+    return [
+      { id: "C", color: "teal",   label: "C", row: 0, col: 0, w: 1, h: 2 },
+      { id: "D", color: "purple", label: "D", row: 0, col: 3, w: 2, h: 1 },
+      { id: "T", color: "red",    label: "T", row: 1, col: 1, w: 2, h: 2 },
+      { id: "E", color: "teal",   label: "E", row: 1, col: 4, w: 1, h: 2 },
+      { id: "A", color: "slate",  label: "A", row: 3, col: 2, w: 1, h: 1, fixed: true },
+      { id: "B", color: "blue",   label: "B", row: 3, col: 3, w: 1, h: 1 },
+      { id: "S", color: "green",  label: "S", row: 4, col: 0, w: 1, h: 1 },
+      { id: "K", color: "green",  label: "K", row: 5, col: 1, w: 1, h: 1 }
+    ];
+  }
+
+  var board = document.getElementById("board");
+  var statusEl = document.getElementById("status");
+  var blocks = [];
+  var selectedId = "T"; // hero pre-selected
+  var won = false;
+  var blockEls = {};
+
+  board.style.width = (COLS * CELL + PAD * 2) + "px";
+  board.style.height = (ROWS * CELL + PAD * 2) + "px";
+
+  function px(n) { return n + "px"; }
+  function cellLeft(c) { return PAD + c * CELL; }
+  function cellTop(r) { return PAD + r * CELL; }
+
+  // ---- build static cells + floor tiles ----
+  function buildBoard() {
+    board.innerHTML = "";
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var cell = document.createElement("div");
+        cell.className = "cell";
+        cell.style.left = px(cellLeft(c));
+        cell.style.top = px(cellTop(r));
+        cell.style.width = px(CELL);
+        cell.style.height = px(CELL);
+        var key = r + "," + c;
+        var f = FLOOR[key];
+        if (f) {
+          cell.classList.add("tile", "tile-" + f);
+          cell.textContent = (f === "GT") ? ">" : f;
+        }
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        board.appendChild(cell);
+      }
+    }
+  }
+
+  // ---- occupancy grid from blocks ----
+  function buildGrid(excludeId) {
+    var grid = {};
+    for (var i = 0; i < blocks.length; i++) {
+      var b = blocks[i];
+      if (b.id === excludeId) continue;
+      for (var dr = 0; dr < b.h; dr++) {
+        for (var dc = 0; dc < b.w; dc++) {
+          grid[(b.row + dr) + "," + (b.col + dc)] = b.id;
+        }
+      }
+    }
+    return grid;
+  }
+
+  function getBlock(id) {
+    for (var i = 0; i < blocks.length; i++) if (blocks[i].id === id) return blocks[i];
+    return null;
+  }
+
+  // check if block b (as-is) sits on any EXIT tile
+  function isOnExit(b) {
+    for (var dr = 0; dr < b.h; dr++) {
+      for (var dc = 0; dc < b.w; dc++) {
+        if (FLOOR[(b.row + dr) + "," + (b.col + dc)] === "EXIT") return true;
+      }
+    }
+    return false;
+  }
+
+  // ---- render blocks ----
+  function render() {
+    for (var i = 0; i < blocks.length; i++) {
+      var b = blocks[i];
+      var el = blockEls[b.id];
+      if (!el) {
+        el = document.createElement("div");
+        el.className = "block " + b.color;
+        el.textContent = b.label;
+        el.dataset.id = b.id;
+        el.style.width = px(b.w * CELL - 8);
+        el.style.height = px(b.h * CELL - 8);
+        (function (id) {
+          el.addEventListener("click", function (e) {
+            e.stopPropagation();
+            selectBlock(id);
+          });
+        })(b.id);
+        board.appendChild(el);
+        blockEls[b.id] = el;
+      }
+      el.style.left = px(cellLeft(b.col) + 4);
+      el.style.top = px(cellTop(b.row) + 4);
+      el.classList.toggle("selected", b.id === selectedId);
+      el.classList.toggle("fixed", !!b.fixed);
+      el.classList.toggle("on-exit", isOnExit(b));
+    }
+    statusEl.textContent = won ? "Unlocked" : "Locked";
+    statusEl.classList.toggle("won", won);
+    updateState();
+  }
+
+  function selectBlock(id) {
+    if (won) return;
+    selectedId = id;
+    render();
+  }
+
+  // ---- movement ----
+  function tryMove(dr, dc) {
+    if (won) return;
+    var b = getBlock(selectedId);
+    if (!b || b.fixed) return;
+    var nr = b.row + dr, nc = b.col + dc;
+    // bounds
+    if (nr < 0 || nc < 0 || nr + b.h > ROWS || nc + b.w > COLS) return;
+    var grid = buildGrid(b.id);
+    for (var y = 0; y < b.h; y++) {
+      for (var x = 0; x < b.w; x++) {
+        var key = (nr + y) + "," + (nc + x);
+        if (grid[key]) return;          // occupied by another block
+        if (WALL_TILES[key]) return;    // '>' wall
+      }
+    }
+    b.row = nr; b.col = nc;
+    checkWin();
+    render();
+  }
+
+  function checkWin() {
+    // Inferred win: red T occupies the bottom-center EXIT/'>' 2x2 zone.
+    var t = getBlock("T");
+    var occ = {};
+    for (var y = 0; y < t.h; y++)
+      for (var x = 0; x < t.w; x++)
+        occ[(t.row + y) + "," + (t.col + x)] = true;
+    var all = true;
+    for (var i = 0; i < WIN_CELLS.length; i++) if (!occ[WIN_CELLS[i]]) { all = false; break; }
+    if (all) won = true;
+  }
+
+  // ---- global state ----
+  function updateState() {
+    var state = {
+      rows: ROWS, cols: COLS,
+      selected: selectedId,
+      won: won,
+      status: won ? "Unlocked" : "Locked",
+      blocks: blocks.map(function (b) {
+        return { id: b.id, color: b.color, row: b.row, col: b.col, w: b.w, h: b.h,
+                 fixed: !!b.fixed, onExit: isOnExit(b) };
+      }),
+      floor: FLOOR,
+      walls: Object.keys(WALL_TILES),
+      winCells: WIN_CELLS
+    };
+    window.__GAME_STATE__ = state;
+  }
+
+  // ---- reset ----
+  function reset() {
+    blocks = initialBlocks();
+    selectedId = "T";
+    won = false;
+    // remove existing block els
+    for (var id in blockEls) { if (blockEls[id] && blockEls[id].parentNode) blockEls[id].parentNode.removeChild(blockEls[id]); }
+    blockEls = {};
+    render();
+  }
+
+  // ---- input ----
+  document.addEventListener("keydown", function (e) {
+    var handled = true;
+    switch (e.key) {
+      case "ArrowUp": tryMove(-1, 0); break;
+      case "ArrowDown": tryMove(1, 0); break;
+      case "ArrowLeft": tryMove(0, -1); break;
+      case "ArrowRight": tryMove(0, 1); break;
+      default: handled = false;
+    }
+    if (handled) e.preventDefault();
+  });
+
+  board.addEventListener("click", function () { /* clicking empty keeps selection */ });
+  document.getElementById("restart").addEventListener("click", reset);
+
+  // init
+  buildBoard();
+  reset();
+})();
+</script>
+</body>
+</html>

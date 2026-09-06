@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Maze Worm</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 720px; overflow: hidden; background: #0d1117; font-family: "Press Start 2P", "Courier New", monospace; }
+  body { position: relative; }
+
+  /* ===== Outer page background ===== */
+  #page { position: absolute; inset: 0; background: #0d1117; }
+
+  /* ===== Title badge (oval) ===== */
+  #title {
+    position: absolute; left: 555px; top: 24px; width: 165px; height: 22px;
+    border-radius: 50%;
+    background: #06090f;
+    border: 1px solid #1f2a38;
+    display: flex; align-items: center; justify-content: center;
+    color: #8fb0d8; font-size: 9px; letter-spacing: 1px;
+    text-shadow: 0 0 4px #2a4a6a;
+  }
+
+  /* ===== HUD subtitle ===== */
+  #hud {
+    position: absolute; left: 535px; top: 76px; width: 210px; height: 16px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 8px;
+    font-size: 8px; color: #607080; letter-spacing: 1px;
+  }
+  #hud .lbl { color: #506070; }
+  #hud .val { color: #d08850; font-size: 9px; min-width: 18px; display:inline-block; text-align:right; }
+  #hud .vblue { color: #4080d0; }
+  #hud .sep { color:#2a3a48; }
+
+  /* ===== Maze frame ===== */
+  #maze {
+    position: absolute; left: 380px; top: 118px; width: 520px; height: 520px;
+    background: #000010;
+    overflow: hidden;
+  }
+
+  /* walls */
+  .wall { position: absolute; background: #607080; }
+  .wall.h { height: 12px; }
+  .wall.v { width: 12px; }
+
+  /* pit (darker area) */
+  .pit { position: absolute; background: #000000; }
+
+  /* ===== Food (blue block) ===== */
+  #food {
+    position: absolute;
+    left: 668px; top: 406px; width: 30px; height: 30px;
+    background: #3080f0;
+    border-radius: 3px;
+    z-index: 5;
+  }
+
+  /* ===== Snake / worm ===== */
+  #snake-layer { position: absolute; left: 380px; top: 118px; width: 520px; height: 520px; z-index: 6; pointer-events: none; }
+  .seg {
+    position: absolute;
+    background: linear-gradient(135deg, #2fc8e0 0%, #20d0e0 50%, #18b8d0 100%);
+    border-radius: 4px;
+    box-shadow: inset 0 0 3px #80f0ff;
+    border: 1px solid #1aa0b8;
+  }
+
+  /* click catcher */
+  #click-catcher { position: absolute; inset: 0; z-index: 10; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="page">
+  <div id="title">MAZE WORM</div>
+
+  <div id="hud">
+    <span class="lbl">MOVES</span><span class="val vblue" id="moves">0</span>
+    <span class="sep">|</span>
+    <span class="lbl">SCORE</span><span class="val" id="score">0</span>
+  </div>
+
+  <div id="maze" id="mazeEl">
+    <!-- walls rendered by JS from WALLS data (page coords - 380,118 = maze-local) -->
+    <div id="walls"></div>
+    <!-- pit (darker area) bottom-middle area -->
+    <div class="pit" style="left:180px; top:435px; width:80px; height:80px;"></div>
+  </div>
+
+  <!-- food -->
+  <div id="food" data-x="3" data-y="3"></div>
+
+  <!-- snake layer (segments rendered as DOM elements) -->
+  <div id="snake-layer"></div>
+
+  <!-- click catcher overlays whole page -->
+  <div id="click-catcher"></div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ===== Grid / geometry (screen px, 0-based from page top-left) =====
+  // Maze origin (page coords): left=380, top=118. Maze size 520x520.
+  var MAZE_X = 380, MAZE_Y = 118;
+  // Cell model: the food sits centered ~ (682,420) page -> maze-local (302,302)
+  // Snake initial body sits centered ~ (682,450) page -> maze-local (302,332)
+  // We model the snake as a set of DOM segments with explicit page-pixel rects.
+
+  // ===== Wall data (page coordinates, derived from original) =====
+  var WALLS = [
+    {l:640,t:501,w:173,h:13},
+    {l:727,t:154,w:138,h:15},
+    {l:380,t:241,w:138,h:8},
+    {l:586,t:154,w:54,h:15},
+    {l:380,t:154,w:52,h:15},
+    {l:467,t:155,w:51,h:14},
+    {l:553,t:502,w:52,h:12},
+    {l:553,t:241,w:87,h:8},
+    {l:849,t:501,w:51,h:13},
+    {l:759,t:241,w:54,h:8},
+    {l:675,t:241,w:52,h:8},
+    {l:417,t:378,w:12,h:28},
+    {l:675,t:154,w:17,h:15},
+    {l:415,t:502,w:17,h:12},
+    {l:502,t:502,w:16,h:12},
+    {l:849,t:242,w:16,h:7},
+    {l:504,t:465,w:2,h:34},
+    {l:764,t:291,w:2,h:32},
+    {l:417,t:291,w:2,h:32},
+    {l:504,t:205,w:2,h:31}
+  ];
+  function renderWalls(){
+    var c = document.getElementById('walls');
+    c.innerHTML = '';
+    WALLS.forEach(function(wl){
+      var d = document.createElement('div');
+      d.className = 'wall';
+      d.style.left = (wl.l - MAZE_X) + 'px';
+      d.style.top = (wl.t - MAZE_Y) + 'px';
+      d.style.width = wl.w + 'px';
+      d.style.height = wl.h + 'px';
+      c.appendChild(d);
+    });
+  }
+
+  // ===== State =====
+  var state = {
+    cols: 6, rows: 6,
+    // page-coordinate bounding boxes of snake segments (left,top,w,h)
+    segments: [],
+    // food (fixed)
+    food: { x: 682, y: 420, w: 30, h: 30 },
+    // cycle index for the "up" path: 0..3
+    cycleIndex: 0,
+    // down-stretch level: 0 = retracted, 1 = short stretch, 2 = long stretch
+    downLevel: 0,
+    // which "mode" the worm is currently showing: 'up' or 'down' or 'init'
+    mode: 'init',
+    moves: 0,
+    score: 0,
+    won: false,
+    over: false
+  };
+
+  // ===== Snake shape presets (page coordinates) =====
+  // Each shape is a list of segments {l,t,w,h} in PAGE pixels.
+  var SHAPES = {
+    // state 0: initial vertical 12x29 at (677,436)
+    init:  [{ l: 677, t: 436, w: 12, h: 29 }],
+    // up-cycle state 1: horizontal 28x12 at (640,415) left of food
+    up1:   [{ l: 640, t: 415, w: 28, h: 12 }],
+    // up-cycle state 2: big complex shape (U/frame) centered ~ (726,322)
+    // represented as several bars forming a frame around the upper area
+    up2:   [
+      { l: 675, t: 242, w: 12, h: 104 },  // left vertical bar
+      { l: 675, t: 329, w: 110, h: 12 },  // bottom horizontal bar
+      { l: 773, t: 242, w: 12, h: 104 },  // right vertical bar
+      { l: 675, t: 242, w: 110, h: 12 }   // top horizontal bar
+    ],
+    // up-cycle state 3: horizontal 29x12 at (698,415) right of food
+    up3:   [{ l: 698, t: 415, w: 29, h: 12 }],
+    // down stretch level 1: vertical 17x115 at (675,436) reaching y550
+    down1: [{ l: 675, t: 436, w: 17, h: 115 }],
+    // down stretch level 2: longer vertical reaching bottom y637
+    down2: [{ l: 675, t: 436, w: 17, h: 202 }]
+  };
+
+  // ===== Rendering =====
+  var layer = document.getElementById('snake-layer');
+  function renderSnake(shape){
+    // clear
+    layer.innerHTML = '';
+    var segs = SHAPES[shape] || [];
+    state.segments = segs.map(function(s){
+      return { l:s.l, t:s.t, w:s.w, h:s.h };
+    });
+    segs.forEach(function(s){
+      var d = document.createElement('div');
+      d.className = 'seg';
+      // convert page coords to maze-local coords (layer is at maze origin)
+      d.style.left = (s.l - MAZE_X) + 'px';
+      d.style.top  = (s.t - MAZE_Y) + 'px';
+      d.style.width = s.w + 'px';
+      d.style.height = s.h + 'px';
+      layer.appendChild(d);
+    });
+  }
+
+  function updateHUD(){
+    document.getElementById('moves').textContent = String(state.moves);
+    document.getElementById('score').textContent = String(state.score);
+  }
+
+  // ===== Movement logic =====
+  // Click regions (page coords):
+  //  - "up" input: x in [600,760] and y in [120,470]  (above/at snake)
+  //  - "down" input: x in [600,760] and y in [470,560] (just below snake)
+  //  - "far down": y in [560,640] -> extend further (down level 2)
+  //  - elsewhere: no-op
+  function handleClick(px, py){
+    if (state.over) return;
+    var inColumn = (px >= 600 && px <= 760);
+    if (!inColumn) { return; }
+
+    if (py < 470) {
+      // UP cycle: advance cycleIndex
+      state.mode = 'up';
+      state.cycleIndex = (state.cycleIndex + 1) % 4;
+      var shapeMap = ['init','up1','up2','up3'];
+      renderSnake(shapeMap[state.cycleIndex]);
+      state.moves += 1;
+      // score guess: increments slowly (inferred)
+      state.score += 1;
+    } else if (py >= 470 && py < 560) {
+      // DOWN toggle between retracted (init) and down1
+      state.mode = 'down';
+      if (state.downLevel === 0) { state.downLevel = 1; renderSnake('down1'); }
+      else if (state.downLevel === 1) { state.downLevel = 0; renderSnake('init'); }
+      state.moves += 1;
+      state.score += 1;
+    } else if (py >= 560 && py < 640) {
+      // far down: stretch to level 2 (if currently at level 1)
+      state.mode = 'down';
+      if (state.downLevel === 1) { state.downLevel = 2; renderSnake('down2'); }
+      else if (state.downLevel === 2) { state.downLevel = 1; renderSnake('down1'); }
+      else { state.downLevel = 2; renderSnake('down2'); }
+      state.moves += 1;
+      state.score += 1;
+    } else {
+      // no-op
+      return;
+    }
+    updateHUD();
+    publishState();
+  }
+
+  // ===== Expose state =====
+  function publishState(){
+    var segs = state.segments.map(function(s){
+      return {
+        // 0-based grid-ish coords: convert page px to a row/col in 87px cells
+        // grid origin: page (380,118); cell ~ 87px
+        col: Math.round((s.l - 380) / 87),
+        row: Math.round((s.t - 118) / 87),
+        x: s.l, y: s.t, w: s.w, h: s.h
+      };
+    });
+    window.__GAME_STATE__ = {
+      cols: state.cols,
+      rows: state.rows,
+      mode: state.mode,
+      cycleIndex: state.cycleIndex,
+      downLevel: state.downLevel,
+      segments: segs,
+      food: { col: 3, row: 3, x: state.food.x, y: state.food.y, w: state.food.w, h: state.food.h },
+      moves: state.moves,
+      score: state.score,
+      won: state.won,
+      over: state.over
+    };
+  }
+
+  // ===== Input wiring =====
+  var catcher = document.getElementById('click-catcher');
+  catcher.addEventListener('mousedown', function(e){
+    var rect = catcher.getBoundingClientRect();
+    var x = Math.round(e.clientX - rect.left);
+    var y = Math.round(e.clientY - rect.top);
+    handleClick(x, y);
+  });
+  // also accept touch
+  catcher.addEventListener('touchstart', function(e){
+    if (!e.touches.length) return;
+    var t = e.touches[0];
+    var rect = catcher.getBoundingClientRect();
+    handleClick(Math.round(t.clientX - rect.left), Math.round(t.clientY - rect.top));
+    e.preventDefault();
+  }, {passive:false});
+
+  // keyboard does nothing (matches observed: arrows have no effect)
+  document.addEventListener('keydown', function(e){
+    // observed: keyboard has no effect on this game
+    e.preventDefault();
+  });
+
+  // ===== Init =====
+  renderWalls();
+  renderSnake('init');
+  updateHUD();
+  publishState();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Color Sokoban</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #e5ede1;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  #wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 20px;
+  }
+  #topbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  #status {
+    background: #faf6ea;
+    color: #3a3a3a;
+    border-radius: 10px;
+    padding: 12px 24px;
+    font-size: 17px;
+    min-width: 470px;
+    box-sizing: border-box;
+    white-space: nowrap;
+  }
+  #status.win { color: #c0392b; background: #fbe0da; }
+  .btn {
+    border: none;
+    border-radius: 10px;
+    padding: 11px 20px;
+    font-size: 16px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  #undo { background: #dfe0da; color: #4a4a4a; }
+  #undo:disabled { background: #e7e8e2; color: #a9aaa4; cursor: default; }
+  #restart { background: #1e4d3a; color: #fff; }
+
+  #board {
+    display: grid;
+    gap: 0;
+    background: #2f6d53;
+    border: 0;
+    line-height: 0;
+  }
+  .cell {
+    width: 55px;
+    height: 55px;
+    box-sizing: border-box;
+    position: relative;
+  }
+  .cell.wall { background: #2f6d53; }
+  .cell.floor {
+    background: #ebe4d2;
+    border: 1px solid #2f6d53;
+  }
+  /* piece container centered */
+  .piece {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    color: #fff;
+  }
+  /* target rings */
+  .target {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 3px dashed #000;
+    box-sizing: border-box;
+  }
+  .target.red { border-color: #d64a39; }
+  .target.blue { border-color: #2f6fce; }
+  .target.orange { border-color: #d99a1e; }
+  .target.green { border-color: #3a9d5c; }
+
+  /* colored boxes */
+  .box {
+    width: 40px;
+    height: 40px;
+    border-radius: 8px;
+    font-size: 22px;
+    border: 2px solid rgba(0,0,0,0.35);
+  }
+  .box.red { background: #d64a39; }
+  .box.blue { background: #2f6fce; }
+  .box.orange { background: #d99a1e; }
+  .box.green { background: #3a9d5c; }
+  .box.brown { background: #9a7a52; }
+
+  /* doors */
+  .door {
+    width: 40px;
+    height: 40px;
+    border-radius: 8px;
+    font-size: 20px;
+    background: #6a4b9c;
+    border: 2px solid rgba(0,0,0,0.4);
+  }
+  .door-open {
+    width: 55px;
+    height: 55px;
+    top: 0; left: 0;
+    transform: none;
+    background: #cfe3cf;
+    color: #2f6d53;
+    font-size: 20px;
+    border-radius: 0;
+  }
+
+  /* keys */
+  .key {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: #e0a92a;
+    border: 2px solid #7a5c14;
+    color: #4a3a08;
+    font-size: 18px;
+  }
+  .keypad {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: #e0a92a;
+    border: 2px solid #7a5c14;
+    color: #4a3a08;
+    font-size: 20px;
+  }
+
+  /* player */
+  .player {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 4px solid #1f2a44;
+    box-sizing: border-box;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="topbar">
+    <div id="status"></div>
+    <button id="undo" class="btn">Undo</button>
+    <button id="restart" class="btn">Restart</button>
+  </div>
+  <div id="board"></div>
+</div>
+
+<script>
+(function () {
+  var ROWS = 9, COLS = 9;
+
+  // Colors that have matching target
+  var COLORS = ["red", "blue", "orange", "green"];
+
+  function initialState() {
+    return {
+      rows: ROWS,
+      cols: COLS,
+      player: { row: 5, col: 5 },
+      // colored pushable boxes
+      boxes: [
+        { color: "red",    row: 2, col: 0 },
+        { color: "blue",   row: 2, col: 2 },
+        { color: "orange", row: 2, col: 4 },
+        { color: "green",  row: 2, col: 6 },
+        { color: "brown",  row: 5, col: 3 }   // K box, no target
+      ],
+      // colored targets
+      targets: [
+        { color: "red",    row: 0, col: 0 },
+        { color: "blue",   row: 0, col: 2 },
+        { color: "orange", row: 0, col: 4 },
+        { color: "green",  row: 0, col: 6 }
+      ],
+      // keys (letter -> position), collected flag
+      keys: [
+        { id: "A", row: 4, col: 0, collected: false },
+        { id: "B", row: 4, col: 7, collected: false }
+      ],
+      // doors (letter -> position), open flag
+      doors: [
+        { id: "A", row: 1, col: 3, open: false },
+        { id: "B", row: 6, col: 4, open: false }
+      ],
+      moves: 0,
+      pushes: 0,
+      keysCollected: 0,
+      doorsOpen: 0,
+      won: false
+    };
+  }
+
+  var state;
+  var history = [];
+
+  function clone(s) { return JSON.parse(JSON.stringify(s)); }
+
+  function boxAt(r, c) {
+    for (var i = 0; i < state.boxes.length; i++) {
+      if (state.boxes[i].row === r && state.boxes[i].col === c) return state.boxes[i];
+    }
+    return null;
+  }
+  function closedDoorAt(r, c) {
+    for (var i = 0; i < state.doors.length; i++) {
+      if (state.doors[i].row === r && state.doors[i].col === c && !state.doors[i].open) return state.doors[i];
+    }
+    return null;
+  }
+  function keyAt(r, c) {
+    for (var i = 0; i < state.keys.length; i++) {
+      if (state.keys[i].row === r && state.keys[i].col === c && !state.keys[i].collected) return state.keys[i];
+    }
+    return null;
+  }
+
+  // A cell is a wall if it is on the border ring
+  function isWall(r, c) {
+    return r < 0 || c < 0 || r >= ROWS || c >= COLS;
+  }
+
+  // Blocking for movement/pushing: closed door blocks; box occupies
+  function isBlockedForEntity(r, c) {
+    if (isWall(r, c)) return true;
+    if (closedDoorAt(r, c)) return true;
+    return false;
+  }
+
+  function targetAt(r, c) {
+    for (var i = 0; i < state.targets.length; i++) {
+      if (state.targets[i].row === r && state.targets[i].col === c) return state.targets[i];
+    }
+    return null;
+  }
+
+  function boxOnMatchingTarget(box) {
+    var t = targetAt(box.row, box.col);
+    return t && t.color === box.color;
+  }
+
+  function checkWin() {
+    for (var i = 0; i < state.boxes.length; i++) {
+      var b = state.boxes[i];
+      if (b.color === "brown") continue;
+      if (!boxOnMatchingTarget(b)) return false;
+    }
+    return true;
+  }
+
+  function openDoorsForKeys() {
+    for (var k = 0; k < state.keys.length; k++) {
+      if (state.keys[k].collected) {
+        for (var d = 0; d < state.doors.length; d++) {
+          if (state.doors[d].id === state.keys[k].id && !state.doors[d].open) {
+            state.doors[d].open = true;
+            state.doorsOpen++;
+          }
+        }
+      }
+    }
+  }
+
+  function tryMove(dr, dc) {
+    if (state.won) return;
+    var nr = state.player.row + dr;
+    var nc = state.player.col + dc;
+
+    // target cell blocked by wall or closed door -> no move
+    if (isWall(nr, nc)) return;
+    if (closedDoorAt(nr, nc)) return;
+
+    var box = boxAt(nr, nc);
+    if (box) {
+      // try to push
+      var br = nr + dr;
+      var bc = nc + dc;
+      if (isWall(br, bc) || closedDoorAt(br, bc) || boxAt(br, bc)) {
+        return; // blocked push
+      }
+      // push succeeds
+      history.push(clone(state));
+      box.row = br;
+      box.col = bc;
+      state.player.row = nr;
+      state.player.col = nc;
+      state.moves++;
+      state.pushes++;
+    } else {
+      history.push(clone(state));
+      state.player.row = nr;
+      state.player.col = nc;
+      state.moves++;
+    }
+
+    // pick up key if standing on one
+    var key = keyAt(state.player.row, state.player.col);
+    if (key) {
+      key.collected = true;
+      state.keysCollected++;
+      openDoorsForKeys();
+    }
+
+    if (checkWin()) {
+      state.won = true;
+    }
+    render();
+  }
+
+  function undo() {
+    if (state.won) return;
+    if (history.length === 0) return;
+    state = history.pop();
+    render();
+  }
+
+  function restart() {
+    state = initialState();
+    history = [];
+    render();
+  }
+
+  var boardEl = document.getElementById("board");
+  var statusEl = document.getElementById("status");
+  var undoBtn = document.getElementById("undo");
+  var restartBtn = document.getElementById("restart");
+
+  function render() {
+    // status text
+    if (state.won) {
+      statusEl.textContent = "You win! · moves " + state.moves + " · pushes " + state.pushes;
+      statusEl.className = "win";
+    } else {
+      statusEl.textContent = "Playing · moves " + state.moves + " · pushes " + state.pushes +
+        " · keys " + state.keysCollected + "/2 · doors " + state.doorsOpen + "/2";
+      statusEl.className = "";
+    }
+    undoBtn.disabled = (state.moves === 0) || state.won;
+
+    // rebuild board grid: include a 1-cell wall border ring
+    boardEl.innerHTML = "";
+    var totalCols = COLS + 2, totalRows = ROWS + 2;
+    boardEl.style.gridTemplateColumns = "repeat(" + totalCols + ", 55px)";
+    boardEl.style.gridTemplateRows = "repeat(" + totalRows + ", 55px)";
+
+    for (var gr = 0; gr < totalRows; gr++) {
+      for (var gc = 0; gc < totalCols; gc++) {
+        var cell = document.createElement("div");
+        var r = gr - 1, c = gc - 1;
+        if (gr === 0 || gc === 0 || gr === totalRows - 1 || gc === totalCols - 1) {
+          cell.className = "cell wall";
+        } else {
+          cell.className = "cell floor";
+          cell.setAttribute("data-row", r);
+          cell.setAttribute("data-col", c);
+          renderCellContents(cell, r, c);
+        }
+        boardEl.appendChild(cell);
+      }
+    }
+
+    updateGameState();
+  }
+
+  function renderCellContents(cell, r, c) {
+    // targets (draw first so box can overlay)
+    var t = targetAt(r, c);
+    // open door
+    var openDoor = null, closedDoor = null;
+    for (var i = 0; i < state.doors.length; i++) {
+      var d = state.doors[i];
+      if (d.row === r && d.col === c) {
+        if (d.open) openDoor = d; else closedDoor = d;
+      }
+    }
+
+    if (openDoor) {
+      var od = document.createElement("div");
+      od.className = "piece door-open";
+      od.setAttribute("data-door", openDoor.id);
+      od.setAttribute("data-open", "true");
+      od.textContent = "O";
+      cell.appendChild(od);
+    }
+
+    // collected key pad marker
+    for (var ki = 0; ki < state.keys.length; ki++) {
+      var kk = state.keys[ki];
+      if (kk.row === r && kk.col === c && kk.collected) {
+        var pad = document.createElement("div");
+        pad.className = "piece keypad";
+        pad.setAttribute("data-keypad", kk.id);
+        pad.textContent = "\u2713";
+        cell.appendChild(pad);
+      }
+    }
+
+    if (t) {
+      var tv = document.createElement("div");
+      tv.className = "piece target " + t.color;
+      tv.setAttribute("data-target", t.color);
+      cell.appendChild(tv);
+    }
+
+    if (closedDoor) {
+      var dv = document.createElement("div");
+      dv.className = "piece door";
+      dv.setAttribute("data-door", closedDoor.id);
+      dv.setAttribute("data-open", "false");
+      dv.textContent = closedDoor.id;
+      cell.appendChild(dv);
+    }
+
+    // uncollected key
+    var key = keyAt(r, c);
+    if (key) {
+      var kv = document.createElement("div");
+      kv.className = "piece key";
+      kv.setAttribute("data-key", key.id);
+      kv.textContent = key.id;
+      cell.appendChild(kv);
+    }
+
+    // box
+    var b = boxAt(r, c);
+    if (b) {
+      var bv = document.createElement("div");
+      bv.className = "piece box " + b.color;
+      bv.setAttribute("data-box", b.color);
+      var onTarget = (b.color !== "brown") && boxOnMatchingTarget(b);
+      if (b.color === "brown") {
+        bv.textContent = "K";
+      } else if (onTarget) {
+        bv.textContent = "\u2713";
+        bv.setAttribute("data-on-target", "true");
+      } else {
+        bv.textContent = "+";
+        bv.setAttribute("data-on-target", "false");
+      }
+      cell.appendChild(bv);
+    }
+
+    // player
+    if (state.player.row === r && state.player.col === c) {
+      var pv = document.createElement("div");
+      pv.className = "piece player";
+      pv.setAttribute("data-player", "true");
+      cell.appendChild(pv);
+    }
+  }
+
+  function updateGameState() {
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: state.cols,
+      player: { row: state.player.row, col: state.player.col },
+      boxes: state.boxes.map(function (b) {
+        return {
+          color: b.color,
+          row: b.row,
+          col: b.col,
+          onTarget: (b.color !== "brown") && boxOnMatchingTarget(b)
+        };
+      }),
+      targets: state.targets.map(function (t) {
+        return { color: t.color, row: t.row, col: t.col, satisfied: !!(function(){
+          for (var i=0;i<state.boxes.length;i++){var b=state.boxes[i];if(b.row===t.row&&b.col===t.col&&b.color===t.color)return true;}return false;
+        })() };
+      }),
+      keys: state.keys.map(function (k) {
+        return { id: k.id, row: k.row, col: k.col, collected: k.collected };
+      }),
+      doors: state.doors.map(function (d) {
+        return { id: d.id, row: d.row, col: d.col, open: d.open };
+      }),
+      moves: state.moves,
+      pushes: state.pushes,
+      keysCollected: state.keysCollected,
+      keysTotal: 2,
+      doorsOpen: state.doorsOpen,
+      doorsTotal: 2,
+      won: state.won
+    };
+  }
+
+  document.addEventListener("keydown", function (e) {
+    var handled = true;
+    switch (e.key) {
+      case "ArrowUp": tryMove(-1, 0); break;
+      case "ArrowDown": tryMove(1, 0); break;
+      case "ArrowLeft": tryMove(0, -1); break;
+      case "ArrowRight": tryMove(0, 1); break;
+      case "z": case "Z": case "u": case "U": undo(); break;
+      default: handled = false;
+    }
+    if (handled) e.preventDefault();
+  });
+
+  undoBtn.addEventListener("click", undo);
+  restartBtn.addEventListener("click", restart);
+
+  // init
+  state = initialState();
+  history = [];
+  render();
+})();
+</script>
+</body>
+</html>

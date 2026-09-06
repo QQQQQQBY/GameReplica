@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Box Push Puzzle</title>
+<style>
+  :root{
+    --bg:#e7efe8;
+    --floor:#f4ecd8;
+    --wall:#407366;
+    --wall-top:#4d7c70;
+    --wall-bot:#376055;
+    --frame:#2c5347;
+    --goal:#e0876b;
+    --box:#f0bd47;
+    --box-edge:#a96524;
+    --box-goal:#cb7926;
+    --box-goal-edge:#8f4f18;
+    --player-fill:#f7faf6;
+    --player-ring:#26364a;
+    --status-bg:#fffaf0;
+    --status-text:#626a65;
+    --win-bg:#fadbce;
+    --win-text:#b0432a;
+    --cell:60px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #app{max-width:640px;margin:0 auto;padding:16px 10px 30px;}
+  /* top bar */
+  #topbar{display:flex;align-items:stretch;gap:14px;margin-bottom:22px;}
+  #status{flex:1;background:var(--status-bg);border-radius:12px;
+    display:flex;align-items:center;padding:0 22px;font-size:16px;
+    color:var(--status-text);min-height:52px;transition:background .15s,color .15s;}
+  #status.won{background:var(--win-bg);color:var(--win-text);}
+  .btn{border:none;border-radius:10px;font-size:15px;padding:0 20px;cursor:pointer;
+    font-family:inherit;min-height:52px;}
+  #undo{background:#627470;color:#fff;}
+  #undo:disabled{background:#c3c9c6;color:#eef1ef;cursor:default;}
+  #restart{background:#16241c;color:#fff;}
+  /* board */
+  #board-wrap{display:flex;justify-content:center;}
+  #board{position:relative;background:var(--frame);border-radius:14px;padding:6px;
+    box-shadow:0 18px 40px -18px rgba(30,60,45,.55);}
+  #grid{position:relative;display:grid;
+    grid-template-columns:repeat(9,var(--cell));
+    grid-template-rows:repeat(9,var(--cell));gap:3px;}
+  .cell{width:var(--cell);height:var(--cell);border-radius:7px;position:relative;
+    display:flex;align-items:center;justify-content:center;}
+  .cell.wall{background:linear-gradient(var(--wall-top),var(--wall-bot));}
+  .cell.floor{background:var(--floor);}
+  .cell.floor.goal::after{content:"";position:absolute;left:50%;top:50%;
+    width:34px;height:34px;transform:translate(-50%,-50%);border-radius:50%;
+    border:3px dashed var(--goal);box-sizing:border-box;}
+  /* pieces rendered as children of their cell -> always aligned to the cell */
+  .disc{width:38px;height:38px;border-radius:50%;box-sizing:border-box;
+    background:var(--player-fill);border:5px solid var(--player-ring);
+    position:relative;z-index:3;}
+  .box-body{width:46px;height:46px;border-radius:9px;box-sizing:border-box;
+    background:var(--box);border:2px solid var(--box-edge);border-bottom-width:5px;
+    display:flex;align-items:center;justify-content:center;position:relative;z-index:2;
+    color:#8a5217;font-size:24px;font-weight:700;line-height:1;}
+  .box-body.on-goal{background:var(--box-goal);border-color:var(--box-goal-edge);color:#5f3410;}
+  /* dpad */
+  #dpad{margin-top:22px;display:flex;flex-direction:column;align-items:center;gap:8px;}
+  #dpad .row{display:flex;gap:8px;}
+  .arrow{width:56px;height:44px;background:#fff;border:none;border-radius:10px;
+    font-size:20px;color:#393939;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.12);
+    display:flex;align-items:center;justify-content:center;font-family:inherit;}
+  .arrow:active{background:#eee;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <div id="status">Playing · moves 0 · pushes 0</div>
+    <button class="btn" id="undo" disabled>Undo</button>
+    <button class="btn" id="restart">Restart</button>
+  </div>
+  <div id="board-wrap">
+    <div id="board"><div id="grid"></div></div>
+  </div>
+  <div id="dpad">
+    <div class="row"><button class="arrow" data-dir="up">↑</button></div>
+    <div class="row">
+      <button class="arrow" data-dir="left">←</button>
+      <button class="arrow" data-dir="down">↓</button>
+      <button class="arrow" data-dir="right">→</button>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  var ROWS=9, COLS=9, CELL=60, GAP=3;
+  // Level definition (0-based row,col)
+  var WALLS_INNER=[[1,5],[2,2],[3,4],[3,5],[4,4],[5,1],[6,1]];
+  var PLAYER_START={row:4,col:1};
+  var BOXES_START=[{row:3,col:2},{row:5,col:3},{row:6,col:7}];
+  var GOALS=[{row:1,col:6},{row:2,col:6},{row:3,col:7}];
+
+  // build wall lookup: border + inner
+  function buildWalls(){
+    var w={};
+    for(var r=0;r<ROWS;r++) for(var c=0;c<COLS;c++){
+      if(r===0||r===ROWS-1||c===0||c===COLS-1) w[r+","+c]=true;
+    }
+    WALLS_INNER.forEach(function(p){w[p[0]+","+p[1]]=true;});
+    return w;
+  }
+  var WALLS=buildWalls();
+  function isWall(r,c){ return !!WALLS[r+","+c]; }
+  function isGoal(r,c){ return GOALS.some(function(g){return g.row===r&&g.col===c;}); }
+
+  // state
+  var state, history;
+  function initState(){
+    state={
+      rows:ROWS, cols:COLS,
+      player:{row:PLAYER_START.row, col:PLAYER_START.col},
+      boxes:BOXES_START.map(function(b){return {row:b.row,col:b.col};}),
+      goals:GOALS.map(function(g){return {row:g.row,col:g.col};}),
+      walls:Object.keys(WALLS).map(function(k){var p=k.split(",");return [+p[0],+p[1]];}),
+      moves:0, pushes:0, won:false
+    };
+    history=[];
+    syncStateFlags();
+  }
+  function syncStateFlags(){
+    state.boxes.forEach(function(b){ b.onGoal=isGoal(b.row,b.col); });
+    state.won = state.boxes.every(function(b){return b.onGoal;});
+    window.__GAME_STATE__=state;
+  }
+  function boxAt(r,c){
+    for(var i=0;i<state.boxes.length;i++){ if(state.boxes[i].row===r&&state.boxes[i].col===c) return state.boxes[i]; }
+    return null;
+  }
+
+  // ---- rendering ----
+  var grid=document.getElementById('grid');
+  var cellEls=[];
+  function cellAt(r,c){ return cellEls[r*COLS+c]; }
+  function buildGrid(){
+    grid.innerHTML='';
+    cellEls=[];
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var d=document.createElement('div');
+        d.className='cell '+(isWall(r,c)?'wall':'floor'+(isGoal(r,c)?' goal':''));
+        d.setAttribute('data-row',r);
+        d.setAttribute('data-col',c);
+        grid.appendChild(d);
+        cellEls.push(d);
+      }
+    }
+  }
+  function render(){
+    // clear any existing pieces from cells
+    for(var i=0;i<cellEls.length;i++){
+      var ex=cellEls[i].querySelector('.disc,.box-body');
+      if(ex) ex.remove();
+      cellEls[i].removeAttribute('data-piece');
+    }
+    // boxes
+    state.boxes.forEach(function(b){
+      var el=document.createElement('div');
+      el.className='box-body'+(b.onGoal?' on-goal':'');
+      el.textContent=b.onGoal?'✓':'+';
+      var cell=cellAt(b.row,b.col);
+      cell.appendChild(el);
+      cell.setAttribute('data-piece','box'+(b.onGoal?'-goal':''));
+    });
+    // player
+    var pdisc=document.createElement('div');
+    pdisc.className='disc';
+    var pcell=cellAt(state.player.row,state.player.col);
+    pcell.appendChild(pdisc);
+    pcell.setAttribute('data-piece', pcell.getAttribute('data-piece')?'player+box':'player');
+    // status
+    var st=document.getElementById('status');
+    if(state.won){
+      st.classList.add('won');
+      st.textContent='You win! · moves '+state.moves+' · pushes '+state.pushes;
+    }else{
+      st.classList.remove('won');
+      st.textContent='Playing · moves '+state.moves+' · pushes '+state.pushes;
+    }
+    document.getElementById('undo').disabled = (history.length===0)||state.won;
+  }
+
+  // ---- movement ----
+  var DIRS={up:[-1,0],down:[1,0],left:[0,-1],right:[0,1]};
+  function move(dir){
+    if(state.won) return;
+    var d=DIRS[dir]; if(!d) return;
+    var pr=state.player.row, pc=state.player.col;
+    var nr=pr+d[0], nc=pc+d[1];
+    if(isWall(nr,nc)) return;                 // into wall/border: no-op
+    var b=boxAt(nr,nc);
+    var snapshot={
+      player:{row:pr,col:pc},
+      boxes:state.boxes.map(function(x){return {row:x.row,col:x.col};}),
+      moves:state.moves, pushes:state.pushes
+    };
+    if(b){
+      var br=nr+d[0], bc=nc+d[1];
+      if(isWall(br,bc)||boxAt(br,bc)) return;  // box blocked: no-op
+      b.row=br; b.col=bc;
+      state.player.row=nr; state.player.col=nc;
+      state.moves++; state.pushes++;
+    }else{
+      state.player.row=nr; state.player.col=nc;
+      state.moves++;
+    }
+    history.push(snapshot);
+    syncStateFlags();
+    render();
+  }
+  function undo(){
+    if(history.length===0||state.won) return;
+    var s=history.pop();
+    state.player=s.player;
+    state.boxes=s.boxes;
+    state.moves=s.moves; state.pushes=s.pushes;
+    syncStateFlags();
+    render();
+  }
+  function restart(){
+    initState();
+    buildGrid();
+    render();
+  }
+
+  // ---- input ----
+  var KEYMAP={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'};
+  document.addEventListener('keydown',function(e){
+    if(KEYMAP[e.key]){ e.preventDefault(); move(KEYMAP[e.key]); }
+  });
+  document.querySelectorAll('.arrow').forEach(function(btn){
+    btn.addEventListener('click',function(){ move(btn.getAttribute('data-dir')); });
+  });
+  document.getElementById('undo').addEventListener('click',undo);
+  document.getElementById('restart').addEventListener('click',restart);
+
+  // init
+  initState();
+  buildGrid();
+  render();
+})();
+</script>
+</body>
+</html>

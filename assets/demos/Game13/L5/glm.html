@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tower of Hanoi</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #eef2f6;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    overflow: hidden;
+  }
+  #app {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+    margin: 0 auto;
+    background: #eef2f6;
+  }
+
+  /* ---- Title (top-left) ---- */
+  .title {
+    position: absolute;
+    left: 215px;
+    top: 213px;
+    font-size: 22px;
+    font-weight: 700;
+    color: #1f2937;
+    letter-spacing: 0.3px;
+    line-height: 1;
+    user-select: none;
+  }
+
+  /* ---- Top-right pill badge ---- */
+  .pill {
+    position: absolute;
+    left: 987px;
+    top: 203px;
+    width: 78px;
+    height: 40px;
+    background: #243b53;
+    border-radius: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+  }
+
+  /* ---- Game board ---- */
+  .board {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1280px;
+    height: 720px;
+  }
+
+  .peg {
+    position: absolute;
+    top: 299px;
+    width: 7px;
+    height: 171px;   /* 299 -> 470 */
+    background: #94a3b8;
+    border-radius: 3.5px 3.5px 0 0;
+    cursor: pointer;
+    z-index: 1;
+  }
+  .peg .base {
+    position: absolute;
+    left: 50%;
+    top: 170px;          /* sits at y~472, the rail top */
+    transform: translateX(-50%);
+    width: 136px;
+    height: 8px;
+    background: #94a3b8;
+    border-radius: 2px;
+    z-index: 0;
+  }
+  /* selection highlight bar (cream) - placed at top of peg, above the cap */
+  .peg .selbar {
+    position: absolute;
+    left: 50%;
+    top: -11px;          /* sits at y~288, just above peg cap y296 */
+    transform: translateX(-50%);
+    height: 8px;
+    background: #fdf3e3;
+    border-radius: 3px;
+    display: none;
+    z-index: 2;
+  }
+  .peg.selected .selbar { display: block; }
+
+  /* click target covers the peg + base region for easy selection */
+  .peg .hit {
+    position: absolute;
+    left: 50%;
+    top: -15px;
+    transform: translateX(-50%);
+    width: 150px;
+    height: 200px;
+    cursor: pointer;
+    z-index: 5;
+  }
+
+  /* ---- Disks ---- */
+  .disk {
+    position: absolute;
+    height: 24px;
+    border-radius: 6px;
+    z-index: 3;
+    cursor: pointer;
+    border-bottom: 2px solid rgba(0,0,0,0.22);
+  }
+  .disk::after {
+    /* white gloss band near 1/3 height */
+    content: "";
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    top: 7px;
+    height: 9px;
+    background: #ffffff;
+    border-radius: 3px;
+    opacity: 0.78;
+  }
+  .disk.d1 { background: #2563eb; }   /* blue, smallest */
+  .disk.d2 { background: #0f766e; }   /* green */
+  .disk.d3 { background: #b45309; }   /* amber */
+  .disk.d4 { background: #7c3aed; }   /* purple */
+  .disk.d5 { background: #0e7490; }   /* teal, largest */
+
+  /* peg labels (A,B,C,D) */
+  .plabel {
+    position: absolute;
+    top: 500px;
+    color: #667085;
+    font-size: 15px;
+    font-weight: 700;
+    text-align: center;
+    width: 16px;
+    line-height: 14px;
+    user-select: none;
+    z-index: 6;
+  }
+  /* green target marker on peg 4 (sits to the right of the peg) */
+  .target {
+    position: absolute;
+    top: 501px;
+    width: 9px;
+    height: 12px;
+    background: #0f766e;
+    border-radius: 2px;
+    z-index: 6;
+  }
+
+  /* error toast */
+  .toast {
+    position: absolute;
+    left: 948px;
+    top: 399px;
+    color: #b91c1c;
+    font-size: 11px;
+    font-weight: 700;
+    background: transparent;
+    display: none;
+    z-index: 10;
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="title">Tower of Hanoi</div>
+  <div class="pill" id="pill">Gaeian</div>
+
+  <div class="board" id="board"></div>
+  <div class="toast" id="toast">! Peg is empty</div>
+</div>
+
+<script>
+(function () {
+  // ---- Layout constants (pixel coords matching the original) ----
+  var PEG_X = [300, 473, 647, 821];     // 4 peg centers
+  var PEG_TOP = 299;                     // peg cap top y
+  var RAIL_Y = 470;                      // base rail y (top of rail)
+  var DISK_H = 24;                       // disk body height
+  var DISK_GAP = 5;                      // gap between stacked disks
+  var DISK_BOTTOM_OFFSET = 3;           // gap between disk body bottom and rail top
+  // disk widths smallest..largest (index 1..5 = disk size)
+  var DISK_W = { 1: 58, 2: 82, 3: 106, 4: 130, 5: 154 };
+
+  var board = document.getElementById('board');
+  var toast = document.getElementById('toast');
+
+  // ---- State ----
+  // pegs[i] = array of disk sizes, bottom (largest) at end, top (smallest) at last index.
+  // disk size: 1=blue(small) .. 5=teal(big). A peg's top is the LAST element.
+  var state = {
+    pegs: [[5, 4, 3, 2, 1], [], [], []],   // initial: all on peg0, bottom=5(big) ... top=1(small)
+    selected: -1,                          // index of selected source peg, -1 none
+    won: false
+  };
+
+  // ---- Build peg DOM ----
+  var pegEls = [];
+  for (var i = 0; i < 4; i++) {
+    var peg = document.createElement('div');
+    peg.className = 'peg';
+    peg.style.left = (PEG_X[i] - 3.5) + 'px';
+    peg.dataset.peg = i;
+
+    var cap = document.createElement('div'); cap.style.display='none'; // cap implicit via border-radius
+
+    var base = document.createElement('div'); base.className = 'base';
+    peg.appendChild(base);
+
+    var selbar = document.createElement('div'); selbar.className = 'selbar';
+    peg.appendChild(selbar);
+
+    var hit = document.createElement('div'); hit.className = 'hit';
+    peg.appendChild(hit);
+
+    (function (idx) {
+      hit.addEventListener('click', function () { onPegClick(idx); });
+    })(i);
+
+    board.appendChild(peg);
+    pegEls.push(peg);
+
+    // label
+    var lbl = document.createElement('div');
+    lbl.className = 'plabel';
+    lbl.textContent = ['A', 'B', 'C', 'D'][i];
+    // pegs 1-3 label centered under peg; peg 4 "D" sits left-of-peg so the
+    // "D" + green target marker pair is centered under the peg (matches original)
+    lbl.style.left = (PEG_X[i] - (i === 3 ? 16 : 8)) + 'px';
+    board.appendChild(lbl);
+
+    // green target marker on peg 4 (index 3) - to the right of the peg
+    if (i === 3) {
+      var tgt = document.createElement('div');
+      tgt.className = 'target';
+      tgt.style.left = (PEG_X[i] + 4) + 'px';   // right of peg4 (x825-833)
+      board.appendChild(tgt);
+    }
+  }
+
+  // disk element pool
+  var diskEls = {};
+  for (var s = 1; s <= 5; s++) {
+    var d = document.createElement('div');
+    d.className = 'disk d' + s;
+    d.style.width = DISK_W[s] + 'px';
+    d.dataset.size = s;
+    d.addEventListener('click', function (e) {
+      e.stopPropagation();
+      // clicking a disk selects the peg it's on
+      var sz = parseInt(this.dataset.size, 10);
+      for (var p = 0; p < 4; p++) { if (state.pegs[p].indexOf(sz) >= 0) { onPegClick(p); break; } }
+    });
+    board.appendChild(d);
+    diskEls[s] = d;
+  }
+
+  // ---- Geometry helpers ----
+  function diskY(pegIdx, posFromBottom) {
+    // posFromBottom: 0 = on the rail; disks stack upward
+    return RAIL_Y - DISK_H - posFromBottom * (DISK_H + DISK_GAP) + DISK_H - DISK_H;
+    // disk top y so that its bottom sits at RAIL_Y - posFromBottom*(DISK_H+DISK_GAP)
+  }
+  function diskTopY(pegIdx, stackIndex) {
+    // stackIndex: 0 = bottom disk, increases upward
+    var bottomDiskTop = RAIL_Y - DISK_BOTTOM_OFFSET - DISK_H;  // top y of bottom-most disk
+    return bottomDiskTop - stackIndex * (DISK_H + DISK_GAP);
+  }
+
+  // ---- Render ----
+  function render() {
+    // place disks
+    for (var p = 0; p < 4; p++) {
+      var stack = state.pegs[p];
+      for (var k = 0; k < stack.length; k++) {
+        var size = stack[k];
+        var el = diskEls[size];
+        // k=0 is the bottom-most disk (largest), k increases upward
+        var y = diskTopY(p, k);
+        el.style.left = (PEG_X[p] - DISK_W[size] / 2) + 'px';
+        el.style.top = y + 'px';
+      }
+    }
+    // selection
+    for (var i = 0; i < 4; i++) {
+      if (i === state.selected) pegEls[i].classList.add('selected');
+      else pegEls[i].classList.remove('selected');
+      // size the selection bar to the top disk width (or peg width if empty)
+      var sb = pegEls[i].querySelector('.selbar');
+      var topDisk = state.pegs[i][state.pegs[i].length - 1];
+      var w = topDisk ? DISK_W[topDisk] : 7;
+      sb.style.width = w + 'px';
+    }
+    // __GAME_STATE__
+    window.__GAME_STATE__ = buildGameState();
+  }
+
+  function buildGameState() {
+    return {
+      pegs: state.pegs.map(function (st) { return st.slice(); }), // each: bottom-first array of disk sizes (1..5)
+      pegCenters: PEG_X.slice(),
+      selected: state.selected,
+      won: state.won,
+      moves: moveCount
+    };
+  }
+
+  // ---- Interaction ----
+  var toastTimer = null;
+  function showToast() {
+    toast.style.display = 'block';
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.style.display = 'none'; }, 1200);
+  }
+
+  var moveCount = 0;
+
+  function onPegClick(idx) {
+    if (state.won) return;
+    if (state.selected === -1) {
+      // selecting source
+      if (state.pegs[idx].length === 0) {
+        // empty peg -> red error, no selection
+        showToast();
+        return;
+      }
+      state.selected = idx;
+      render();
+      return;
+    }
+    // a source is already selected
+    if (state.selected === idx) {
+      // deselect
+      state.selected = -1;
+      render();
+      return;
+    }
+    // attempt move from state.selected -> idx
+    var src = state.selected;
+    var dst = idx;
+    var srcTop = state.pegs[src][state.pegs[src].length - 1];
+    var dstTop = state.pegs[dst][state.pegs[dst].length - 1];
+    if (dstTop !== undefined && dstTop < srcTop) {
+      // illegal: bigger onto smaller -> no move, clear selection
+      state.selected = -1;
+      render();
+      return;
+    }
+    // legal move
+    state.pegs[src].pop();
+    state.pegs[dst].push(srcTop);
+    moveCount++;
+    state.selected = -1;
+    checkWin();
+    render();
+  }
+
+  function checkWin() {
+    // win when all 5 disks on peg 4 (index 3), ordered bottom(big) -> top(small)
+    var p = state.pegs[3];
+    if (p.length === 5 && p[0] === 5 && p[1] === 4 && p[2] === 3 && p[3] === 2 && p[4] === 1) {
+      state.won = true;
+      state.selected = -1;
+    }
+  }
+
+  // expose reset for external use (matches original reset behavior)
+  window.__resetGame = function () {
+    state = { pegs: [[5, 4, 3, 2, 1], [], [], []], selected: -1, won: false };
+    moveCount = 0;
+    render();
+  };
+
+  render();
+})();
+</script>
+</body>
+</html>

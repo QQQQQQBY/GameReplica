@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Maze Worm</title>
+<style>
+  :root{
+    --page-bg:#0d1117;
+    --card-bg:#161b26;
+    --wall:#64748b;
+    --path:#080b11;
+    --head:#3b82f6;
+    --body:#22d3ee;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{height:100%;margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    display:flex;align-items:center;justify-content:center;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#c9d4e3;
+    height:100vh;
+  }
+  .card{
+    background:var(--card-bg);
+    border-radius:14px;
+    padding:14px 16px 18px;
+    box-shadow:0 8px 30px rgba(0,0,0,.45);
+    width:474px;
+    height:560px;
+    overflow:hidden;
+    position:absolute;
+    left:50%;top:50%;
+    transform:translate(-50%,-50%);
+  }
+  .title{
+    text-align:center;
+    font-size:15px;font-weight:600;letter-spacing:.4px;
+    color:#7f8ea3;
+    padding:2px 0 12px;
+  }
+  .badge-row{
+    display:flex;align-items:center;gap:12px;
+    justify-content:center;
+    margin-bottom:14px;
+  }
+  .badge-icon{
+    width:44px;height:38px;border-radius:9px;
+    background:#1d2536;
+    display:flex;align-items:center;justify-content:center;
+    font-size:22px;
+  }
+  .badge-text{font-size:12px;color:#66788f;line-height:1.5;text-align:left;}
+  .board{
+    position:relative;
+    background:var(--path);
+    border-radius:10px;
+    margin:0 auto;
+  }
+  .cell{
+    position:absolute;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .cell.wall{background:var(--wall);border-radius:3px;}
+  .seg{
+    position:absolute;border-radius:50%;
+    pointer-events:none;
+    transition:all .12s linear;
+  }
+  .seg.head{background:var(--head);z-index:3;}
+  .seg.body{background:var(--body);border-radius:8px;z-index:2;}
+  .msg{
+    text-align:center;margin-top:12px;font-size:13px;color:#7f8ea3;min-height:18px;
+  }
+  .restart{
+    display:block;margin:10px auto 0;
+    background:#1d2536;color:#9fb2c8;border:1px solid #2b3850;
+    padding:6px 16px;border-radius:8px;font-size:13px;cursor:pointer;
+  }
+  .restart:hover{background:#243050;}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="title">Maze Worm</div>
+  <div class="badge-row">
+    <div class="badge-icon"></div>
+    <div class="badge-text">Guide the worm through the maze.<br>Click a reachable tile in its row or column.</div>
+  </div>
+  <div class="board" id="board"></div>
+  <div class="msg" id="msg"></div>
+  <button class="restart" id="restart">Restart</button>
+</div>
+
+<script>
+(function(){
+  // ---- Maze definition (from black-box observation) ----
+  // Grid of COLS x ROWS cells. Walls are straight segments on cell-edge lines.
+  const ROWS=7, COLS=6;
+  // vSeg[line][r]: wall on vertical line `line` (0=left edge .. COLS=right edge) covering row r.
+  // Derived from observed continuous vertical wall columns (each spans full maze height).
+  const vSeg=[];
+  // hSeg[line][c]: wall on horizontal line `line` (0=top edge .. ROWS=bottom edge) covering col c.
+  const hSeg=[];
+  // Internal adjacency walls (observed). hWall[r][c]: wall between (r,c)-(r,c+1).
+  const hWall = [
+    [false,true ,false,true ,false],
+    [true ,true ,false,true ,true ],
+    [true ,false,false,true ,true ],
+    [true ,true ,true ,true ,false],
+    [true ,true ,true ,false,true ],
+    [true ,true ,false,false,true ],
+    [true ,true ,false,false,true ],
+  ];
+  // vWall[r][c]: wall between (r,c)-(r+1,c).
+  const vWall = [
+    [false,false,false,false,false,false],
+    [true ,true ,true ,true ,true ,true ],
+    [false,true ,true ,false,true ,false],
+    [false,true ,true ,false,false,true ],
+    [false,false,true ,true ,true ,true ],
+    [false,false,false,false,false,false],
+  ];
+  // Build straight wall segments: left/right full borders + internal vWall as horizontal lines,
+  // and top/bottom full borders + internal hWall as vertical lines.
+  // Vertical line index 0..COLS. Lines 0 and COLS are full borders.
+  for(let l=0;l<=COLS;l++){ vSeg[l]=[]; for(let r=0;r<ROWS;r++) vSeg[l][r]=(l===0||l===COLS); }
+  // internal vertical walls come from hWall (wall between (r,c)-(r,c+1) sits on vertical line c+1)
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS-1;c++) if(hWall[r][c]) vSeg[c+1][r]=true;
+  for(let l=0;l<=ROWS;l++){ hSeg[l]=[]; for(let c=0;c<COLS;c++) hSeg[l][c]=(l===0||l===ROWS); }
+  for(let r=0;r<ROWS-1;r++)for(let c=0;c<COLS;c++) if(vWall[r][c]) hSeg[r+1][c]=true;
+
+  // ---- geometry (match original pixel proportions) ----
+  // Original maze: pitch ~86px, wall thickness ~12px, 6 cols x 7 rows.
+  const PITCH=74, WALL_T=12;
+  const boardW=COLS*PITCH+WALL_T;
+  const boardH=ROWS*PITCH+WALL_T;
+  const board=document.getElementById('board');
+  board.style.width=boardW+'px';
+  board.style.height=boardH+'px';
+
+  function cellXY(r,c){ return {x:c*PITCH+WALL_T/2, y:r*PITCH+WALL_T/2}; }
+  function cellCenter(r,c){ const p=cellXY(r,c); return {x:p.x+PITCH/2, y:p.y+PITCH/2}; }
+
+  // build wall DOM as straight segments (merge consecutive cells on a line into one bar)
+  function buildWalls(){
+    // vertical lines
+    for(let l=0;l<=COLS;l++){
+      let r=0;
+      while(r<ROWS){
+        if(vSeg[l][r]){
+          let r2=r; while(r2<ROWS && vSeg[l][r2]) r2++;
+          const d=document.createElement('div');
+          d.className='cell wall';
+          d.style.left=(l*PITCH)+'px';
+          d.style.top=(r*PITCH)+'px';
+          d.style.width=WALL_T+'px';
+          d.style.height=((r2-r)*PITCH+WALL_T)+'px';
+          d.dataset.line=l; d.dataset.orient='v';
+          board.appendChild(d);
+          r=r2;
+        } else r++;
+      }
+    }
+    // horizontal lines
+    for(let l=0;l<=ROWS;l++){
+      let c=0;
+      while(c<COLS){
+        if(hSeg[l][c]){
+          let c2=c; while(c2<COLS && hSeg[l][c2]) c2++;
+          const d=document.createElement('div');
+          d.className='cell wall';
+          d.style.left=(c*PITCH)+'px';
+          d.style.top=(l*PITCH)+'px';
+          d.style.width=((c2-c)*PITCH+WALL_T)+'px';
+          d.style.height=WALL_T+'px';
+          d.dataset.line=l; d.dataset.orient='h';
+          board.appendChild(d);
+          c=c2;
+        } else c++;
+      }
+    }
+  }
+
+  // build clickable path cells (one per grid coordinate)
+  const cellEls=[];
+  function buildCells(){
+    for(let r=0;r<ROWS;r++){
+      cellEls[r]=[];
+      for(let c=0;c<COLS;c++){
+        const p=cellXY(r,c);
+        const d=document.createElement('div');
+        d.className='cell path';
+        d.dataset.row=r; d.dataset.col=c;
+        d.style.left=p.x+'px'; d.style.top=p.y+'px';
+        d.style.width=PITCH+'px'; d.style.height=PITCH+'px';
+        d.addEventListener('click',()=>onCellClick(r,c));
+        board.appendChild(d);
+        cellEls[r][c]=d;
+      }
+    }
+  }
+
+  // ---- worm state ----
+  // body: array of {r,c}, index 0 = head
+  let worm, facing;
+  const DIRS=['left','up','right','down']; // cycle order observed
+  function reset(){
+    worm=[{r:3,c:3},{r:4,c:3}]; // head (3,3), body (4,3) as observed
+    facing='down';
+    document.getElementById('msg').textContent='';
+    render();
+    pushState();
+  }
+
+  function blocked(r,c,nr,nc){
+    if(nr<0||nr>=ROWS||nc<0||nc>=COLS) return true;
+    if(nr===r && nc===c+1) return hWall[r][c];
+    if(nr===r && nc===c-1) return hWall[r][c-1];
+    if(nc===c && nr===r+1) return vWall[r][c];
+    if(nc===c && nr===r-1) return vWall[r-1][c];
+    return true;
+  }
+
+  // is target in same row/col as head with clear path
+  function reachable(tr,tc){
+    const h=worm[0];
+    if(tr===h.r && tc===h.c) return 'self';
+    if(tr===h.r){
+      const step=tc>h.c?1:-1;
+      for(let c=h.c;c!==tc;c+=step){
+        if(blocked(h.r,c,h.r,c+step)) return null;
+      }
+      return {r:h.r,c:h.c+step}; // next cell toward target
+    }
+    if(tc===h.c){
+      const step=tr>h.r?1:-1;
+      for(let r=h.r;r!==tr;r+=step){
+        if(blocked(r,h.c,r+step,h.c)) return null;
+      }
+      return {r:h.r+step,c:h.c};
+    }
+    return null;
+  }
+
+  function onCellClick(r,c){
+    const res=reachable(r,c);
+    if(res==='self'){
+      // cycle facing
+      const i=DIRS.indexOf(facing);
+      facing=DIRS[(i+1)%4];
+      render(); pushState();
+      return;
+    }
+    if(res){
+      // move head one step toward clicked cell
+      worm.unshift(res);
+      // keep length <= 3 (observed worm spans up to ~3 cells)
+      while(worm.length>3) worm.pop();
+      facing = res.r<worm[1].r?'up':res.r>worm[1].r?'down':res.c<worm[1].c?'left':'right';
+      render(); pushState();
+      checkEnd();
+    }
+  }
+
+  function checkEnd(){
+    // No confirmed win condition in original; placeholder keeps it playable.
+  }
+
+  // ---- rendering ----
+  let segEls=[];
+  function render(){
+    segEls.forEach(e=>e.remove()); segEls=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      cellEls[r][c].classList.remove('has-head','has-body');
+    }
+    worm.forEach((p,idx)=>{
+      const cc=cellCenter(p.r,p.c);
+      const s=document.createElement('div');
+      const isHead=idx===0;
+      s.className='seg '+(isHead?'head':'body');
+      // head is a circle ~0.34 pitch; body is a rounded bar filling most of the cell
+      const size=isHead?PITCH*0.34:PITCH*0.78;
+      s.style.width=size+'px'; s.style.height=size+'px';
+      if(!isHead){ s.style.borderRadius=(PITCH*0.2)+'px'; }
+      s.style.left=(cc.x-size/2)+'px';
+      s.style.top=(cc.y-size/2)+'px';
+      s.dataset.row=p.r; s.dataset.col=p.c;
+      board.appendChild(s);
+      segEls.push(s);
+      cellEls[p.r][p.c].classList.add(isHead?'has-head':'has-body');
+    });
+    // connect body segments with bars so the worm reads as one continuous body
+    for(let i=0;i+1<worm.length;i++){
+      const a=cellCenter(worm[i].r,worm[i].c), b=cellCenter(worm[i+1].r,worm[i+1].c);
+      const bar=document.createElement('div');
+      bar.className='seg body';
+      const th=PITCH*0.5;
+      if(a.x===b.x){ // vertical
+        bar.style.width=th+'px';
+        bar.style.height=(Math.abs(b.y-a.y)+th)+'px';
+        bar.style.left=(a.x-th/2)+'px';
+        bar.style.top=(Math.min(a.y,b.y)-th/2)+'px';
+      } else {
+        bar.style.width=(Math.abs(b.x-a.x)+th)+'px';
+        bar.style.height=th+'px';
+        bar.style.left=(Math.min(a.x,b.x)-th/2)+'px';
+        bar.style.top=(a.y-th/2)+'px';
+      }
+      bar.style.borderRadius=(th/2)+'px';
+      board.appendChild(bar); segEls.push(bar);
+    }
+    // facing indicator: small body nub just ahead of head
+    const h=worm[0];
+    const hc=cellCenter(h.r,h.c);
+    const nub=document.createElement('div');
+    nub.className='seg body';
+    const ns=PITCH*0.3;
+    let nx=hc.x, ny=hc.y;
+    if(facing==='left') nx-=PITCH*0.42;
+    if(facing==='right') nx+=PITCH*0.42;
+    if(facing==='up') ny-=PITCH*0.42;
+    if(facing==='down') ny+=PITCH*0.42;
+    nub.style.width=ns+'px'; nub.style.height=ns+'px';
+    nub.style.borderRadius='50%';
+    nub.style.left=(nx-ns/2)+'px'; nub.style.top=(ny-ns/2)+'px';
+    board.appendChild(nub); segEls.push(nub);
+  }
+
+  function pushState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      worm:worm.map(p=>({row:p.r,col:p.c})),
+      head:{row:worm[0].r,col:worm[0].c},
+      facing:facing,
+      walls:{
+        horizontal:hWall.map(r=>r.slice()),
+        vertical:vWall.map(r=>r.slice())
+      },
+      won:false
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click',reset);
+  buildWalls();
+  buildCells();
+  reset();
+})();
+</script>
+</body>
+</html>

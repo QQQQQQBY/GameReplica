@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Board Game</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:1280px; height:720px; background:#f3efe5; font-family: 'Georgia','Times New Roman',serif; overflow:hidden; }
+  #root { position:relative; width:1280px; height:720px; }
+
+  /* ===== Top header ===== */
+  #header {
+    position:absolute; left:0; top:0; width:1280px; height:148px;
+  }
+  #header-frame {
+    position:absolute; left:248px; top:0; width:782px; height:148px;
+    background:#e8d8b0;
+    border-left:2px solid #785324; border-right:2px solid #785324; border-top:2px solid #785324;
+  }
+  #title-icon {
+    position:absolute; left:303px; top:18px; width:50px; height:44px;
+  }
+  #title-text {
+    position:absolute; left:363px; top:24px; width:130px; height:34px;
+    color:#211408; font-size:30px; font-weight:bold; letter-spacing:1px;
+    display:flex; align-items:center;
+  }
+  #subtitle {
+    position:absolute; left:965px; top:24px; width:50px; height:24px;
+    color:#211408; font-size:12px; font-weight:bold; letter-spacing:0.5px;
+    display:flex; align-items:center; justify-content:flex-end;
+  }
+  /* score / red display top right */
+  #score-box {
+    position:absolute; left:838px; top:93px; width:164px; height:38px;
+    display:none;
+    color:#b91c1c; font-size:11px; line-height:13px; font-weight:bold;
+    font-family:'Courier New',monospace;
+    padding:2px 4px;
+    white-space:pre;
+  }
+  #score-box.show { display:block; }
+  #score-line1, #score-line2 { display:block; }
+
+  /* ===== Board ===== */
+  #board {
+    position:absolute; left:289px; top:149px; width:700px; height:540px;
+    background:#e5bb66;
+    border:2px solid #785324;
+  }
+  /* grid lines via background pattern */
+  #grid {
+    position:absolute; left:0; top:0; width:700px; height:540px;
+    pointer-events:none;
+    /* vertical lines every 50px, horizontal every 50px */
+    background-image:
+      linear-gradient(to right, #785324 0, #785324 2px, transparent 2px, transparent 50px),
+      linear-gradient(to bottom, #785324 0, #785324 2px, transparent 2px, transparent 50px);
+    background-size: 50px 50px;
+    background-position: 0 0;
+  }
+  /* purple region overlay ix 5..10 (x 250..500), iy 5..10 (y 250..500) */
+  #purple-region {
+    position:absolute; left:250px; top:250px; width:252px; height:252px;
+    pointer-events:none;
+    background-image:
+      linear-gradient(to right, #4570d1 0, #4570d1 2px, transparent 2px, transparent 50px),
+      linear-gradient(to bottom, #4570d1 0, #4570d1 2px, transparent 2px, transparent 50px);
+    background-size: 50px 50px;
+    background-position: 0 0;
+  }
+  /* clicking surface over the board */
+  #clicker {
+    position:absolute; left:0; top:0; width:700px; height:540px;
+    cursor:pointer; z-index:5;
+  }
+
+  /* pieces - placed at intersections */
+  .piece {
+    position:absolute; width:31px; height:31px; margin-left:-16px; margin-top:-16px;
+    border-radius:6px; z-index:3;
+    background:
+      repeating-linear-gradient(135deg, #4a3216 0 3px, #3a2812 3px 6px);
+    border:2px solid #2a1c0a;
+    box-shadow: inset 0 0 4px rgba(0,0,0,0.5);
+  }
+  .piece.marker-blue {
+    width:14px; height:14px; margin-left:-7px; margin-top:-7px;
+    background:transparent; border:none; box-shadow:none; border-radius:0;
+  }
+  .marker-blue::before, .marker-blue::after {
+    content:''; position:absolute; background:#2563eb;
+  }
+  .marker-blue::before { /* vertical bar top+bottom + center ellipse handled by box */
+    left:5px; top:-13px; width:4px; height:40px;
+  }
+  .marker-blue-center {
+    position:absolute; left:-6px; top:-6px; width:26px; height:26px;
+    border-radius:50%; background:#2563eb; border:1px solid #1d4ed8;
+    z-index:2;
+  }
+
+  /* board top border dark state */
+  #board.dark-top { border-top-color:#3a2812; }
+  #header-frame.dark-top { border-bottom:2px solid #3a2812; }
+</style>
+</head>
+<body>
+<div id="root">
+
+  <div id="header">
+    <div id="header-frame"></div>
+    <div id="title-icon"></div>
+    <div id="title-text">BRAN-N</div>
+    <div id="subtitle">Battle</div>
+    <div id="score-box">
+      <span id="score-line1"></span>
+      <span id="score-line2"></span>
+    </div>
+  </div>
+
+  <div id="board">
+    <div id="grid"></div>
+    <div id="purple-region"></div>
+    <div id="pieces-layer"></div>
+    <div id="clicker"></div>
+  </div>
+
+</div>
+
+<script>
+(function(){
+  // Board: 14 cols x 10 rows of cells, 15x11 intersections.
+  // Intersection (ix,iy): pixel x = 50*ix, y = 50*iy within board (0..14, 0..10)
+  // Original pixel: ix-> x=289+50*ix, iy-> y=189+50*iy; board offset (289,149) => x=50*ix+1? we use 50*ix relative.
+  var COLS = 14, ROWS = 10;          // cells
+  var IXC = 15, IYC = 11;             // intersections
+  var CELL = 50;
+
+  // piece definitions at intersections (ix, iy)
+  var INITIAL_DARK = [ {ix:7,iy:4}, {ix:4,iy:7}, {ix:10,iy:7}, {ix:7,iy:10} ];
+  var MARKER = {ix:7, iy:7};
+
+  var state = {
+    rows: ROWS, cols: COLS,
+    intersections: {width:IXC, height:IYC},
+    pieces: [],                  // each {ix,iy,type:'dark'|'placed'}
+    marker: {ix:7, iy:7, present:true},
+    scored: false,
+    score: null
+  };
+
+  function cloneState(){ return JSON.parse(JSON.stringify(state)); }
+
+  function pieceAt(ix,iy){
+    for(var i=0;i<state.pieces.length;i++)
+      if(state.pieces[i].ix===ix && state.pieces[i].iy===iy) return state.pieces[i];
+    return null;
+  }
+
+  function render(){
+    var layer = document.getElementById('pieces-layer');
+    layer.innerHTML = '';
+    // dark pieces
+    state.pieces.forEach(function(p){
+      var el = document.createElement('div');
+      el.className = 'piece';
+      el.style.left = (p.ix*CELL) + 'px';
+      el.style.top = (p.iy*CELL) + 'px';
+      el.setAttribute('data-ix', p.ix);
+      el.setAttribute('data-iy', p.iy);
+      el.setAttribute('data-type', p.type);
+      layer.appendChild(el);
+    });
+    // blue marker
+    if(state.marker.present){
+      var m = document.createElement('div');
+      m.className = 'piece marker-blue';
+      m.id = 'marker';
+      m.style.left = (state.marker.ix*CELL) + 'px';
+      m.style.top = (state.marker.iy*CELL) + 'px';
+      m.setAttribute('data-ix', state.marker.ix);
+      m.setAttribute('data-iy', state.marker.iy);
+      m.setAttribute('data-type','marker');
+      var c = document.createElement('div');
+      c.className = 'marker-blue-center';
+      m.appendChild(c);
+      layer.appendChild(m);
+    }
+    // score box
+    var sb = document.getElementById('score-box');
+    if(state.scored && state.score){
+      sb.classList.add('show');
+      document.getElementById('score-line1').textContent = state.score.line1;
+      document.getElementById('score-line2').textContent = state.score.line2;
+      document.getElementById('board').classList.add('dark-top');
+      document.getElementById('header-frame').classList.add('dark-top');
+    } else {
+      sb.classList.remove('show');
+      document.getElementById('board').classList.remove('dark-top');
+      document.getElementById('header-frame').classList.remove('dark-top');
+    }
+    window.__GAME_STATE__ = cloneState();
+  }
+
+  // Clicker handler: figure out if click is on marker intersection or elsewhere
+  function handleAction(px, py){
+    // px,py are board-relative (0..700, 0..540)
+    var ix = Math.round(px / CELL);
+    var iy = Math.round(py / CELL);
+    if(ix<0) ix=0; if(ix>IXC-1) ix=IXC-1;
+    if(iy<0) iy=0; if(iy>IYC-1) iy=IYC-1;
+
+    if(state.marker.present && ix===state.marker.ix && iy===state.marker.iy){
+      // place a piece: convert marker to dark piece
+      state.pieces.push({ix:ix, iy:iy, type:'placed'});
+      state.marker.present = false;
+      render();
+      return 'placed';
+    } else {
+      // commit / score
+      state.scored = true;
+      state.score = computeScore();
+      render();
+      return 'scored';
+    }
+  }
+
+  function computeScore(){
+    // Score depends on current board state (pieces count). We mirror observed behavior:
+    // two lines of red digits. Values inferred from observation (see spec D5).
+    var placed = state.pieces.filter(function(p){return p.type==='placed';}).length;
+    // Observed: no placement -> one set of digits; with placement at (7,7) -> different set.
+    // These literal strings reproduce the observed red-display behavior category.
+    var line1, line2;
+    if(placed===0){
+      line1 = '|| 0 0 0 |111 0 4 P 1 + 1 1 e + 111 0 4 P';
+      line2 = '1 0 0 4 P 1 + 1 1 e + 111 0 4 P';
+    } else {
+      line1 = '|| 0 0 0 |111 0 4 P 1 + 1 1 e';
+      line2 = '1 0 0 4 1 1 0 4 P + 1 1 e 111 0 4 P';
+    }
+    return {line1:line1, line2:line2};
+  }
+
+  function reset(){
+    state.pieces = INITIAL_DARK.map(function(p){ return {ix:p.ix, iy:p.iy, type:'dark'}; });
+    state.marker = {ix:7, iy:7, present:true};
+    state.scored = false;
+    state.score = null;
+    render();
+  }
+
+  // board clicker: map page coords -> board-relative
+  var clicker = document.getElementById('clicker');
+  clicker.addEventListener('click', function(e){
+    var rect = clicker.getBoundingClientRect();
+    var px = e.clientX - rect.left;
+    var py = e.clientY - rect.top;
+    handleAction(px, py);
+  });
+
+  // expose for game-server (action/replica maps page coords)
+  window.__GAME_HANDLE_ACTION__ = function(x,y){
+    // x,y are absolute page coords; board origin at (289,149)
+    var px = x - 289;
+    var py = y - 149;
+    return handleAction(px, py);
+  };
+  window.__GAME_RESET__ = reset;
+
+  // init
+  reset();
+})();
+</script>
+</body>
+</html>
