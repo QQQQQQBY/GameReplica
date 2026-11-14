@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game 4 Replica</title>
+<style>
+  :root {
+    --bg0:#101418;
+    --bg1:#171e24;
+    --bg2:#202b34;
+    --cream:#fff7b8;
+    --light:#ffd84d;
+    --light-edge:#d8941f;
+    --off:#28333d;
+    --off-edge:#1f2931;
+    --wall:#1a1f24;
+    --wall-edge:#303842;
+    --special:#776340;
+    --special-mid:#93905e;
+  }
+  html, body { margin:0; width:100%; height:100%; overflow:hidden; }
+  body {
+    font-family: Trebuchet MS, Verdana, Geneva, sans-serif;
+    background:
+      radial-gradient(circle at 50% -10%, #293540 0%, #182128 46%, #101418 100%),
+      linear-gradient(135deg, var(--bg0), var(--bg2));
+    color:var(--cream);
+    user-select:none;
+  }
+  .stage {
+    position:absolute;
+    left:50%; top:0;
+    width:1280px; height:720px;
+    transform:translateX(-50%);
+  }
+  .title {
+    position:absolute;
+    left:332px; top:-4px;
+    margin:0;
+    font-size:52px;
+    line-height:58px;
+    font-weight:900;
+    letter-spacing:-2px;
+    color:var(--cream);
+    text-shadow:
+      2px 3px 0 #d8941f,
+      -1px 0 0 #d8941f,
+      0 0 1px rgba(255,255,255,.4);
+  }
+  .controls {
+    position:absolute;
+    left:810px; top:13px;
+    display:flex;
+    gap:28px;
+    align-items:center;
+  }
+  .control {
+    appearance:none;
+    border:0;
+    background:transparent;
+    color:var(--cream);
+    padding:0;
+    font:800 17px/18px Trebuchet MS, Verdana, sans-serif;
+    text-shadow:1px 2px 0 #d8941f;
+    cursor:pointer;
+  }
+  .control:disabled {
+    color:#80898f;
+    text-shadow:none;
+    cursor:default;
+    opacity:.68;
+  }
+  .control:not(:disabled):hover { filter:brightness(1.08); }
+  .board {
+    position:absolute;
+    left:341px; top:69px;
+    width:598px; height:598px;
+  }
+  .cell {
+    position:absolute;
+    width:93px; height:93px;
+    border-radius:9px;
+    cursor:pointer;
+    transition: background-color .28s ease, box-shadow .28s ease, filter .18s ease, transform .18s ease;
+  }
+  .cell.on {
+    background:var(--light);
+    box-shadow:
+      inset 0 0 0 10px var(--light-edge),
+      inset 0 -7px 0 rgba(180,93,22,.18),
+      0 0 0 1px rgba(255,216,77,.15);
+  }
+  .cell.on::after {
+    content:"";
+    position:absolute;
+    width:30px; height:30px;
+    left:31px; top:31px;
+    border-radius:50%;
+    background:var(--cream);
+    box-shadow:0 0 0 1px rgba(255,255,255,.1);
+  }
+  .cell.off {
+    background:var(--off);
+    box-shadow:
+      inset 0 0 0 8px var(--off-edge),
+      inset 0 8px 0 rgba(82,96,108,.35),
+      inset 0 -6px 0 rgba(0,0,0,.16);
+  }
+  .cell.wall {
+    cursor:default;
+    background:var(--wall);
+    box-shadow:
+      inset 0 0 0 10px var(--wall-edge),
+      inset 0 7px 0 rgba(100,112,124,.25),
+      inset 0 -8px 0 rgba(0,0,0,.32);
+  }
+  .cell.special.off {
+    cursor:default;
+    background:var(--special);
+    box-shadow:
+      inset 0 0 0 10px #6f5632,
+      inset 0 7px 0 rgba(170,160,105,.24),
+      inset 0 -8px 0 rgba(40,24,8,.25);
+  }
+  .cell.special.off::after {
+    content:"";
+    position:absolute;
+    width:30px; height:30px;
+    left:31px; top:31px;
+    border-radius:50%;
+    background:#9b9b88;
+    opacity:.88;
+  }
+  .cell.clickable:hover { filter:brightness(1.06); transform:translateY(-1px); }
+  .cell.wall:hover, .cell.special.off:hover { filter:none; transform:none; }
+</style>
+</head>
+<body>
+  <main class="stage" aria-label="Game 4">
+    <h1 class="title">Game 4</h1>
+    <div class="controls" aria-label="controls">
+      <button class="control" id="undoButton" type="button" disabled>Undo</button>
+      <button class="control" id="restartButton" type="button">Restart</button>
+    </div>
+    <section class="board" id="board" aria-label="6 by 6 lights board"></section>
+  </main>
+<script>
+(function () {
+  const rows = 6, cols = 6;
+  const size = 93, gap = 8;
+  const initialLights = new Set([
+    '0,0','0,1','0,2','0,4','0,5',
+    '1,0','1,2','1,3','1,5',
+    '2,0','2,1','2,2','2,4','2,5',
+    '3,0','3,2','3,3','3,5',
+    '4,0','4,1','4,5',
+    '5,1','5,2'
+  ]);
+  const walls = new Set(['1,1','2,3','3,4','4,2']);
+  const special = new Set(['4,4','5,3']);
+  const board = document.getElementById('board');
+  const undoButton = document.getElementById('undoButton');
+  const restartButton = document.getElementById('restartButton');
+  let cells = [];
+  let history = [];
+  const keyOf = (r,c) => `${r},${c}`;
+
+  function makeInitialCell(r, c) {
+    const key = keyOf(r,c);
+    return {
+      row:r, col:c,
+      type: walls.has(key) ? 'wall' : (special.has(key) ? 'special' : 'normal'),
+      on: initialLights.has(key),
+      phase: special.has(key) ? 0 : null,
+      activated: false,
+      clickable: !walls.has(key) && !special.has(key)
+    };
+  }
+
+  function resetState() {
+    cells = [];
+    for (let r = 0; r < rows; r++) {
+      const row = [];
+      for (let c = 0; c < cols; c++) row.push(makeInitialCell(r,c));
+      cells.push(row);
+    }
+    history = [];
+    render();
+  }
+
+  function snapshot() {
+    return cells.map(row => row.map(cell => ({...cell})));
+  }
+
+  function restore(snap) {
+    cells = snap.map(row => row.map(cell => ({...cell})));
+    render();
+  }
+
+  function updateGameState() {
+    const flatCells = [];
+    const on = [], off = [], fixedWalls = [], specialCells = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const cell = cells[r][c];
+        const item = { row:r, col:c, type:cell.type, on:cell.on, phase:cell.phase, activated:cell.activated, clickable:cell.clickable };
+        flatCells.push(item);
+        if (cell.type === 'wall') fixedWalls.push([r,c]);
+        else if (cell.type === 'special') specialCells.push({row:r,col:c,on:cell.on,phase:cell.phase,activated:cell.activated,clickable:false});
+        else if (cell.on) on.push([r,c]);
+        else off.push([r,c]);
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows, cols,
+      cells: flatCells,
+      onCells: on,
+      offCells: off,
+      walls: fixedWalls,
+      specialCells,
+      undoDepth: history.length,
+      won: false,
+      allNonWallOn: flatCells.filter(c => c.type !== 'wall').every(c => c.on),
+      allNonWallOff: flatCells.filter(c => c.type !== 'wall').every(c => !c.on)
+    };
+  }
+
+  function classNameFor(cell) {
+    if (cell.type === 'wall') return 'cell wall';
+    if (cell.type === 'special' && cell.phase === 0) return 'cell special off';
+    if (cell.type === 'special' && cell.phase === 2) return 'cell off';
+    const state = cell.on ? 'on' : 'off';
+    return `cell ${state} ${cell.type === 'special' ? 'special' : ''} ${cell.clickable ? 'clickable' : ''}`;
+  }
+
+  function render() {
+    if (!board.dataset.built) {
+      board.innerHTML = '';
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const div = document.createElement('button');
+          div.type = 'button';
+          div.className = 'cell';
+          div.style.left = `${c * (size + gap)}px`;
+          div.style.top = `${r * (size + gap)}px`;
+          div.dataset.row = String(r);
+          div.dataset.col = String(c);
+          div.setAttribute('aria-label', `cell ${r},${c}`);
+          div.addEventListener('click', () => clickCell(r, c));
+          board.appendChild(div);
+        }
+      }
+      board.dataset.built = 'true';
+    }
+    for (const el of board.children) {
+      const r = Number(el.dataset.row), c = Number(el.dataset.col);
+      const cell = cells[r][c];
+      el.className = classNameFor(cell);
+      el.dataset.type = cell.type;
+      el.dataset.on = String(cell.on);
+      el.dataset.phase = cell.phase === null ? '' : String(cell.phase);
+      el.dataset.clickable = String(cell.clickable);
+      el.dataset.row = String(r);
+      el.dataset.col = String(c);
+      el.disabled = cell.type === 'wall' || cell.type === 'special';
+    }
+    undoButton.disabled = history.length === 0;
+    updateGameState();
+  }
+
+  function toggleAt(r, c) {
+    if (r < 0 || r >= rows || c < 0 || c >= cols) return;
+    const cell = cells[r][c];
+    if (cell.type === 'wall') return;
+    if (cell.type === 'special') {
+      if (cell.phase === 1) cell.phase = 2;
+      else if (cell.phase === 2) cell.phase = cell.activated ? 1 : 0;
+      else cell.phase = 2;
+      cell.on = cell.phase === 1;
+      return;
+    }
+    cell.on = !cell.on;
+  }
+
+  function remoteLight(r, c) {
+    const target = cells[r][c];
+    target.activated = true;
+    target.phase = target.phase === 1 ? 2 : 1;
+    target.on = target.phase === 1;
+  }
+
+  function clickCell(r, c) {
+    const cell = cells[r][c];
+    if (!cell || !cell.clickable) {
+      render();
+      return;
+    }
+    history.push(snapshot());
+    [[0,0],[-1,0],[1,0],[0,-1],[0,1]].forEach(([dr,dc]) => toggleAt(r+dr, c+dc));
+    if (r === 0 && c === 1) remoteLight(4, 4);
+    if (r === 1 && c === 3) remoteLight(5, 3);
+    render();
+  }
+
+  undoButton.addEventListener('click', () => {
+    if (!history.length) { render(); return; }
+    restore(history.pop());
+  });
+  restartButton.addEventListener('click', resetState);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === ' ') {
+      event.preventDefault();
+      render();
+    }
+  });
+  document.addEventListener('click', (event) => {
+    if (!board.contains(event.target) && !event.target.classList.contains('control')) updateGameState();
+  });
+  resetState();
+})();
+</script>
+</body>
+</html>

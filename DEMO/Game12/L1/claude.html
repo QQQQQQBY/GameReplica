@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10-1</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #f3f5f7;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #334155;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 56px 40px; }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 28px;
+  }
+  .title { font-size: 30px; font-weight: 600; color: #334155; margin: 0; }
+  #restart {
+    background: #243044; color: #fff; border: none;
+    font-size: 16px; font-weight: 500;
+    padding: 12px 22px; border-radius: 8px; cursor: pointer;
+    font-family: inherit;
+  }
+  #restart:hover { background: #2c3a52; }
+  .main { display: flex; gap: 40px; align-items: flex-start; }
+  .board-card {
+    background: #fff; border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.04);
+    padding: 0; width: 560px; height: 560px;
+    position: relative;
+  }
+  #board { position: absolute; inset: 0; }
+
+  /* lines layer (decorative connectors) */
+  .lines { position: absolute; inset: 0; pointer-events: none; }
+  .line { position: absolute; background: #94a3b8; border-radius: 8px; }
+
+  .node {
+    position: absolute; width: 56px; height: 56px; border-radius: 50%;
+    background: #fafafa; border: 3px solid #334155;
+    transform: translate(-50%, -50%);
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    padding: 0; outline: none;
+  }
+  .node .stone {
+    width: 100%; height: 100%; border-radius: 50%;
+    background: transparent;
+  }
+  .node[data-piece="black"] .stone { background: #1e2937; }
+  .node[data-piece="blue"]  .stone { background: #2563eb; }
+  .node.win { border-color: #22c55e; box-shadow: 0 0 0 5px rgba(34,197,94,0.45); }
+
+  /* status panel */
+  .status {
+    flex: 1; padding-left: 8px; min-width: 260px;
+    border-left: 1px solid #e2e8f0;
+  }
+  .status-label {
+    font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
+    color: #94a3b8; margin-bottom: 6px;
+  }
+  .status-title { font-size: 26px; font-weight: 600; color: #1e293b; margin: 0 0 24px; }
+  .row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 4px; border-bottom: 1px solid #eef1f4;
+  }
+  .row .k { color: #64748b; font-size: 15px; }
+  .row .v { color: #1e293b; font-size: 15px; font-weight: 700; }
+  #message { color: #dc2626; font-weight: 600; padding: 14px 4px; font-size: 15px; min-height: 20px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <h1 class="title">Game10-1</h1>
+      <button id="restart">Restart</button>
+    </div>
+    <div class="main">
+      <div class="board-card">
+        <div id="board">
+          <div class="lines" id="lines"></div>
+        </div>
+      </div>
+      <div class="status">
+        <div class="status-label">STATUS</div>
+        <div class="status-title" id="statusTitle">Playing</div>
+        <div class="row"><span class="k">Current</span><span class="v" id="curVal">Black</span></div>
+        <div class="row"><span class="k">Phase</span><span class="v" id="phaseVal">Placing</span></div>
+        <div class="row"><span class="k">Black to place</span><span class="v" id="blackVal">3</span></div>
+        <div class="row"><span class="k">Blue to place</span><span class="v" id="blueVal">3</span></div>
+        <div id="message"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  // board geometry inside the 560x560 card
+  const N = 3;
+  const CELL = 179;                 // spacing between node centers
+  const OFFSET = 560/2 - CELL;      // = 101 -> centers at 101, 280, 459
+  const centers = [];               // pixel center per (row,col)
+  for (let r=0;r<N;r++){ centers[r]=[]; for(let c=0;c<N;c++){ centers[r][c] = {x: OFFSET + c*CELL, y: OFFSET + r*CELL}; } }
+
+  // winning lines (8): rows, cols, 2 diagonals
+  const LINES = [
+    [[0,0],[0,1],[0,2]], [[1,0],[1,1],[1,2]], [[2,0],[2,1],[2,2]],
+    [[0,0],[1,0],[2,0]], [[0,1],[1,1],[2,1]], [[0,2],[1,2],[2,2]],
+    [[0,0],[1,1],[2,2]], [[0,2],[1,1],[2,0]]
+  ];
+
+  // decorative connector segments: pairs of adjacent (incl. diagonals through center)
+  const CONNECTORS = [
+    // rows
+    [[0,0],[0,1]],[[0,1],[0,2]],[[1,0],[1,1]],[[1,1],[1,2]],[[2,0],[2,1]],[[2,1],[2,2]],
+    // cols
+    [[0,0],[1,0]],[[1,0],[2,0]],[[0,1],[1,1]],[[1,1],[2,1]],[[0,2],[1,2]],[[1,2],[2,2]],
+    // diagonals through center
+    [[0,0],[1,1]],[[1,1],[2,2]],[[0,2],[1,1]],[[1,1],[2,0]]
+  ];
+
+  const board = document.getElementById('board');
+  const linesLayer = document.getElementById('lines');
+  const LINE_W = 16;
+
+  function drawConnectors(){
+    CONNECTORS.forEach(seg=>{
+      const a = centers[seg[0][0]][seg[0][1]];
+      const b = centers[seg[1][0]][seg[1][1]];
+      const dx=b.x-a.x, dy=b.y-a.y;
+      const len=Math.sqrt(dx*dx+dy*dy);
+      const ang=Math.atan2(dy,dx)*180/Math.PI;
+      const el=document.createElement('div');
+      el.className='line';
+      el.style.width=len+'px';
+      el.style.height=LINE_W+'px';
+      el.style.left=a.x+'px';
+      el.style.top=(a.y-LINE_W/2)+'px';
+      el.style.transformOrigin='0 50%';
+      el.style.transform='rotate('+ang+'deg)';
+      linesLayer.appendChild(el);
+    });
+  }
+
+  // game state
+  let state;
+  function initState(){
+    state = {
+      rows: N, cols: N,
+      cells: [[null,null,null],[null,null,null],[null,null,null]], // "black"|"blue"|null
+      current: "black",
+      phase: "Placing",
+      toPlace: { black: 3, blue: 3 },
+      winner: null,        // "black"|"blue"|null
+      draw: false,
+      winningLine: null,   // array of [r,c]
+      over: false,
+      message: ""
+    };
+  }
+
+  const nodeEls = {}; // key "r,c" -> element
+  function buildNodes(){
+    for (let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const el=document.createElement('button');
+      el.className='node';
+      el.dataset.row=r; el.dataset.col=c;
+      el.dataset.piece='';
+      const ctr=centers[r][c];
+      el.style.left=ctr.x+'px';
+      el.style.top=ctr.y+'px';
+      const stone=document.createElement('span');
+      stone.className='stone';
+      el.appendChild(stone);
+      el.addEventListener('click',()=>onNode(r,c));
+      board.appendChild(el);
+      nodeEls[r+','+c]=el;
+    }
+  }
+
+  function checkWin(player){
+    for (const line of LINES){
+      if (line.every(([r,c])=>state.cells[r][c]===player)) return line;
+    }
+    return null;
+  }
+
+  function onNode(r,c){
+    if (state.over) return;                 // locked after game end (E2/F4)
+    if (state.cells[r][c] !== null){        // occupied -> illegal (E1)
+      state.message = "Illegal placement";
+      render();
+      return;
+    }
+    const player = state.current;
+    state.cells[r][c] = player;
+    state.toPlace[player] -= 1;
+    state.message = "";
+
+    const win = checkWin(player);
+    if (win){
+      state.winner = player;
+      state.winningLine = win;
+      state.over = true;
+    } else if (state.toPlace.black === 0 && state.toPlace.blue === 0){
+      state.draw = true;
+      state.over = true;
+    } else {
+      state.current = (player === "black") ? "blue" : "black";
+    }
+    render();
+  }
+
+  function cap(s){ return s.charAt(0).toUpperCase()+s.slice(1); }
+
+  function render(){
+    // nodes
+    for (let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const el=nodeEls[r+','+c];
+      const v=state.cells[r][c];
+      el.dataset.piece = v ? v : '';
+      el.classList.remove('win');
+    }
+    if (state.winningLine){
+      state.winningLine.forEach(([r,c])=> nodeEls[r+','+c].classList.add('win'));
+    }
+    // status
+    let title="Playing";
+    if (state.winner) title = cap(state.winner)+" Wins";
+    else if (state.draw) title = "Draw";
+    document.getElementById('statusTitle').textContent = title;
+    document.getElementById('curVal').textContent = cap(state.current);
+    document.getElementById('phaseVal').textContent = state.phase;
+    document.getElementById('blackVal').textContent = state.toPlace.black;
+    document.getElementById('blueVal').textContent = state.toPlace.blue;
+
+    let msg = state.message;
+    if (state.winner) msg = cap(state.winner)+" wins";
+    else if (state.draw) msg = "Draw";
+    document.getElementById('message').textContent = msg;
+
+    syncGlobal();
+  }
+
+  function syncGlobal(){
+    const pieces=[];
+    for (let r=0;r<N;r++) for(let c=0;c<N;c++){
+      if (state.cells[r][c]) pieces.push({row:r,col:c,player:state.cells[r][c]});
+    }
+    window.__GAME_STATE__ = {
+      rows: N, cols: N,
+      cells: state.cells.map(row=>row.slice()),
+      pieces: pieces,
+      current: state.current,
+      phase: state.phase,
+      toPlace: { black: state.toPlace.black, blue: state.toPlace.blue },
+      winner: state.winner,
+      draw: state.draw,
+      winningLine: state.winningLine ? state.winningLine.map(p=>({row:p[0],col:p[1]})) : null,
+      over: state.over,
+      message: document.getElementById('message').textContent
+    };
+  }
+
+  function reset(){
+    initState();
+    render();
+  }
+
+  document.getElementById('restart').addEventListener('click', reset);
+
+  // init
+  drawConnectors();
+  buildNodes();
+  reset();
+})();
+</script>
+</body>
+</html>

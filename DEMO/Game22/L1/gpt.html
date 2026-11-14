@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Game 22-1 Replica</title>
+  <style>
+    :root {
+      --bg: #eef2f6;
+      --ink: #111827;
+      --line: #64748b;
+      --cell-light: #f4f7fb;
+      --cell-dark: #d8e0eb;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      width: 100%;
+      min-height: 100%;
+      background: var(--bg);
+      font-family: Arial, Helvetica, sans-serif;
+      color: var(--ink);
+      overflow: hidden;
+    }
+
+    .stage {
+      position: relative;
+      width: 1280px;
+      height: 720px;
+      background: var(--bg);
+    }
+
+    .title {
+      position: absolute;
+      left: 204px;
+      top: 194px;
+      margin: 0;
+      font-size: 34px;
+      line-height: 1;
+      font-weight: 800;
+      letter-spacing: -0.8px;
+      color: var(--ink);
+    }
+
+    .board {
+      position: absolute;
+      left: 204px;
+      top: 239px;
+      width: 295px;
+      height: 295px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      grid-template-rows: repeat(4, 1fr);
+      border: 2px solid var(--line);
+      background: var(--line);
+    }
+
+    .cell {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      border-right: 2px solid var(--line);
+      border-bottom: 2px solid var(--line);
+      padding: 0;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: default;
+      appearance: none;
+    }
+
+    .cell:nth-child(4n) { border-right: 0; }
+    .cell:nth-child(n+13) { border-bottom: 0; }
+    .cell.light { background: var(--cell-light); }
+    .cell.dark { background: var(--cell-dark); }
+    .cell.mutable:not(.locked) { cursor: pointer; }
+    .cell:focus { outline: none; }
+
+    .piece {
+      width: 50px;
+      height: 50px;
+      border-radius: 50%;
+      pointer-events: none;
+    }
+
+    .cell[data-state="white"] .piece {
+      background: transparent;
+      border: 6px solid var(--line);
+    }
+
+    .cell[data-state="black"] .piece {
+      background: var(--ink);
+      border: 0;
+    }
+
+    .cell[data-state="empty"] .piece { display: none; }
+
+    .reset-button {
+      position: absolute;
+      left: 997px;
+      top: 186px;
+      width: 78px;
+      height: 40px;
+      border: 0;
+      border-radius: 12px;
+      background: var(--ink);
+      color: #f4f7fb;
+      font-size: 18px;
+      font-weight: 800;
+      line-height: 40px;
+      text-align: center;
+      padding: 0;
+      cursor: pointer;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+
+    .status-label {
+      position: absolute;
+      left: 925px;
+      top: 235px;
+      font-size: 24px;
+      line-height: 1;
+      font-weight: 800;
+      color: var(--ink);
+    }
+
+    .status-value {
+      position: absolute;
+      left: 925px;
+      top: 267px;
+      font-size: 34px;
+      line-height: 1;
+      font-weight: 800;
+      color: var(--ink);
+    }
+  </style>
+</head>
+<body>
+  <main class="stage" aria-label="Game 22-1">
+    <h1 class="title">Game 22-1</h1>
+    <button class="reset-button" type="button" aria-label="Reset puzzle">Reset</button>
+    <div class="status-label">Status</div>
+    <div class="status-value" aria-live="polite">Playing</div>
+    <div class="board" role="grid" aria-label="4 by 4 puzzle board"></div>
+  </main>
+
+  <script>
+    (function () {
+      const rows = 4;
+      const cols = 4;
+      const initial = [
+        ['empty', 'white', 'empty', 'white'],
+        ['empty', 'empty', 'black', 'empty'],
+        ['empty', 'empty', 'empty', 'empty'],
+        ['black', 'black', 'white', 'empty']
+      ];
+      const fixed = [
+        [false, true,  false, true],
+        [false, false, true,  false],
+        [false, false, false, false],
+        [true,  true,  true,  false]
+      ];
+
+      let grid;
+      let solved;
+      const board = document.querySelector('.board');
+      const statusValue = document.querySelector('.status-value');
+      const resetButton = document.querySelector('.reset-button');
+
+      function cloneInitial() {
+        return initial.map(row => row.slice());
+      }
+
+      function cellToDom(row, col) {
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'cell ' + (((row + col) % 2 === 0) ? 'light' : 'dark');
+        cell.dataset.row = String(row);
+        cell.dataset.col = String(col);
+        cell.dataset.fixed = String(fixed[row][col]);
+        cell.dataset.state = grid[row][col];
+        cell.setAttribute('role', 'gridcell');
+        cell.setAttribute('aria-label', `row ${row + 1}, column ${col + 1}`);
+        if (!fixed[row][col]) cell.classList.add('mutable');
+        const piece = document.createElement('span');
+        piece.className = 'piece';
+        cell.appendChild(piece);
+        cell.addEventListener('click', function () {
+          handleCellClick(row, col);
+        });
+        return cell;
+      }
+
+      function renderBoard() {
+        if (!board.children.length) {
+          for (let r = 0; r < rows; r += 1) {
+            for (let c = 0; c < cols; c += 1) {
+              board.appendChild(cellToDom(r, c));
+            }
+          }
+        }
+        for (let r = 0; r < rows; r += 1) {
+          for (let c = 0; c < cols; c += 1) {
+            const idx = r * cols + c;
+            const cell = board.children[idx];
+            cell.dataset.state = grid[r][c];
+            cell.dataset.fixed = String(fixed[r][c]);
+            cell.classList.toggle('locked', solved);
+            cell.setAttribute('aria-disabled', String(solved || fixed[r][c]));
+          }
+        }
+        statusValue.textContent = solved ? 'Solved' : 'Playing';
+      }
+
+      function nextState(state) {
+        if (state === 'empty') return 'white';
+        if (state === 'white') return 'black';
+        return 'empty';
+      }
+
+      function handleCellClick(row, col) {
+        if (solved || fixed[row][col]) {
+          updateStateObject();
+          return;
+        }
+        grid[row][col] = nextState(grid[row][col]);
+        solved = isSolved();
+        renderBoard();
+        updateStateObject();
+      }
+
+      function hasThree(values) {
+        for (let i = 0; i <= values.length - 3; i += 1) {
+          if (values[i] !== 'empty' && values[i] === values[i + 1] && values[i] === values[i + 2]) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function balanced(values) {
+        return values.filter(v => v === 'white').length === 2 && values.filter(v => v === 'black').length === 2;
+      }
+
+      function allUnique(lines) {
+        const seen = new Set();
+        for (const line of lines) {
+          const key = line.join('|');
+          if (seen.has(key)) return false;
+          seen.add(key);
+        }
+        return true;
+      }
+
+      function isSolved() {
+        const lines = [];
+        for (let r = 0; r < rows; r += 1) {
+          const row = grid[r].slice();
+          if (row.includes('empty') || !balanced(row) || hasThree(row)) return false;
+          lines.push(row);
+        }
+        const colLines = [];
+        for (let c = 0; c < cols; c += 1) {
+          const col = [];
+          for (let r = 0; r < rows; r += 1) col.push(grid[r][c]);
+          if (col.includes('empty') || !balanced(col) || hasThree(col)) return false;
+          colLines.push(col);
+        }
+        return allUnique(lines) && allUnique(colLines);
+      }
+
+      function updateStateObject() {
+        window.__GAME_STATE__ = {
+          rows,
+          cols,
+          status: solved ? 'Solved' : 'Playing',
+          solved,
+          cells: grid.flatMap((row, r) => row.map((state, c) => ({
+            row: r,
+            col: c,
+            state,
+            fixed: fixed[r][c]
+          }))),
+          initialFixed: [
+            { row: 0, col: 1, state: 'white' },
+            { row: 0, col: 3, state: 'white' },
+            { row: 1, col: 2, state: 'black' },
+            { row: 3, col: 0, state: 'black' },
+            { row: 3, col: 1, state: 'black' },
+            { row: 3, col: 2, state: 'white' }
+          ]
+        };
+      }
+
+      function reset() {
+        grid = cloneInitial();
+        solved = false;
+        renderBoard();
+        updateStateObject();
+      }
+
+      resetButton.addEventListener('click', reset);
+      reset();
+    }());
+  </script>
+</body>
+</html>

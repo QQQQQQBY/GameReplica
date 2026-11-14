@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 25-4</title>
+<style>
+  :root {
+    --cell: 50px;
+    --stone: 40px;
+    --board-pad: 40px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    background: linear-gradient(160deg, #efe7d3 0%, #f2efe6 45%, #efe9dc 100%);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: #1c1c1c;
+  }
+  #app {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 24px 24px 60px;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  h1 {
+    font-size: 56px;
+    font-weight: 700;
+    margin: 8px 0 18px;
+    letter-spacing: -1px;
+  }
+  #restart {
+    font-size: 16px;
+    background: #fffdf8;
+    border: 1px solid #cfc7b6;
+    border-radius: 10px;
+    padding: 11px 20px;
+    cursor: pointer;
+    color: #1c1c1c;
+  }
+  #restart:hover { background: #f6f2e8; }
+  #status-bar {
+    display: flex;
+    align-items: center;
+    gap: 40px;
+    background: #fdfbf4;
+    border: 1px solid #ece5d3;
+    border-radius: 12px;
+    padding: 20px 28px;
+    font-size: 17px;
+    margin-bottom: 22px;
+  }
+  #status-bar .label { color: #8a8574; }
+  #status-bar .val { color: #1c1c1c; font-weight: 600; }
+  #hint { margin-left: auto; color: #5c5647; }
+  #hint.error { color: #b3261e; font-weight: 500; }
+  #hint.win { color: #1f7a3d; font-weight: 600; }
+
+  #board {
+    position: relative;
+    margin: 0 auto;
+    background: linear-gradient(135deg, #e6b95a 0%, #dfae4f 50%, #d9a544 100%);
+    border-radius: 14px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.12);
+    padding: var(--board-pad);
+    width: calc(14 * var(--cell) + 2 * var(--board-pad));
+    height: calc(14 * var(--cell) + 2 * var(--board-pad));
+  }
+  #grid {
+    position: relative;
+    width: calc(14 * var(--cell));
+    height: calc(14 * var(--cell));
+  }
+  .line {
+    position: absolute;
+    background: #4a3312;
+    opacity: 0.75;
+  }
+  .line.h { height: 1px; left: 0; right: 0; }
+  .line.v { width: 1px; top: 0; bottom: 0; }
+  .hoshi {
+    position: absolute;
+    width: 8px; height: 8px;
+    background: #4a3312;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+  }
+  .cell {
+    position: absolute;
+    width: var(--cell);
+    height: var(--cell);
+    transform: translate(-50%, -50%);
+    cursor: pointer;
+  }
+  .stone {
+    position: absolute;
+    width: var(--stone);
+    height: var(--stone);
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  .stone.black {
+    background: radial-gradient(circle at 35% 30%, #6f6f6f 0%, #2a2a2a 40%, #060606 100%);
+    box-shadow: 0 2px 4px rgba(0,0,0,0.4);
+  }
+  .stone.white {
+    background: radial-gradient(circle at 35% 30%, #ffffff 0%, #f2f0ea 55%, #cfc9bd 100%);
+    box-shadow: 0 2px 4px rgba(0,0,0,0.25);
+    border: 1px solid #d8d2c6;
+  }
+  .block {
+    position: absolute;
+    width: 40px; height: 40px;
+    transform: translate(-50%, -50%);
+    border-radius: 8px;
+    pointer-events: none;
+  }
+  .block.blocked {
+    background:
+      repeating-linear-gradient(45deg, #4a3414 0px, #4a3414 4px, #5c421c 4px, #5c421c 9px);
+    border: 1px solid #3a280f;
+  }
+  .block.locked {
+    background: rgba(150, 170, 200, 0.20);
+    border: 2px solid #8a9bc0;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Game 25-4</h1>
+    <button id="restart">Restart</button>
+  </header>
+  <div id="status-bar">
+    <div><span class="label">Current: </span><span class="val" id="current">Black</span></div>
+    <div><span class="label">Status: </span><span class="val" id="status">Playing</span></div>
+    <div><span class="label">Target: </span><span class="val" id="target">5</span></div>
+    <div id="hint">Black to move</div>
+  </div>
+  <div id="board"><div id="grid"></div></div>
+</div>
+<script>
+(function () {
+  var SIZE = 15;
+  var TARGET = 5;
+  var CELL = 50;
+  var LOCKED = [[7,3],[3,7],[11,7],[7,11]];   // [col,row]
+  var BLOCKED = [[7,4],[4,7],[10,7],[7,10]];
+  var HOSHI = [3,7,11];
+
+  var grid = document.getElementById('grid');
+  var elCurrent = document.getElementById('current');
+  var elStatus = document.getElementById('status');
+  var elHint = document.getElementById('hint');
+
+  var state = null;
+  var stoneEls = {}; // key "c,r" -> element
+
+  function key(c, r) { return c + ',' + r; }
+
+  function isBlocked(c, r) {
+    return BLOCKED.some(function (p) { return p[0] === c && p[1] === r; });
+  }
+  function isLocked(c, r) {
+    return LOCKED.some(function (p) { return p[0] === c && p[1] === r; });
+  }
+
+  function buildBoard() {
+    grid.innerHTML = '';
+    stoneEls = {};
+    // grid lines
+    for (var i = 0; i < SIZE; i++) {
+      var h = document.createElement('div');
+      h.className = 'line h';
+      h.style.top = (i * CELL) + 'px';
+      grid.appendChild(h);
+      var v = document.createElement('div');
+      v.className = 'line v';
+      v.style.left = (i * CELL) + 'px';
+      grid.appendChild(v);
+    }
+    // hoshi
+    HOSHI.forEach(function (rr) {
+      HOSHI.forEach(function (cc) {
+        var d = document.createElement('div');
+        d.className = 'hoshi';
+        d.style.left = (cc * CELL) + 'px';
+        d.style.top = (rr * CELL) + 'px';
+        grid.appendChild(d);
+      });
+    });
+    // blocked / locked overlays
+    BLOCKED.forEach(function (p) { addBlock(p[0], p[1], 'blocked'); });
+    LOCKED.forEach(function (p) { addBlock(p[0], p[1], 'locked'); });
+    // clickable cells
+    for (var r = 0; r < SIZE; r++) {
+      for (var c = 0; c < SIZE; c++) {
+        var cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.style.left = (c * CELL) + 'px';
+        cell.style.top = (r * CELL) + 'px';
+        cell.setAttribute('data-col', c);
+        cell.setAttribute('data-row', r);
+        (function (cc, rr) {
+          cell.addEventListener('click', function () { handleClick(cc, rr); });
+        })(c, r);
+        grid.appendChild(cell);
+      }
+    }
+  }
+
+  function addBlock(c, r, type) {
+    var b = document.createElement('div');
+    b.className = 'block ' + type;
+    b.style.left = (c * CELL) + 'px';
+    b.style.top = (r * CELL) + 'px';
+    b.setAttribute('data-col', c);
+    b.setAttribute('data-row', r);
+    grid.appendChild(b);
+  }
+
+  function placeStoneEl(c, r, color) {
+    var s = document.createElement('div');
+    s.className = 'stone ' + color;
+    s.style.left = (c * CELL) + 'px';
+    s.style.top = (r * CELL) + 'px';
+    s.setAttribute('data-col', c);
+    s.setAttribute('data-row', r);
+    s.setAttribute('data-color', color);
+    grid.appendChild(s);
+    stoneEls[key(c, r)] = s;
+  }
+
+  function reset() {
+    var board = [];
+    for (var r = 0; r < SIZE; r++) {
+      var row = [];
+      for (var c = 0; c < SIZE; c++) {
+        if (isBlocked(c, r)) row.push('blocked');
+        else if (isLocked(c, r)) row.push('locked');
+        else row.push(null);
+      }
+      board.push(row);
+    }
+    state = {
+      rows: SIZE,
+      cols: SIZE,
+      target: TARGET,
+      current: 'black',
+      status: 'playing',   // playing | black_win | white_win
+      winner: null,
+      board: board,
+      stones: [],
+      blocked: BLOCKED.map(function (p) { return { col: p[0], row: p[1] }; }),
+      locked: LOCKED.map(function (p) { return { col: p[0], row: p[1] }; }),
+      won: false
+    };
+    // remove existing stone elements
+    Object.keys(stoneEls).forEach(function (k) {
+      if (stoneEls[k] && stoneEls[k].parentNode) stoneEls[k].parentNode.removeChild(stoneEls[k]);
+    });
+    stoneEls = {};
+    render(null);
+    expose();
+  }
+
+  function handleClick(c, r) {
+    if (state.status !== 'playing') { render(null); return; }
+    var cellVal = state.board[r][c];
+    if (cellVal === 'blocked') {
+      render('Illegal move: that intersection is blocked.', 'error');
+      return;
+    }
+    if (cellVal === 'locked') {
+      render('Illegal move: that intersection is locked.', 'error');
+      return;
+    }
+    if (cellVal === 'black' || cellVal === 'white') {
+      render('Illegal move: choose an empty intersection.', 'error');
+      return;
+    }
+    var color = state.current;
+    state.board[r][c] = color;
+    state.stones.push({ col: c, row: r, color: color });
+    placeStoneEl(c, r, color);
+
+    if (checkWin(c, r, color)) {
+      state.status = color === 'black' ? 'black_win' : 'white_win';
+      state.winner = color;
+      state.won = true;
+    } else {
+      state.current = color === 'black' ? 'white' : 'black';
+    }
+    render(null);
+    expose();
+  }
+
+  function checkWin(c, r, color) {
+    var dirs = [[1,0],[0,1],[1,1],[1,-1]];
+    for (var d = 0; d < dirs.length; d++) {
+      var dc = dirs[d][0], dr = dirs[d][1];
+      var count = 1;
+      count += run(c, r, dc, dr, color);
+      count += run(c, r, -dc, -dr, color);
+      if (count >= TARGET) return true;
+    }
+    return false;
+  }
+  function run(c, r, dc, dr, color) {
+    var n = 0;
+    var cc = c + dc, rr = r + dr;
+    while (cc >= 0 && cc < SIZE && rr >= 0 && rr < SIZE && state.board[rr][cc] === color) {
+      n++; cc += dc; rr += dr;
+    }
+    return n;
+  }
+
+  function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+  function render(msg, cls) {
+    elCurrent.textContent = cap(state.current);
+    if (state.status === 'playing') {
+      elStatus.textContent = 'Playing';
+      if (msg) {
+        elHint.textContent = msg;
+        elHint.className = cls || '';
+      } else {
+        elHint.textContent = cap(state.current) + ' to move';
+        elHint.className = '';
+      }
+    } else {
+      var w = state.winner === 'black' ? 'Black wins!' : 'White wins!';
+      elStatus.textContent = w;
+      elHint.textContent = w;
+      elHint.className = 'win';
+    }
+  }
+
+  function expose() {
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: state.cols,
+      target: state.target,
+      current: state.current,
+      status: state.status,
+      winner: state.winner,
+      won: state.won,
+      board: state.board.map(function (row) { return row.slice(); }),
+      stones: state.stones.map(function (s) { return { col: s.col, row: s.row, color: s.color }; }),
+      blocked: state.blocked.map(function (p) { return { col: p.col, row: p.row }; }),
+      locked: state.locked.map(function (p) { return { col: p.col, row: p.row }; })
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click', reset);
+
+  buildBoard();
+  reset();
+})();
+</script>
+</body>
+</html>

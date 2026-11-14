@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game18-3</title>
+<style>
+  :root{
+    --page:#eef2f6; --ink:#1f2937; --wall:#0f172a; --cell:#ffffff;
+    --shade:#d7e0ec; --sel:#fdf3e3; --navy:#243b53; --red:#7f1d1d;
+    --dot:#1f6db5; --neq:#b3261e; --grid:#d7dde3;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page); color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  #app{position:relative;padding:0;}
+  #topbar{position:absolute;top:158px;left:186px;width:910px;display:flex;align-items:center;justify-content:space-between;}
+  #title{font-size:22px;font-weight:600;letter-spacing:.3px;color:var(--ink);}
+  #restart{
+    background:var(--navy);color:#fff;border:none;border-radius:8px;
+    padding:9px 16px;font-size:14px;font-weight:600;cursor:pointer;
+  }
+  #board{
+    position:absolute;top:217px;left:185px;background:var(--wall);
+    border:3px solid var(--wall);
+    display:grid;grid-template-columns:repeat(6,55px);grid-template-rows:repeat(6,55px);
+    gap:0;width:calc(6*55px + 6px);
+  }
+  .cell{
+    position:relative;background:var(--cell);
+    border:1px solid var(--grid);
+    display:flex;align-items:center;justify-content:center;
+    font-size:26px;font-weight:600;color:var(--ink);
+    cursor:pointer;user-select:none;
+  }
+  .cell.shade{background:var(--shade);}
+  .cell.given{cursor:default;}
+  .cell.selected{background:var(--sel);box-shadow:inset 0 0 0 3px var(--wall);z-index:5;}
+  /* thick region walls */
+  .cell.wt{border-top:3px solid var(--wall);}
+  .cell.wr{border-right:3px solid var(--wall);}
+  .cell.wb{border-bottom:3px solid var(--wall);}
+  .cell.wl{border-left:3px solid var(--wall);}
+  .neq{position:absolute;top:2px;left:3px;font-size:11px;font-weight:700;color:var(--neq);line-height:1;}
+  .dot{position:absolute;right:5px;bottom:5px;width:7px;height:7px;border-radius:50%;background:var(--dot);}
+  #panel{
+    position:absolute;top:217px;left:850px;padding-left:34px;border-left:1px solid #cdd5dd;
+    height:336px;min-width:230px;
+  }
+  .label{font-size:12px;letter-spacing:2px;color:#8a97a5;font-weight:700;margin:6px 0 6px;}
+  #status{font-size:28px;font-weight:800;color:var(--ink);margin-bottom:26px;}
+  #status.won{color:#15803d;}
+  #keypad{display:grid;grid-template-columns:repeat(4,52px);grid-auto-rows:52px;gap:10px;}
+  .key{
+    background:var(--navy);color:#fff;border:none;border-radius:9px;
+    font-size:22px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;
+  }
+  .key.del{background:var(--red);}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="left">
+    <div id="topbar">
+      <div id="title">Game18-3</div>
+      <button id="restart">Restart</button>
+    </div>
+    <div id="board"></div>
+  </div>
+  <div id="panel">
+    <div class="label">STATUS</div>
+    <div id="status">Playing</div>
+    <div class="label">KEYPAD</div>
+    <div id="keypad"></div>
+  </div>
+</div>
+<script>
+(function(){
+  // ---- Static puzzle definition (observed from original) ----
+  var ROWS=6, COLS=6;
+  // region id per cell (8 regions)
+  var REGION=[
+    [0,0,0,1,1,1],
+    [0,0,2,1,1,3],
+    [4,4,2,5,3,3],
+    [4,4,2,5,5,3],
+    [4,6,2,5,7,3],
+    [6,6,6,5,7,7]
+  ];
+  // given (fixed) clue cells: "r,c" -> value ; these are shaded + locked
+  var GIVEN={ "0,1":5, "1,1":2, "5,3":5, "5,4":1 };
+  // not-equal markers: "r,c" -> forbidden value
+  var NEQ={ "0,0":1, "0,4":3 };
+  // blue dot cells (visual marker; exact rule unverified/inferred)
+  var DOTS={ "0,2":1, "0,5":1, "1,4":1, "2,0":1 };
+
+  // region sizes
+  var regionCells={};
+  for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+    var g=REGION[r][c]; (regionCells[g]=regionCells[g]||[]).push([r,c]);
+  }
+
+  // ---- State ----
+  // values[r][c] = number 1..5 or 0(empty)
+  var values=[];
+  for(var r=0;r<ROWS;r++){values.push([0,0,0,0,0,0]);}
+  var selected=null; // [r,c] or null
+  var won=false;
+
+  function key(r,c){return r+","+c;}
+  function isGiven(r,c){return GIVEN.hasOwnProperty(key(r,c));}
+
+  function resetState(){
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+      values[r][c]= isGiven(r,c)? GIVEN[key(r,c)] : 0;
+    }
+    selected=null; won=false;
+  }
+
+  // ---- DOM build ----
+  var boardEl=document.getElementById('board');
+  var cellEls=[];
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cellEls=[];
+    for(var r=0;r<ROWS;r++){
+      var rowEls=[];
+      for(var c=0;c<COLS;c++){
+        var d=document.createElement('div');
+        d.className='cell';
+        d.setAttribute('data-row',r);
+        d.setAttribute('data-col',c);
+        d.setAttribute('data-region',REGION[r][c]);
+        if(isGiven(r,c)){ d.classList.add('shade','given'); d.setAttribute('data-given','true'); }
+        // region wall borders: thick where neighbor region differs (or grid edge handled by outer border)
+        if(r>0 && REGION[r-1][c]!==REGION[r][c]) d.classList.add('wt');
+        if(r<ROWS-1 && REGION[r+1][c]!==REGION[r][c]) d.classList.add('wb');
+        if(c>0 && REGION[r][c-1]!==REGION[r][c]) d.classList.add('wl');
+        if(c<COLS-1 && REGION[r][c+1]!==REGION[r][c]) d.classList.add('wr');
+        // neq marker
+        if(NEQ.hasOwnProperty(key(r,c))){
+          var n=document.createElement('span');
+          n.className='neq'; n.textContent='\u2260'+NEQ[key(r,c)];
+          d.appendChild(n);
+        }
+        // dot marker
+        if(DOTS.hasOwnProperty(key(r,c))){
+          var dot=document.createElement('span'); dot.className='dot'; d.appendChild(dot);
+        }
+        (function(rr,cc,el){
+          el.addEventListener('click',function(){ onCellClick(rr,cc); });
+        })(r,c,d);
+        boardEl.appendChild(d);
+        rowEls.push(d);
+      }
+      cellEls.push(rowEls);
+    }
+  }
+
+  // ---- Keypad ----
+  var keypadEl=document.getElementById('keypad');
+  function buildKeypad(){
+    keypadEl.innerHTML='';
+    var defs=[
+      {t:'1',v:1},{t:'2',v:2},{t:'3',v:3},{t:'4',v:4},
+      {t:'5',v:5},{t:'\u00d7',v:'del'}
+    ];
+    defs.forEach(function(def){
+      var b=document.createElement('button');
+      b.className='key'+(def.v==='del'?' del':'');
+      b.textContent=def.t;
+      b.setAttribute('data-key',def.v);
+      b.addEventListener('click',function(){ onKey(def.v); });
+      keypadEl.appendChild(b);
+    });
+  }
+
+  // ---- Interaction ----
+  function onCellClick(r,c){
+    if(won) return;
+    if(isGiven(r,c)){ selected=null; render(); return; } // given cells not selectable for entry
+    selected=[r,c];
+    render();
+  }
+  function onKey(v){
+    if(won) return;
+    if(!selected) return;
+    var r=selected[0], c=selected[1];
+    if(isGiven(r,c)) return;
+    if(v==='del'){ values[r][c]=0; }
+    else { values[r][c]=v; }
+    checkWin();
+    render();
+  }
+
+  // ---- Win check (INFERRED rule; original win state not confirmable via black box) ----
+  // Inferred: all cells filled AND each region holds distinct 1..N AND no equal values
+  // orthogonally/diagonally adjacent AND all NEQ satisfied.
+  function checkWin(){
+    // all filled?
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){ if(values[r][c]===0){won=false;return;} }
+    // neq
+    for(var k in NEQ){ var p=k.split(','); if(values[+p[0]][+p[1]]===NEQ[k]){won=false;return;} }
+    // regions distinct 1..N
+    for(var g in regionCells){
+      var cells=regionCells[g]; var seen={};
+      for(var i=0;i<cells.length;i++){
+        var val=values[cells[i][0]][cells[i][1]];
+        if(val<1||val>cells.length||seen[val]){won=false;return;}
+        seen[val]=1;
+      }
+    }
+    // no equal adjacent (incl diagonal)
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+      var v=values[r][c];
+      for(var dr=-1;dr<=1;dr++)for(var dc=-1;dc<=1;dc++){
+        if(dr===0&&dc===0)continue;
+        var nr=r+dr,nc=c+dc;
+        if(nr>=0&&nr<ROWS&&nc>=0&&nc<COLS&&values[nr][nc]===v){won=false;return;}
+      }
+    }
+    won=true;
+  }
+
+  // ---- Render ----
+  function render(){
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+      var el=cellEls[r][c];
+      var v=values[r][c];
+      // text node: keep neq/dot children, set the digit
+      // remove existing digit text nodes
+      // We store digit in a dedicated span
+      var dg=el.querySelector('.digit');
+      if(!dg){ dg=document.createElement('span'); dg.className='digit'; el.appendChild(dg); }
+      dg.textContent = v? String(v) : '';
+      if(selected && selected[0]===r && selected[1]===c) el.classList.add('selected');
+      else el.classList.remove('selected');
+    }
+    var st=document.getElementById('status');
+    if(won){ st.textContent='Solved'; st.classList.add('won'); }
+    else { st.textContent='Playing'; st.classList.remove('won'); }
+    updateGameState();
+  }
+
+  // ---- Global machine-readable state ----
+  function updateGameState(){
+    var cells=[];
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+      cells.push({
+        row:r, col:c, value:values[r][c], region:REGION[r][c],
+        given:isGiven(r,c),
+        neq: NEQ.hasOwnProperty(key(r,c))? NEQ[key(r,c)] : null,
+        dot: DOTS.hasOwnProperty(key(r,c))
+      });
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      regions:REGION,
+      cells:cells,
+      values:values.map(function(row){return row.slice();}),
+      given:Object.keys(GIVEN).map(function(k){var p=k.split(',');return {row:+p[0],col:+p[1],value:GIVEN[k]};}),
+      neq:Object.keys(NEQ).map(function(k){var p=k.split(',');return {row:+p[0],col:+p[1],forbidden:NEQ[k]};}),
+      dots:Object.keys(DOTS).map(function(k){var p=k.split(',');return {row:+p[0],col:+p[1]};}),
+      selected: selected? {row:selected[0],col:selected[1]} : null,
+      status: won? 'Solved' : 'Playing',
+      won: won
+    };
+  }
+
+  // ---- Restart ----
+  document.getElementById('restart').addEventListener('click',function(){
+    resetState(); render();
+  });
+
+  // ---- init ----
+  buildBoard();
+  buildKeypad();
+  resetState();
+  render();
+})();
+</script>
+</body>
+</html>

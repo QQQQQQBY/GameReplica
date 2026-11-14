@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>Color Cycle Grid</title>
+<style>
+  :root{
+    --bg:#141b20;
+    --bg2:#11171c;
+    --green:#55c77a;
+    --green-dark:#517861;
+    --red:#e95d5d;
+    --red-dark:#74494b;
+    --blue:#4aa3ff;
+    --blue-dark:#496787;
+    --green-light:#d7ffe2;
+    --red-light:#ffd0d0;
+    --blue-light:#d5ecff;
+    --gray:#8e9d96;
+    --mark-gray:#8e9d96;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{height:100%;}
+  body{
+    background:var(--bg);
+    color:#cfd6dd;
+    font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    overflow:hidden;
+    width:1280px;
+    height:720px;
+    position:relative;
+  }
+  /* Pixel-art title bar */
+  #titlebar{
+    position:absolute;left:332px;top:0;width:618px;height:42px;
+    image-rendering:pixelated;
+  }
+  /* Falling particle animation (decorative) */
+  #particles{position:absolute;inset:0;pointer-events:none;z-index:1;}
+  .particle{
+    position:absolute;width:2px;height:2px;border-radius:50%;
+    background:#7a8086;opacity:0.5;
+    animation:fall linear infinite;
+  }
+  @keyframes fall{
+    0%{transform:translateY(0);opacity:0;}
+    10%{opacity:0.5;}
+    90%{opacity:0.5;}
+    100%{transform:translateY(720px);opacity:0;}
+  }
+  /* The game board */
+  #board{
+    position:absolute;
+    left:341px;top:69px;
+    width:597px;height:597px;
+    display:grid;
+    grid-template-columns:repeat(6,93px);
+    grid-template-rows:repeat(6,93px);
+    gap:8px;
+    z-index:2;
+  }
+  .cell{
+    width:93px;height:93px;
+    position:relative;
+    border-radius:6px;
+    cursor:pointer;
+    transition:none;
+  }
+  .cell.empty{
+    background:transparent;
+    cursor:default;
+    border-radius:6px;
+  }
+  .cell.c-green{background:var(--green);}
+  .cell.c-red{background:var(--red);}
+  .cell.c-blue{background:var(--blue);}
+  .cell.c-green-dark{background:var(--green-dark);}
+  .cell.c-red-dark{background:var(--red-dark);}
+  .cell.c-blue-dark{background:var(--blue-dark);}
+  /* Mark: a filled diamond/circle in cell center (~25px) */
+  .cell .mark{
+    position:absolute;
+    left:50%;top:50%;
+    transform:translate(-50%,-50%) rotate(45deg);
+    width:18px;height:18px;
+    border-radius:4px;
+    display:none;
+  }
+  .cell.has-mark .mark{display:block;}
+  /* Mark colors per body color & active state */
+  .cell.c-green.has-mark .mark{background:var(--green-light);}
+  .cell.c-red.has-mark .mark{background:var(--red-light);}
+  .cell.c-blue.has-mark .mark{background:var(--blue-light);}
+  /* Dark (inactive) cells: gray mark regardless of dark body color */
+  .cell.c-green-dark.has-mark .mark{background:var(--mark-gray);}
+  .cell.c-red-dark.has-mark .mark{background:#94878a;}
+  .cell.c-blue-dark.has-mark .mark{background:#8b9499;}
+  /* bottom decorative border */
+  #footer{
+    position:absolute;left:200px;top:694px;width:880px;height:26px;
+    border:1px solid #2a323a;border-radius:3px;
+    z-index:1;
+  }
+</style>
+</head>
+<body>
+
+<div id="particles"></div>
+<canvas id="titlebar" width="618" height="42"></canvas>
+<div id="board"></div>
+<div id="footer"></div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ---- Static initial layout (0-based, 6x6) ----
+  // color codes: 'G','R','B' ; 'E' = empty ; 'g' = dark-green(inactive)
+  // rows 0..5, cols 0..5
+  var INITIAL = [
+    ['G','G','G','R','B','G'],
+    ['G','E','G','B','G','R'],
+    ['B','G','B','E','B','G'],
+    ['G','B','B','G','G','E'],
+    ['E','B','G','B','B','g'],
+    ['G','G','B','G','g','B']
+  ];
+  var ROWS = 6, COLS = 6;
+  // dark cell positions (inactive special cells)
+  var DARK_CELLS = [[4,5],[5,4]];
+  // empty positions
+  var EMPTY = [[1,1],[2,3],[3,5],[4,0]];
+  // activation links: clicking cell [r,c] toggles activation of dark cell at [dr,dc]
+  var ACTIVATE_LINK = { '0,0':[4,5], '1,2':[5,4] };
+  // special trigger: clicking [5,5] also cycles [0,0],[0,1],[1,0]
+  var SPECIAL_TRIGGER = { '5,5':[[0,0],[0,1],[1,0]] };
+
+  function isDark(r,c){ return DARK_CELLS.some(function(p){return p[0]===r&&p[1]===c;}); }
+  function isEmpty(r,c){ return EMPTY.some(function(p){return p[0]===r&&p[1]===c;}); }
+  function key(r,c){return r+','+c;}
+
+  // color cycle: G->R->B->G ; dark variants cycle dark-G->dark-R->dark-B->dark-G
+  function cycleColor(col){
+    if(col==='G') return 'R';
+    if(col==='R') return 'B';
+    if(col==='B') return 'G';
+    if(col==='g') return 'r'; // dark green -> dark red
+    if(col==='r') return 'b'; // dark red -> dark blue
+    if(col==='b') return 'g'; // dark blue -> dark green
+    return col;
+  }
+  // when a dark cell is activated, its body becomes the bright version of its color
+  function activateColor(col){
+    if(col==='g') return 'G';
+    if(col==='r') return 'R';
+    if(col==='b') return 'B';
+    return col;
+  }
+
+  // ---- State ----
+  // grid[r][c] = color code ; active: Set of dark cell keys that are activated
+  var grid = [];
+  var activated = {}; // key(r,c) -> true if that dark cell is activated
+  var darkSet = {};
+
+  function initState(){
+    grid = [];
+    activated = {};
+    darkSet = {};
+    DARK_CELLS.forEach(function(p){ darkSet[key(p[0],p[1])]=true; });
+    for(var r=0;r<ROWS;r++){
+      grid[r]=[];
+      for(var c=0;c<COLS;c++){
+        grid[r][c]=INITIAL[r][c];
+      }
+    }
+    syncState();
+  }
+
+  // ---- DOM build ----
+  var board = document.getElementById('board');
+  var cellEls = []; // cellEls[r][c]
+  function buildBoard(){
+    board.innerHTML='';
+    cellEls=[];
+    for(var r=0;r<ROWS;r++){
+      cellEls[r]=[];
+      for(var c=0;c<COLS;c++){
+        var div=document.createElement('div');
+        div.className='cell';
+        div.dataset.row=r;
+        div.dataset.col=c;
+        if(isEmpty(r,c)){ div.classList.add('empty'); }
+        var mark=document.createElement('div');
+        mark.className='mark';
+        div.appendChild(mark);
+        if(!isEmpty(r,c)){
+          (function(rr,cc){
+            div.addEventListener('click',function(){ onCellClick(rr,cc); });
+          })(r,c);
+        }
+        board.appendChild(div);
+        cellEls[r][c]=div;
+      }
+    }
+  }
+
+  var COLOR_CLASS = {
+    'G':'c-green','R':'c-red','B':'c-blue',
+    'g':'c-green-dark','r':'c-red-dark','b':'c-blue-dark'
+  };
+
+  function renderCell(r,c){
+    var el=cellEls[r][c];
+    if(!el) return;
+    if(isEmpty(r,c)){
+      el.className='cell empty';
+      return;
+    }
+    var col=grid[r][c];
+    var cls='cell '+ (COLOR_CLASS[col]||'');
+    // dark cell that is NOT activated -> 'dark' marker coloring
+    var isDarkCell=isDark(r,c);
+    if(isDarkCell && !activated[key(r,c)]) cls+=' dark';
+    // has mark: all non-empty cells have a mark
+    cls+=' has-mark';
+    el.className=cls;
+    el.dataset.color=col;
+    el.dataset.active = isDarkCell ? (activated[key(r,c)]?'1':'0') : '1';
+  }
+
+  function renderAll(){
+    for(var r=0;r<ROWS;r++) for(var c=0;c<COLS;c++) renderCell(r,c);
+  }
+
+  // ---- Click logic ----
+  function onCellClick(r,c){
+    if(isEmpty(r,c)) return;
+    // dark cell direct click: no effect
+    if(isDark(r,c) && !activated[key(r,c)]) return;
+    // even activated dark cells: clicking them directly has no effect (they are not clickable triggers)
+    if(isDark(r,c)) return;
+
+    // 1. cycle the cross (self + 4 orthogonal neighbors), skipping empty
+    var cross=[[r,c]];
+    if(r>0) cross.push([r-1,c]);
+    if(r<ROWS-1) cross.push([r+1,c]);
+    if(c>0) cross.push([r,c-1]);
+    if(c<COLS-1) cross.push([r,c+1]);
+    cross.forEach(function(p){
+      var rr=p[0],cc=p[1];
+      if(!isEmpty(rr,cc)){
+        grid[rr][cc]=cycleColor(grid[rr][cc]);
+      }
+    });
+
+    // 2. special trigger (e.g. [5,5] also cycles [0,0],[0,1],[1,0])
+    if(SPECIAL_TRIGGER[key(r,c)]){
+      SPECIAL_TRIGGER[key(r,c)].forEach(function(p){
+        var rr=p[0],cc=p[1];
+        if(!isEmpty(rr,cc)){
+          grid[rr][cc]=cycleColor(grid[rr][cc]);
+        }
+      });
+    }
+
+    // 3. activation link: clicking [r,c] toggles activation of linked dark cell
+    if(ACTIVATE_LINK[key(r,c)]){
+      var dk=ACTIVATE_LINK[key(r,c)];
+      var dkKey=key(dk[0],dk[1]);
+      if(!activated[dkKey]){
+        activated[dkKey]=true;
+        // activating sets dark cell's body to bright version of current color
+        grid[dk[0]][dk[1]]=activateColor(grid[dk[0]][dk[1]]);
+      }
+    }
+
+    renderAll();
+    syncState();
+  }
+
+  // ---- Expose state ----
+  function syncState(){
+    var cells=[];
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var col=grid[r][c];
+        var isDarkCell=isDark(r,c);
+        cells.push({
+          row:r,col:c,
+          color:col,
+          empty:isEmpty(r,c),
+          dark:isDarkCell,
+          active: isDarkCell ? !!activated[key(r,c)] : true
+        });
+      }
+    }
+    var darkInfo=DARK_CELLS.map(function(p){
+      return {row:p[0],col:p[1],active:!!activated[key(p[0],p[1])]};
+    });
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      cells:cells,
+      darkCells:darkInfo,
+      emptyCells:EMPTY.map(function(p){return {row:p[0],col:p[1]};}),
+      activateLinks:[{trigger:[0,0],target:[4,5]},{trigger:[1,2],target:[5,4]}],
+      specialTrigger:[{cell:[5,5],also:[[0,0],[0,1],[1,0]]}],
+      won:false
+    };
+  }
+
+  // ---- Pixel-art title (decorative) ----
+  function drawTitle(){
+    var cv=document.getElementById('titlebar');
+    var ctx=cv.getContext('2d');
+    ctx.clearRect(0,0,cv.width,cv.height);
+    // border frame
+    ctx.fillStyle='#2a323a';
+    // top border line
+    ctx.fillRect(0,0,cv.width,2);
+    ctx.fillRect(0,40,cv.width,2);
+    ctx.fillRect(0,0,2,cv.height);
+    ctx.fillRect(cv.width-2,0,2,cv.height);
+    // simple pixel pattern in middle
+    ctx.fillStyle='#1d262e';
+    for(var x=10;x<cv.width-10;x+=8){
+      ctx.fillRect(x,10,4,22);
+    }
+    ctx.fillStyle='#243040';
+    ctx.fillRect(40,8,12,12);
+    ctx.fillRect(566,8,12,12);
+  }
+
+  // ---- Particles (decorative animation) ----
+  function buildParticles(){
+    var c=document.getElementById('particles');
+    c.innerHTML='';
+    // deterministic positions (no Date/random to keep simple)
+    var seeds=[[820,5],[799,2],[795,9],[640,3],[300,4],[900,6],[100,1]];
+    for(var i=0;i<seeds.length;i++){
+      var p=document.createElement('div');
+      p.className='particle';
+      p.style.left=seeds[i][0]+'px';
+      p.style.top=(-10+seeds[i][1]*30)+'px';
+      p.style.animationDuration=(8+i)+'s';
+      p.style.animationDelay=(i*1.3)+'s';
+      c.appendChild(p);
+    }
+  }
+
+  // ---- init ----
+  function init(){
+    drawTitle();
+    buildBoard();
+    initState();
+    buildParticles();
+    renderAll();
+  }
+  init();
+
+  // keyboard: no effect (per observation)
+  window.addEventListener('keydown',function(){},{});
+
+})();
+</script>
+</body>
+</html>

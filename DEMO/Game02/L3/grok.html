@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Escape</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #f2f5f9;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+    }
+    .card {
+      background: #ffffff;
+      border-radius: 16px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08), 0 2px 8px rgba(15, 23, 42, 0.04);
+      padding: 36px 48px 40px 40px;
+      position: relative;
+      min-width: 560px;
+      min-height: 480px;
+    }
+    .badge {
+      position: absolute;
+      top: 18px;
+      right: 22px;
+      background: #243b53;
+      color: #fff;
+      font-weight: 700;
+      font-size: 18px;
+      letter-spacing: 0.02em;
+      padding: 8px 18px;
+      border-radius: 10px;
+      line-height: 1.2;
+    }
+    .board-wrap {
+      display: flex;
+      align-items: stretch;
+      margin-top: 12px;
+    }
+    .board {
+      position: relative;
+      width: 402px;
+      height: 402px;
+      background: #eef2f7;
+      border: 2px solid #c5cedd;
+      border-radius: 8px;
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      grid-template-rows: repeat(6, 1fr);
+      gap: 0;
+    }
+    .cell {
+      border: 1px solid #d7dde8;
+      background: #eef2f7;
+    }
+    .piece {
+      position: absolute;
+      border-radius: 10px;
+      cursor: pointer;
+      z-index: 2;
+      transition: none;
+      box-shadow: inset 0 0 0 1px rgba(0,0,0,0.08);
+    }
+    .piece.selected {
+      box-shadow: 0 0 0 4px #facc15, inset 0 0 0 1px rgba(0,0,0,0.08);
+      z-index: 3;
+    }
+    .piece[data-color="cyan"]   { background: #0891b2; }
+    .piece[data-color="orange"] { background: #c06130; }
+    .piece[data-color="teal"]   { background: #0f766e; }
+    .piece[data-color="red"]    { background: #dc2626; }
+    .piece[data-color="pink"]   { background: #be185d; }
+    .piece[data-color="slate"]  { background: #475569; }
+    .piece[data-color="purple"] { background: #7c3aed; }
+    .piece[data-color="blue"]   { background: #2563eb; }
+
+    .exit {
+      position: absolute;
+      right: -14px;
+      width: 12px;
+      height: calc(100% / 6 - 8px);
+      top: calc(100% / 6 * 2 + 4px);
+      border: 3px solid #16a34a;
+      border-left: none;
+      border-radius: 0 6px 6px 0;
+      pointer-events: none;
+      z-index: 1;
+    }
+    .exit::before,
+    .exit::after {
+      content: "";
+      position: absolute;
+      left: -2px;
+      width: 10px;
+      height: 3px;
+      background: #16a34a;
+    }
+    .exit::before { top: -3px; }
+    .exit::after { bottom: -3px; }
+
+    .win-banner {
+      display: none;
+      position: absolute;
+      left: 40px;
+      right: 48px;
+      bottom: 16px;
+      text-align: center;
+      font-size: 22px;
+      font-weight: 700;
+      color: #16a34a;
+    }
+    .win-banner.show { display: block; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">Escape</div>
+    <div class="board-wrap">
+      <div class="board" id="board" aria-label="Escape puzzle board">
+        <!-- 6x6 cells for grid look -->
+        <div class="exit" id="exit" title="Exit"></div>
+      </div>
+    </div>
+    <div class="win-banner" id="winBanner">You Escaped!</div>
+  </div>
+
+  <script>
+    const ROWS = 6;
+    const COLS = 6;
+    const CELL = 67; // px including border feel
+    const PAD = 2;
+
+    /** @type {{id:string,color:string,orient:'h'|'v',len:number,row:number,col:number,isTarget?:boolean}[]} */
+    const INITIAL = [
+      { id: 'cyan',   color: 'cyan',   orient: 'h', len: 3, row: 0, col: 0 },
+      { id: 'orange', color: 'orange', orient: 'v', len: 3, row: 0, col: 4 },
+      { id: 'teal',   color: 'teal',   orient: 'v', len: 2, row: 1, col: 2 },
+      { id: 'red',    color: 'red',    orient: 'h', len: 2, row: 2, col: 0, isTarget: true },
+      { id: 'pink',   color: 'pink',   orient: 'h', len: 2, row: 3, col: 4 },
+      { id: 'slate',  color: 'slate',  orient: 'v', len: 2, row: 4, col: 2 },
+      { id: 'purple', color: 'purple', orient: 'h', len: 2, row: 4, col: 4 },
+      { id: 'blue',   color: 'blue',   orient: 'h', len: 2, row: 5, col: 3 },
+    ];
+
+    const state = {
+      rows: ROWS,
+      cols: COLS,
+      pieces: INITIAL.map(p => ({ ...p })),
+      selectedId: null,
+      won: false,
+      moves: 0,
+    };
+
+    const boardEl = document.getElementById('board');
+    const winBanner = document.getElementById('winBanner');
+
+    // Build static cells
+    for (let i = 0; i < ROWS * COLS; i++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.dataset.row = String(Math.floor(i / COLS));
+      cell.dataset.col = String(i % COLS);
+      boardEl.appendChild(cell);
+    }
+
+    function occupiedMap(excludeId) {
+      const map = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+      for (const p of state.pieces) {
+        if (p.id === excludeId) continue;
+        for (let i = 0; i < p.len; i++) {
+          const r = p.orient === 'v' ? p.row + i : p.row;
+          const c = p.orient === 'h' ? p.col + i : p.col;
+          if (r >= 0 && r < ROWS && c >= 0 && c < COLS) map[r][c] = p.id;
+        }
+      }
+      return map;
+    }
+
+    function pieceCells(p) {
+      const cells = [];
+      for (let i = 0; i < p.len; i++) {
+        cells.push({
+          row: p.orient === 'v' ? p.row + i : p.row,
+          col: p.orient === 'h' ? p.col + i : p.col,
+        });
+      }
+      return cells;
+    }
+
+    function canPlace(p, row, col, map) {
+      if (p.orient === 'h') {
+        if (col < 0 || col + p.len > COLS || row < 0 || row >= ROWS) return false;
+        for (let i = 0; i < p.len; i++) if (map[row][col + i]) return false;
+      } else {
+        if (row < 0 || row + p.len > ROWS || col < 0 || col >= COLS) return false;
+        for (let i = 0; i < p.len; i++) if (map[row + i][col]) return false;
+      }
+      return true;
+    }
+
+    /** Slide piece toward target cell; returns whether moved */
+    function tryMove(piece, targetRow, targetCol) {
+      if (state.won) return false;
+      const map = occupiedMap(piece.id);
+
+      if (piece.orient === 'h') {
+        if (targetRow !== piece.row) return false;
+        // Desired leftmost col so that piece covers targetCol if possible
+        let desiredCol = piece.col;
+        if (targetCol < piece.col) {
+          desiredCol = targetCol;
+        } else if (targetCol >= piece.col + piece.len) {
+          desiredCol = targetCol - piece.len + 1;
+        } else {
+          // clicked on self
+          return false;
+        }
+        desiredCol = Math.max(0, Math.min(COLS - piece.len, desiredCol));
+
+        if (desiredCol < piece.col) {
+          // move left as far as possible toward desiredCol
+          let col = piece.col;
+          while (col > desiredCol) {
+            if (!canPlace(piece, piece.row, col - 1, map)) break;
+            col -= 1;
+          }
+          if (col === piece.col) return false;
+          piece.col = col;
+          return true;
+        } else if (desiredCol > piece.col) {
+          let col = piece.col;
+          while (col < desiredCol) {
+            if (!canPlace(piece, piece.row, col + 1, map)) break;
+            col += 1;
+          }
+          if (col === piece.col) return false;
+          piece.col = col;
+          return true;
+        }
+        return false;
+      } else {
+        if (targetCol !== piece.col) return false;
+        let desiredRow = piece.row;
+        if (targetRow < piece.row) {
+          desiredRow = targetRow;
+        } else if (targetRow >= piece.row + piece.len) {
+          desiredRow = targetRow - piece.len + 1;
+        } else {
+          return false;
+        }
+        desiredRow = Math.max(0, Math.min(ROWS - piece.len, desiredRow));
+
+        if (desiredRow < piece.row) {
+          let row = piece.row;
+          while (row > desiredRow) {
+            if (!canPlace(piece, row - 1, piece.col, map)) break;
+            row -= 1;
+          }
+          if (row === piece.row) return false;
+          piece.row = row;
+          return true;
+        } else if (desiredRow > piece.row) {
+          let row = piece.row;
+          while (row < desiredRow) {
+            if (!canPlace(piece, row + 1, piece.col, map)) break;
+            row += 1;
+          }
+          if (row === piece.row) return false;
+          piece.row = row;
+          return true;
+        }
+        return false;
+      }
+    }
+
+    function checkWin() {
+      const red = state.pieces.find(p => p.isTarget);
+      // Escaped when red reaches rightmost: col + len === COLS (col === 4 for len 2)
+      if (red && red.orient === 'h' && red.row === 2 && red.col + red.len >= COLS) {
+        state.won = true;
+        state.selectedId = null;
+        winBanner.classList.add('show');
+      }
+    }
+
+    function syncDOM() {
+      // Remove old pieces
+      boardEl.querySelectorAll('.piece').forEach(el => el.remove());
+
+      const boardSize = boardEl.clientWidth || 402;
+      const cellW = boardSize / COLS;
+      const cellH = boardSize / ROWS;
+
+      for (const p of state.pieces) {
+        const el = document.createElement('div');
+        el.className = 'piece' + (state.selectedId === p.id ? ' selected' : '');
+        el.dataset.id = p.id;
+        el.dataset.color = p.color;
+        el.dataset.orient = p.orient;
+        el.dataset.len = String(p.len);
+        el.dataset.row = String(p.row);
+        el.dataset.col = String(p.col);
+        if (p.isTarget) el.dataset.target = 'true';
+
+        const gap = 5;
+        if (p.orient === 'h') {
+          el.style.left = (p.col * cellW + gap) + 'px';
+          el.style.top = (p.row * cellH + gap) + 'px';
+          el.style.width = (p.len * cellW - gap * 2) + 'px';
+          el.style.height = (cellH - gap * 2) + 'px';
+        } else {
+          el.style.left = (p.col * cellW + gap) + 'px';
+          el.style.top = (p.row * cellH + gap) + 'px';
+          el.style.width = (cellW - gap * 2) + 'px';
+          el.style.height = (p.len * cellH - gap * 2) + 'px';
+        }
+
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          onPieceClick(p.id);
+        });
+        boardEl.appendChild(el);
+      }
+
+      updateGameState();
+    }
+
+    function onPieceClick(id) {
+      if (state.won) return;
+      if (state.selectedId === id) {
+        state.selectedId = null;
+        syncDOM();
+        return;
+      }
+      if (state.selectedId && state.selectedId !== id) {
+        // Try move selected toward this piece's position? No — reselect
+        state.selectedId = id;
+        syncDOM();
+        return;
+      }
+      state.selectedId = id;
+      syncDOM();
+    }
+
+    function boardCoordsFromEvent(e) {
+      const rect = boardEl.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const cellW = rect.width / COLS;
+      const cellH = rect.height / ROWS;
+      const col = Math.floor(x / cellW);
+      const row = Math.floor(y / cellH);
+      if (row < 0 || row >= ROWS || col < 0 || col >= COLS) return null;
+      return { row, col };
+    }
+
+    boardEl.addEventListener('click', (e) => {
+      if (state.won) return;
+      // If click landed on piece, piece handler already ran
+      if (e.target.classList.contains('piece')) return;
+      const pos = boardCoordsFromEvent(e);
+      if (!pos) return;
+
+      if (!state.selectedId) return;
+
+      const piece = state.pieces.find(p => p.id === state.selectedId);
+      if (!piece) return;
+
+      const moved = tryMove(piece, pos.row, pos.col);
+      if (moved) {
+        state.moves += 1;
+        checkWin();
+        // keep selection after move (observed on blocked; after success often cleared in some UIs —
+        // original kept selection only when blocked; after success yellow gone → clear)
+        state.selectedId = null;
+      }
+      syncDOM();
+    });
+
+    function updateGameState() {
+      window.__GAME_STATE__ = {
+        rows: state.rows,
+        cols: state.cols,
+        selectedId: state.selectedId,
+        won: state.won,
+        moves: state.moves,
+        exit: { row: 2, side: 'right' },
+        pieces: state.pieces.map(p => ({
+          id: p.id,
+          color: p.color,
+          orient: p.orient,
+          len: p.len,
+          row: p.row,
+          col: p.col,
+          isTarget: !!p.isTarget,
+          cells: pieceCells(p),
+        })),
+        board: (() => {
+          const m = occupiedMap(null);
+          return m.map(row => row.map(id => id || '.'));
+        })(),
+      };
+    }
+
+    // Initial render
+    syncDOM();
+    window.addEventListener('resize', syncDOM);
+  </script>
+</body>
+</html>

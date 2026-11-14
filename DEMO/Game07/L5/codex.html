@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game7_5</title>
+<style>
+  :root{
+    --page-bg:#eef1f4;
+    --board-bg:#dfe3ea;
+    --node-stroke:#222;
+    --purple:#7b3ff2;
+    --select:#3b82f6;
+    --line:#3a3a3a;
+    --title:#2f6bd0;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);font-family:"Segoe UI",Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:#222;}
+  #app{width:1280px;max-width:100%;margin:0 auto;padding-top:14px;}
+  #title{text-align:center;color:var(--title);font-weight:800;font-size:26px;margin:6px 0 8px;}
+  #reset-wrap{text-align:center;margin-bottom:14px;}
+  #reset-btn{background:#fff;border:1px solid #cfd4dc;border-radius:7px;padding:6px 16px;font-size:14px;cursor:pointer;color:#333;}
+  #reset-btn:hover{background:#f6f7f9;}
+  #status-bar{display:flex;gap:10px;justify-content:center;margin-bottom:16px;flex-wrap:wrap;}
+  .chip{background:#fff;border:1px solid #d7dbe2;border-radius:6px;padding:5px 12px;font-size:13px;color:#333;white-space:nowrap;}
+  #board-wrap{display:flex;justify-content:center;}
+  #board{position:relative;width:588px;height:585px;background:var(--board-bg);border-radius:16px;}
+  svg#edges{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;}
+  .node{
+    position:absolute;width:44px;height:44px;border-radius:50%;
+    background:#fff;border:2px solid var(--node-stroke);
+    display:flex;align-items:center;justify-content:center;
+    font-size:17px;font-weight:600;cursor:pointer;
+    transform:translate(-50%,-50%);user-select:none;z-index:3;
+  }
+  .node.purple{box-shadow:0 0 0 4px var(--board-bg),0 0 0 7px var(--purple);}
+  .node.selected{border-color:var(--select);box-shadow:0 0 0 3px var(--select);}
+  .node.purple.selected{box-shadow:0 0 0 3px var(--select);border-color:var(--select);}
+  .key-icon{position:absolute;transform:translate(-50%,-50%);z-index:4;font-size:15px;pointer-events:none;}
+  .lock-box{
+    position:absolute;width:40px;height:40px;transform:translate(-50%,-50%);
+    border:2px dashed #d08a2e;border-radius:6px;display:flex;align-items:center;justify-content:center;
+    font-size:13px;z-index:2;
+  }
+  .hidden-island{
+    position:absolute;transform:translate(-50%,-50%);z-index:2;
+    color:#b7bcc6;font-size:20px;font-weight:700;pointer-events:none;
+  }
+  .locked #board{filter:saturate(.9);}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game7_5</div>
+  <div id="reset-wrap"><button id="reset-btn">重置</button></div>
+  <div id="status-bar">
+    <span class="chip" id="chip-moves">操作:0</span>
+    <span class="chip" id="chip-tol">容错:3</span>
+    <span class="chip" id="chip-relay">继电器:0/2</span>
+    <span class="chip" id="chip-key">钥匙:未取得</span>
+    <span class="chip" id="chip-gate">闸门:锁定</span>
+    <span class="chip" id="chip-island">隐藏岛:未揭示</span>
+  </div>
+  <div id="board-wrap">
+    <div id="board">
+      <svg id="edges"></svg>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  // Grid geometry (matches original board): origin offset + step
+  var STEP = 56;           // px between grid units
+  var OX = 34, OY = 26;    // pixel offset of grid (col0,row0) inside board
+  function px(c){ return OX + c*STEP; }
+  function py(r){ return OY + r*STEP; }
+
+  // Node layout: {c,row,val,purple,key}
+  var NODES = [
+    {c:0,r:0,val:3,purple:true,key:true},
+    {c:2,r:0,val:4,purple:true},
+    {c:5,r:0,val:6,purple:true},
+    {c:9,r:0,val:4,purple:true},
+    {c:7,r:1,val:2},
+    {c:1,r:2,val:2},
+    {c:3,r:2,val:6},
+    {c:5,r:2,val:6},
+    {c:0,r:4,val:3},
+    {c:3,r:4,val:7},
+    {c:5,r:4,val:7},
+    {c:7,r:4,val:7},
+    {c:9,r:4,val:6},
+    {c:5,r:6,val:4},
+    {c:7,r:7,val:2},
+    {c:1,r:8,val:4},
+    {c:3,r:8,val:5},
+    {c:5,r:8,val:6},
+    {c:9,r:8,val:4}
+  ];
+  // Obstacles (block a straight line passing through them)
+  var LOCK = {c:6,r:4};          // gate/lock placeholder
+  var ISLAND = {c:1,r:6};        // hidden island "?"
+
+  var START_TOL = 3;
+  var board = document.getElementById("board");
+  var svg = document.getElementById("edges");
+
+  var state; // window.__GAME_STATE__
+
+  function makeState(){
+    return {
+      cols:10, rows:9,
+      nodes: NODES.map(function(n,i){return {id:i,col:n.c,row:n.r,value:n.val,purple:!!n.purple,key:!!n.key};}),
+      obstacles:{ lock:{col:LOCK.c,row:LOCK.r}, island:{col:ISLAND.c,row:ISLAND.r} },
+      edges: [],        // list of {a,b} node index pairs
+      selected: null,   // selected node index
+      moves: 0,
+      tolerance: START_TOL,
+      relays: 0, relaysTarget: 2,
+      keyObtained: false,
+      gateLocked: true,
+      islandRevealed: false,
+      locked: false,    // board frozen when tolerance hits 0
+      won: false
+    };
+  }
+
+  // occupancy maps for collision: node at (c,r)?
+  function nodeAt(c,r){
+    for(var i=0;i<state.nodes.length;i++){ if(state.nodes[i].col===c && state.nodes[i].row===r) return i; }
+    return -1;
+  }
+  function obstacleAt(c,r){
+    if(state.obstacles.lock.col===c && state.obstacles.lock.row===r) return "lock";
+    if(state.obstacles.island.col===c && state.obstacles.island.row===r) return "island";
+    return null;
+  }
+
+  // Is a straight connection between node a and node b valid?
+  function connectionValid(ai,bi){
+    var a=state.nodes[ai], b=state.nodes[bi];
+    if(ai===bi) return false;
+    if(a.col!==b.col && a.row!==b.row) return false; // must share row or col
+    // already connected?
+    for(var i=0;i<state.edges.length;i++){
+      var e=state.edges[i];
+      if((e.a===ai&&e.b===bi)||(e.a===bi&&e.b===ai)) return false;
+    }
+    // scan cells strictly between for any node or obstacle
+    if(a.row===b.row){
+      var r=a.row, lo=Math.min(a.col,b.col), hi=Math.max(a.col,b.col);
+      for(var cc=lo+1; cc<hi; cc++){
+        if(nodeAt(cc,r)!==-1) return false;
+        if(obstacleAt(cc,r)) return false;
+      }
+    } else {
+      var c=a.col, lo2=Math.min(a.row,b.row), hi2=Math.max(a.row,b.row);
+      for(var rr=lo2+1; rr<hi2; rr++){
+        if(nodeAt(c,rr)!==-1) return false;
+        if(obstacleAt(c,rr)) return false;
+      }
+    }
+    return true;
+  }
+
+  function onNodeClick(idx){
+    if(state.locked || state.won) return;
+    if(state.selected===null){
+      state.selected = idx;
+      render(); return;
+    }
+    if(state.selected===idx){
+      // clicking same node keeps it selected (no-op)
+      render(); return;
+    }
+    var from = state.selected;
+    if(connectionValid(from, idx)){
+      state.edges.push({a:from,b:idx});
+      state.moves += 1;
+      state.selected = null;   // selection clears after a successful connection
+    } else {
+      // invalid attempt: consume a tolerance point, no line, no move count
+      state.tolerance -= 1;
+      state.selected = null;
+      if(state.tolerance<=0){
+        state.tolerance = 0;
+        state.locked = true;   // board frozen
+      }
+    }
+    render();
+  }
+
+  function reset(){
+    state = makeState();
+    window.__GAME_STATE__ = state;
+    buildBoard();
+    render();
+  }
+
+  var nodeEls = [];
+  function buildBoard(){
+    // clear
+    Array.prototype.slice.call(board.querySelectorAll(".node,.key-icon,.lock-box,.hidden-island"))
+      .forEach(function(el){el.remove();});
+    while(svg.firstChild) svg.removeChild(svg.firstChild);
+    nodeEls = [];
+
+    // hidden island
+    var isl = document.createElement("div");
+    isl.className="hidden-island";
+    isl.textContent="?";
+    isl.style.left = px(ISLAND.c)+"px";
+    isl.style.top  = py(ISLAND.r)+"px";
+    isl.setAttribute("data-role","hidden-island");
+    board.appendChild(isl);
+
+    // lock box
+    var lock = document.createElement("div");
+    lock.className="lock-box";
+    lock.textContent="🔒";
+    lock.style.left = px(LOCK.c)+"px";
+    lock.style.top  = py(LOCK.r)+"px";
+    lock.setAttribute("data-role","gate-lock");
+    board.appendChild(lock);
+
+    // nodes
+    state.nodes.forEach(function(n){
+      var el = document.createElement("div");
+      el.className = "node" + (n.purple?" purple":"");
+      el.textContent = n.value;
+      el.style.left = px(n.col)+"px";
+      el.style.top  = py(n.row)+"px";
+      el.setAttribute("data-id", n.id);
+      el.setAttribute("data-col", n.col);
+      el.setAttribute("data-row", n.row);
+      el.setAttribute("data-value", n.value);
+      if(n.purple) el.setAttribute("data-purple","true");
+      el.addEventListener("click", (function(id){return function(){onNodeClick(id);};})(n.id));
+      board.appendChild(el);
+      nodeEls[n.id]=el;
+
+      if(n.key){
+        var k=document.createElement("div");
+        k.className="key-icon";
+        k.textContent="🔑";
+        k.style.left=(px(n.col)+16)+"px";
+        k.style.top =(py(n.row)-18)+"px";
+        k.setAttribute("data-role","key");
+        board.appendChild(k);
+      }
+    });
+  }
+
+  function render(){
+    // edges
+    while(svg.firstChild) svg.removeChild(svg.firstChild);
+    state.edges.forEach(function(e){
+      var a=state.nodes[e.a], b=state.nodes[e.b];
+      var ln=document.createElementNS("http://www.w3.org/2000/svg","line");
+      ln.setAttribute("x1",px(a.col)); ln.setAttribute("y1",py(a.row));
+      ln.setAttribute("x2",px(b.col)); ln.setAttribute("y2",py(b.row));
+      ln.setAttribute("stroke","var(--line)");
+      ln.setAttribute("stroke-width","3");
+      ln.setAttribute("data-a",e.a); ln.setAttribute("data-b",e.b);
+      svg.appendChild(ln);
+    });
+    // node selection classes
+    state.nodes.forEach(function(n){
+      var el=nodeEls[n.id];
+      if(!el) return;
+      var sel = (state.selected===n.id);
+      el.classList.toggle("selected", sel);
+      el.setAttribute("data-selected", sel?"true":"false");
+    });
+    // status chips
+    document.getElementById("chip-moves").textContent = "操作:"+state.moves;
+    document.getElementById("chip-tol").textContent   = "容错:"+state.tolerance;
+    document.getElementById("chip-relay").textContent = "继电器:"+state.relays+"/"+state.relaysTarget;
+    document.getElementById("chip-key").textContent   = "钥匙:"+(state.keyObtained?"已取得":"未取得");
+    document.getElementById("chip-gate").textContent  = "闸门:"+(state.gateLocked?"锁定":"开启");
+    document.getElementById("chip-island").textContent= "隐藏岛:"+(state.islandRevealed?"已揭示":"未揭示");
+    document.body.classList.toggle("locked", state.locked);
+  }
+
+  document.getElementById("reset-btn").addEventListener("click", reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

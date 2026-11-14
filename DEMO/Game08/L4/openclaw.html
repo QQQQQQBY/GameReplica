@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Game8_4</title>
+<style>
+  :root{
+    --bg:#0b1020;
+    --panel:#1a2233;
+    --panel-border:#2a3550;
+    --board:#0a0f1c;
+    --pipe:#3fb6e8;
+    --pipe-dim:#2f7fa6;
+    --btn:#243049;
+    --btn-text:#c7d2e0;
+    --text:#8b98ad;
+    --orange:#e0932f;
+    --red:#e8544e;
+    --green:#4fce6a;
+    --source:#3a3410;
+    --source-icon:#f5c518;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;align-items:center;justify-content:center;
+    min-height:100vh;
+  }
+  #app{
+    position:relative;
+    background:var(--panel);
+    border:1px solid var(--panel-border);
+    border-radius:16px;
+    padding:22px 28px 28px;
+    box-shadow:0 12px 40px rgba(0,0,0,.5);
+  }
+  #title{
+    position:absolute;top:-14px;left:50%;transform:translateX(-50%);
+    background:#20304d;color:#aab8d6;
+    font-size:13px;font-weight:600;
+    padding:3px 12px;border-radius:8px;
+    white-space:nowrap;
+  }
+  #statusbar{
+    display:flex;align-items:center;justify-content:center;gap:10px;
+    height:40px;margin-bottom:8px;font-size:14px;
+  }
+  #resetBtn{
+    background:var(--btn);color:var(--btn-text);
+    border:none;border-radius:8px;
+    padding:7px 16px;font-size:14px;cursor:pointer;
+  }
+  #resetBtn:hover{background:#2c3a5a;}
+  #statusText{color:var(--text);font-size:14px;}
+  #statusText .sep{margin:0 6px;opacity:.6;}
+  #board{
+    position:relative;
+    background:var(--board);
+    border-radius:10px;
+    display:grid;
+    /* filled by JS */
+  }
+  .cell{
+    position:relative;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .cell.rotatable{cursor:pointer;}
+  /* pipe drawing via layered bars */
+  .pipe-svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;}
+  .arm{
+    position:absolute;background:var(--pipe);border-radius:6px;
+  }
+  .cell.powered .arm{background:var(--pipe);}
+  .cell:not(.powered) .arm{background:var(--pipe);}
+  .nub{
+    position:absolute;background:var(--pipe);border-radius:50%;
+  }
+  /* borders for special cells */
+  .border-box{
+    position:absolute;inset:3px;border-radius:10px;pointer-events:none;
+  }
+  .locked .border-box{border:2px solid var(--orange);}
+  .gate.closed .border-box{border:2px solid var(--red);}
+  .gate.open .border-box{border:2px solid var(--green);}
+  .gate-label{
+    position:absolute;top:2px;right:6px;font-size:12px;font-weight:600;
+    pointer-events:none;
+  }
+  .gate.closed .gate-label{color:#fff;}
+  .gate.open .gate-label{color:#fff;}
+  .source-cell{background:var(--source);border-radius:6px;}
+  .source-icon{
+    position:absolute;left:6px;top:50%;transform:translateY(-50%);
+    color:var(--source-icon);font-size:18px;font-weight:700;line-height:1;
+    pointer-events:none;
+  }
+  #toast{
+    position:absolute;top:52px;left:50%;transform:translateX(-50%);
+    background:rgba(30,40,60,.95);color:#c7d2e0;
+    padding:6px 14px;border-radius:8px;font-size:13px;
+    opacity:0;transition:opacity .15s;pointer-events:none;white-space:nowrap;
+  }
+  #toast.show{opacity:1;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game8_4</div>
+  <div id="statusbar">
+    <button id="resetBtn">重置</button>
+    <span id="statusText"></span>
+  </div>
+  <div id="board"></div>
+  <div id="toast"></div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ---- Grid model ----
+  // Directions bitmask: U=1, R=2, D=4, L=8
+  var U=1,R=2,D=4,L=8;
+  var ROWS=8, COLS=8, CELL=59, GAP=0;
+  var TOTAL=62; // status denominator observed
+
+  // Rotate a mask 90deg clockwise: U->R, R->D, D->L, L->U
+  function rotCW(mask){
+    var out=0;
+    if(mask&U) out|=R;
+    if(mask&R) out|=D;
+    if(mask&D) out|=L;
+    if(mask&L) out|=U;
+    return out;
+  }
+  var OPP={};OPP[U]=D;OPP[D]=U;OPP[L]=R;OPP[R]=L;
+  var DR={};DR[U]=-1;DR[D]=1;DR[L]=0;DR[R]=0;
+  var DC={};DC[U]=0;DC[D]=0;DC[L]=-1;DC[R]=1;
+
+  // Layout definition.
+  // Each cell: {t:'e'} empty, or pipe with m: initial mask, and flags.
+  // Helpers to build masks.
+  function m(){var v=0;for(var i=0;i<arguments.length;i++)v|=arguments[i];return v;}
+  // shorthand pieces
+  function EP(dir){return dir;}                 // endpoint (one direction)
+  function ST(a,b){return a|b;}                 // straight
+  function EL(a,b){return a|b;}                 // elbow
+  function T3(a,b,c){return a|b|c;}             // T junction
+  function X4(){return U|R|D|L;}                // cross
+
+  // Approximate reproduction of observed original layout (8x8), authored so the
+  // power source feeds a large connected network at start (gates start unpowered/closed).
+  // Flags: L=locked(orange), G=gate(red/green), S=source.
+  var E=null;
+  function P(mask,flags){return {m:mask,f:flags||""};}
+  var LAYOUT = [
+    // row0
+    [ P(EL(D,R)),      P(ST(L,R),"L"), P(EL(L,D)),    E,             P(ST(L,R)),   E,            E,            P(EP(D)) ],
+    // row1
+    [ P(ST(U,D)),      P(EL(U,R),"L"), P(T3(L,U,D)),  P(EL(L,D),"G"),P(T3(L,R,D),"L"), E,        E,            P(EL(L,D)) ],
+    // row2
+    [ P(ST(U,D)),      P(EP(R)),       E,             P(T3(U,L,R),"L"),P(ST(L,R),"L"),P(EL(L,D),"L"), P(EP(L)), P(ST(U,D)) ],
+    // row3
+    [ P(T3(U,D,R)),    P(EL(L,D)),     E,             P(ST(U,D),"L"),P(ST(L,R),"L"),P(ST(U,D),"L"),P(EP(R)),   P(EP(L)) ],
+    // row4
+    [ P(ST(U,D)),      P(T3(U,R,D)),   P(EL(L,R)),    P(EL(U,R),"L"),P(T3(L,R,U),"L"),P(EL(L,U),"L"), E,       P(EP(L)) ],
+    // row5
+    [ P(EP(R),"S"),    P(T3(U,L,R)),   P(ST(L,R)),    P(X4()),       P(T3(L,R,D)), P(EL(L,D),"L"),P(T3(U,D,L),"L"), P(EP(L)) ],
+    // row6
+    [ P(EL(R,U),"G"),  P(EL(U,R)),     P(ST(L,R)),    P(T3(U,L,R)),  P(ST(U,D)),   P(ST(L,R),"L"),P(EL(L,U),"L"),P(EP(D)) ],
+    // row7
+    [ P(EP(U)),        P(EL(R,U)),     P(ST(L,R)),    P(EP(L)),      P(EP(U)),     P(T3(L,R,U)), P(ST(L,R)),   P(EP(L)) ]
+  ];
+
+
+  // Deep clone initial masks to allow reset.
+  var grid; // runtime grid
+  function initGrid(){
+    grid=[];
+    for(var r=0;r<ROWS;r++){
+      var row=[];
+      for(var c=0;c<COLS;c++){
+        var d=LAYOUT[r][c];
+        if(!d){row.push(null);continue;}
+        row.push({
+          m0:d.m, mask:d.m,
+          locked:d.f.indexOf("L")>=0,
+          gate:d.f.indexOf("G")>=0,
+          source:d.f.indexOf("S")>=0,
+          powered:false, gateOpen:false
+        });
+      }
+      grid.push(row);
+    }
+  }
+
+  // Power flood-fill from source open directions.
+  function computePower(){
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+      var cell=grid[r][c];
+      if(cell){cell.powered=false;cell.gateOpen=false;}
+    }
+    // find source
+    var sr=-1,sc=-1;
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+      if(grid[r][c]&&grid[r][c].source){sr=r;sc=c;}
+    }
+    if(sr<0) return 0;
+    var stack=[[sr,sc]];
+    grid[sr][sc].powered=true;
+    while(stack.length){
+      var p=stack.pop();var r=p[0],c=p[1];
+      var cell=grid[r][c];
+      var dirs=[U,R,D,L];
+      for(var i=0;i<dirs.length;i++){
+        var dir=dirs[i];
+        if(!(cell.mask&dir)) continue;           // no opening this way
+        var nr=r+DR[dir], nc=c+DC[dir];
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS) continue;
+        var nb=grid[nr][nc];
+        if(!nb||nb.powered) continue;
+        if(nb.mask&OPP[dir]){                     // neighbor opens back
+          nb.powered=true;
+          stack.push([nr,nc]);
+        }
+      }
+    }
+    // count powered pipe cells; gates open if powered
+    var count=0;
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+      var cl=grid[r][c];
+      if(!cl) continue;
+      if(cl.powered) count++;
+      if(cl.gate && cl.powered) cl.gateOpen=true;
+    }
+    return count;
+  }
+
+  // ---- Rendering ----
+  var boardEl=document.getElementById("board");
+  var statusText=document.getElementById("statusText");
+  var toastEl=document.getElementById("toast");
+  var toastTimer=null;
+
+  function setupBoard(){
+    boardEl.style.gridTemplateColumns="repeat("+COLS+","+CELL+"px)";
+    boardEl.style.gridTemplateRows="repeat("+ROWS+","+CELL+"px)";
+    boardEl.style.width=(COLS*CELL)+"px";
+    boardEl.style.height=(ROWS*CELL)+"px";
+    boardEl.innerHTML="";
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var cellEl=document.createElement("div");
+        cellEl.className="cell";
+        cellEl.dataset.row=r;cellEl.dataset.col=c;
+        boardEl.appendChild(cellEl);
+      }
+    }
+  }
+
+  function armGeom(dir,thick,half){
+    // returns style for an arm from center toward dir
+    var cx=CELL/2, cy=CELL/2;
+    var s={};
+    if(dir===U){s.left=(cx-thick/2)+"px";s.top="0px";s.width=thick+"px";s.height=(half)+"px";}
+    if(dir===D){s.left=(cx-thick/2)+"px";s.top=cy+"px";s.width=thick+"px";s.height=(half)+"px";}
+    if(dir===L){s.left="0px";s.top=(cy-thick/2)+"px";s.width=(half)+"px";s.height=thick+"px";}
+    if(dir===R){s.left=cx+"px";s.top=(cy-thick/2)+"px";s.width=(half)+"px";s.height=thick+"px";}
+    return s;
+  }
+
+  function render(){
+    var count=computePower();
+    var anyGate=false, gateOpen=true, hasGate=false;
+    var cells=boardEl.children;
+    for(var i=0;i<cells.length;i++){
+      var el=cells[i];
+      var r=+el.dataset.row, c=+el.dataset.col;
+      var cell=grid[r][c];
+      el.className="cell";
+      el.innerHTML="";
+      if(!cell) continue;
+      if(cell.powered) el.classList.add("powered");
+      var rotatable = !cell.locked && !cell.gate && !cell.source;
+      if(rotatable) el.classList.add("rotatable");
+
+      // source styling
+      if(cell.source){
+        el.classList.add("source-cell");
+        var ic=document.createElement("div");
+        ic.className="source-icon";ic.textContent="⚡";
+        el.appendChild(ic);
+      }
+
+      // pipe arms
+      var thick=11, half=CELL/2;
+      var dirs=[U,R,D,L];
+      var isEndpoint = (countBits(cell.mask)===1);
+      if(isEndpoint){
+        // endpoint: a stem from center toward the open edge + a round bulb at the tip
+        var only=cell.mask;
+        var cx=CELL/2, cy=CELL/2;
+        var bsz=20, gapEdge=6;
+        // stem
+        var stem=document.createElement("div");
+        stem.className="arm";
+        var sg=armGeom(only,thick,half-2);
+        for(var sk in sg) stem.style[sk]=sg[sk];
+        el.appendChild(stem);
+        // bulb at outer tip
+        var bulb=document.createElement("div");
+        bulb.className="nub";
+        var bx=cx-bsz/2, by=cy-bsz/2;
+        if(only===U) by=gapEdge;
+        if(only===D) by=CELL-bsz-gapEdge;
+        if(only===L) bx=gapEdge;
+        if(only===R) bx=CELL-bsz-gapEdge;
+        bulb.style.width=bsz+"px";bulb.style.height=bsz+"px";
+        bulb.style.left=bx+"px";bulb.style.top=by+"px";
+        el.appendChild(bulb);
+      } else {
+        for(var d=0;d<dirs.length;d++){
+          var dir=dirs[d];
+          if(cell.mask&dir){
+            var arm=document.createElement("div");
+            arm.className="arm";
+            var g=armGeom(dir,thick,half+1);
+            for(var k in g) arm.style[k]=g[k];
+            el.appendChild(arm);
+          }
+        }
+        var joint=document.createElement("div");
+        joint.className="arm";
+        joint.style.left=(CELL/2-thick/2)+"px";joint.style.top=(CELL/2-thick/2)+"px";
+        joint.style.width=thick+"px";joint.style.height=thick+"px";
+        joint.style.borderRadius="50%";
+        el.appendChild(joint);
+      }
+
+      // borders / gate label
+      if(cell.locked){
+        el.classList.add("locked");
+        var bb=document.createElement("div");bb.className="border-box";el.appendChild(bb);
+      }
+      if(cell.gate){
+        hasGate=true;anyGate=true;
+        el.classList.add("gate");
+        el.classList.add(cell.gateOpen?"open":"closed");
+        if(!cell.gateOpen) gateOpen=false;
+        var bb2=document.createElement("div");bb2.className="border-box";el.appendChild(bb2);
+        var lab=document.createElement("div");lab.className="gate-label";
+        lab.textContent=cell.gateOpen?"开":"关";el.appendChild(lab);
+      }
+    }
+    var gateStatus = (!hasGate)?"闸门关闭":(gateOpen?"闸门开启":"闸门关闭");
+    statusText.innerHTML = count+"/"+TOTAL
+      + '<span class="sep">·</span>'+gateStatus
+      + '<span class="sep">·</span>Playing';
+
+    updateGameState(count, gateStatus, gateOpen && hasGate);
+  }
+
+  function countBits(x){var n=0;while(x){n+=x&1;x>>=1;}return n;}
+
+  // ---- Interaction ----
+  boardEl.addEventListener("click",function(ev){
+    var el=ev.target;
+    while(el && el!==boardEl && !el.classList.contains("cell")) el=el.parentNode;
+    if(!el||el===boardEl) return;
+    var r=+el.dataset.row, c=+el.dataset.col;
+    var cell=grid[r][c];
+    if(!cell) return; // empty click: no-op
+    if(cell.source){ return; }
+    if(cell.locked){ toast("锁定格不可旋转"); return; }
+    if(cell.gate){ toast("闸门关闭"); return; }
+    cell.mask=rotCW(cell.mask);
+    render();
+  });
+
+  function toast(msg){
+    toastEl.textContent=msg;
+    toastEl.classList.add("show");
+    if(toastTimer) clearTimeout(toastTimer);
+    toastTimer=setTimeout(function(){toastEl.classList.remove("show");},1100);
+  }
+
+  document.getElementById("resetBtn").addEventListener("click",function(){
+    resetGame();
+  });
+
+  function resetGame(){
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+      if(grid[r][c]) grid[r][c].mask=grid[r][c].m0;
+    }
+    render();
+  }
+
+  // ---- window.__GAME_STATE__ ----
+  function maskDirs(mask){
+    var a=[];
+    if(mask&U)a.push("U");if(mask&R)a.push("R");if(mask&D)a.push("D");if(mask&L)a.push("L");
+    return a;
+  }
+  function typeOf(mask){
+    var n=countBits(mask);
+    if(n===1)return "endpoint";
+    if(n===2)return (isStraight(mask)?"straight":"elbow");
+    if(n===3)return "tee";
+    return "cross";
+  }
+  function isStraight(mask){return mask===(U|D)||mask===(L|R);}
+
+  function updateGameState(count, gateStatus, allGatesOpen){
+    var cellsOut=[];
+    var src=null;
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+      var cell=grid[r][c];
+      if(!cell) continue;
+      var o={
+        row:r, col:c,
+        type: typeOf(cell.mask),
+        connections: maskDirs(cell.mask),
+        locked: cell.locked,
+        gate: cell.gate,
+        source: cell.source,
+        powered: cell.powered
+      };
+      if(cell.gate) o.gateOpen=cell.gateOpen;
+      if(cell.source) src={row:r,col:c};
+      cellsOut.push(o);
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      total:TOTAL, poweredCount:count,
+      source:src,
+      gateStatus:gateStatus,
+      gatesOpen:allGatesOpen,
+      status:"Playing",
+      cells:cellsOut
+    };
+  }
+
+  // ---- boot ----
+  initGrid();
+  setupBoard();
+  render();
+})();
+</script>
+</body>
+</html>

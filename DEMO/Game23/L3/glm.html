@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>Game23_3</title>
+<style>
+  :root{
+    --cream:#efefe2;
+    --beige:#eeddaa;
+    --dark-bg:#20201e;
+    --green:#2d3f33;
+    --focus-tint:#dfeadb;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0; padding:0;
+    background:var(--cream);
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  body{ width:1280px; }
+  /* cream decorative area on the left (fixed width) sits beside the grid via flexbox row */
+  .stage{
+    display:flex;
+    flex-direction:row;
+    align-items:flex-start;
+    width:1280px;
+    background:var(--cream);
+  }
+  /* left cream decor column, ~508px wide, with faint dotted noise */
+  .decor{
+    width:508px;
+    flex:0 0 508px;
+    min-height:1180px;
+    background:var(--cream);
+    background-image:
+      radial-gradient(rgba(45,63,51,0.05) 1px, transparent 1px),
+      radial-gradient(rgba(45,63,51,0.04) 1px, transparent 1px);
+    background-size: 17px 17px, 23px 23px;
+    background-position: 0 0, 8px 12px;
+  }
+  /* right column holds the grid panel with cream padding top */
+  .rightcol{
+    flex:1 1 auto;
+    min-height:1180px;
+    background:var(--cream);
+    padding-top:42px;
+    padding-right:72px;          /* right cream margin */
+    padding-bottom:72px;         /* bottom cream margin */
+  }
+  .panel{
+    background:var(--green);
+    border:5px solid var(--green);
+    padding:0 72px 0 0;          /* right dark margin strip (~72px), matches original right border area */
+    width:783px;                 /* 5 border + 7*99 + 6*3 gaps + 72 right strip */
+  }
+  .grid{
+    display:grid;
+    grid-template-columns: repeat(7, 99px);
+    grid-auto-rows: 99px;
+    gap:3px;
+    background:var(--green);
+  }
+  .cell{
+    position:relative;
+    width:99px;
+    height:99px;
+    overflow:hidden;
+  }
+  .cell.fill{ background:var(--beige); }
+  .cell.empty{ background:var(--dark-bg); }
+  .sym{
+    position:absolute;
+    left:50%; top:50%;
+    transform:translate(-50%,-50%);
+    width:64px; height:64px;
+    display:grid;
+    grid-template-columns: repeat(16, 1fr);
+    grid-template-rows: repeat(16, 1fr);
+  }
+  .sym i{ display:block; }
+  .cell.fill .sym{ display:none; }   /* filled cells are solid beige, no symbol */
+  .cell.empty .sym i.on{ background:var(--green); }   /* dark cells carry the dark-green symbol */
+  .focus-tint{
+    position:fixed;
+    left:0; top:0;
+    width:96px; height:8px;
+    background:var(--focus-tint);
+    z-index:10;
+    display:none;
+  }
+  body.focused .focus-tint{ display:block; }
+</style>
+</head>
+<body data-marker="REPLICA_TEST_MARKER">
+<div class="focus-tint"></div>
+<div class="stage">
+  <div class="decor"></div>
+  <div class="rightcol">
+    <div class="panel">
+      <div class="grid" id="grid"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const SYMBOLS = {
+  X:[
+    "0000000110000000","0000011111000000","0000111111100000","0001100000110000",
+    "0011000000011000","0110000000001100","1100000000000110","1000000000000011",
+    "1000000000000011","1100000000000110","0110000000001100","0011000000011000",
+    "0001100000110000","0000111111100000","0000011111000000","0000000110000000"],
+  BLOCK:[
+    "0000000000000000","0011111111111100","0111111111111110","1111111111111111",
+    "1111111111111111","1111111111111111","1111111111111111","1111111111111111",
+    "1111111111111111","1111111111111111","1111111111111111","1111111111111111",
+    "1111111111111111","0111111111111110","0011111111111100","0000000000000000"],
+  CIRCLE:[
+    "0000011111100000","0001111111110000","0011111111111000","0111111111111100",
+    "1111111111111110","1111111111111111","1111111111111111","1111111111111111",
+    "1111111111111111","1111111111111111","1111111111111111","1111111111111111",
+    "0111111111111100","0011111111111000","0001111111110000","0000011111100000"],
+  UP:[
+    "0000000110000000","0000001111000000","0000011111100000","0000111111110000",
+    "0001111111111000","0011111111111100","0111111111111110","1111111111111111",
+    "0011111111111100","0011111111111100","0011111111111100","0011111111111100",
+    "0011111111111100","0011111111111100","0011111111111100","0011111111111100"],
+  DOWN:[
+    "0011111111111100","0011111111111100","0011111111111100","0011111111111100",
+    "0011111111111100","0011111111111100","0011111111111100","0011111111111100",
+    "1111111111111111","0111111111111110","0011111111111100","0001111111111000",
+    "0000111111110000","0000011111100000","0000001111000000","0000000110000000"],
+  DIAMOND:[
+    "0000000110000000","0000001111000000","0000011111100000","0000111111110000",
+    "0001111111111000","0011111111111100","0111111111111110","1111111111111111",
+    "1111111111111111","0111111111111110","0011111111111100","0001111111111000",
+    "0000111111110000","0000011111100000","0000001111000000","0000000110000000"],
+  RING:[
+    "0000011111100000","0001111111110000","0011111111111000","0111000000011100",
+    "1110000000001110","1100000000000111","1100000000000111","1100000000000111",
+    "1100000000000111","1100000000000111","1100000000000111","1110000000001110",
+    "0111000000011100","0011111111111000","0001111111110000","0000011111100000"],
+};
+const ROW_SYMBOLS = ["X","BLOCK","CIRCLE","UP","DOWN","DIAMOND","RING","X","BLOCK","CIRCLE","UP","DOWN"];
+const NUM_ROWS = 12;
+const NUM_COLS = 7;
+
+function buildSymbol(name){
+  const bm = SYMBOLS[name];
+  const wrap = document.createElement('div');
+  wrap.className = 'sym';
+  for(let y=0;y<16;y++)for(let x=0;x<16;x++){
+    const i=document.createElement('i');
+    if(bm[y][x]==='1') i.className='on';
+    wrap.appendChild(i);
+  }
+  return wrap;
+}
+const grid = document.getElementById('grid');
+for(let r=0;r<NUM_ROWS;r++){
+  const symName = ROW_SYMBOLS[r % ROW_SYMBOLS.length];
+  for(let c=0;c<NUM_COLS;c++){
+    const cell=document.createElement('div');
+    const filled = ((r+c)%2===0);
+    cell.className = 'cell ' + (filled?'fill':'empty');
+    cell.setAttribute('data-row', r);
+    cell.setAttribute('data-col', c);
+    cell.setAttribute('data-fill', filled?'1':'0');
+    cell.setAttribute('data-symbol', symName);
+    cell.appendChild(buildSymbol(symName));
+    grid.appendChild(cell);
+  }
+}
+window.__GAME_STATE__ = {
+  viewport:{width:1280,height:720},
+  scrollTop:0,
+  focused:false,
+  rows:NUM_ROWS, cols:NUM_COLS,
+  rowSymbol:ROW_SYMBOLS,
+  cells:(function(){const a=[];for(let r=0;r<NUM_ROWS;r++)for(let c=0;c<NUM_COLS;c++)a.push({row:r,col:c,fill:((r+c)%2===0)?1:0,symbol:ROW_SYMBOLS[r%ROW_SYMBOLS.length]});return a;})(),
+  scrollBottomed:false,
+};
+function syncState(){
+  window.__GAME_STATE__.scrollTop=Math.round(window.scrollY);
+  window.__GAME_STATE__.focused=document.body.classList.contains('focused');
+  const max=document.documentElement.scrollHeight-window.innerHeight;
+  window.__GAME_STATE__.scrollBottomed=(window.scrollY>=max-1);
+}
+window.addEventListener('scroll',syncState,{passive:true});
+document.addEventListener('keydown',function(e){
+  if(e.key===' '||e.code==='Space'){
+    e.preventDefault();
+    if(!document.body.classList.contains('focused')){
+      document.body.classList.add('focused');syncState();return;
+    }
+    const max=document.documentElement.scrollHeight-window.innerHeight;
+    window.scrollTo({top:Math.min(max,window.scrollY+window.innerHeight*0.85),behavior:'auto'});
+    syncState();
+  }
+});
+syncState();
+</script>
+</body>
+</html>

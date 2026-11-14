@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hex Flow</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+    background: #000;
+    width: 1280px; height: 720px;
+    overflow: hidden;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    color: #fff;
+    position: relative;
+}
+#board { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; }
+.hex-cell {
+    position: absolute;
+    width: 60px; height: 34px;
+    cursor: pointer;
+    z-index: 1;
+}
+.hex-cell::before {
+    content: '';
+    position: absolute; top: 0; left: 0;
+    width: 100%; height: 100%;
+    background: #1a1a1d;
+    clip-path: polygon(25% 0%, 75% 0%, 100% 50%, 75% 100%, 25% 100%, 0% 50%);
+    border: 2px solid #333;
+    transition: background 0.1s, border-color 0.1s;
+}
+.hex-cell:hover::before { border-color: #666; background: #222; }
+.hex-cell.filled::before { background: var(--fill-color); border-color: var(--fill-color); }
+.hex-cell.selected::before { border-color: #fff !important; box-shadow: 0 0 10px rgba(255,255,255,0.5); }
+.hex-cell .glow {
+    position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 4px; height: 4px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.35);
+    z-index: 2;
+    pointer-events: none;
+}
+.hex-cell.filled .glow { display: none; }
+.dot {
+    position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 14px; height: 14px;
+    border-radius: 50%; z-index: 3;
+    pointer-events: none;
+}
+.dot-magenta { background: #ff00ff; }
+.dot-cyan { background: #00ffff; }
+.dot-yellow { background: #ffff00; }
+.dot-red { background: #ff0000; }
+.dot-green { background: #00ff00; }
+.dot-blue { background: #0000ff; }
+#side-panel {
+    position: absolute; right: 180px; top: 180px;
+    padding: 20px; min-width: 160px;
+}
+#side-panel h2 { font-size: 18px; margin-bottom: 15px; color: #ccc; font-weight: normal; }
+#status-msg { font-size: 14px; color: #888; margin-bottom: 15px; }
+#win-msg { font-size: 20px; color: #0f0; font-weight: bold; display: none; margin-bottom: 15px; }
+#reset-btn {
+    background: #333; color: #fff;
+    border: 1px solid #555; padding: 8px 20px;
+    font-size: 14px; cursor: pointer; border-radius: 4px;
+}
+#reset-btn:hover { background: #444; }
+</style>
+</head>
+<body>
+<div id="board"></div>
+<div id="side-panel">
+    <h2>Hex Flow</h2>
+    <div id="win-msg">Puzzle Complete!</div>
+    <div id="status-msg"></div>
+    <button id="reset-btn">Reset</button>
+</div>
+<script>
+// Hex cell centers (x, y) for each row
+const GRID = [
+    [{col:0,x:170,y:193},{col:3,x:375,y:193},{col:4,x:435,y:193},{col:5,x:510,y:193},{col:6,x:568,y:193}],
+    [{col:1,x:270,y:223}],
+    [{col:0,x:165,y:258},{col:1,x:242,y:258},{col:2,x:300,y:258},{col:3,x:375,y:258},{col:4,x:435,y:258},{col:5,x:510,y:258},{col:6,x:568,y:258}],
+    [{col:4,x:475,y:287}],
+    [{col:0,x:170,y:321},{col:1,x:237,y:321},{col:2,x:297,y:321},{col:3,x:337,y:321},{col:4,x:376,y:321},{col:5,x:431,y:321},{col:6,x:510,y:321},{col:7,x:565,y:321}],
+    [{col:1,x:238,y:356},{col:6,x:594,y:356}],
+    [{col:0,x:174,y:389},{col:1,x:242,y:389},{col:2,x:303,y:389},{col:3,x:363,y:389},{col:4,x:438,y:389},{col:5,x:511,y:389},{col:6,x:574,y:389}],
+    [{col:5,x:506,y:422}],
+    [{col:0,x:175,y:456},{col:1,x:242,y:456},{col:2,x:311,y:456},{col:3,x:376,y:456},{col:4,x:435,y:456},{col:5,x:563,y:456}],
+    [{col:5,x:504,y:488}],
+    [{col:0,x:175,y:522},{col:1,x:242,y:522},{col:2,x:294,y:522},{col:3,x:340,y:522},{col:4,x:376,y:522},{col:5,x:441,y:522},{col:6,x:510,y:522},{col:7,x:564,y:522}],
+    [{col:0,x:176,y:583},{col:1,x:243,y:583},{col:2,x:307,y:583},{col:3,x:364,y:583},{col:4,x:444,y:583},{col:5,x:511,y:583},{col:6,x:565,y:583}],
+];
+
+let TOTAL_CELLS = 0; for (const row of GRID) TOTAL_CELLS += row.length;
+
+const COLORS = ['magenta','cyan','yellow','red','green','blue'];
+const COLOR_HEX = { magenta:'#ff00ff', cyan:'#00ffff', yellow:'#ffff00', red:'#ff0000', green:'#00ff00', blue:'#0000ff' };
+
+const ENDPOINT_PAIRS = [
+    { color:'magenta', start:[0,0], end:[0,3] },
+    { color:'cyan', start:[3,4], end:[6,2] },
+    { color:'yellow', start:[2,4], end:[6,4] },
+    { color:'red', start:[8,5], end:[3,4] },
+    { color:'green', start:[6,3], end:[8,4] },
+    { color:'blue', start:[2,0], end:[10,5] },
+];
+
+let gameState = {
+    cells:{}, endpoints:{}, paths:{},
+    selectedColor:null, selectedEndpoint:null,
+    won:false, moves:0
+};
+
+function cellKey(ri, ci) { return ri+','+ci; }
+
+function buildAdjacency() {
+    const adj = {};
+    for (let r=0; r<GRID.length; r++) {
+        for (const gc of GRID[r]) {
+            const key = cellKey(r, gc.col);
+            const neighbors = [];
+            const sameRow = GRID[r];
+            const idx = sameRow.indexOf(gc);
+            if (idx>0) neighbors.push(cellKey(r, sameRow[idx-1].col));
+            if (idx<sameRow.length-1) neighbors.push(cellKey(r, sameRow[idx+1].col));
+            const isOdd = (r%2===1);
+            if (r>0) {
+                const above = GRID[r-1];
+                for (const ac of above) {
+                    if (isOdd && (ac.col===gc.col || ac.col===gc.col+1)) neighbors.push(cellKey(r-1, ac.col));
+                    if (!isOdd && (ac.col===gc.col-1 || ac.col===gc.col)) neighbors.push(cellKey(r-1, ac.col));
+                }
+            }
+            if (r<GRID.length-1) {
+                const below = GRID[r+1];
+                for (const bc of below) {
+                    if (isOdd && (bc.col===gc.col || bc.col===gc.col+1)) neighbors.push(cellKey(r+1, bc.col));
+                    if (!isOdd && (bc.col===gc.col-1 || bc.col===gc.col)) neighbors.push(cellKey(r+1, bc.col));
+                }
+            }
+            adj[key] = neighbors;
+        }
+    }
+    return adj;
+}
+
+let adjacency = buildAdjacency();
+
+function findShortestPath(sr, sc, er, ec) {
+    const sk = cellKey(sr, sc), ek = cellKey(er, ec);
+    const queue = [[sk, [sk]]];
+    const visited = new Set([sk]);
+    while (queue.length>0) {
+        const [key, path] = queue.shift();
+        const [r,c] = key.split(',').map(Number);
+        if (r===er && c===ec) return path;
+        for (const nk of (adjacency[key]||[])) {
+            if (visited.has(nk)) continue;
+            const cell = gameState.cells[nk]; if (!cell) continue;
+            const [nr,nc] = nk.split(',').map(Number);
+            const isTarget = (nr===er && nc===ec);
+            const blocked = cell.filled && cell.color !== gameState.selectedColor;
+            if (!blocked || isTarget) { visited.add(nk); queue.push([nk, [...path, nk]]); }
+        }
+    }
+    return null;
+}
+
+function initGame() {
+    gameState = { cells:{}, endpoints:{}, paths:{}, selectedColor:null, selectedEndpoint:null, won:false, moves:0 };
+    for (let r=0; r<GRID.length; r++)
+        for (const gc of GRID[r])
+            gameState.cells[cellKey(r,gc.col)] = { color:null, filled:false, row:r, col:gc.col, x:gc.x, y:gc.y };
+    for (const pair of ENDPOINT_PAIRS) {
+        const [sr,sc] = pair.start, [er,ec] = pair.end;
+        gameState.cells[cellKey(sr,sc)].color = pair.color;
+        gameState.cells[cellKey(er,ec)].color = pair.color;
+        gameState.endpoints[pair.color] = [{row:sr,col:sc},{row:er,col:ec}];
+        gameState.paths[pair.color] = [];
+    }
+    renderBoard(); updateStatus(); updateGlobalState();
+}
+
+function renderBoard() {
+    const board = document.getElementById('board');
+    board.innerHTML = '';
+    for (let r=0; r<GRID.length; r++) {
+        for (const gc of GRID[r]) {
+            const key = cellKey(r, gc.col);
+            const cell = gameState.cells[key];
+            const div = document.createElement('div');
+            div.className = 'hex-cell';
+            div.style.left = (gc.x - 30) + 'px';
+            div.style.top = (gc.y - 17) + 'px';
+            div.dataset.row = r;
+            div.dataset.col = gc.col;
+            if (cell.filled && cell.color) {
+                div.classList.add('filled');
+                div.style.setProperty('--fill-color', COLOR_HEX[cell.color]);
+            }
+            if (cell.color && !cell.filled) {
+                const dot = document.createElement('div');
+                dot.className = 'dot dot-' + cell.color;
+                div.appendChild(dot);
+            }
+            if (!cell.filled) {
+                const glow = document.createElement('div');
+                glow.className = 'glow';
+                div.appendChild(glow);
+            }
+            if (cell.filled && cell.color) {
+                const dot = document.createElement('div');
+                dot.className = 'dot dot-' + cell.color;
+                div.appendChild(dot);
+            }
+            if (gameState.selectedEndpoint && gameState.selectedEndpoint.row===r && gameState.selectedEndpoint.col===gc.col)
+                div.classList.add('selected');
+            div.addEventListener('click', () => handleClick(r, gc.col));
+            board.appendChild(div);
+        }
+    }
+}
+
+function handleClick(row, col) {
+    if (gameState.won) return;
+    const key = cellKey(row, col);
+    const cell = gameState.cells[key];
+    if (gameState.selectedColor !== null && gameState.selectedEndpoint !== null) {
+        const sr = gameState.selectedEndpoint.row, sc = gameState.selectedEndpoint.col;
+        if (sr===row && sc===col) { gameState.selectedColor=null; gameState.selectedEndpoint=null; renderBoard(); updateStatus(); return; }
+        if (cell.color===gameState.selectedColor && !cell.filled) {
+            const path = findShortestPath(sr, sc, row, col);
+            if (path) { clearPath(gameState.selectedColor); setPath(gameState.selectedColor, path); gameState.moves++; }
+            gameState.selectedColor=null; gameState.selectedEndpoint=null;
+            checkWin(); renderBoard(); updateStatus(); updateGlobalState(); return;
+        }
+        gameState.selectedColor=null; gameState.selectedEndpoint=null;
+        if (cell.color && !cell.filled) { gameState.selectedColor=cell.color; gameState.selectedEndpoint={row,col}; }
+        renderBoard(); updateStatus(); return;
+    }
+    if (cell.color && !cell.filled) { gameState.selectedColor=cell.color; gameState.selectedEndpoint={row,col}; }
+    renderBoard(); updateStatus();
+}
+
+function clearPath(color) {
+    for (const key of gameState.paths[color]) {
+        if (gameState.cells[key]) {
+            gameState.cells[key].filled = false;
+            const isEp = gameState.endpoints[color].some(ep => cellKey(ep.row, ep.col)===key);
+            if (!isEp) gameState.cells[key].color = null;
+        }
+    }
+    gameState.paths[color] = [];
+}
+
+function setPath(color, path) {
+    gameState.paths[color] = path;
+    for (const key of path) { if (gameState.cells[key]) { gameState.cells[key].filled=true; gameState.cells[key].color=color; } }
+}
+
+function countFilled() { let c=0; for (const k in gameState.cells) if (gameState.cells[k].filled) c++; return c; }
+function checkWin() { if (countFilled()===TOTAL_CELLS) gameState.won=true; }
+
+function updateStatus() {
+    const sm = document.getElementById('status-msg'), wm = document.getElementById('win-msg');
+    if (gameState.won) { wm.style.display='block'; sm.textContent=''; }
+    else { wm.style.display='none'; sm.textContent = 'Cells: '+countFilled()+'/'+TOTAL_CELLS; }
+}
+
+function updateGlobalState() {
+    const state = {
+        rows: GRID.length, colsPerRow: GRID.map(r=>r.length), totalCells: TOTAL_CELLS,
+        filledCells: countFilled(), selectedColor: gameState.selectedColor,
+        selectedEndpoint: gameState.selectedEndpoint ? {row:gameState.selectedEndpoint.row, col:gameState.selectedEndpoint.col} : null,
+        endpoints:{}, paths:{}, won:gameState.won, moves:gameState.moves, cells:[]
+    };
+    for (let r=0; r<GRID.length; r++) {
+        const row = [];
+        for (const gc of GRID[r]) {
+            const key = cellKey(r,gc.col), cell = gameState.cells[key];
+            row.push({row:r, col:gc.col, color:cell.color, filled:cell.filled, x:gc.x, y:gc.y});
+        }
+        state.cells.push(row);
+    }
+    for (const color of COLORS) {
+        if (gameState.endpoints[color]) state.endpoints[color] = gameState.endpoints[color].map(ep=>({row:ep.row, col:ep.col}));
+        if (gameState.paths[color]) state.paths[color] = gameState.paths[color].map(k=>{const[r,c]=k.split(',').map(Number); return{row:r,col:c};});
+    }
+    window.__GAME_STATE__ = state;
+}
+
+document.getElementById('reset-btn').addEventListener('click', initGame);
+initGame();
+</script>
+</body>
+</html>

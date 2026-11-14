@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game7_5</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: #eef1f5;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", Helvetica, Arial, sans-serif;
+    color: #333;
+    -webkit-font-smoothing: antialiased;
+  }
+  #app { padding: 20px 0 40px; text-align: center; }
+  #title {
+    color: #4a72c4;
+    font-size: 24px;
+    font-weight: 700;
+    margin-bottom: 10px;
+  }
+  #reset-btn {
+    background: #fff;
+    border: 1px solid #d5d9e0;
+    border-radius: 6px;
+    padding: 6px 16px;
+    font-size: 13px;
+    color: #444;
+    cursor: pointer;
+  }
+  #reset-btn:hover { background: #f6f7f9; }
+  #status {
+    margin: 14px 0 6px;
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .pill {
+    background: #fff;
+    border: 1px solid #d8dce3;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    color: #555;
+    white-space: nowrap;
+  }
+  #board {
+    position: relative;
+    width: 564px;
+    height: 564px;
+    margin: 16px auto 0;
+    background: #dcdfe8;
+    border-radius: 18px;
+  }
+  .bridge {
+    position: absolute;
+    background: #333333;
+    z-index: 1;
+  }
+  .node {
+    position: absolute;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 2px solid #222222;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    font-weight: 700;
+    color: #1a1a1a;
+    cursor: pointer;
+    z-index: 3;
+    user-select: none;
+  }
+  .node.special {
+    border: 2px solid #7b4fd0;
+    box-shadow: inset 0 0 0 2px #ffffff, inset 0 0 0 4px #7b4fd0;
+  }
+  .node.selected {
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 3px #3b82f6;
+  }
+  .node.special.selected {
+    border-color: #3b82f6;
+    box-shadow: inset 0 0 0 2px #ffffff, inset 0 0 0 4px #3b82f6, 0 0 0 2px #3b82f6;
+  }
+  .node .keyicon {
+    position: absolute;
+    top: -12px;
+    right: -8px;
+    font-size: 14px;
+    z-index: 4;
+    pointer-events: none;
+  }
+  .gate {
+    position: absolute;
+    width: 44px;
+    height: 44px;
+    border: 2px dashed #e0952f;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    z-index: 2;
+  }
+  .hidden-island {
+    position: absolute;
+    width: 44px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    color: #c2c7d0;
+    z-index: 2;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game7_5</div>
+  <button id="reset-btn">重置</button>
+  <div id="status">
+    <span class="pill" id="pill-ops">操作：0</span>
+    <span class="pill" id="pill-fault">容错：3</span>
+    <span class="pill" id="pill-relay">继电器：0/2</span>
+    <span class="pill" id="pill-key">钥匙：未取得</span>
+    <span class="pill" id="pill-gate">闸门：锁定</span>
+    <span class="pill" id="pill-hidden">隐藏岛：未揭示</span>
+  </div>
+  <div id="board"></div>
+</div>
+
+<script>
+(function () {
+  // ---- Grid geometry (matches observed original layout) ----
+  // page/grid: colX(c) = 388 + 56*c, rowY(r) = 225 + 56*r  (original page pixels)
+  // board local: cx = 30 + 56*c, cy = 82 + 56*r
+  var CELL = 56, NODE = 44, R = NODE / 2;
+  var OX = 30, OY = 82; // local center offset for c0/r0
+  function cx(c) { return OX + CELL * c; }
+  function cy(r) { return OY + CELL * r; }
+
+  // ---- Fixed level layout (0-based row/col) ----
+  var INITIAL_NODES = [
+    // top special (purple) nodes
+    { r: 0, c: 0, v: 3, special: true, key: true },
+    { r: 0, c: 2, v: 4, special: true },
+    { r: 0, c: 5, v: 6, special: true },
+    { r: 0, c: 9, v: 4, special: true },
+    // normal nodes
+    { r: 1, c: 7, v: 2 },
+    { r: 2, c: 1, v: 2 },
+    { r: 2, c: 3, v: 6 },
+    { r: 2, c: 5, v: 6 },
+    { r: 4, c: 0, v: 3 },
+    { r: 4, c: 3, v: 7 },
+    { r: 4, c: 5, v: 7 },
+    { r: 4, c: 7, v: 7 },
+    { r: 4, c: 9, v: 6 },
+    { r: 6, c: 5, v: 4 },
+    { r: 7, c: 7, v: 2 },
+    { r: 8, c: 1, v: 4 },
+    { r: 8, c: 3, v: 5 },
+    { r: 8, c: 5, v: 6 },
+    { r: 8, c: 9, v: 4 }
+  ];
+  var GATE = { r: 4, c: 6 };          // 闸门 (locked)
+  var HIDDEN = { r: 6, c: 1 };        // 隐藏岛 占位
+
+  var INIT_FAULT = 3;
+
+  // ---- Runtime state ----
+  var state, boardEl;
+
+  function keyOf(r, c) { return r + ',' + c; }
+
+  function freshState() {
+    return {
+      rows: 9, cols: 10,
+      nodes: INITIAL_NODES.map(function (n) {
+        return { row: n.r, col: n.c, value: n.v,
+                 special: !!n.special, hasKey: !!n.key };
+      }),
+      gate: { row: GATE.r, col: GATE.c, locked: true },
+      hiddenIsland: { row: HIDDEN.r, col: HIDDEN.c, revealed: false },
+      bridges: [],            // [{a:{row,col}, b:{row,col}}]
+      selected: null,         // {row,col} | null
+      operations: 0,
+      faultTolerance: INIT_FAULT,
+      relays: { active: 0, total: 2 },
+      keyObtained: false,
+      gateLocked: true,
+      hiddenRevealed: false,
+      failed: false,
+      won: false
+    };
+  }
+
+  // occupancy set of all physical cells (nodes + gate + hidden) — used for blocking
+  function occupied() {
+    var occ = {};
+    state.nodes.forEach(function (n) { occ[keyOf(n.row, n.col)] = true; });
+    occ[keyOf(state.gate.row, state.gate.col)] = true;
+    occ[keyOf(state.hiddenIsland.row, state.hiddenIsland.col)] = true;
+    return occ;
+  }
+
+  function nodeAt(r, c) {
+    for (var i = 0; i < state.nodes.length; i++) {
+      if (state.nodes[i].row === r && state.nodes[i].col === c) return state.nodes[i];
+    }
+    return null;
+  }
+
+  function bridgeKey(a, b) {
+    var p1 = a.row + '_' + a.col, p2 = b.row + '_' + b.col;
+    return (p1 < p2) ? p1 + '|' + p2 : p2 + '|' + p1;
+  }
+  function bridgeExists(a, b) {
+    var k = bridgeKey(a, b);
+    return state.bridges.some(function (br) { return bridgeKey(br.a, br.b) === k; });
+  }
+
+  // valid = same row or col, clear straight path (no occupied cell between), not already connected
+  function isValidConnection(a, b) {
+    if (a.row === b.row && a.col === b.col) return false;
+    if (a.row !== b.row && a.col !== b.col) return false; // not aligned
+    var occ = occupied();
+    if (a.row === b.row) {
+      var lo = Math.min(a.col, b.col), hi = Math.max(a.col, b.col);
+      for (var c = lo + 1; c < hi; c++) {
+        if (occ[keyOf(a.row, c)]) return false; // blocked
+      }
+    } else {
+      var loR = Math.min(a.row, b.row), hiR = Math.max(a.row, b.row);
+      for (var r = loR + 1; r < hiR; r++) {
+        if (occ[keyOf(r, a.col)]) return false;
+      }
+    }
+    if (bridgeExists(a, b)) return false; // duplicate
+    return true;
+  }
+
+  // ---- Interaction ----
+  function onNodeClick(node) {
+    if (state.failed || state.won) return;          // board locked (fail terminal)
+    if (!state.selected) {                          // nothing selected -> select
+      state.selected = { row: node.row, col: node.col };
+      render();
+      return;
+    }
+    var sel = state.selected;
+    if (sel.row === node.row && sel.col === node.col) { // click same -> deselect
+      state.selected = null;
+      render();
+      return;
+    }
+    // attempt a connection
+    if (isValidConnection(sel, node)) {
+      state.bridges.push({ a: { row: sel.row, col: sel.col },
+                           b: { row: node.row, col: node.col } });
+      state.operations += 1;
+      state.selected = null;
+    } else {
+      // invalid connection -> lose one fault tolerance
+      state.faultTolerance = Math.max(0, state.faultTolerance - 1);
+      state.selected = null;
+      if (state.faultTolerance === 0) state.failed = true;
+    }
+    render();
+  }
+
+  function doReset() {
+    state = freshState();
+    render();
+    exposeState();
+  }
+
+  // ---- Rendering ----
+  function render() {
+    boardEl.innerHTML = '';
+
+    // bridges (under nodes)
+    state.bridges.forEach(function (br) {
+      var el = document.createElement('div');
+      el.className = 'bridge';
+      var ax = cx(br.a.col), ay = cy(br.a.row);
+      var bx = cx(br.b.col), by = cy(br.b.row);
+      if (br.a.row === br.b.row) {          // horizontal
+        el.style.left = Math.min(ax, bx) + 'px';
+        el.style.top = (ay - 1.5) + 'px';
+        el.style.width = Math.abs(bx - ax) + 'px';
+        el.style.height = '3px';
+      } else {                              // vertical
+        el.style.left = (ax - 1.5) + 'px';
+        el.style.top = Math.min(ay, by) + 'px';
+        el.style.width = '3px';
+        el.style.height = Math.abs(by - ay) + 'px';
+      }
+      boardEl.appendChild(el);
+    });
+
+    // hidden island placeholder
+    var hi = document.createElement('div');
+    hi.className = 'hidden-island';
+    hi.textContent = state.hiddenRevealed ? '' : '?';
+    hi.style.left = (cx(state.hiddenIsland.col) - R) + 'px';
+    hi.style.top = (cy(state.hiddenIsland.row) - R) + 'px';
+    boardEl.appendChild(hi);
+
+    // gate
+    var g = document.createElement('div');
+    g.className = 'gate';
+    g.textContent = '🔒';
+    g.setAttribute('data-role', 'gate');
+    g.style.left = (cx(state.gate.col) - R) + 'px';
+    g.style.top = (cy(state.gate.row) - R) + 'px';
+    boardEl.appendChild(g);
+
+    // nodes
+    state.nodes.forEach(function (node) {
+      var el = document.createElement('div');
+      el.className = 'node' + (node.special ? ' special' : '');
+      if (state.selected && state.selected.row === node.row &&
+          state.selected.col === node.col) {
+        el.className += ' selected';
+      }
+      el.textContent = node.value;
+      el.setAttribute('data-row', node.row);
+      el.setAttribute('data-col', node.col);
+      el.setAttribute('data-value', node.value);
+      if (node.special) el.setAttribute('data-special', '1');
+      el.style.left = (cx(node.col) - R) + 'px';
+      el.style.top = (cy(node.row) - R) + 'px';
+      if (node.hasKey) {
+        var k = document.createElement('span');
+        k.className = 'keyicon';
+        k.textContent = '🔑';
+        el.appendChild(k);
+      }
+      el.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        onNodeClick(node);
+      });
+      boardEl.appendChild(el);
+    });
+
+    // status pills
+    document.getElementById('pill-ops').textContent = '操作：' + state.operations;
+    document.getElementById('pill-fault').textContent = '容错：' + state.faultTolerance;
+    document.getElementById('pill-relay').textContent =
+      '继电器：' + state.relays.active + '/' + state.relays.total;
+    document.getElementById('pill-key').textContent =
+      '钥匙：' + (state.keyObtained ? '已取得' : '未取得');
+    document.getElementById('pill-gate').textContent =
+      '闸门：' + (state.gateLocked ? '锁定' : '开启');
+    document.getElementById('pill-hidden').textContent =
+      '隐藏岛：' + (state.hiddenRevealed ? '已揭示' : '未揭示');
+
+    exposeState();
+  }
+
+  function exposeState() {
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: state.cols,
+      nodes: state.nodes.map(function (n) {
+        return { row: n.row, col: n.col, value: n.value,
+                 special: n.special, hasKey: n.hasKey };
+      }),
+      gate: { row: state.gate.row, col: state.gate.col, locked: state.gateLocked },
+      hiddenIsland: { row: state.hiddenIsland.row, col: state.hiddenIsland.col,
+                      revealed: state.hiddenRevealed },
+      bridges: state.bridges.map(function (b) {
+        return { a: { row: b.a.row, col: b.a.col },
+                 b: { row: b.b.row, col: b.b.col } };
+      }),
+      selected: state.selected ? { row: state.selected.row, col: state.selected.col } : null,
+      operations: state.operations,
+      faultTolerance: state.faultTolerance,
+      relays: { active: state.relays.active, total: state.relays.total },
+      keyObtained: state.keyObtained,
+      gateLocked: state.gateLocked,
+      hiddenRevealed: state.hiddenRevealed,
+      failed: state.failed,
+      won: state.won
+    };
+  }
+
+  // ---- Boot ----
+  document.addEventListener('DOMContentLoaded', function () {
+    boardEl = document.getElementById('board');
+    document.getElementById('reset-btn').addEventListener('click', doReset);
+    // clicking empty board area keeps current selection (no-op) — handled by
+    // not attaching any board-level click that deselects.
+    state = freshState();
+    render();
+  });
+})();
+</script>
+</body>
+</html>

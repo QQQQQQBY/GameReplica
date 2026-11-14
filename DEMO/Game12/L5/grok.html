@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Maze Solver</title>
+<style>
+  :root {
+    --bg: #f4f6f8;
+    --wall: #8ea0b5;
+    --path: #ffffff;
+    --start: #111827;
+    --end: #2563eb;
+    --route: #f59e0b;
+    --visited: #93c5fd;
+    --title: #1f2937;
+    --btn: #263b55;
+    --btn-hover: #1e334d;
+    --cell: 24px;
+    --gap: 0px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    min-height: 100%;
+    background: var(--bg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: var(--title);
+    overflow-x: hidden;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 18px 24px 48px;
+  }
+  .topbar {
+    width: min(980px, 100%);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 16px;
+    min-height: 44px;
+    padding: 0 8px;
+  }
+  h1 {
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--title);
+  }
+  #solve-btn {
+    appearance: none;
+    border: none;
+    background: var(--btn);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    padding: 10px 26px;
+    border-radius: 10px;
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.12);
+    transition: background 0.12s ease;
+  }
+  #solve-btn:hover { background: var(--btn-hover); }
+  #solve-btn:active { transform: translateY(1px); }
+  #solve-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .board-wrap {
+    background: #fff;
+    border-radius: 18px;
+    padding: 16px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  }
+  #maze {
+    display: grid;
+    gap: var(--gap);
+    background: var(--path);
+    border-radius: 14px;
+    overflow: hidden;
+    user-select: none;
+  }
+  .cell {
+    width: var(--cell);
+    height: var(--cell);
+    background: var(--path);
+    position: relative;
+  }
+  .cell.wall {
+    background: var(--wall);
+  }
+  .cell.path {
+    background: var(--path);
+    cursor: pointer;
+  }
+  .cell.path:hover:not(.start):not(.end) {
+    background: #eef2f7;
+  }
+  .cell.start {
+    background: var(--start);
+  }
+  .cell.end {
+    background: var(--end);
+  }
+  .cell.route {
+    background: var(--route);
+  }
+  .cell.visited:not(.start):not(.end):not(.route) {
+    background: var(--visited);
+  }
+  .cell.start.route,
+  .cell.end.route {
+    box-shadow: inset 0 0 0 3px var(--route);
+  }
+  .hint {
+    margin-top: 14px;
+    font-size: 13px;
+    color: #64748b;
+    text-align: center;
+    max-width: 520px;
+    line-height: 1.45;
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <h1>Maze Solver</h1>
+    <button id="solve-btn" type="button">Solve</button>
+  </div>
+  <div class="board-wrap">
+    <div id="maze" role="grid" aria-label="Maze grid"></div>
+  </div>
+  <p class="hint">Click a path cell for start, another for end, then Solve. Press Space to generate a new maze.</p>
+
+<script>
+(function () {
+  "use strict";
+
+  // --- Config ---
+  // Odd size so walls can form a proper lattice (wall/path alternating).
+  const ROWS = 21;
+  const COLS = 21;
+  const DIRS = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ];
+
+  // --- State ---
+  /** @type {number[][]} 1 = wall, 0 = path */
+  let grid = [];
+  /** @type {{r:number,c:number}|null} */
+  let start = null;
+  /** @type {{r:number,c:number}|null} */
+  let end = null;
+  /** @type {{r:number,c:number}[]} */
+  let route = [];
+  /** @type {Set<string>} */
+  let visited = new Set();
+  let solving = false;
+  let animToken = 0;
+
+  const mazeEl = document.getElementById("maze");
+  const solveBtn = document.getElementById("solve-btn");
+
+  function key(r, c) {
+    return r + "," + c;
+  }
+
+  function inBounds(r, c) {
+    return r >= 0 && r < ROWS && c >= 0 && c < COLS;
+  }
+
+  function isPath(r, c) {
+    return inBounds(r, c) && grid[r][c] === 0;
+  }
+
+  // Nested rectangular maze matching the observed concentric-corridor look.
+  // Pattern: solid outer border + rings of walls with alternating openings.
+  function buildNestedMaze() {
+    const g = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+
+    // Draw wall rings at odd indices from border: 0, 2, 4, ...
+    const maxLayer = Math.floor(Math.min(ROWS, COLS) / 2);
+    for (let layer = 0; layer < maxLayer; layer += 2) {
+      const r0 = layer;
+      const r1 = ROWS - 1 - layer;
+      const c0 = layer;
+      const c1 = COLS - 1 - layer;
+      if (r1 <= r0 || c1 <= c0) break;
+
+      for (let c = c0; c <= c1; c++) {
+        g[r0][c] = 1;
+        g[r1][c] = 1;
+      }
+      for (let r = r0; r <= r1; r++) {
+        g[r][c0] = 1;
+        g[r][c1] = 1;
+      }
+
+      // Alternating openings so each ring is enterable
+      const ringIndex = layer / 2;
+      if (layer === 0) {
+        // outer ring stays closed border (classic look)
+        continue;
+      }
+      if (ringIndex % 2 === 1) {
+        const midC = Math.floor((c0 + c1) / 2);
+        g[r0][midC] = 0;
+        g[r1][midC] = 0;
+      } else {
+        const midR = Math.floor((r0 + r1) / 2);
+        g[midR][c0] = 0;
+        g[midR][c1] = 0;
+      }
+    }
+
+    // Center cross openings for connectivity through middle corridor
+    const midR = Math.floor(ROWS / 2);
+    const midC = Math.floor(COLS / 2);
+    for (let c = 1; c < COLS - 1; c++) {
+      if (c % 2 === 1) g[midR][c] = 0;
+    }
+    for (let r = 1; r < ROWS - 1; r++) {
+      if (r % 2 === 1) g[r][midC] = 0;
+    }
+
+    // Force solid outer border
+    for (let c = 0; c < COLS; c++) {
+      g[0][c] = 1;
+      g[ROWS - 1][c] = 1;
+    }
+    for (let r = 0; r < ROWS; r++) {
+      g[r][0] = 1;
+      g[r][COLS - 1] = 1;
+    }
+
+    return g;
+  }
+
+  // Randomized recursive-backtracker maze on odd/even lattice
+  function buildRandomMaze() {
+    const g = Array.from({ length: ROWS }, () => Array(COLS).fill(1));
+    // carve on odd cells
+    function carve(r, c) {
+      g[r][c] = 0;
+      const order = DIRS.slice().sort(() => Math.random() - 0.5);
+      for (const [dr, dc] of order) {
+        const nr = r + dr * 2;
+        const nc = c + dc * 2;
+        if (nr > 0 && nr < ROWS - 1 && nc > 0 && nc < COLS - 1 && g[nr][nc] === 1) {
+          g[r + dr][c + dc] = 0;
+          carve(nr, nc);
+        }
+      }
+    }
+    carve(1, 1);
+    // ensure borders walls
+    for (let c = 0; c < COLS; c++) {
+      g[0][c] = 1;
+      g[ROWS - 1][c] = 1;
+    }
+    for (let r = 0; r < ROWS; r++) {
+      g[r][0] = 1;
+      g[r][COLS - 1] = 1;
+    }
+    return g;
+  }
+
+  function clearMarkersAndRoute() {
+    start = null;
+    end = null;
+    route = [];
+    visited = new Set();
+    solving = false;
+    animToken++;
+  }
+
+  function syncDOM() {
+    mazeEl.style.gridTemplateColumns = `repeat(${COLS}, var(--cell))`;
+    mazeEl.style.gridTemplateRows = `repeat(${ROWS}, var(--cell))`;
+    mazeEl.innerHTML = "";
+
+    const routeSet = new Set(route.map((p) => key(p.r, p.c)));
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement("div");
+        cell.className = "cell";
+        cell.dataset.row = String(r);
+        cell.dataset.col = String(c);
+        cell.setAttribute("role", "gridcell");
+
+        if (grid[r][c] === 1) {
+          cell.classList.add("wall");
+          cell.dataset.type = "wall";
+        } else {
+          cell.classList.add("path");
+          cell.dataset.type = "path";
+        }
+
+        const k = key(r, c);
+        if (start && start.r === r && start.c === c) {
+          cell.classList.add("start");
+          cell.dataset.marker = "start";
+        }
+        if (end && end.r === r && end.c === c) {
+          cell.classList.add("end");
+          cell.dataset.marker = "end";
+        }
+        if (routeSet.has(k) && !(start && start.r === r && start.c === c) && !(end && end.r === r && end.c === c)) {
+          cell.classList.add("route");
+          cell.dataset.route = "1";
+        } else if (visited.has(k) && grid[r][c] === 0) {
+          if (!(start && start.r === r && start.c === c) && !(end && end.r === r && end.c === c)) {
+            cell.classList.add("visited");
+            cell.dataset.visited = "1";
+          }
+        }
+
+        cell.addEventListener("click", onCellClick);
+        mazeEl.appendChild(cell);
+      }
+    }
+    updateGameState();
+  }
+
+  function updateGameState() {
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      grid: grid.map((row) => row.slice()),
+      walls: grid.flatMap((row, r) =>
+        row.map((v, c) => (v === 1 ? [r, c] : null)).filter(Boolean)
+      ),
+      start: start ? { row: start.r, col: start.c } : null,
+      end: end ? { row: end.r, col: end.c } : null,
+      route: route.map((p) => ({ row: p.r, col: p.c })),
+      visited: Array.from(visited).map((s) => {
+        const [r, c] = s.split(",").map(Number);
+        return { row: r, col: c };
+      }),
+      solving: solving,
+      solved: route.length > 0 && !solving,
+    };
+  }
+
+  function onCellClick(ev) {
+    if (solving) return;
+    const el = ev.currentTarget;
+    const r = Number(el.dataset.row);
+    const c = Number(el.dataset.col);
+    if (!isPath(r, c)) return;
+
+    // Clear previous solution when re-picking points
+    route = [];
+    visited = new Set();
+
+    if (!start || (start && end)) {
+      // first click or reset both
+      if (start && end) {
+        start = { r, c };
+        end = null;
+      } else {
+        start = { r, c };
+        end = null;
+      }
+    } else if (start && !end) {
+      if (start.r === r && start.c === c) {
+        // ignore same cell
+        return;
+      }
+      end = { r, c };
+    }
+    syncDOM();
+  }
+
+  function bfs(sr, sc, er, ec) {
+    const q = [[sr, sc]];
+    const prev = new Map();
+    prev.set(key(sr, sc), null);
+    const order = [];
+    let head = 0;
+    while (head < q.length) {
+      const [r, c] = q[head++];
+      order.push({ r, c });
+      if (r === er && c === ec) break;
+      for (const [dr, dc] of DIRS) {
+        const nr = r + dr;
+        const nc = c + dc;
+        const k = key(nr, nc);
+        if (!isPath(nr, nc) || prev.has(k)) continue;
+        prev.set(k, key(r, c));
+        q.push([nr, nc]);
+      }
+    }
+    const endKey = key(er, ec);
+    if (!prev.has(endKey)) {
+      return { path: [], order };
+    }
+    const path = [];
+    let cur = endKey;
+    while (cur) {
+      const [r, c] = cur.split(",").map(Number);
+      path.push({ r, c });
+      cur = prev.get(cur);
+    }
+    path.reverse();
+    return { path, order };
+  }
+
+  function animateSolve(path, order) {
+    const token = ++animToken;
+    solving = true;
+    solveBtn.disabled = true;
+    visited = new Set();
+    route = [];
+    syncDOM();
+
+    // Animate visited expansion then path
+    let i = 0;
+    const visitStep = () => {
+      if (token !== animToken) return;
+      const batch = 8;
+      for (let b = 0; b < batch && i < order.length; b++, i++) {
+        const p = order[i];
+        visited.add(key(p.r, p.c));
+      }
+      // partial DOM update for speed: toggle classes
+      paintVisitedAndRoute();
+      updateGameState();
+      if (i < order.length) {
+        requestAnimationFrame(visitStep);
+      } else {
+        // draw path
+        let j = 0;
+        const pathStep = () => {
+          if (token !== animToken) return;
+          if (j < path.length) {
+            route.push(path[j]);
+            j++;
+            paintVisitedAndRoute();
+            updateGameState();
+            setTimeout(pathStep, 28);
+          } else {
+            solving = false;
+            solveBtn.disabled = false;
+            syncDOM();
+          }
+        };
+        pathStep();
+      }
+    };
+    visitStep();
+  }
+
+  function paintVisitedAndRoute() {
+    const routeSet = new Set(route.map((p) => key(p.r, p.c)));
+    const cells = mazeEl.children;
+    for (let idx = 0; idx < cells.length; idx++) {
+      const el = cells[idx];
+      const r = Number(el.dataset.row);
+      const c = Number(el.dataset.col);
+      const k = key(r, c);
+      el.classList.remove("route", "visited", "start", "end");
+      if (grid[r][c] === 1) continue;
+      if (start && start.r === r && start.c === c) el.classList.add("start");
+      if (end && end.r === r && end.c === c) el.classList.add("end");
+      if (routeSet.has(k) && !(start && start.r === r && start.c === c) && !(end && end.r === r && end.c === c)) {
+        el.classList.add("route");
+      } else if (visited.has(k) && !(start && start.r === r && start.c === c) && !(end && end.r === r && end.c === c)) {
+        el.classList.add("visited");
+      }
+    }
+  }
+
+  function doSolve() {
+    if (solving) return;
+    if (!start || !end) return;
+    const { path, order } = bfs(start.r, start.c, end.r, end.c);
+    if (!path.length) {
+      // unreachable — no path
+      route = [];
+      visited = new Set(order.map((p) => key(p.r, p.c)));
+      syncDOM();
+      return;
+    }
+    animateSolve(path, order);
+  }
+
+  function regenerate(random) {
+    animToken++;
+    solving = false;
+    solveBtn.disabled = false;
+    clearMarkersAndRoute();
+    grid = random ? buildRandomMaze() : buildNestedMaze();
+    // Guarantee at least some path cells near corners for clicking
+    // (random maze already has paths; nested too)
+    syncDOM();
+  }
+
+  // Events
+  solveBtn.addEventListener("click", doSolve);
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space" || e.key === " " || e.key === "Spacebar") {
+      e.preventDefault();
+      regenerate(true);
+    }
+  });
+
+  // Init
+  regenerate(false);
+})();
+</script>
+</body>
+</html>

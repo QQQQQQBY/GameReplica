@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game6_4</title>
+<style>
+  html,body{margin:0;padding:0;background:#0a0d13;color:#c9d1d9;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #app{min-height:100vh;display:flex;align-items:flex-start;justify-content:center;}
+  #panel{margin-top:38px;width:556px;background:#161b26;border:1px solid #262c3a;
+    border-radius:14px;padding:18px 20px 22px;box-shadow:0 8px 40px rgba(0,0,0,.5);}
+  #titlebar{display:flex;justify-content:center;margin:-30px 0 6px;}
+  #title{background:#2a3242;color:#8ea0c8;font-size:12px;font-weight:600;
+    padding:3px 12px;border-radius:8px;border:1px solid #39435a;letter-spacing:.5px;}
+  #topbar{display:flex;align-items:center;gap:0;height:44px;margin-bottom:10px;
+    padding:0 6px;}
+  #resetBtn{background:#212734;border:1px solid #39435a;color:#c9d1d9;font-size:14px;
+    padding:9px 18px;border-radius:8px;cursor:pointer;}
+  #resetBtn:hover{background:#2a3242;}
+  #status{flex:1;display:flex;align-items:center;justify-content:space-around;
+    font-size:14px;color:#9aa4b2;}
+  #status .playing{color:#c9d1d9;}
+  #status .stat b{color:#c9d1d9;font-weight:600;}
+  #won .playing{color:#4ade80;}
+  #board{position:relative;background:#0d1017;border:1px solid #2a303c;border-radius:6px;
+    display:grid;gap:0;width:512px;height:512px;margin:0 auto;
+    grid-template-columns:repeat(7,1fr);grid-template-rows:repeat(7,1fr);
+    touch-action:none;user-select:none;}
+  .cell{position:relative;border:1px solid #20242e;box-sizing:border-box;}
+  .cell.blocked{background:#353b47;}
+  .cell.gate{background:repeating-linear-gradient(90deg,#7a3d17 0 6px,#5a2c10 6px 12px);}
+  .cell.gate.open{background:#0d1017;}
+  .dot{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+    width:46px;height:46px;border-radius:50%;z-index:3;}
+  .switch{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+    width:12px;height:12px;border-radius:50%;background:#e0952a;z-index:2;}
+  .switch.pressed{box-shadow:0 0 8px 3px rgba(224,149,42,.8);}
+  .dot.sel{box-shadow:0 0 0 4px rgba(255,255,255,.7);}
+  .lock{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+    z-index:4;font-size:16px;color:#f0c020;pointer-events:none;}
+  .cell.gate.open .lock{display:none;}
+  /* path segment fill */
+  .fill{position:absolute;z-index:1;border-radius:2px;opacity:.85;}
+  .cell.endpoint .fill{border-radius:0;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="panel">
+    <div id="titlebar"><div id="title">Game6_4</div></div>
+    <div id="topbar">
+      <button id="resetBtn">重置</button>
+      <div id="status">
+        <span class="playing" id="playState">Playing</span>
+        <span class="stat">连通 <b id="connCount">0</b>/6</span>
+        <span class="stat">覆盖 <b id="coverCount">12</b>/45</span>
+        <span class="stat">开关/门 <b id="switchCount">0</b>/2</span>
+      </div>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  const ROWS=7, COLS=7;
+  const COLORS={
+    cyan:'#1fc3d6', purple:'#a855e0', red:'#e8443a',
+    yellow:'#e6a91e', blue:'#3b82e0', green:'#2fb84a'
+  };
+  // Endpoints observed from original initial screenshot (0-based row,col)
+  const PAIRS={
+    cyan:   [{row:0,col:2},{row:1,col:3}],
+    purple: [{row:1,col:4},{row:4,col:0}],
+    red:    [{row:3,col:1},{row:6,col:5}],
+    yellow: [{row:4,col:1},{row:6,col:0}],
+    blue:   [{row:4,col:4},{row:6,col:1}],
+    green:  [{row:4,col:5},{row:5,col:5}]
+  };
+  // Blocked (wall) cells: top-right 4 cells, grayed, not fillable
+  const BLOCKED=[{row:0,col:3},{row:0,col:4},{row:0,col:5},{row:0,col:6}];
+  // Gate cells (locked). Opened when a path covers the corresponding switch.
+  const GATES=[{row:1,col:2},{row:5,col:4}];
+  // Switches (small orange dots). Covering one opens gates.
+  const SWITCHES=[{row:2,col:2},{row:3,col:3}];
+
+  const board=document.getElementById('board');
+  const cells=[]; // cells[row][col] = {el, ...}
+  function key(r,c){return r+'_'+c;}
+  const blockedSet=new Set(BLOCKED.map(p=>key(p.row,p.col)));
+  const gateSet=new Set(GATES.map(p=>key(p.row,p.col)));
+  const switchSet=new Set(SWITCHES.map(p=>key(p.row,p.col)));
+  const endpointMap={}; // key -> {color, idx}
+  Object.keys(PAIRS).forEach(color=>{
+    PAIRS[color].forEach((p,i)=>{ endpointMap[key(p.row,p.col)]={color,idx:i}; });
+  });
+
+  // path state: for each color, ordered list of {row,col}
+  let paths={};
+  function resetPaths(){ paths={}; Object.keys(PAIRS).forEach(c=>paths[c]=[]); }
+
+  // build DOM
+  for(let r=0;r<ROWS;r++){
+    cells[r]=[];
+    for(let c=0;c<COLS;c++){
+      const el=document.createElement('div');
+      el.className='cell';
+      el.dataset.row=r; el.dataset.col=c;
+      const k=key(r,c);
+      if(blockedSet.has(k)){ el.classList.add('blocked'); }
+      if(gateSet.has(k)){
+        el.classList.add('gate');
+        const lock=document.createElement('div');
+        lock.className='lock'; lock.textContent='🔒';
+        el.appendChild(lock);
+      }
+      if(endpointMap[k]){
+        el.classList.add('endpoint');
+        const color=endpointMap[k].color;
+        el.dataset.endpoint=color;
+        const dot=document.createElement('div');
+        dot.className='dot'; dot.style.background=COLORS[color];
+        el.appendChild(dot);
+      }
+      if(switchSet.has(k)){
+        const sw=document.createElement('div');
+        sw.className='switch';
+        el.appendChild(sw);
+      }
+      board.appendChild(el);
+      cells[r][c]={el};
+    }
+  }
+
+  function cellAt(r,c){ if(r<0||c<0||r>=ROWS||c>=COLS) return null; return cells[r][c]; }
+  function isBlocked(r,c){ return blockedSet.has(key(r,c)); }
+  function gatesOpen(){
+    // a gate is open if any switch cell is covered by a path
+    return SWITCHES.some(s=>cellCoveredBy(s.row,s.col)!==null);
+  }
+  function cellCoveredBy(r,c){
+    const k=key(r,c);
+    for(const color of Object.keys(paths)){
+      if(paths[color].some(p=>key(p.row,p.col)===k)) return color;
+    }
+    return null;
+  }
+  function isEndpoint(r,c,color){
+    const e=endpointMap[key(r,c)];
+    return e && e.color===color;
+  }
+
+  // Rendering of path fills + gate open + dots
+  function render(){
+    // clear all fills
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const cd=cells[r][c];
+      cd.el.querySelectorAll('.fill').forEach(f=>f.remove());
+      cd.el.removeAttribute('data-fill');
+    }
+    // gates
+    const open=gatesOpen();
+    GATES.forEach(g=>{
+      const el=cells[g.row][g.col].el;
+      if(open) el.classList.add('open'); else el.classList.remove('open');
+    });
+    // switch pressed state
+    SWITCHES.forEach(s=>{
+      const sw=cells[s.row][s.col].el.querySelector('.switch');
+      if(sw){ if(cellCoveredBy(s.row,s.col)) sw.classList.add('pressed'); else sw.classList.remove('pressed'); }
+    });
+    // selection ring
+    document.querySelectorAll('.dot.sel').forEach(d=>d.classList.remove('sel'));
+    if(window.__SEL__){ const s=window.__SEL__; const dd=cells[s.row][s.col].el.querySelector('.dot'); if(dd) dd.classList.add('sel'); }
+    // draw path fills
+    Object.keys(paths).forEach(color=>{
+      const path=paths[color];
+      path.forEach((p,i)=>{
+        const el=cells[p.row][p.col].el;
+        el.dataset.fill=color;
+        // determine neighbors in path to draw connecting bar
+        const prev=path[i-1], next=path[i+1];
+        drawFill(el,color,prev,p,next);
+      });
+    });
+    updateStatus();
+    updateGameState();
+  }
+
+  function drawFill(el,color,prev,cur,next){
+    const dirs=[];
+    if(prev) dirs.push(dirOf(cur,prev));
+    if(next) dirs.push(dirOf(cur,next));
+    // center square
+    const f=document.createElement('div');
+    f.className='fill';
+    f.style.background=COLORS[color];
+    const cw=22; // center block size
+    f.style.width=cw+'px'; f.style.height=cw+'px';
+    f.style.top='50%'; f.style.left='50%';
+    f.style.transform='translate(-50%,-50%)';
+    el.appendChild(f);
+    // arms
+    dirs.forEach(d=>{
+      const arm=document.createElement('div');
+      arm.className='fill';
+      arm.style.background=COLORS[color];
+      if(d==='up'){arm.style.width=cw+'px';arm.style.height='50%';arm.style.top='0';arm.style.left='50%';arm.style.transform='translateX(-50%)';}
+      if(d==='down'){arm.style.width=cw+'px';arm.style.height='50%';arm.style.bottom='0';arm.style.left='50%';arm.style.transform='translateX(-50%)';}
+      if(d==='left'){arm.style.height=cw+'px';arm.style.width='50%';arm.style.left='0';arm.style.top='50%';arm.style.transform='translateY(-50%)';}
+      if(d==='right'){arm.style.height=cw+'px';arm.style.width='50%';arm.style.right='0';arm.style.top='50%';arm.style.transform='translateY(-50%)';}
+      el.appendChild(arm);
+    });
+  }
+  function dirOf(from,to){
+    if(to.row<from.row) return 'up';
+    if(to.row>from.row) return 'down';
+    if(to.col<from.col) return 'left';
+    if(to.col>from.col) return 'right';
+    return '';
+  }
+
+  function updateStatus(){
+    let conn=0;
+    Object.keys(PAIRS).forEach(color=>{
+      const path=paths[color];
+      if(path.length>=2){
+        const a=path[0], b=path[path.length-1];
+        const ka=key(a.row,a.col), kb=key(b.row,b.col);
+        const ea=endpointMap[ka], eb=endpointMap[kb];
+        if(ea&&eb&&ea.color===color&&eb.color===color&&ea.idx!==eb.idx) conn++;
+      }
+    });
+    // coverage: number of fillable cells (45) that are covered
+    const covered=new Set();
+    // endpoints always count as covered
+    Object.keys(endpointMap).forEach(k=>covered.add(k));
+    Object.keys(paths).forEach(color=>paths[color].forEach(p=>covered.add(key(p.row,p.col))));
+    let coverN=0; covered.forEach(k=>{ if(!blockedSet.has(k)) coverN++; });
+    // switches activated count
+    let swActive=0; SWITCHES.forEach(s=>{ if(cellCoveredBy(s.row,s.col)) swActive++; });
+
+    document.getElementById('connCount').textContent=conn;
+    document.getElementById('coverCount').textContent=coverN;
+    document.getElementById('switchCount').textContent=swActive;
+
+    const totalFillable=ROWS*COLS-BLOCKED.length; //45
+    const won = (conn===6 && coverN===totalFillable);
+    const ps=document.getElementById('playState');
+    const status=document.getElementById('status');
+    if(won){ ps.textContent='You Win!'; status.parentElement.id='won'; }
+    else { ps.textContent='Playing'; if(status.parentElement.id==='won') status.parentElement.removeAttribute('id'); }
+    window.__WON__=won;
+  }
+
+  function updateGameState(){
+    const st={
+      rows:ROWS, cols:COLS,
+      blocked:BLOCKED.map(p=>({row:p.row,col:p.col})),
+      gates:GATES.map(p=>({row:p.row,col:p.col,open:gatesOpen()})),
+      switches:SWITCHES.map(p=>({row:p.row,col:p.col,pressed:cellCoveredBy(p.row,p.col)!==null})),
+      endpoints:{},
+      paths:{},
+      connected:0,
+      coverage:parseInt(document.getElementById('coverCount').textContent,10),
+      switchesActive:parseInt(document.getElementById('switchCount').textContent,10),
+      won: !!window.__WON__
+    };
+    Object.keys(PAIRS).forEach(color=>{
+      st.endpoints[color]=PAIRS[color].map(p=>({row:p.row,col:p.col}));
+      st.paths[color]=paths[color].map(p=>({row:p.row,col:p.col}));
+    });
+    st.connected=parseInt(document.getElementById('connCount').textContent,10);
+    window.__GAME_STATE__=st;
+  }
+
+  // ---- Interaction: drag to draw path ----
+  let active=null; // {color}
+  function cellFromPoint(clientX,clientY){
+    const rect=board.getBoundingClientRect();
+    const x=clientX-rect.left, y=clientY-rect.top;
+    if(x<0||y<0||x>rect.width||y>rect.height) return null;
+    const c=Math.floor(x/(rect.width/COLS));
+    const r=Math.floor(y/(rect.height/ROWS));
+    if(r<0||c<0||r>=ROWS||c>=COLS) return null;
+    return {row:r,col:c};
+  }
+
+  function canEnter(color,r,c){
+    if(isBlocked(r,c)) return false;
+    // gate: only if open
+    if(gateSet.has(key(r,c)) && !gatesOpen()) return false;
+    // endpoint of another color -> blocked
+    const e=endpointMap[key(r,c)];
+    if(e && e.color!==color) return false;
+    return true;
+  }
+
+  function startPath(r,c){
+    const e=endpointMap[key(r,c)];
+    if(e){
+      active={color:e.color};
+      paths[e.color]=[{row:r,col:c}];
+      window.__LASTDOWN__={row:r,col:c};
+      render();
+      return true;
+    }
+    // start from an existing path cell (continue)
+    const cov=cellCoveredBy(r,c);
+    if(cov){
+      // truncate path up to this cell and continue
+      const idx=paths[cov].findIndex(p=>p.row===r&&p.col===c);
+      if(idx>=0){ paths[cov]=paths[cov].slice(0,idx+1); active={color:cov}; render(); return true; }
+    }
+    return false;
+  }
+
+  function extendPath(r,c){
+    if(!active) return;
+    const color=active.color;
+    const path=paths[color];
+    if(!path.length) return;
+    const last=path[path.length-1];
+    if(last.row===r&&last.col===c) return;
+    // must be orthogonally adjacent
+    const dr=Math.abs(last.row-r), dc=Math.abs(last.col-c);
+    if(dr+dc!==1) return;
+    // backtrack if going to previous cell
+    if(path.length>=2){
+      const prev=path[path.length-2];
+      if(prev.row===r&&prev.col===c){ path.pop(); render(); return; }
+    }
+    if(!canEnter(color,r,c)) return;
+    // cannot enter cell already in this path
+    if(path.some(p=>p.row===r&&p.col===c)) return;
+    // if entering a cell owned by another color's path, cut that other path there
+    const other=cellCoveredBy(r,c);
+    if(other && other!==color){
+      const oi=paths[other].findIndex(p=>p.row===r&&p.col===c);
+      if(oi>=0) paths[other]=paths[other].slice(0,oi);
+    }
+    // reaching the matching endpoint completes; disallow passing beyond endpoint
+    path.push({row:r,col:c});
+    render();
+  }
+
+  function endPath(){ active=null; render(); }
+
+  let dragging=false;
+  function onDown(e){
+    const cp=cellFromPoint(e.clientX,e.clientY);
+    if(!cp) return;
+    if(startPath(cp.row,cp.col)){ dragging=true; e.preventDefault();
+      try{ if(e.pointerId!==undefined) board.setPointerCapture(e.pointerId); }catch(_){}
+    }
+  }
+  function onMove(e){
+    if(!active||!dragging) return;
+    const cp=cellFromPoint(e.clientX,e.clientY);
+    if(!cp) return;
+    extendPath(cp.row,cp.col);
+  }
+  function onUp(e){ if(active){ endPath(); } if(dragging){ justDragged=true; setTimeout(()=>{justDragged=false;},50); } dragging=false; }
+  let justDragged=false;
+
+  board.addEventListener('pointerdown',onDown);
+  board.addEventListener('pointermove',onMove);
+  window.addEventListener('pointerup',onUp);
+  board.addEventListener('pointercancel',onUp);
+  const hasPointer = ('onpointerdown' in window);
+  if(!hasPointer){
+    board.addEventListener('mousedown',onDown);
+    board.addEventListener('mousemove',onMove);
+    window.addEventListener('mouseup',onUp);
+  }
+  // Touch fallback
+  board.addEventListener('touchstart',e=>{ const t=e.touches[0]; if(t){ onDown({clientX:t.clientX,clientY:t.clientY,preventDefault:()=>e.preventDefault()}); } },{passive:false});
+  board.addEventListener('touchmove',e=>{ const t=e.touches[0]; if(t&&dragging){ onMove({clientX:t.clientX,clientY:t.clientY}); e.preventDefault(); } },{passive:false});
+  window.addEventListener('touchend',e=>{ onUp(e); });
+
+  // Click-to-click fallback: tap endpoint to select, tap adjacent cells to extend.
+  let clickActive=null;
+  board.addEventListener('click',e=>{
+    if(dragging||justDragged) return; // drag already handled it
+    const cp=cellFromPoint(e.clientX,e.clientY);
+    if(!cp) return;
+    const k=key(cp.row,cp.col);
+    const ep=endpointMap[k];
+    // If we have an active selection, try to extend toward the tapped cell first
+    if(clickActive){
+      const path=paths[clickActive];
+      const last=path[path.length-1];
+      const dr=Math.abs(last.row-cp.row), dc=Math.abs(last.col-cp.col);
+      // tapping the active start endpoint again -> keep; tapping matching far endpoint adjacent -> extend
+      const sameColorEndpoint = ep && ep.color===clickActive;
+      if(dr+dc===1){
+        extendPath(cp.row,cp.col);
+        const np=paths[clickActive]; const nl=np[np.length-1];
+        window.__SEL__={row:nl.row,col:nl.col};
+        const le=endpointMap[key(nl.row,nl.col)];
+        if(le&&le.color===clickActive&&np.length>1){ clickActive=null; window.__SEL__=null; }
+        render(); return;
+      }
+      // non-adjacent tap on a same-color endpoint -> restart from that endpoint
+      if(sameColorEndpoint){ paths[clickActive]=[{row:cp.row,col:cp.col}]; window.__SEL__={row:cp.row,col:cp.col}; render(); return; }
+      // non-adjacent tap elsewhere: fall through to selection logic below
+    }
+    if(ep){
+      // if this endpoint's path is already complete or we tap same start, (re)start selection
+      active={color:ep.color};
+      // If tapping an endpoint that is the far end of an existing path, keep path; else start fresh
+      const existing=paths[ep.color];
+      const isStart = existing.length && existing[0].row===cp.row && existing[0].col===cp.col;
+      const isEnd = existing.length && existing[existing.length-1].row===cp.row && existing[existing.length-1].col===cp.col;
+      if(!isEnd){ paths[ep.color]=[{row:cp.row,col:cp.col}]; }
+      clickActive=ep.color; window.__SEL__={row:cp.row,col:cp.col}; render(); return;
+    }
+    if(clickActive){
+      extendPath(cp.row,cp.col);
+      // if reached matching endpoint, deselect
+      const path=paths[clickActive];
+      const last=path[path.length-1];
+      const le=endpointMap[key(last.row,last.col)];
+      if(le&&le.color===clickActive&&path.length>1){ clickActive=null; }
+      return;
+    }
+    // tap on existing path cell to resume
+    const cov=cellCoveredBy(cp.row,cp.col);
+    if(cov){ const idx=paths[cov].findIndex(p=>p.row===cp.row&&p.col===cp.col); if(idx>=0){ paths[cov]=paths[cov].slice(0,idx+1); active={color:cov}; clickActive=cov; render(); } }
+  });
+
+  document.getElementById('resetBtn').addEventListener('click',()=>{ doReset(); });
+
+  function doReset(){ resetPaths(); active=null; render(); }
+
+  resetPaths();
+  render();
+})();
+</script>
+</body>
+</html>

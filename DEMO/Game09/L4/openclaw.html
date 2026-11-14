@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game9_4</title>
+<style>
+  :root{
+    --bg:#0b0e14; --panel:#141821; --board:#0a0c10;
+    --pipe:#8b93a3; --lit:#22d3ee; --wall:#3a4152;
+    --src:#3b82f6; --hover:#2a3040; --txt:#c7ccd6; --muted:#7c8492;
+  }
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  .wrap{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:20px;box-sizing:border-box;}
+  .tag{background:#1e2a44;color:#8fb4ff;font-size:12px;font-weight:600;padding:3px 10px;border-radius:8px;letter-spacing:.5px;}
+  .panel{background:var(--panel);border-radius:12px;padding:18px 18px 22px;box-shadow:0 8px 40px rgba(0,0,0,.5);}
+  .statusbar{display:flex;align-items:center;gap:14px;justify-content:center;padding:6px 4px 14px;}
+  #reset{background:transparent;border:1px solid #3a4150;color:var(--txt);border-radius:8px;
+    padding:8px 16px;font-size:14px;cursor:pointer;}
+  #reset:hover{background:#1c2230;}
+  .status-text{color:var(--muted);font-size:14px;}
+  #board{background:var(--board);border-radius:8px;position:relative;display:grid;}
+  .cell{position:relative;box-sizing:border-box;}
+  .cell .hl{position:absolute;inset:6px;border-radius:10px;background:transparent;transition:background .05s;}
+  .cell.hoverable:hover .hl{background:var(--hover);}
+  .cell.wall .block{position:absolute;inset:6px;border-radius:12px;background:var(--wall);}
+  .cell.pipe, .cell.source{cursor:pointer;}
+  /* pipe rendered with SVG per-cell (each cell its own svg = per-element DOM) */
+  .cell svg{position:absolute;inset:0;width:100%;height:100%;}
+  .arm{stroke:var(--pipe);stroke-linecap:round;fill:none;}
+  .node{fill:var(--pipe);}
+  .cell.lit .arm{stroke:var(--lit);}
+  .cell.lit .node{fill:var(--lit);}
+  .cell.source .core{fill:var(--src);}
+  .cell.source .arm{stroke:var(--lit);}
+  .cell.source .node{fill:var(--lit);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="tag">Game9_4</div>
+  <div class="panel">
+    <div class="statusbar">
+      <button id="reset">重置</button>
+      <span class="status-text" id="status">1/44 · 剩余: 90 · Playing</span>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  "use strict";
+  const ROWS=7, COLS=7, CELL=70;
+  const MOVES_START=90;
+  // direction bits: U=1,R=2,D=4,L=8
+  const U=1,R=2,D=4,L=8;
+  const DIRS=[U,R,D,L];
+  const DELTA={[U]:[0,-1],[R]:[1,0],[D]:[0,1],[L]:[-1,0]};
+  const OPP={[U]:D,[R]:L,[D]:U,[L]:R};
+
+  // Layout definition.
+  // types: 'wall', 'source' (with initial dir mask for stub), or pipe with a base mask.
+  // We rotate masks clockwise by 90 on click.
+  // Grid uses [row][col].
+  // Walls chosen to match observation: (col,row): (1,0),(1,1),(4,3),(3,6),(5,6)
+  // Source at (3,3) stub initially pointing Down.
+  // 4 wall cells so pipe-cell count = 49 - 1(source) - 4 = 44 (matches original "/44").
+  const walls = new Set(["1,0","4,3","3,6","5,6"]);
+  const sourceCell = {c:3,r:3};
+
+  // Base pipe masks per cell (col,row) -> mask. Any non-wall, non-source cell that
+  // is omitted defaults to a simple endpoint. These are approximations of the
+  // observed initial board and form a solvable-looking Net puzzle.
+  const baseMask = {
+    "0,0":R, "2,0":L|R, "3,0":D, "4,0":L|R, "5,0":D, "6,0":D,
+    "0,1":R, "1,1":U|D, "3,1":U|D, "4,1":R, "5,1":L|U, "6,1":U|D,
+    "0,2":R|D, "2,2":R, "3,2":U, "4,2":D|L, "5,2":U|R, "6,2":L,
+    "0,3":R, "1,3":U|R, "2,3":R, /*src 3,3*/ "5,3":L|R, "6,3":L,
+    "0,4":D, "1,4":U|R, "2,4":L|R, "3,4":R|D, "4,4":L, "5,4":D, "6,4":D|L,
+    "0,5":U|R, "1,5":D, "2,5":U|R, "3,5":L, "4,5":R, "5,5":U|R, "6,5":U|L,
+    "0,6":R, "1,6":U|L, "2,6":R, "4,6":U|R, "6,6":U
+  };
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  board.style.gridTemplateColumns=`repeat(${COLS},${CELL}px)`;
+  board.style.gridTemplateRows=`repeat(${ROWS},${CELL}px)`;
+  board.style.width=(COLS*CELL)+'px';
+  board.style.height=(ROWS*CELL)+'px';
+
+  let state=null; // {cells:[{c,r,type,mask}], moves, won}
+  let cellEls={}; // key -> {el,svg,cellObj}
+
+  function key(c,r){return c+","+r;}
+
+  function rotateCW(mask){
+    let m=0;
+    if(mask&U) m|=R;
+    if(mask&R) m|=D;
+    if(mask&D) m|=L;
+    if(mask&L) m|=U;
+    return m;
+  }
+
+  function buildInitialCells(){
+    const cells={};
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const k=key(c,r);
+        if(walls.has(k)){ cells[k]={c,r,type:'wall',mask:0}; continue; }
+        if(c===sourceCell.c && r===sourceCell.r){ cells[k]={c,r,type:'source',mask:D}; continue; }
+        const bm = (k in baseMask)? baseMask[k] : U; // default endpoint up
+        cells[k]={c,r,type:'pipe',mask:bm};
+      }
+    }
+    return cells;
+  }
+
+  // connectivity flood from source across matching openings
+  function computeLit(cells){
+    const lit=new Set();
+    const sk=key(sourceCell.c,sourceCell.r);
+    const stack=[sk]; lit.add(sk);
+    while(stack.length){
+      const cur=stack.pop();
+      const cc=cells[cur];
+      for(const d of DIRS){
+        if(!(cc.mask&d)) continue;
+        const [dx,dy]=DELTA[d];
+        const nc=cc.c+dx, nr=cc.r+dy;
+        if(nc<0||nc>=COLS||nr<0||nr>=ROWS) continue;
+        const nk=key(nc,nr);
+        const ncell=cells[nk];
+        if(!ncell||ncell.type==='wall') continue;
+        // neighbor must have opening back toward cur
+        if(!(ncell.mask&OPP[d])) continue;
+        if(!lit.has(nk)){ lit.add(nk); stack.push(nk); }
+      }
+    }
+    return lit;
+  }
+
+  function pipeCellCount(cells){
+    let n=0;
+    for(const k in cells){ if(cells[k].type==='pipe') n++; }
+    return n; // total pipes (denominator); source excluded
+  }
+
+  function svgFor(mask){
+    // returns inner SVG markup for a 70x70 cell drawing arms toward set dirs + node dot at center
+    const cx=35, cy=35, sw=10;
+    let arms='';
+    if(mask&U) arms+=`<line class="arm" x1="${cx}" y1="${cy}" x2="${cx}" y2="8" stroke-width="${sw}"/>`;
+    if(mask&D) arms+=`<line class="arm" x1="${cx}" y1="${cy}" x2="${cx}" y2="62" stroke-width="${sw}"/>`;
+    if(mask&L) arms+=`<line class="arm" x1="${cx}" y1="${cy}" x2="8" y2="${cy}" stroke-width="${sw}"/>`;
+    if(mask&R) arms+=`<line class="arm" x1="${cx}" y1="${cy}" x2="62" y2="${cy}" stroke-width="${sw}"/>`;
+    // endpoint node dots at open ends only if it's a single-arm endpoint
+    const bits=DIRS.filter(d=>mask&d);
+    let nodes='';
+    if(bits.length===1){
+      const d=bits[0];
+      const [dx,dy]=DELTA[d];
+      nodes+=`<circle class="node" cx="${cx+dx*27}" cy="${cy+dy*27}" r="7"/>`;
+    }
+    // center junction node for T pieces to look like the original dotted joints
+    if(bits.length>=3){ nodes+=`<circle class="node" cx="${cx}" cy="${cy}" r="7"/>`; }
+    return `<svg viewBox="0 0 70 70">${arms}${nodes}</svg>`;
+  }
+
+  function svgSource(mask){
+    const cx=35,cy=35,sw=10;
+    let arms='';
+    for(const d of DIRS){ if(mask&d){
+      const [dx,dy]=DELTA[d];
+      arms+=`<line class="arm" x1="${cx}" y1="${cy}" x2="${cx+dx*27}" y2="${cy+dy*27}" stroke-width="${sw}"/>`;
+    }}
+    return `<svg viewBox="0 0 70 70">${arms}<rect class="core" x="21" y="21" width="28" height="28" rx="7"/></svg>`;
+  }
+
+  function render(){
+    const cells=state.cells;
+    const lit=computeLit(cells);
+    // N = number of lit PIPE cells + source? Original starts at 1/44 with only source stub.
+    // Count lit pipe cells; plus source counts as the "1" baseline.
+    let litPipes=0;
+    for(const k of lit){ if(cells[k].type==='pipe') litPipes++; }
+    const N = litPipes + 1; // include source as the base 1
+    const denom = pipeCellCount(cells); // 44
+    const won = litPipes===denom;
+    state.won=won;
+
+    for(const k in cellEls){
+      const {el,cellObj}=cellEls[k];
+      const cell=cells[k];
+      const isLit=lit.has(k);
+      // rebuild svg content on change
+      if(cell.type==='pipe'){
+        el.querySelector('svg')?.remove();
+        el.insertAdjacentHTML('beforeend', svgFor(cell.mask));
+      } else if(cell.type==='source'){
+        el.querySelector('svg')?.remove();
+        el.insertAdjacentHTML('beforeend', svgSource(cell.mask));
+      }
+      el.classList.toggle('lit', isLit && cell.type!=='source');
+      el.setAttribute('data-mask', cell.mask);
+      el.setAttribute('data-lit', isLit?'1':'0');
+    }
+
+    const statusWord = won ? 'Solved' : 'Playing';
+    statusEl.textContent = `${N}/${denom} · 剩余: ${state.moves} · ${statusWord}`;
+
+    updateGlobalState(cells,lit,N,denom);
+  }
+
+  function updateGlobalState(cells,lit,N,denom){
+    const objs=[];
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      const cell=cells[key(c,r)];
+      const openings=DIRS.filter(d=>cell.mask&d).map(d=>({[U]:'U',[R]:'R',[D]:'D',[L]:'L'}[d]));
+      objs.push({row:r,col:c,type:cell.type,openings,lit:lit.has(key(c,r))});
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      source:{row:sourceCell.r,col:sourceCell.c},
+      cells:objs,
+      connected:N, total:denom,
+      moves:state.moves, movesStart:MOVES_START,
+      won:state.won, status: state.won?'Solved':'Playing'
+    };
+  }
+
+  function onCellClick(c,r){
+    if(state.won) return;
+    if(state.moves<=0) return;
+    const k=key(c,r);
+    const cell=state.cells[k];
+    if(!cell || cell.type==='wall') return; // walls: no effect, no cost
+    cell.mask=rotateCW(cell.mask);
+    state.moves-=1;
+    render();
+  }
+
+  function build(){
+    board.innerHTML='';
+    cellEls={};
+    state={cells:buildInitialCells(), moves:MOVES_START, won:false};
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const k=key(c,r);
+        const cell=state.cells[k];
+        const el=document.createElement('div');
+        el.className='cell '+cell.type;
+        el.style.width=CELL+'px'; el.style.height=CELL+'px';
+        el.setAttribute('data-col',c);
+        el.setAttribute('data-row',r);
+        const hl=document.createElement('div'); hl.className='hl'; el.appendChild(hl);
+        if(cell.type==='wall'){
+          const b=document.createElement('div'); b.className='block'; el.appendChild(b);
+        } else {
+          el.classList.add('hoverable');
+          el.addEventListener('click', ()=>onCellClick(c,r));
+        }
+        board.appendChild(el);
+        cellEls[k]={el, cellObj:cell};
+      }
+    }
+    render();
+  }
+
+  document.getElementById('reset').addEventListener('click', build);
+  build();
+})();
+</script>
+</body>
+</html>

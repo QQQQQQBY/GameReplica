@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game3-2</title>
+<style>
+  :root{
+    --bg:#eef1f5;
+    --title:#1f2d3d;
+    --panel-line:#c9d2dc;
+    --clue-bg:#2b3f57;
+    --clue-text:#94a3b8;
+    --cell-empty:#f5f8fc;
+    --cell-border:#3f5a7a;
+    --cell-fill:#111c2e;
+    --cell-error:#e8483f;
+    --btn-bg:#1b2a3a;
+    --btn-text:#ffffff;
+    --sel-glow:#7cb2f0;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);
+    font-family:"Segoe UI",Helvetica,Arial,sans-serif;color:var(--title);}
+  #app{position:relative;width:1280px;min-height:720px;margin:0;padding:0;}
+  #title{position:absolute;left:72px;top:92px;font-size:30px;font-weight:400;color:var(--title);}
+  #restart{position:absolute;right:112px;top:90px;background:var(--btn-bg);color:var(--btn-text);
+    border:none;border-radius:8px;padding:12px 22px;font-size:16px;cursor:pointer;}
+  #panel{position:absolute;left:1024px;top:145px;width:200px;
+    border-left:1px solid var(--panel-line);padding-left:22px;}
+  #status-label{font-size:12px;letter-spacing:1px;color:#7c8ba0;font-weight:600;}
+  #status-word{font-size:24px;font-weight:600;margin-top:8px;color:var(--title);}
+  #errors{font-size:16px;margin-top:14px;color:var(--title);}
+  .modebtn{display:block;width:170px;margin-top:14px;background:var(--btn-bg);color:var(--btn-text);
+    border:2px solid transparent;border-radius:8px;padding:12px 0;font-size:16px;cursor:pointer;text-align:center;}
+  .modebtn.selected{border-color:#7cb2f0;box-shadow:0 0 0 2px rgba(124,178,240,.5);}
+
+  #board-wrap{position:absolute;left:72px;top:194px;}
+  table{border-collapse:separate;border-spacing:0;}
+  td{padding:0;}
+  .corner{width:104px;height:52px;}
+  .cclue{width:46px;height:52px;background:var(--clue-bg);color:var(--clue-text);
+    text-align:center;vertical-align:middle;font-size:13px;line-height:1.15;
+    border-radius:6px;}
+  .cclue span{display:block;}
+  .rclue{width:104px;height:46px;background:var(--clue-bg);color:var(--clue-text);
+    text-align:right;padding-right:10px;font-size:13px;border-radius:6px;}
+  .cell{width:46px;height:46px;background:var(--cell-empty);
+    border:1px solid var(--cell-border);text-align:center;vertical-align:middle;
+    font-size:20px;font-weight:700;cursor:pointer;color:#a9b6c6;user-select:none;}
+  .cell.fill{background:var(--cell-fill);color:transparent;}
+  .cell.error{background:var(--cell-error);color:#fff;}
+  .cell.mark{background:#dfe6ee;color:#a9b6c6;}
+  .cell.locked{cursor:default;}
+  /* header clue cells get a small gap look like original: slight rounded + spacing */
+  .cclue,.rclue{outline:2px solid var(--bg);outline-offset:-2px;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game3-2</div>
+  <button id="restart">Restart</button>
+
+  <div id="panel">
+    <div id="status-label">STATUS</div>
+    <div id="status-word">Playing</div>
+    <div id="errors">Errors: <span id="err-n">0</span> / 10</div>
+    <button class="modebtn selected" id="btn-fill">Fill</button>
+    <button class="modebtn" id="btn-mark">Mark Empty</button>
+  </div>
+
+  <div id="board-wrap">
+    <table id="board"></table>
+  </div>
+</div>
+
+<script>
+(function(){
+  const N=8;
+  const COL_CLUES=[[4],[6],[2,2],[2,2,2],[2,2,2],[2,2],[6],[4]];
+  const ROW_CLUES=[[4],[6],[2,2],[2,2,2],[2,2,2],[2,2],[6],[4]];
+  // 1 = belongs to picture (should be filled)
+  const SOL=[
+    [0,0,1,1,1,1,0,0],
+    [0,1,1,1,1,1,1,0],
+    [1,1,0,0,0,0,1,1],
+    [1,1,0,1,1,0,1,1],
+    [1,1,0,1,1,0,1,1],
+    [1,1,0,0,0,0,1,1],
+    [0,1,1,1,1,1,1,0],
+    [0,0,1,1,1,1,0,0],
+  ];
+  const MAX_ERRORS=10;
+
+  // cellState: 0 empty, 1 filled(correct), 2 mark X, 3 error
+  let cells=[];   // DOM refs
+  let state=[];   // int state per cell
+  let mode='fill';
+  let errors=0;
+  let status='Playing';
+
+  const boardEl=document.getElementById('board');
+  const errNEl=document.getElementById('err-n');
+  const statusWordEl=document.getElementById('status-word');
+  const btnFill=document.getElementById('btn-fill');
+  const btnMark=document.getElementById('btn-mark');
+  const btnRestart=document.getElementById('restart');
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cells=[];
+    // header row with column clues
+    const thead=document.createElement('tr');
+    const corner=document.createElement('td');
+    corner.className='corner';
+    thead.appendChild(corner);
+    for(let c=0;c<N;c++){
+      const td=document.createElement('td');
+      td.className='cclue';
+      td.setAttribute('data-col-clue',COL_CLUES[c].join(','));
+      COL_CLUES[c].forEach(v=>{
+        const s=document.createElement('span'); s.textContent=v; td.appendChild(s);
+      });
+      thead.appendChild(td);
+    }
+    boardEl.appendChild(thead);
+
+    for(let r=0;r<N;r++){
+      const tr=document.createElement('tr');
+      const rc=document.createElement('td');
+      rc.className='rclue';
+      rc.setAttribute('data-row-clue',ROW_CLUES[r].join(','));
+      rc.textContent=ROW_CLUES[r].join(' ');
+      tr.appendChild(rc);
+      const rowRefs=[];
+      for(let c=0;c<N;c++){
+        const td=document.createElement('td');
+        td.className='cell';
+        td.setAttribute('data-row',r);
+        td.setAttribute('data-col',c);
+        td.setAttribute('data-state','empty');
+        td.addEventListener('click',()=>onCellClick(r,c));
+        tr.appendChild(td);
+        rowRefs.push(td);
+      }
+      boardEl.appendChild(tr);
+      cells.push(rowRefs);
+    }
+  }
+
+  function reset(){
+    state=[];
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++) row.push(0);
+      state.push(row);
+    }
+    errors=0;
+    status='Playing';
+    mode='fill';
+    render();
+  }
+
+  function isLocked(){ return status!=='Playing'; }
+
+  function onCellClick(r,c){
+    if(isLocked()) return;
+    const st=state[r][c];
+    if(mode==='fill'){
+      if(st===0){
+        if(SOL[r][c]===1){ state[r][c]=1; }
+        else { state[r][c]=3; errors++; }
+      } else if(st===1){
+        state[r][c]=0;         // toggle off correct fill
+      } else if(st===2){
+        // clicking a marked cell in fill mode: treat as fill attempt
+        if(SOL[r][c]===1){ state[r][c]=1; }
+        else { state[r][c]=3; errors++; }
+      } else if(st===3){
+        // error cell already; leave as is (locked visually until game over/restart)
+      }
+    } else { // mark mode
+      if(st===0){ state[r][c]=2; }
+      else if(st===2){ state[r][c]=0; }
+      // marking never touches filled/error cells beyond toggling empties
+    }
+    evaluate();
+    render();
+  }
+
+  function evaluate(){
+    if(errors>=MAX_ERRORS){ status='Game Over'; return; }
+    // solved if every picture cell is filled
+    let solved=true;
+    for(let r=0;r<N && solved;r++)
+      for(let c=0;c<N;c++)
+        if(SOL[r][c]===1 && state[r][c]!==1){ solved=false; break; }
+    if(solved) status='Solved';
+  }
+
+  function render(){
+    const locked=isLocked();
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const el=cells[r][c];
+        const st=state[r][c];
+        el.classList.remove('fill','error','mark','locked');
+        let name='empty';
+        if(st===1){ el.classList.add('fill'); name='filled'; }
+        else if(st===2){ el.classList.add('mark'); el.textContent='X'; name='marked'; }
+        else if(st===3){ el.classList.add('error'); el.textContent='!'; name='error'; }
+        if(st!==2 && st!==3) el.textContent='';
+        if(locked) el.classList.add('locked');
+        el.setAttribute('data-state',name);
+      }
+    }
+    errNEl.textContent=errors;
+    statusWordEl.textContent=status;
+    btnFill.classList.toggle('selected',mode==='fill');
+    btnMark.classList.toggle('selected',mode==='mark');
+    updateGameState();
+  }
+
+  function updateGameState(){
+    const board=[];
+    const marks=[];
+    const errs=[];
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){
+        const st=state[r][c];
+        row.push(st===1?1:0);
+        if(st===2) marks.push({row:r,col:c});
+        if(st===3) errs.push({row:r,col:c});
+      }
+      board.push(row);
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      rowClues:ROW_CLUES, colClues:COL_CLUES,
+      solution:SOL,
+      board:board,
+      marks:marks,
+      errorCells:errs,
+      errors:errors,
+      maxErrors:MAX_ERRORS,
+      mode:mode,
+      status:status,
+      locked:isLocked()
+    };
+  }
+
+  btnFill.addEventListener('click',()=>{ mode='fill'; render(); });
+  btnMark.addEventListener('click',()=>{ mode='mark'; render(); });
+  btnRestart.addEventListener('click',()=>{ reset(); });
+
+  buildBoard();
+  reset();
+})();
+</script>
+</body>
+</html>

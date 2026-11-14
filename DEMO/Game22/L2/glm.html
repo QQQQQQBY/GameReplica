@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Binairo</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1280px;
+    height: 720px;
+    background: #eef2f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    overflow: hidden;
+  }
+  body { position: relative; }
+
+  /* Board outer frame matches original border color/position */
+  .board {
+    position: absolute;
+    /* 6 cells * 63 = 378; shared 1px lines */
+    width: 378px;
+    height: 378px;
+    left: 204px;
+    top: 196px;
+    display: grid;
+    grid-template-columns: repeat(6, 63px);
+    grid-template-rows: repeat(6, 63px);
+    /* The thin dark grid lines between cells */
+    background: #64748b;
+    gap: 1px;
+    padding: 1px;
+    border: 1px solid #64748b;
+  }
+
+  .cell {
+    width: 63px;
+    height: 63px;
+    background: #f4f7fb;       /* empty/player cell background */
+    position: relative;
+    cursor: pointer;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  /* Locked (given) cells have a distinct light-gray background */
+  .cell.locked {
+    background: #d8e0eb;
+  }
+  /* Leaf container: white inset area inside the cell */
+  .leaf-inner {
+    position: absolute;
+    left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    width: 42px;
+    height: 42px;
+    background: #ffffff;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .leaf-inner svg { width: 36px; height: 36px; display: block; }
+  /* Fill block: dark rounded square inside the cell */
+  .fill-block {
+    position: absolute;
+    left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    width: 42px;
+    height: 42px;
+    background: #111827;
+    border-radius: 6px;
+  }
+
+  /* Reset button top-right */
+  .reset-btn {
+    position: absolute;
+    left: 998px;
+    top: 144px;
+    width: 76px;
+    height: 38px;
+    background: #243b53;
+    border: none;
+    border-radius: 7px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .reset-btn svg { width: 24px; height: 24px; display: block; }
+</style>
+</head>
+<body>
+
+<div class="board" id="board"></div>
+
+<button class="reset-btn" id="resetBtn" title="Reset">
+  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round"/>
+    <path d="M19.5 4v4.2h-4.2" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M4.5 12a7.5 7.5 0 0 1 1.9-4.95" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round" opacity="0"/>
+  </svg>
+</button>
+
+<script>
+(function () {
+  // Leaf icon SVG: vertical symmetric capsule/leaf with central vein
+  const LEAF_SVG = '<svg viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg">'
+    + '<path d="M18 3 C 11 3, 6 8, 6 18 C 6 28, 11 33, 18 33 C 25 33, 30 28, 30 18 C 30 8, 25 3, 18 3 Z" '
+    + 'fill="#111827"/>'
+    + '<path d="M18 7 C 18 7, 14 12, 14 18 C 14 24, 18 29, 18 29 C 18 29, 22 24, 22 18 C 22 12, 18 7, 18 7 Z" '
+    + 'fill="#111827" opacity="0.7"/>'
+    + '<rect x="17" y="6" width="2" height="24" rx="1" fill="#ffffff" opacity="0.35"/>'
+    + '</svg>';
+
+  // Initial given (locked) cells: 'leaf' or 'fill'
+  const GIVENS = {
+    '0,2': 'fill',
+    '2,1': 'fill', '2,3': 'fill', '2,4': 'fill',
+    '3,5': 'fill',
+    '0,0': 'leaf', '0,1': 'leaf', '0,4': 'leaf',
+    '1,3': 'leaf',
+    '2,5': 'leaf',
+    '4,2': 'leaf', '4,4': 'leaf', '4,5': 'leaf',
+    '5,5': 'leaf',
+  };
+
+  const ROWS = 6, COLS = 6;
+  // state[r][c] = 0 (empty), 1 (leaf), 2 (fill)
+  let state = [];
+  let locked = [];
+  let solved = false;
+
+  function initState() {
+    state = [];
+    locked = [];
+    for (let r = 0; r < ROWS; r++) {
+      state.push([]);
+      locked.push([]);
+      for (let c = 0; c < COLS; c++) {
+        const g = GIVENS[r + ',' + c];
+        if (g === 'leaf') { state[r].push(1); locked[r].push(true); }
+        else if (g === 'fill') { state[r].push(2); locked[r].push(true); }
+        else { state[r].push(0); locked[r].push(false); }
+      }
+    }
+    solved = false;
+  }
+
+  const board = document.getElementById('board');
+  const cellEls = [];
+
+  function buildBoard() {
+    board.innerHTML = '';
+    cellEls.length = 0;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const el = document.createElement('div');
+        el.className = 'cell';
+        el.dataset.row = r;
+        el.dataset.col = c;
+        el.addEventListener('click', onCellClick);
+        el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+        board.appendChild(el);
+        cellEls.push(el);
+      }
+    }
+  }
+
+  function renderCell(r, c) {
+    const el = cellEls[r * COLS + c];
+    const s = state[r][c];
+    const isLocked = locked[r][c];
+    el.innerHTML = '';
+    if (isLocked) { el.classList.add('locked'); } else { el.classList.remove('locked'); }
+    el.style.background = isLocked ? '#d8e0eb' : '#f4f7fb';
+    if (s === 1) {
+      const inner = document.createElement('div');
+      inner.className = 'leaf-inner';
+      inner.innerHTML = LEAF_SVG;
+      el.appendChild(inner);
+      el.dataset.state = 'leaf';
+    } else if (s === 2) {
+      const blk = document.createElement('div');
+      blk.className = 'fill-block';
+      el.appendChild(blk);
+      el.dataset.state = 'fill';
+    } else {
+      el.dataset.state = 'empty';
+    }
+  }
+
+  function renderAll() {
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        renderCell(r, c);
+  }
+
+  function onCellClick(e) {
+    const r = parseInt(e.currentTarget.dataset.row, 10);
+    const c = parseInt(e.currentTarget.dataset.col, 10);
+    if (locked[r][c]) return; // locked cells do not change
+    // cycle empty(0)->leaf(1)->fill(2)->empty(0)
+    state[r][c] = (state[r][c] + 1) % 3;
+    renderCell(r, c);
+    checkSolved();
+    updateGameState();
+  }
+
+  function checkSolved() {
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (state[r][c] === 0) { solved = false; return; }
+    // counts
+    for (let r = 0; r < ROWS; r++) {
+      let fill = 0, leaf = 0;
+      for (let c = 0; c < COLS; c++) { if (state[r][c] === 2) fill++; else leaf++; }
+      if (fill !== 3 || leaf !== 3) { solved = false; return; }
+    }
+    for (let c = 0; c < COLS; c++) {
+      let fill = 0, leaf = 0;
+      for (let r = 0; r < ROWS; r++) { if (state[r][c] === 2) fill++; else leaf++; }
+      if (fill !== 3 || leaf !== 3) { solved = false; return; }
+    }
+    // no 3 consecutive
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c + 2 < COLS; c++)
+        if (state[r][c] === state[r][c+1] && state[r][c+1] === state[r][c+2]) { solved = false; return; }
+    for (let c = 0; c < COLS; c++)
+      for (let r = 0; r + 2 < ROWS; r++)
+        if (state[r][c] === state[r+1][c] && state[r+1][c] === state[r+2][c]) { solved = false; return; }
+    solved = true;
+    return true;
+  }
+
+  function updateGameState() {
+    const cells = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        cells.push({
+          row: r, col: c,
+          state: state[r][c] === 0 ? 'empty' : (state[r][c] === 1 ? 'leaf' : 'fill'),
+          locked: !!locked[r][c]
+        });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      cells: cells,
+      solved: solved
+    };
+  }
+
+  document.getElementById('resetBtn').addEventListener('click', function () {
+    initState();
+    renderAll();
+    updateGameState();
+  });
+
+  // init
+  initState();
+  buildBoard();
+  renderAll();
+  updateGameState();
+})();
+</script>
+
+</body>
+</html>

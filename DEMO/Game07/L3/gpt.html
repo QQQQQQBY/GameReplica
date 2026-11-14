@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game 7 - Level 3 Replica</title>
+<style>
+  :root{
+    --page:#eef1f4;
+    --cell:#dfe4ea;
+    --ink:#1a1d22;
+    --ink2:#33383f;
+    --blue:#2b6cb0;
+    --purple:#8b5cf6;
+    --green:#1f9d55;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;background:var(--page);font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);user-select:none;}
+  .stage{position:relative;width:1280px;height:720px;margin:0 auto;background:var(--page);overflow:hidden;}
+  .title{position:absolute;top:18px;left:0;width:100%;text-align:center;font-size:31px;line-height:32px;font-weight:800;color:var(--blue);letter-spacing:.2px;}
+  .level-pill{position:absolute;top:48px;left:50%;transform:translateX(-50%);height:30px;min-width:132px;border-radius:18px;background:white;box-shadow:0 1px 0 rgba(0,0,0,.10),0 2px 8px rgba(0,0,0,.05);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;color:#2b2f36;}
+  .hint{position:absolute;top:93px;left:0;width:100%;text-align:center;font-size:16px;font-weight:700;color:#2b2f36;letter-spacing:.03em;}
+  .reset{position:absolute;top:89px;left:748px;border:0;background:white;border-radius:18px;height:32px;padding:0 18px;font-size:14px;font-weight:800;color:#2b2f36;box-shadow:0 1px 0 rgba(0,0,0,.10),0 2px 8px rgba(0,0,0,.05);cursor:pointer;}
+  .reset:active{transform:translateY(1px)}
+  .board{position:absolute;left:360px;top:143px;width:560px;height:560px;}
+  .cells,.bridges,.islands{position:absolute;inset:0;}
+  .cell{position:absolute;width:80px;height:80px;background:var(--cell);border:0;}
+  .bridge{position:absolute;z-index:2;pointer-events:none;}
+  .bridge .line{position:absolute;background:#33383f;border-radius:1px;box-shadow:0 0 0 1px rgba(0,0,0,.02);}
+  .bridge.h{height:28px;transform:translateY(-14px);}
+  .bridge.h .line{height:6px;left:0;right:0;top:11px;}
+  .bridge.h.double .line:first-child{top:7px;}
+  .bridge.h.double .line:last-child{top:16px;}
+  .bridge.v{width:28px;transform:translateX(-14px);}
+  .bridge.v .line{width:6px;top:0;bottom:0;left:11px;}
+  .bridge.v.double .line:first-child{left:7px;}
+  .bridge.v.double .line:last-child{left:16px;}
+  .island{position:absolute;z-index:5;width:68px;height:68px;border:6px solid #2b2f36;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;font-size:31px;font-weight:900;line-height:1;color:#1a1d22;cursor:pointer;box-shadow:0 1px 0 rgba(0,0,0,.16);}
+  .island.purple{background:var(--purple);}
+  .island.purple::before{content:"";position:absolute;inset:10px;border-radius:50%;background:white;}
+  .island span{position:relative;z-index:1;transform:translateY(-1px);}
+  .island.selected{border-color:#2b6cb0;color:#2b6cb0;}
+  .island.selected span{color:#2b6cb0;}
+  .island.complete:not(.purple) span{color:var(--green);}
+  .island.complete:not(.purple){border-color:#2b2f36;}
+  .island.over span{color:#b91c1c;}
+  .status{position:absolute;top:100px;left:340px;width:180px;text-align:left;font-size:13px;font-weight:800;color:#1f9d55;opacity:0;transition:opacity .08s linear;}
+  .status.show{opacity:0;}
+</style>
+</head>
+<body>
+<div class="stage" id="game">
+  <div class="title">Game 7</div>
+  <div class="level-pill">Level 3</div>
+  <div class="hint">Connect matching islands with bridges</div>
+  <button class="reset" type="button" id="resetBtn">Reset</button>
+  <div class="status" id="statusText">Complete!</div>
+  <div class="board" id="board">
+    <div class="cells" id="cells"></div>
+    <div class="bridges" id="bridges"></div>
+    <div class="islands" id="islands"></div>
+  </div>
+</div>
+<script>
+(function(){
+  const rows=7, cols=7, size=80, islandSize=68;
+  const islandDefs=[
+    {id:'A',row:0,col:0,target:4,purple:true},
+    {id:'B',row:0,col:4,target:4,purple:true},
+    {id:'C',row:3,col:0,target:6,purple:true},
+    {id:'D',row:3,col:4,target:7,purple:true},
+    {id:'E',row:3,col:6,target:3,purple:false},
+    {id:'F',row:5,col:1,target:2,purple:false},
+    {id:'G',row:5,col:4,target:6,purple:false},
+    {id:'H',row:5,col:6,target:4,purple:false},
+    {id:'I',row:6,col:0,target:2,purple:false}
+  ];
+  const cellsEl=document.getElementById('cells');
+  const bridgesEl=document.getElementById('bridges');
+  const islandsEl=document.getElementById('islands');
+  const statusText=document.getElementById('statusText');
+  const byId=Object.fromEntries(islandDefs.map(d=>[d.id,d]));
+  let selected=null;
+  let bridges={};
+
+  function keyFor(a,b){return [a,b].sort().join('-');}
+  function islandAt(row,col){return islandDefs.find(i=>i.row===row&&i.col===col);}
+  function clear(){bridges={};selected=null;render();}
+  function makeCells(){
+    cellsEl.innerHTML='';
+    for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+      const d=document.createElement('div');
+      d.className='cell'; d.dataset.row=r; d.dataset.col=c;
+      d.style.left=(c*size)+'px'; d.style.top=(r*size)+'px';
+      d.addEventListener('click',()=>{selected=null;render();});
+      cellsEl.appendChild(d);
+    }
+  }
+  function pathClear(a,b){
+    const A=byId[a], B=byId[b];
+    if(A.row!==B.row && A.col!==B.col) return false;
+    if(A.row===B.row){
+      const min=Math.min(A.col,B.col), max=Math.max(A.col,B.col);
+      for(let c=min+1;c<max;c++) if(islandAt(A.row,c)) return false;
+      // no perpendicular bridge already crossing the row corridor
+      for(const [k,count] of Object.entries(bridges)){
+        if(!count) continue;
+        const [x,y]=k.split('-'); const X=byId[x], Y=byId[y];
+        if(X.col===Y.col){
+          const col=X.col, r1=Math.min(X.row,Y.row), r2=Math.max(X.row,Y.row);
+          if(col>min && col<max && A.row>r1 && A.row<r2) return false;
+        }
+      }
+    }else{
+      const min=Math.min(A.row,B.row), max=Math.max(A.row,B.row);
+      for(let r=min+1;r<max;r++) if(islandAt(r,A.col)) return false;
+      for(const [k,count] of Object.entries(bridges)){
+        if(!count) continue;
+        const [x,y]=k.split('-'); const X=byId[x], Y=byId[y];
+        if(X.row===Y.row){
+          const row=X.row, c1=Math.min(X.col,Y.col), c2=Math.max(X.col,Y.col);
+          if(row>min && row<max && A.col>c1 && A.col<c2) return false;
+        }
+      }
+    }
+    return true;
+  }
+  function counts(){
+    const out=Object.fromEntries(islandDefs.map(i=>[i.id,0]));
+    for(const [k,n] of Object.entries(bridges)){
+      if(!n) continue;
+      const [a,b]=k.split('-'); out[a]+=n; out[b]+=n;
+    }
+    return out;
+  }
+  function connected(){
+    const keys=Object.entries(bridges).filter(([,n])=>n>0).map(([k])=>k.split('-'));
+    if(!keys.length) return false;
+    const seen=new Set([islandDefs[0].id]);
+    let changed=true;
+    while(changed){
+      changed=false;
+      keys.forEach(([a,b])=>{if(seen.has(a)&&!seen.has(b)){seen.add(b);changed=true;} if(seen.has(b)&&!seen.has(a)){seen.add(a);changed=true;}});
+    }
+    return seen.size===islandDefs.length;
+  }
+  function handleIsland(id,ev){
+    ev.stopPropagation();
+    if(selected===null){selected=id;render();return;}
+    if(selected===id){selected=null;render();return;}
+    if(pathClear(selected,id)){
+      const k=keyFor(selected,id);
+      bridges[k]=((bridges[k]||0)+1)%3;
+      if(!bridges[k]) delete bridges[k];
+      selected=null; render(); return;
+    }
+    selected=null; render();
+  }
+  function drawBridge(a,b,n){
+    const A=byId[a], B=byId[b];
+    const div=document.createElement('div');
+    div.className='bridge '+(A.row===B.row?'h':'v')+(n===2?' double':' single');
+    const x1=A.col*size+size/2, y1=A.row*size+size/2;
+    const x2=B.col*size+size/2, y2=B.row*size+size/2;
+    if(A.row===B.row){
+      const left=Math.min(x1,x2)+islandSize/2+6;
+      const right=Math.max(x1,x2)-islandSize/2-6;
+      div.style.left=left+'px'; div.style.top=y1+'px'; div.style.width=(right-left)+'px';
+    }else{
+      const top=Math.min(y1,y2)+islandSize/2+6;
+      const bottom=Math.max(y1,y2)-islandSize/2-6;
+      div.style.left=x1+'px'; div.style.top=top+'px'; div.style.height=(bottom-top)+'px';
+    }
+    const l1=document.createElement('span'); l1.className='line'; div.appendChild(l1);
+    if(n===2){const l2=document.createElement('span'); l2.className='line'; div.appendChild(l2);}
+    div.dataset.from=a; div.dataset.to=b; div.dataset.count=n;
+    bridgesEl.appendChild(div);
+  }
+  function buildState(c,w){
+    const state={rows,cols,selectedIsland:selected,won:w,islands:[],bridges:[]};
+    islandDefs.forEach(d=>state.islands.push({id:d.id,row:d.row,col:d.col,target:d.target,current:c[d.id],complete:c[d.id]===d.target,over:c[d.id]>d.target,purple:d.purple,selected:selected===d.id}));
+    Object.entries(bridges).forEach(([k,n])=>{const [a,b]=k.split('-');state.bridges.push({from:a,to:b,count:n});});
+    return state;
+  }
+  function render(){
+    bridgesEl.innerHTML=''; islandsEl.innerHTML='';
+    Object.entries(bridges).forEach(([k,n])=>{if(n){const [a,b]=k.split('-');drawBridge(a,b,n);}});
+    const c=counts();
+    const won=islandDefs.every(d=>c[d.id]===d.target) && connected();
+    islandDefs.forEach(d=>{
+      const el=document.createElement('button');
+      el.type='button'; el.className='island '+(d.purple?'purple':'plain')+(selected===d.id?' selected':'')+(c[d.id]===d.target?' complete':'')+(c[d.id]>d.target?' over':'');
+      el.style.left=(d.col*size+6)+'px'; el.style.top=(d.row*size+6)+'px';
+      el.dataset.id=d.id; el.dataset.row=d.row; el.dataset.col=d.col; el.dataset.target=d.target; el.dataset.current=c[d.id]; el.dataset.selected=selected===d.id; el.dataset.complete=c[d.id]===d.target;
+      el.innerHTML='<span>'+d.target+'</span>';
+      el.addEventListener('click',ev=>handleIsland(d.id,ev));
+      islandsEl.appendChild(el);
+    });
+    statusText.classList.toggle('show',won);
+    window.__GAME_STATE__=buildState(c,won);
+  }
+  document.getElementById('resetBtn').addEventListener('click',clear);
+  makeCells(); render();
+})();
+</script>
+</body>
+</html>

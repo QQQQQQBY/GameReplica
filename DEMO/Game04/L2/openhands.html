@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game 4-2</title>
+<style>
+  :root{
+    --page-bg1:#0f151a; --page-bg2:#171f27;
+    --panel:#28333d; --panel-border:#333f4a;
+    --tile-off:#27323c; --tile-off2:#2e3a45;
+    --btn:#20272e; --btn-border:#39434d; --txt:#e8edf1; --muted:#8a97a3;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:linear-gradient(135deg,var(--page-bg1),var(--page-bg2));
+    color:var(--txt); min-height:100vh; display:flex; justify-content:center;
+    padding:36px 16px;
+  }
+  .wrap{width:540px; max-width:100%;}
+  header{display:flex; align-items:center; justify-content:space-between; margin-bottom:22px;}
+  h1{font-size:44px; font-weight:600; margin:0; letter-spacing:.5px;}
+  .btns{display:flex; gap:12px;}
+  button{
+    background:var(--btn); color:var(--txt); border:1px solid var(--btn-border);
+    border-radius:10px; padding:12px 20px; font-size:16px; cursor:pointer;
+    transition:background .12s, color .12s, border-color .12s;
+  }
+  button:hover:not(:disabled){background:#2a323a;}
+  button:disabled{color:#5a656f; border-color:#2a333b; background:#1a2228; cursor:default;}
+  .board{
+    background:var(--panel); border:1px solid var(--panel-border);
+    border-radius:16px; padding:16px;
+    display:grid; grid-template-columns:repeat(5,1fr); gap:12px;
+  }
+  .tile{
+    aspect-ratio:1/1; border-radius:12px; cursor:pointer; position:relative;
+    background:linear-gradient(160deg,var(--tile-off2),var(--tile-off));
+    transition:transform .1s, filter .12s, box-shadow .12s, background .12s;
+  }
+  .tile.on{
+    background:radial-gradient(circle at 50% 42%, #f2c24a 0%, #e6a824 46%, #d4901d 100%);
+  }
+  .tile.on::before{
+    content:""; position:absolute; left:50%; top:44%; transform:translate(-50%,-50%);
+    width:58%; height:58%; border-radius:50%; background:#ffd84d;
+  }
+  .tile.on::after{
+    content:""; position:absolute; left:50%; top:38%; transform:translate(-50%,-50%);
+    width:20%; height:20%; border-radius:50%; background:#fff0b0;
+  }
+  .board:not(.locked) .tile:hover{filter:brightness(1.12); transform:scale(1.02);}
+  .board.won .tile{box-shadow:inset 0 0 0 1px rgba(255,255,255,.20), 0 0 8px rgba(255,255,255,.12);}
+  .board.locked .tile{cursor:default;}
+  footer{
+    margin-top:20px; background:#1b232b; border:1px solid #2b343d; border-radius:12px;
+    padding:16px 20px; display:flex; justify-content:space-between; align-items:center;
+    font-size:17px; color:var(--muted);
+  }
+  footer b{color:var(--txt); font-weight:600;}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Game 4-2</h1>
+      <div class="btns">
+        <button id="undo" disabled>Undo</button>
+        <button id="restart">Restart</button>
+      </div>
+    </header>
+    <div class="board" id="board"></div>
+    <footer>
+      <span>Status: <b id="status">Playing</b></span>
+      <span>Moves: <b id="moves">0</b> / <b id="limit">20</b></span>
+    </footer>
+  </div>
+
+<script>
+(function(){
+  const ROWS=5, COLS=5, LIMIT=20;
+  // Observed initial lit cells (row,col), 0-based, top-left = (0,0).
+  const INITIAL_ON = [
+    [0,0],[0,1],[0,3],[0,4],
+    [1,0],[1,1],[1,2],[1,4],
+    [2,1],[2,2],[2,4],
+    [3,1],[3,3],[3,4],
+    [4,0],[4,4]
+  ];
+
+  // Toggle pattern for pressing each cell: list of affected cells.
+  // Standard plus (self + up/down/left/right, clipped), EXCEPT the special cell (2,0).
+  function plus(r,c){
+    const out=[];
+    [[0,0],[-1,0],[1,0],[0,-1],[0,1]].forEach(([dr,dc])=>{
+      const nr=r+dr,nc=c+dc;
+      if(nr>=0&&nr<ROWS&&nc>=0&&nc<COLS) out.push([nr,nc]);
+    });
+    return out;
+  }
+  function toggleGroup(r,c){
+    if(r===2 && c===0){
+      // Observed special behaviour: up, down, and the rest of the row to the right.
+      return [[1,0],[3,0],[2,2],[2,3],[2,4]];
+    }
+    return plus(r,c);
+  }
+
+  let grid, moves, status, history;
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const movesEl=document.getElementById('moves');
+  const undoBtn=document.getElementById('undo');
+  const restartBtn=document.getElementById('restart');
+  const tiles=[];
+
+  function buildTiles(){
+    boardEl.innerHTML='';
+    tiles.length=0;
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        const t=document.createElement('div');
+        t.className='tile';
+        t.dataset.row=r; t.dataset.col=c;
+        t.addEventListener('click',()=>press(r,c));
+        boardEl.appendChild(t);
+        row.push(t);
+      }
+      tiles.push(row);
+    }
+  }
+
+  function init(){
+    grid=Array.from({length:ROWS},()=>Array(COLS).fill(0));
+    INITIAL_ON.forEach(([r,c])=>{grid[r][c]=1;});
+    moves=0; status='playing'; history=[];
+    render();
+  }
+
+  function allOff(){
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) if(grid[r][c]) return false;
+    return true;
+  }
+
+  function press(r,c){
+    if(status!=='playing') return;
+    history.push(grid.map(row=>row.slice()));
+    toggleGroup(r,c).forEach(([rr,cc])=>{ grid[rr][cc]^=1; });
+    moves++;
+    if(allOff()) status='won';
+    else if(moves>=LIMIT) status='failed';
+    render();
+  }
+
+  function undo(){
+    if(status!=='playing') return;
+    if(history.length===0) return;
+    grid=history.pop();
+    moves--;
+    render();
+  }
+
+  function restart(){ init(); }
+
+  function render(){
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++)
+      tiles[r][c].classList.toggle('on', !!grid[r][c]);
+    movesEl.textContent=moves;
+    statusEl.textContent = status==='won' ? 'You win!' : status==='failed' ? 'Failed' : 'Playing';
+    const locked = status!=='playing';
+    boardEl.classList.toggle('locked', locked);
+    boardEl.classList.toggle('won', status==='won');
+    undoBtn.disabled = locked || history.length===0;
+    updateState();
+  }
+
+  function updateState(){
+    window.__GAME_STATE__ = {
+      rows:ROWS, cols:COLS,
+      grid: grid.map(row=>row.slice()),
+      lit: (function(){const a=[];for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)if(grid[r][c])a.push({row:r,col:c});return a;})(),
+      moves:moves, limit:LIMIT,
+      status:status,             // 'playing' | 'won' | 'failed'
+      won: status==='won',
+      failed: status==='failed',
+      canUndo: !undoBtn.disabled
+    };
+  }
+
+  undoBtn.addEventListener('click',undo);
+  restartBtn.addEventListener('click',restart);
+
+  buildTiles();
+  init();
+})();
+</script>
+</body>
+</html>

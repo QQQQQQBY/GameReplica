@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game14-5</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1280px; height: 720px;
+    background: #eef1f4;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: #1f2733;
+    overflow: hidden;
+  }
+  #app { position: relative; width: 1280px; height: 720px; }
+
+  #title {
+    position: absolute; left: 250px; top: 195px;
+    font-size: 34px; font-weight: 700; color: #1a2330; letter-spacing: 0.5px;
+  }
+  #restart {
+    position: absolute; right: 356px; top: 190px;
+    background: #1f3245; color: #fff; border: none;
+    font-size: 16px; font-weight: 500;
+    padding: 12px 22px; border-radius: 8px; cursor: pointer;
+  }
+  #restart:hover { background: #2a415a; }
+
+  /* right status panel */
+  #panel {
+    position: absolute; left: 850px; top: 258px;
+    padding-left: 22px; border-left: 1px solid #d3dae2;
+    width: 260px;
+  }
+  .lbl { font-size: 12px; letter-spacing: 1px; color: #8a95a3; font-weight: 600; }
+  #status-text { font-size: 30px; font-weight: 700; margin: 4px 0 22px; color: #1a2330; }
+  #moves-text { font-size: 28px; font-weight: 400; margin-top: 4px; }
+  #msg { margin-top: 12px; font-size: 14px; color: #c0392b; min-height: 18px; }
+
+  /* jugs row */
+  #jugs {
+    position: absolute; left: 250px; top: 270px;
+    display: flex; align-items: flex-end; gap: 28px;
+  }
+  .jug-wrap { display: flex; flex-direction: column; align-items: center; }
+  .jug-label { font-size: 13px; color: #7c8593; margin-bottom: 6px; }
+  .jug {
+    position: relative; width: 74px;
+    border: 1.5px solid #c3ccd6;
+    border-top: none;
+    border-radius: 4px 4px 16px 16px;
+    background: #fbfcfd;
+    overflow: hidden;
+  }
+  /* water */
+  .water {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    background: #4b81bd;
+    transition: none;
+  }
+  /* grid lines */
+  .grid { position: absolute; left: 0; right: 0; top: 0; bottom: 0; pointer-events: none; }
+  .grid .line { position: absolute; left: 0; right: 0; height: 1px; background: rgba(150,165,185,0.18); }
+  /* amount number */
+  .amount {
+    position: absolute; top: 6px; left: 0; right: 0; text-align: center;
+    font-size: 18px; font-weight: 600; color: #2a3542; z-index: 3;
+  }
+  /* target marker */
+  .target {
+    position: absolute; left: 0; right: 0; height: 0;
+    border-top: 2px dashed #d98a20; z-index: 2;
+  }
+  .target .tnum {
+    position: absolute; right: 2px; top: -14px; font-size: 12px; color: #d98a20; font-weight: 600;
+  }
+  .jug.selected { border-color: #e0a53a; box-shadow: 0 0 0 2px #e0a53a inset; border-width: 2px; }
+
+  .btns { display: flex; gap: 6px; margin-top: 10px; }
+  .btns button {
+    background: #ffffff; border: 1px solid #d6dde4; color: #2a3542;
+    font-size: 13px; font-weight: 600; padding: 6px 10px; border-radius: 6px; cursor: pointer;
+  }
+  .btns button:hover:not(:disabled) { background: #f2f5f8; }
+  .btns button:disabled, #restart:disabled { opacity: 0.45; cursor: default; }
+  .jug.locked { cursor: default; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game14-5</div>
+  <button id="restart">Restart</button>
+
+  <div id="jugs"></div>
+
+  <div id="panel">
+    <div class="lbl">STATUS</div>
+    <div id="status-text">Playing</div>
+    <div class="lbl">MOVES</div>
+    <div id="moves-text">0 / 8</div>
+    <div id="msg"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  // ---- Level config (observed) ----
+  var CAPS = [9, 7, 4, 2];              // jug capacities L->R
+  var TARGETS = { 0: 8, 1: 3 };         // jug index -> target amount (only jug1 & jug2 marked)
+  var MAX_MOVES = 8;
+  var UNIT_PX = 20;                     // pixel height per liter (segment)
+
+  var state;
+  function initState() {
+    state = {
+      caps: CAPS.slice(),
+      amounts: [0, 0, 0, 0],
+      targets: { jug1: TARGETS[0], jug2: TARGETS[1] },
+      moves: 0,
+      maxMoves: MAX_MOVES,
+      selected: null,   // index of selected source jug or null
+      status: 'playing', // 'playing' | 'solved' | 'gameover'
+      won: false,
+      invalid: false
+    };
+  }
+
+  var jugsEl = document.getElementById('jugs');
+  var statusText = document.getElementById('status-text');
+  var movesText = document.getElementById('moves-text');
+  var msgEl = document.getElementById('msg');
+  var restartBtn = document.getElementById('restart');
+
+  // build jug DOM once
+  var jugNodes = [];
+  function buildJugs() {
+    jugsEl.innerHTML = '';
+    jugNodes = [];
+    for (var i = 0; i < CAPS.length; i++) {
+      (function(i){
+        var cap = CAPS[i];
+        var wrap = document.createElement('div');
+        wrap.className = 'jug-wrap';
+        wrap.setAttribute('data-jug', i);
+
+        var label = document.createElement('div');
+        label.className = 'jug-label';
+        label.textContent = 'Jug ' + (i+1) + ' · ' + cap + 'L';
+
+        var jug = document.createElement('div');
+        jug.className = 'jug';
+        jug.setAttribute('data-jug', i);
+        jug.setAttribute('data-cap', cap);
+        var hgt = cap * UNIT_PX;
+        jug.style.height = hgt + 'px';
+
+        var water = document.createElement('div');
+        water.className = 'water';
+        water.setAttribute('data-role', 'water');
+        water.style.height = '0px';
+
+        var grid = document.createElement('div');
+        grid.className = 'grid';
+        for (var g = 1; g < cap; g++) {
+          var ln = document.createElement('div');
+          ln.className = 'line';
+          ln.style.bottom = (g * UNIT_PX) + 'px';
+          grid.appendChild(ln);
+        }
+
+        var amount = document.createElement('div');
+        amount.className = 'amount';
+        amount.setAttribute('data-role', 'amount');
+        amount.textContent = '0';
+
+        jug.appendChild(water);
+        jug.appendChild(grid);
+
+        // target marker
+        if (TARGETS.hasOwnProperty(i)) {
+          var t = document.createElement('div');
+          t.className = 'target';
+          t.setAttribute('data-target', TARGETS[i]);
+          t.style.bottom = (TARGETS[i] * UNIT_PX) + 'px';
+          var tn = document.createElement('span');
+          tn.className = 'tnum';
+          tn.textContent = TARGETS[i];
+          t.appendChild(tn);
+          jug.appendChild(t);
+        }
+        jug.appendChild(amount);
+
+        jug.addEventListener('click', function(){ onJugClick(i); });
+
+        var btns = document.createElement('div');
+        btns.className = 'btns';
+        var fill = document.createElement('button');
+        fill.textContent = 'Fill';
+        fill.setAttribute('data-action', 'fill');
+        fill.addEventListener('click', function(e){ e.stopPropagation(); onFill(i); });
+        var empty = document.createElement('button');
+        empty.textContent = 'Empty';
+        empty.setAttribute('data-action', 'empty');
+        empty.addEventListener('click', function(e){ e.stopPropagation(); onEmpty(i); });
+        btns.appendChild(fill);
+        btns.appendChild(empty);
+
+        wrap.appendChild(label);
+        wrap.appendChild(jug);
+        wrap.appendChild(btns);
+        jugsEl.appendChild(wrap);
+
+        jugNodes.push({ wrap: wrap, jug: jug, water: water, amount: amount, fill: fill, empty: empty });
+      })(i);
+    }
+  }
+
+  function isLocked() { return state.status !== 'playing'; }
+
+  function showInvalid() {
+    state.invalid = true;
+    msgEl.textContent = 'Invalid move';
+    syncState();
+  }
+  function clearInvalid() {
+    state.invalid = false;
+    msgEl.textContent = '';
+  }
+
+  function afterValidMove() {
+    clearInvalid();
+    state.moves += 1;
+    checkEnd();
+    render();
+  }
+
+  function checkEnd() {
+    var solved = (state.amounts[0] === TARGETS[0]) && (state.amounts[1] === TARGETS[1]);
+    if (solved) {
+      state.status = 'solved';
+      state.won = true;
+      state.selected = null;
+    } else if (state.moves >= state.maxMoves) {
+      state.status = 'gameover';
+      state.selected = null;
+    }
+  }
+
+  function onFill(i) {
+    if (isLocked()) return;
+    if (state.amounts[i] >= state.caps[i]) { showInvalid(); return; }
+    state.amounts[i] = state.caps[i];
+    state.selected = null;
+    afterValidMove();
+  }
+
+  function onEmpty(i) {
+    if (isLocked()) return;
+    if (state.amounts[i] <= 0) { showInvalid(); return; }
+    state.amounts[i] = 0;
+    state.selected = null;
+    afterValidMove();
+  }
+
+  function onJugClick(i) {
+    if (isLocked()) return;
+    if (state.selected === null) {
+      // select as source only if it has water
+      if (state.amounts[i] > 0) {
+        state.selected = i;
+        clearInvalid();
+        render();
+      }
+      // clicking empty jug with nothing selected: no-op (no message, matches select attempt)
+      return;
+    }
+    // a source is selected
+    if (i === state.selected) {
+      // clicking same jug -> deselect
+      state.selected = null;
+      render();
+      return;
+    }
+    // pour from selected -> i
+    var src = state.selected;
+    var space = state.caps[i] - state.amounts[i];
+    if (state.amounts[src] <= 0 || space <= 0) {
+      state.selected = null;
+      showInvalid();
+      render();
+      return;
+    }
+    var amt = Math.min(state.amounts[src], space);
+    state.amounts[src] -= amt;
+    state.amounts[i] += amt;
+    state.selected = null;
+    afterValidMove();
+  }
+
+  restartBtn.addEventListener('click', function(){
+    initState();
+    render();
+    clearInvalid();
+  });
+
+  function render() {
+    // status
+    var st = 'Playing';
+    if (state.status === 'solved') st = 'Solved';
+    else if (state.status === 'gameover') st = 'Game Over';
+    statusText.textContent = st;
+    movesText.textContent = state.moves + ' / ' + state.maxMoves;
+
+    if (state.status === 'gameover') {
+      msgEl.textContent = 'Game Over';
+    } else if (state.invalid) {
+      msgEl.textContent = 'Invalid move';
+    } else {
+      msgEl.textContent = '';
+    }
+
+    var locked = isLocked();
+    for (var i = 0; i < jugNodes.length; i++) {
+      var n = jugNodes[i];
+      var amt = state.amounts[i];
+      n.water.style.height = (amt * UNIT_PX) + 'px';
+      n.amount.textContent = String(amt);
+      if (state.selected === i) n.jug.classList.add('selected');
+      else n.jug.classList.remove('selected');
+      if (locked) n.jug.classList.add('locked'); else n.jug.classList.remove('locked');
+      n.fill.disabled = locked;
+      n.empty.disabled = locked;
+    }
+    syncState();
+  }
+
+  function syncState() {
+    var jugs = [];
+    for (var i = 0; i < CAPS.length; i++) {
+      jugs.push({ index: i, capacity: state.caps[i], amount: state.amounts[i],
+                  target: (TARGETS.hasOwnProperty(i) ? TARGETS[i] : null),
+                  selected: state.selected === i });
+    }
+    window.__GAME_STATE__ = {
+      title: 'Game14-5',
+      caps: state.caps.slice(),
+      amounts: state.amounts.slice(),
+      jugs: jugs,
+      targets: { jug1: TARGETS[0], jug2: TARGETS[1] },
+      selected: state.selected,
+      moves: state.moves,
+      maxMoves: state.maxMoves,
+      status: state.status,           // 'playing' | 'solved' | 'gameover'
+      won: state.status === 'solved',
+      gameOver: state.status === 'gameover',
+      invalid: state.invalid
+    };
+  }
+
+  // init
+  initState();
+  buildJugs();
+  render();
+})();
+</script>
+</body>
+</html>

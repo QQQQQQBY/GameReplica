@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Puzzler</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #f4f6f8;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+  #app {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+    margin: 0 auto;
+    background: #f4f6f8;
+    overflow: hidden;
+  }
+  #stage {
+    position: absolute;
+    left: 0; top: 0;
+    width: 1280px;
+    height: 720px;
+    transition: transform 0.05s linear;
+  }
+  #title {
+    position: absolute;
+    left: 134px;
+    top: 32px;
+    font-size: 22px;
+    font-weight: 700;
+    color: #2f4055;
+    letter-spacing: 0.2px;
+    z-index: 5;
+  }
+  #menu-btn {
+    position: absolute;
+    right: 120px;
+    top: 24px;
+    width: 86px;
+    height: 40px;
+    border: none;
+    border-radius: 20px;
+    background: #263b55;
+    color: #e8eef4;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    z-index: 5;
+  }
+  #menu-btn:hover { filter: brightness(1.08); }
+
+  /* white content panel */
+  #panel {
+    position: absolute;
+    left: 120px;
+    top: 72px;
+    width: 680px;
+    height: 620px;
+    background: #ffffff;
+    border-radius: 4px;
+  }
+
+  /* bracket structure container */
+  #bracket {
+    position: absolute;
+    left: 0; top: 0;
+    width: 1280px;
+    height: 720px;
+  }
+
+  .pill {
+    position: absolute;
+    background: #8ea0b5;
+    border: 2px solid #2f4055;
+    border-radius: 999px;
+    height: 24px;
+    z-index: 2;
+  }
+  .connector-v {
+    position: absolute;
+    background: #8ea0b5;
+    width: 22px;
+    z-index: 1;
+  }
+  .connector-h {
+    position: absolute;
+    background: #8ea0b5;
+    height: 22px;
+    z-index: 1;
+  }
+
+  .node {
+    position: absolute;
+    width: 20px;
+    height: 20px;
+    margin-left: -10px;
+    margin-top: -10px;
+    border-radius: 50%;
+    border: 2.5px solid #2f4055;
+    background: #ffffff;
+    cursor: pointer;
+    z-index: 4;
+    box-sizing: border-box;
+  }
+  .node.filled {
+    background: #111827;
+    border-color: #111827;
+  }
+  .node:hover:not(.filled) {
+    box-shadow: 0 0 0 2px rgba(49, 101, 208, 0.35);
+  }
+
+  /* right sidebar */
+  #sidebar {
+    position: absolute;
+    left: 820px;
+    top: 80px;
+    width: 200px;
+    z-index: 5;
+    color: #2f4055;
+  }
+  #sidebar .section-label {
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 6px;
+    color: #3a4a5e;
+  }
+  #sidebar .section-title {
+    font-size: 18px;
+    font-weight: 700;
+    margin-bottom: 14px;
+    color: #2f4055;
+  }
+  #sidebar .color-item {
+    font-size: 13px;
+    line-height: 1.7;
+    color: #2f4055;
+    padding: 1px 4px;
+    border-radius: 3px;
+    cursor: default;
+  }
+  #sidebar .color-item.selected {
+    background: #3165d0;
+    color: #ffffff;
+  }
+
+  #right-labels {
+    position: absolute;
+    left: 1095px;
+    top: 160px;
+    width: 60px;
+    z-index: 5;
+    color: #2f4055;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.9;
+  }
+  #right-labels .rl {
+    min-height: 28px;
+    padding: 2px 0;
+  }
+  #right-labels .rl.selected {
+    background: #3165d0;
+    color: #fff;
+    border-radius: 3px;
+    padding: 2px 4px;
+  }
+
+  #status-bar {
+    position: absolute;
+    left: 820px;
+    top: 48px;
+    font-size: 12px;
+    color: #5a6a7a;
+    z-index: 5;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <div id="title">Puzzler</div>
+    <button id="menu-btn" type="button">Menu</button>
+    <div id="status-bar">Status</div>
+    <div id="panel"></div>
+    <div id="bracket"></div>
+    <div id="sidebar">
+      <div class="section-title">Puzzle</div>
+      <div id="color-list"></div>
+    </div>
+    <div id="right-labels"></div>
+  </div>
+</div>
+<script>
+(function () {
+  // Viewport / stage
+  const STAGE_W = 1280, STAGE_H = 720;
+  const CX = 459; // symmetry centerline
+
+  // Pill geometry (y center, half-height handled by CSS height 24)
+  // Each entry: { y, lefts: [{x,w}], rights derived by mirror }
+  // From observation (inner solid runs, border adds ~2px each side)
+  const PILL_H = 24;
+  const BORDER = 2;
+  // Observed solid interior ranges; convert to outer box with border
+  const pillRows = [
+    // y, segments as [x0, x1] interiors
+    { y: 150, segs: [[219, 439], [478, 698]] },
+    { y: 225, segs: [[189, 210], [297, 439], [478, 620], [707, 728]] },
+    { y: 305, segs: [[189, 210], [266, 288], [374, 439], [478, 543], [629, 651], [707, 728]] },
+    { y: 408, segs: [[219, 258], [297, 335], [582, 620], [659, 698]] },
+    { y: 510, segs: [[189, 210], [266, 288], [374, 439], [478, 543], [629, 651], [707, 728]] },
+    { y: 590, segs: [[189, 210], [297, 439], [478, 620], [707, 728]] },
+    { y: 665, segs: [[219, 439], [478, 698]] },
+  ];
+
+  // Vertical connectors: x center of 22px bars
+  const V_CONN = [
+    // outer long rails
+    { x: 199.5, y0: 162, y1: 652 },
+    { x: 717.5, y0: 162, y1: 652 },
+    // mid rails
+    { x: 277, y0: 240, y1: 575 },
+    { x: 640, y0: 240, y1: 575 },
+  ];
+
+  // Horizontal connector stubs (between pills / toward center)
+  // Approximate from structure
+  const H_CONN = [
+    // top center gap bridge area - thin links around nodes
+    { x0: 440, x1: 478, y: 150 },
+    { x0: 440, x1: 478, y: 225 },
+    { x0: 440, x1: 478, y: 305 },
+    { x0: 440, x1: 478, y: 510 },
+    { x0: 440, x1: 478, y: 590 },
+    { x0: 440, x1: 478, y: 665 },
+    // links near mid leaves
+    { x0: 335, x1: 374, y: 408 },
+    { x0: 543, x1: 582, y: 408 },
+  ];
+
+  // Fillable nodes — confirmed + symmetric completion
+  // radius ~10, center coords
+  const NODE_DEFS = [
+    // top row
+    { id: 'n_tl', x: 200, y: 149 },
+    { id: 'n_tc', x: 459, y: 149 },
+    { id: 'n_tr', x: 718, y: 149 },
+    // upper mid
+    { id: 'n_umc', x: 459, y: 225 },
+    // short-1 row
+    { id: 'n_s1l', x: 355, y: 304 },
+    { id: 'n_s1c', x: 459, y: 304 },
+    { id: 'n_s1r', x: 563, y: 304 },
+    // leaf mid row
+    { id: 'n_ml', x: 278, y: 408 },
+    { id: 'n_mc', x: 459, y: 408 },
+    { id: 'n_mr', x: 563, y: 408 },
+    { id: 'n_mll', x: 239, y: 408 },
+    { id: 'n_mlr', x: 317, y: 408 },
+    { id: 'n_mrl', x: 600, y: 408 },
+    { id: 'n_mrr', x: 679, y: 408 },
+    // short-2 row
+    { id: 'n_s2l', x: 355, y: 512 },
+    { id: 'n_s2c', x: 459, y: 512 },
+    { id: 'n_s2r', x: 563, y: 512 },
+    // lower mid
+    { id: 'n_lml', x: 278, y: 589 },
+    { id: 'n_lmc', x: 459, y: 589 },
+    { id: 'n_lmr', x: 640, y: 589 },
+    // bottom row
+    { id: 'n_bl', x: 200, y: 667 },
+    { id: 'n_bc', x: 459, y: 667 },
+    { id: 'n_br', x: 718, y: 667 },
+  ];
+
+  // Dedupe by proximity
+  function uniqueNodes(defs) {
+    const out = [];
+    for (const d of defs) {
+      if (out.some(o => Math.hypot(o.x - d.x, o.y - d.y) < 12)) continue;
+      out.push(d);
+    }
+    return out;
+  }
+  const NODES = uniqueNodes(NODE_DEFS);
+
+  const COLORS = [
+    'Cyan',
+    'Pink',
+    'Blue Violet',
+    'Blue Violet',
+    'Blue Violet',
+    'Blue Violet',
+  ];
+  const RIGHT_LABELS = ['Black', 'White', '9', '9', '0', '0'];
+
+  // State
+  const filled = {};
+  NODES.forEach(n => { filled[n.id] = false; });
+  let scrollY = 0;
+  let selectedColor = null;
+  let selectedRight = null;
+
+  const bracketEl = document.getElementById('bracket');
+  const stageEl = document.getElementById('stage');
+  const colorListEl = document.getElementById('color-list');
+  const rightLabelsEl = document.getElementById('right-labels');
+
+  function buildPills() {
+    pillRows.forEach((row, ri) => {
+      row.segs.forEach((seg, si) => {
+        const [x0, x1] = seg;
+        const el = document.createElement('div');
+        el.className = 'pill';
+        el.dataset.row = String(ri);
+        el.dataset.seg = String(si);
+        // expand for border so interior matches observation
+        const left = x0 - BORDER;
+        const width = (x1 - x0) + BORDER * 2;
+        el.style.left = left + 'px';
+        el.style.top = (row.y - PILL_H / 2) + 'px';
+        el.style.width = width + 'px';
+        el.style.height = PILL_H + 'px';
+        bracketEl.appendChild(el);
+      });
+    });
+  }
+
+  function addV(x, y0, y1, key) {
+    if (y1 <= y0) return;
+    const el = document.createElement('div');
+    el.className = 'connector-v';
+    el.dataset.ci = key;
+    el.style.left = (x - 11) + 'px';
+    el.style.top = y0 + 'px';
+    el.style.height = (y1 - y0) + 'px';
+    bracketEl.appendChild(el);
+  }
+  function addH(x0, x1, y, key) {
+    if (x1 <= x0) return;
+    const el = document.createElement('div');
+    el.className = 'connector-h';
+    el.dataset.ci = key;
+    el.style.left = x0 + 'px';
+    el.style.top = (y - 11) + 'px';
+    el.style.width = (x1 - x0) + 'px';
+    bracketEl.appendChild(el);
+  }
+  function buildConnectors() {
+    // Outer rails
+    addV(200, 162, 653, 'voL');
+    addV(718, 162, 653, 'voR');
+    // Inner rails
+    addV(277, 237, 588, 'viL');
+    addV(640, 237, 588, 'viR');
+    // Mid rails for short tiers
+    addV(355, 317, 500, 'vmL');
+    addV(563, 317, 500, 'vmR');
+    // Center spine segments (gaps leave room for nodes)
+    addV(459, 162, 214, 'vc1');
+    addV(459, 237, 293, 'vc2');
+    addV(459, 317, 397, 'vc3');
+    addV(459, 420, 500, 'vc4');
+    addV(459, 523, 578, 'vc5');
+    addV(459, 600, 655, 'vc6');
+    // Horizontal bridges at each tier toward center / between pairs
+    const tiers = [150, 225, 305, 408, 510, 590, 665];
+    tiers.forEach((y, i) => {
+      addH(439, 479, y, 'hc' + i);
+    });
+    // leaf-row cross links
+    addH(258, 297, 408, 'hl1');
+    addH(335, 449, 408, 'hl2');
+    addH(469, 582, 408, 'hl3');
+    addH(620, 659, 408, 'hl4');
+  }
+
+  function buildNodes() {
+    NODES.forEach(n => {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'node';
+      el.dataset.nodeId = n.id;
+      el.setAttribute('aria-label', 'node ' + n.id);
+      el.style.left = n.x + 'px';
+      el.style.top = n.y + 'px';
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        fillNode(n.id);
+      });
+      bracketEl.appendChild(el);
+      n.el = el;
+    });
+  }
+
+  function buildSidebar() {
+    COLORS.forEach((name, i) => {
+      const el = document.createElement('div');
+      el.className = 'color-item';
+      el.dataset.color = name;
+      el.dataset.idx = String(i);
+      el.textContent = name;
+      el.addEventListener('click', () => {
+        selectedColor = name;
+        document.querySelectorAll('.color-item').forEach(c => c.classList.toggle('selected', c.dataset.color === name && c.dataset.idx === String(i)));
+        // only one highlight
+        document.querySelectorAll('.color-item').forEach(c => {
+          c.classList.toggle('selected', c === el);
+        });
+        syncState();
+      });
+      colorListEl.appendChild(el);
+    });
+    RIGHT_LABELS.forEach((name, i) => {
+      const el = document.createElement('div');
+      el.className = 'rl';
+      el.dataset.rl = name;
+      el.dataset.idx = String(i);
+      el.textContent = name;
+      el.addEventListener('click', () => {
+        selectedRight = name + ':' + i;
+        document.querySelectorAll('.rl').forEach(c => c.classList.toggle('selected', c === el));
+        syncState();
+      });
+      rightLabelsEl.appendChild(el);
+    });
+  }
+
+  function fillNode(id) {
+    if (filled[id]) return; // no unfill observed
+    filled[id] = true;
+    const n = NODES.find(x => x.id === id);
+    if (n && n.el) n.el.classList.add('filled');
+    syncState();
+  }
+
+  function applyScroll() {
+    stageEl.style.transform = 'translateY(' + (-scrollY) + 'px)';
+  }
+
+  function syncState() {
+    const nodesState = NODES.map(n => ({
+      id: n.id,
+      x: n.x,
+      y: n.y,
+      filled: !!filled[n.id],
+    }));
+    const filledCount = nodesState.filter(n => n.filled).length;
+    window.__GAME_STATE__ = {
+      title: 'Puzzler',
+      width: STAGE_W,
+      height: STAGE_H,
+      scrollY: scrollY,
+      nodes: nodesState,
+      filledCount: filledCount,
+      totalNodes: NODES.length,
+      selectedColor: selectedColor,
+      selectedRight: selectedRight,
+      pills: pillRows.map((r, i) => ({
+        row: i,
+        y: r.y,
+        segments: r.segs.map(([a, b]) => ({ x0: a, x1: b })),
+      })),
+      won: false, // end condition unknown
+    };
+  }
+
+  // Wheel scroll (limited)
+  document.getElementById('app').addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const maxScroll = 80;
+    scrollY = Math.max(0, Math.min(maxScroll, scrollY + (e.deltaY > 0 ? 20 : -20)));
+    applyScroll();
+    syncState();
+  }, { passive: false });
+
+  // Keyboard: Enter after focus can nudge scroll (observed)
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      scrollY = Math.min(80, scrollY + 37);
+      applyScroll();
+      syncState();
+    } else if (e.key === 'ArrowDown') {
+      scrollY = Math.min(80, scrollY + 20);
+      applyScroll();
+      syncState();
+    } else if (e.key === 'ArrowUp') {
+      scrollY = Math.max(0, scrollY - 20);
+      applyScroll();
+      syncState();
+    }
+  });
+
+  document.getElementById('menu-btn').addEventListener('click', () => {
+    // observed: no stable UI change
+    syncState();
+  });
+
+  // Init
+  buildPills();
+  buildConnectors();
+  buildNodes();
+  buildSidebar();
+  syncState();
+})();
+</script>
+</body>
+</html>

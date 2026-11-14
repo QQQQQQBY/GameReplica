@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_2</title>
+<style>
+  html,body{margin:0;padding:0;background:#f5f5f5;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #title{text-align:center;font-weight:700;font-size:26px;color:#111;margin:22px 0 14px;}
+  #card{background:#ffffff;border-radius:14px;width:346px;margin:0 auto;padding:20px;box-shadow:0 1px 3px rgba(0,0,0,0.06);}
+  #board{position:relative;margin:0 auto;}
+  .dot{position:absolute;width:5px;height:5px;border-radius:50%;background:#333;transform:translate(-50%,-50%);}
+  .num{position:absolute;transform:translate(-50%,-50%);font-size:17px;font-weight:600;color:#111;pointer-events:none;user-select:none;}
+  .edge{position:absolute;background:transparent;cursor:pointer;}
+  .edge.h{height:16px;transform:translate(0,-50%);}
+  .edge.v{width:16px;transform:translate(-50%,0);}
+  .edge .line{position:absolute;background:transparent;border-radius:3px;}
+  .edge.h .line{left:0;right:0;top:50%;height:4px;transform:translateY(-50%);}
+  .edge.v .line{top:0;bottom:0;left:50%;width:4px;transform:translateX(-50%);}
+  .edge[data-state="line"] .line{background:#111111;}
+  .edge[data-given="1"] .line{background:#1a6fd0;}
+  .edge .xmark{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#cc0000;font-size:15px;font-weight:700;line-height:1;display:none;pointer-events:none;}
+  .edge[data-state="cross"] .xmark{display:block;}
+  #status{text-align:center;margin:16px 0 4px;font-size:16px;color:#666;}
+  #status.won{color:#1a9d3a;font-weight:700;}
+  #reset-wrap{text-align:center;margin-top:10px;}
+  #reset{background:#fff;border:1px solid #bbb;border-radius:6px;padding:6px 16px;font-size:14px;cursor:pointer;color:#222;}
+  #reset:hover{background:#f2f2f2;}
+</style>
+</head>
+<body>
+  <div id="title">Game10_2</div>
+  <div id="card">
+    <div id="board"></div>
+  </div>
+  <div id="status">Playing</div>
+  <div id="reset-wrap"><button id="reset">重置</button></div>
+
+<script>
+(function(){
+  "use strict";
+  // ---- Puzzle definition (clues observed from original; NOT the solution) ----
+  const ROWS = 6, COLS = 6;          // cells
+  const DR = ROWS + 1, DC = COLS + 1; // dots
+  const GAP = 46;                     // px spacing between dots
+  const PAD = 20;                     // inner padding of board so dots are inset
+  const clues = [
+    [0,1,2,-1,1,-1],
+    [1,2,1,-1,1,0],
+    [3,-1,0,-1,1,-1],
+    [-1,1,0,1,2,-1],
+    [1,2,-1,0,-1,2],
+    [0,1,2,2,-1,-1]
+  ];
+  // Given fixed blue edges: {type,row,col}. H: horizontal edge on dot-row r between col c & c+1.
+  // V: vertical edge on dot-col c between row r & r+1.
+  const givenH = [[3,0]];              // H at dotRow3, cols0-1
+  const givenV = [[0,2],[4,1]];        // V at (dotRow0,dotCol2), (dotRow4,dotCol1)
+
+  function isGivenH(r,c){return givenH.some(g=>g[0]===r&&g[1]===c);}
+  function isGivenV(r,c){return givenV.some(g=>g[0]===r&&g[1]===c);}
+
+  // Edge state maps. state values: 'empty','line','cross'. Given edges are always 'line' & locked.
+  // H[r][c] r:0..ROWS  c:0..COLS-1 ; V[r][c] r:0..ROWS-1 c:0..COLS
+  const H = [], V = [];
+  for(let r=0;r<=ROWS;r++){H.push(new Array(COLS).fill('empty'));}
+  for(let r=0;r<ROWS;r++){V.push(new Array(COLS+1).fill('empty'));}
+
+  const board = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const boardW = (DC-1)*GAP + 2*PAD;
+  const boardH = (DR-1)*GAP + 2*PAD;
+  board.style.width = boardW+'px';
+  board.style.height = boardH+'px';
+
+  function dotX(c){return PAD + c*GAP;}
+  function dotY(r){return PAD + r*GAP;}
+
+  // build dots
+  for(let r=0;r<DR;r++)for(let c=0;c<DC;c++){
+    const d=document.createElement('div');
+    d.className='dot';
+    d.dataset.dotRow=r; d.dataset.dotCol=c;
+    d.style.left=dotX(c)+'px';
+    d.style.top=dotY(r)+'px';
+    board.appendChild(d);
+  }
+  // build numbers
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    if(clues[r][c]<0)continue;
+    const n=document.createElement('div');
+    n.className='num';
+    n.dataset.cellRow=r; n.dataset.cellCol=c; n.dataset.clue=clues[r][c];
+    n.textContent=clues[r][c];
+    n.style.left=(dotX(c)+GAP/2)+'px';
+    n.style.top=(dotY(r)+GAP/2)+'px';
+    board.appendChild(n);
+  }
+
+  const edgeEls = {}; // key -> el
+
+  function makeEdge(type,r,c){
+    const el=document.createElement('div');
+    el.className='edge '+(type==='H'?'h':'v');
+    el.dataset.type=type; el.dataset.row=r; el.dataset.col=c;
+    const given = type==='H'?isGivenH(r,c):isGivenV(r,c);
+    if(given){el.dataset.given='1';el.dataset.state='line';}
+    else{el.dataset.given='0';el.dataset.state='empty';}
+    const line=document.createElement('div');line.className='line';el.appendChild(line);
+    const xm=document.createElement('div');xm.className='xmark';xm.textContent='×';el.appendChild(xm);
+    if(type==='H'){
+      el.style.left=dotX(c)+'px';
+      el.style.top=dotY(r)+'px';
+      el.style.width=GAP+'px';
+    }else{
+      el.style.left=dotX(c)+'px';
+      el.style.top=dotY(r)+'px';
+      el.style.height=GAP+'px';
+    }
+    el.addEventListener('click',function(ev){onLeft(type,r,c);});
+    el.addEventListener('contextmenu',function(ev){ev.preventDefault();onRight(type,r,c);});
+    board.appendChild(el);
+    edgeEls[type+r+'_'+c]=el;
+    return el;
+  }
+  for(let r=0;r<=ROWS;r++)for(let c=0;c<COLS;c++)makeEdge('H',r,c);
+  for(let r=0;r<ROWS;r++)for(let c=0;c<=COLS;c++)makeEdge('V',r,c);
+
+  function getState(type,r,c){return type==='H'?H[r][c]:V[r][c];}
+  function setState(type,r,c,s){if(type==='H')H[r][c]=s;else V[r][c]=s;
+    const el=edgeEls[type+r+'_'+c]; el.dataset.state = (el.dataset.given==='1')?'line':s;
+  }
+  function isLocked(type,r,c){return type==='H'?isGivenH(r,c):isGivenV(r,c);}
+
+  function onLeft(type,r,c){
+    if(isLocked(type,r,c))return;              // given blue edge: unchangeable
+    const cur=getState(type,r,c);
+    setState(type,r,c, cur==='line' ? 'empty' : 'line'); // cross -> line as well
+    update();
+  }
+  function onRight(type,r,c){
+    if(isLocked(type,r,c))return;
+    const cur=getState(type,r,c);
+    setState(type,r,c, cur==='cross' ? 'empty' : 'cross'); // line -> cross as well
+    update();
+  }
+
+  // an edge is "occupied" (part of loop) if given or state line
+  function occ(type,r,c){
+    if(type==='H')return isGivenH(r,c)||H[r][c]==='line';
+    return isGivenV(r,c)||V[r][c]==='line';
+  }
+
+  function checkWin(){
+    // clues satisfied
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      if(clues[r][c]<0)continue;
+      let s=0;
+      if(occ('H',r,c))s++;
+      if(occ('H',r+1,c))s++;
+      if(occ('V',r,c))s++;
+      if(occ('V',r,c+1))s++;
+      if(s!==clues[r][c])return false;
+    }
+    // gather occupied edges & dot degrees
+    const used=[];
+    for(let r=0;r<=ROWS;r++)for(let c=0;c<COLS;c++)if(occ('H',r,c))used.push(['H',r,c]);
+    for(let r=0;r<ROWS;r++)for(let c=0;c<=COLS;c++)if(occ('V',r,c))used.push(['V',r,c]);
+    if(used.length===0)return false;
+    const key=(r,c)=>r+','+c;
+    const adj={};
+    function addEdge(a,b){(adj[a]=adj[a]||[]).push(b);(adj[b]=adj[b]||[]).push(a);}
+    for(const [t,r,c] of used){
+      if(t==='H')addEdge(key(r,c),key(r,c+1));
+      else addEdge(key(r,c),key(r+1,c));
+    }
+    const nodes=Object.keys(adj);
+    for(const n of nodes)if(adj[n].length!==2)return false; // every used dot degree exactly 2
+    // single loop: traverse from a node, must revisit all nodes
+    let start=nodes[0],prev=null,cur=start,steps=0;const seen=new Set([cur]);
+    while(true){
+      const nb=adj[cur];
+      const nxt = nb[0]===prev ? nb[1] : nb[0];
+      prev=cur;cur=nxt;steps++;
+      if(cur===start)break;
+      if(steps>used.length+3)return false;
+      seen.add(cur);
+    }
+    return seen.size===nodes.length;
+  }
+
+  function syncState(){
+    const state={
+      rows:ROWS, cols:COLS,
+      dotRows:DR, dotCols:DC,
+      clues: clues.map(row=>row.slice()),
+      hEdges: H.map((row,r)=>row.map((s,c)=>({row:r,col:c,state:(isGivenH(r,c)?'line':s),given:isGivenH(r,c)}))),
+      vEdges: V.map((row,r)=>row.map((s,c)=>({row:r,col:c,state:(isGivenV(r,c)?'line':s),given:isGivenV(r,c)}))),
+      given:{
+        h: givenH.map(g=>({row:g[0],col:g[1]})),
+        v: givenV.map(g=>({row:g[0],col:g[1]}))
+      },
+      lines: [],
+      crosses: [],
+      won:false
+    };
+    for(let r=0;r<=ROWS;r++)for(let c=0;c<COLS;c++){
+      if(occ('H',r,c))state.lines.push({type:'H',row:r,col:c,given:isGivenH(r,c)});
+      if(H[r][c]==='cross'&&!isGivenH(r,c))state.crosses.push({type:'H',row:r,col:c});
+    }
+    for(let r=0;r<ROWS;r++)for(let c=0;c<=COLS;c++){
+      if(occ('V',r,c))state.lines.push({type:'V',row:r,col:c,given:isGivenV(r,c)});
+      if(V[r][c]==='cross'&&!isGivenV(r,c))state.crosses.push({type:'V',row:r,col:c});
+    }
+    state.won = window.__WON__;
+    window.__GAME_STATE__ = state;
+  }
+
+  function update(){
+    const won=checkWin();
+    window.__WON__=won;
+    if(won){statusEl.textContent='完成! 🎉';statusEl.classList.add('won');}
+    else{statusEl.textContent='Playing';statusEl.classList.remove('won');}
+    syncState();
+  }
+
+  function reset(){
+    for(let r=0;r<=ROWS;r++)for(let c=0;c<COLS;c++)setState('H',r,c,'empty');
+    for(let r=0;r<ROWS;r++)for(let c=0;c<=COLS;c++)setState('V',r,c,'empty');
+    update();
+  }
+  document.getElementById('reset').addEventListener('click',reset);
+  // prevent context menu on board from showing browser menu
+  board.addEventListener('contextmenu',e=>e.preventDefault());
+
+  window.__WON__=false;
+  update();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game16-5</title>
+<style>
+  :root{
+    --bg:#eef2f6;
+    --cell:#e7f0e7;
+    --cell-border:#d3e0d3;
+    --green:#2f9e63;
+    --brown:#a3622a;
+    --lock:#65778d;
+    --gold:#dea310;
+    --ink:#243b53;
+    --muted:#7b8a99;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);
+    font-family:"Segoe UI",Helvetica,Arial,sans-serif;color:#26323f;}
+  #app{position:relative;width:1280px;height:720px;margin:0 auto;}
+  #title{position:absolute;left:152px;top:236px;font-size:32px;font-weight:400;color:#2b3844;}
+  #restart{position:absolute;right:152px;top:232px;background:var(--ink);color:#fff;
+    border:none;border-radius:8px;padding:12px 22px;font-size:16px;cursor:pointer;}
+  #board{position:absolute;left:152px;top:296px;display:grid;grid-template-columns:repeat(11,60px);gap:8px;justify-content:start;}
+  .cell{position:relative;width:60px;height:60px;background:var(--cell);
+    border:1px solid var(--cell-border);border-radius:10px;
+    display:flex;align-items:center;justify-content:center;}
+  .cell .num{position:absolute;top:4px;left:8px;font-size:12px;color:var(--muted);}
+  .cell.target{background:var(--cell);border:2px dashed var(--gold);}
+  .cell.locked{background:var(--lock);border-color:var(--lock);}
+  .piece{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;
+    justify-content:center;cursor:pointer;border:none;padding:0;}
+  .piece.green{background:var(--green);}
+  .piece.brown{background:var(--brown);}
+  .piece .tri{width:0;height:0;}
+  .piece.green .tri{border-top:9px solid transparent;border-bottom:9px solid transparent;
+    border-left:14px solid #fff;margin-left:3px;}
+  .piece.brown .tri{border-top:9px solid transparent;border-bottom:9px solid transparent;
+    border-right:14px solid #fff;margin-right:3px;}
+  .mark{width:20px;height:20px;border-radius:50%;border:3px solid var(--gold);
+    display:flex;align-items:center;justify-content:center;}
+  .mark::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--gold);}
+  .lockicon{width:22px;height:20px;position:relative;}
+  .lockicon .body{position:absolute;bottom:0;width:22px;height:14px;background:var(--gold);border-radius:3px;}
+  .lockicon .shackle{position:absolute;top:0;left:4px;width:14px;height:12px;border:3px solid var(--gold);
+    border-bottom:none;border-radius:8px 8px 0 0;}
+  #panel{position:absolute;left:936px;top:296px;padding-left:24px;border-left:1px solid #d7dee5;height:170px;}
+  #panel .label{font-size:12px;letter-spacing:1px;color:var(--muted);margin-top:16px;}
+  #panel .label:first-child{margin-top:0;}
+  #panel .value{font-size:30px;font-weight:600;color:#2b3844;margin-top:2px;}
+  #status.playing{color:#3a6ea5;}
+  #status.over{color:#2b3844;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game16-5</div>
+  <button id="restart">Restart</button>
+  <div id="board"></div>
+  <div id="panel">
+    <div class="label">STATUS</div>
+    <div class="value" id="status">Playing</div>
+    <div class="label">MOVES</div>
+    <div class="value"><span id="moves">0</span> / <span id="limit">34</span></div>
+    <div class="label">LONG</div>
+    <div class="value" id="long">12</div>
+  </div>
+</div>
+<script>
+(function(){
+  var LIMIT = 34;
+  var LONG = 12;
+  // cell contents: 'G' green(right), 'B' brown(left), null empty, 'L' locked
+  var INITIAL = ['G','G','G','G','G',null,'L','B','B','B','B','B'];
+  var TARGET_CELL = 5;   // dashed target marker index
+  var LOCK_CELL = 6;     // locked cell index
+  var state = {};
+
+  function reset(){
+    state = {
+      cells: INITIAL.slice(),
+      moves: 0,
+      status: 'playing',
+      lockOpened: false
+    };
+    render();
+    syncGlobal();
+  }
+
+  function isWon(cells){
+    // all browns to the left of all greens (blocks swapped)
+    var seq = cells.filter(function(c){return c==='G'||c==='B';});
+    var firstG = seq.indexOf('G');
+    if(firstG===-1) return false;
+    for(var i=firstG;i<seq.length;i++){ if(seq[i]!=='G') return false; }
+    for(var j=0;j<firstG;j++){ if(seq[j]!=='B') return false; }
+    return seq.indexOf('B')!==-1;
+  }
+
+  function passable(idx){
+    // an empty cell a piece can move into
+    var c = state.cells[idx];
+    if(c===null) return true;
+    return false; // 'L' not passable, pieces not passable
+  }
+
+  function tryMove(idx){
+    if(state.status!=='playing') return false;
+    var c = state.cells[idx];
+    if(c==='G'){
+      // slide right
+      if(idx+1<LONG && state.cells[idx+1]===null){ swap(idx,idx+1); return true; }
+      // jump right over one brown
+      if(idx+2<LONG && state.cells[idx+1]==='B' && state.cells[idx+2]===null){ swap(idx,idx+2); return true; }
+    } else if(c==='B'){
+      if(idx-1>=0 && state.cells[idx-1]===null){ swap(idx,idx-1); return true; }
+      if(idx-2>=0 && state.cells[idx-1]==='G' && state.cells[idx-2]===null){ swap(idx,idx-2); return true; }
+    }
+    return false;
+  }
+
+  function swap(a,b){
+    var t = state.cells[a]; state.cells[a]=state.cells[b]; state.cells[b]=t;
+  }
+
+  function onClickCell(idx){
+    if(state.status!=='playing') return;
+    var moved = tryMove(idx);
+    if(!moved) return;
+    state.moves += 1;
+    // unlock the locked cell after the first successful move
+    if(!state.lockOpened){
+      state.lockOpened = true;
+      if(state.cells[LOCK_CELL]==='L') state.cells[LOCK_CELL]=null;
+    }
+    if(isWon(state.cells)){
+      state.status='won';
+    } else if(state.moves>=LIMIT){
+      state.status='over';
+    }
+    render();
+    syncGlobal();
+  }
+
+  function render(){
+    var board = document.getElementById('board');
+    board.innerHTML='';
+    for(var i=0;i<LONG;i++){
+      var c = state.cells[i];
+      var cell = document.createElement('div');
+      cell.className='cell';
+      cell.setAttribute('data-index', i);
+      var isLocked = (c==='L');
+      var isTarget = (i===TARGET_CELL && c===null);
+      if(isLocked) cell.className+=' locked';
+      if(isTarget) cell.className+=' target';
+      cell.setAttribute('data-type', isLocked?'locked':(isTarget?'target':(c===null?'empty':'piece')));
+
+      var num = document.createElement('span');
+      num.className='num'; num.textContent=i;
+      cell.appendChild(num);
+
+      if(c==='G' || c==='B'){
+        var p = document.createElement('button');
+        p.className='piece '+(c==='G'?'green':'brown');
+        p.setAttribute('data-color', c==='G'?'green':'brown');
+        p.setAttribute('data-dir', c==='G'?'right':'left');
+        var tri=document.createElement('span'); tri.className='tri';
+        p.appendChild(tri);
+        (function(idx){ p.addEventListener('click', function(e){e.stopPropagation(); onClickCell(idx);}); })(i);
+        cell.appendChild(p);
+      } else if(isLocked){
+        var lk=document.createElement('span'); lk.className='lockicon';
+        var body=document.createElement('span'); body.className='body';
+        var sh=document.createElement('span'); sh.className='shackle';
+        lk.appendChild(sh); lk.appendChild(body); cell.appendChild(lk);
+      } else if(isTarget){
+        var m=document.createElement('span'); m.className='mark';
+        cell.appendChild(m);
+      }
+      board.appendChild(cell);
+    }
+    var st=document.getElementById('status');
+    document.getElementById('moves').textContent=state.moves;
+    document.getElementById('limit').textContent=LIMIT;
+    document.getElementById('long').textContent=LONG;
+    if(state.status==='playing'){ st.textContent='Playing'; st.className='value playing'; st.id='status'; }
+    else if(state.status==='won'){ st.textContent='You Win!'; st.className='value'; st.id='status'; }
+    else { st.textContent='Game Over'; st.className='value over'; st.id='status'; }
+  }
+
+  function syncGlobal(){
+    var pieces=[];
+    for(var i=0;i<LONG;i++){
+      var c=state.cells[i];
+      if(c==='G'||c==='B') pieces.push({index:i, color:c==='G'?'green':'brown', dir:c==='G'?'right':'left'});
+    }
+    window.__GAME_STATE__ = {
+      length: LONG,
+      cells: state.cells.map(function(c){
+        if(c==='G') return 'green';
+        if(c==='B') return 'brown';
+        if(c==='L') return 'locked';
+        return 'empty';
+      }),
+      pieces: pieces,
+      targetCell: TARGET_CELL,
+      lockCell: LOCK_CELL,
+      lockOpened: state.lockOpened,
+      moves: state.moves,
+      moveLimit: LIMIT,
+      long: LONG,
+      status: state.status,       // 'playing' | 'won' | 'over'
+      won: state.status==='won',
+      gameOver: state.status==='over'
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click', reset);
+  reset();
+})();
+</script>
+</body>
+</html>

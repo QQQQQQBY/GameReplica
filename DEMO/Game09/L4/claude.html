@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_4</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #0d1117;
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", Arial, sans-serif;
+  }
+  #stage {
+    width: 100%; min-height: 100vh;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 8px;
+    padding: 20px 0;
+  }
+  #titlePill {
+    background: #223049; color: #6ba3e0;
+    font-size: 13px; font-weight: 700; letter-spacing: .5px;
+    padding: 4px 12px; border-radius: 7px;
+  }
+  #card {
+    background: #161b26;
+    border: 1px solid #232a38;
+    border-radius: 14px;
+    padding: 18px;
+    width: 552px;
+  }
+  #header {
+    display: flex; align-items: center; gap: 18px;
+    justify-content: center;
+    height: 40px; margin-bottom: 14px;
+  }
+  #resetBtn {
+    background: #1d2536; color: #cbd5e1;
+    border: 1px solid #313c52; border-radius: 8px;
+    font-size: 15px; padding: 8px 18px; cursor: pointer;
+    font-family: inherit;
+  }
+  #resetBtn:hover { background: #26324a; }
+  #status { font-size: 15px; color: #94a3b8; white-space: nowrap; }
+  #status .score { color: #e2e8f0; }
+  #status.won { color: #4ade80; font-weight: 600; }
+  #status.lost { color: #f87171; font-weight: 600; }
+
+  #board {
+    --pipe: #64748b;
+    --fill: #22d3ee;
+    --src: #3b82f6;
+    position: relative;
+    width: 528px; height: 528px;
+    background: #080b11;
+    border-radius: 8px;
+    display: grid;
+    grid-template-columns: repeat(7, 74px);
+    grid-template-rows: repeat(7, 74px);
+    padding: 5px;
+  }
+  #board.lost { --fill: #1c8094; --pipe: #3c4658; --src: #2b5a9e; }
+
+  .cell {
+    position: relative; width: 74px; height: 74px;
+    border-radius: 12px;
+  }
+  .cell.pipe { cursor: pointer; }
+  .cell.pipe:hover { background: #1c2432; }
+  #board.lost .cell.pipe { cursor: default; }
+  #board.lost .cell.pipe:hover { background: transparent; }
+
+  .obstacle {
+    position: absolute; inset: 6px;
+    background: #39415a; border-radius: 12px;
+  }
+
+  .arm { position: absolute; background: var(--pipe); border-radius: 7px; }
+  .cell.filled .arm { background: var(--fill); }
+  .arm.U { left: 30px; top: 0;    width: 14px; height: 40px; }
+  .arm.D { left: 30px; top: 34px; width: 14px; height: 40px; }
+  .arm.L { top: 30px; left: 0;    height: 14px; width: 40px; }
+  .arm.R { top: 30px; left: 34px; height: 14px; width: 40px; }
+
+  .node {
+    position: absolute; left: 27px; top: 27px;
+    width: 20px; height: 20px; border-radius: 50%;
+    background: var(--pipe);
+  }
+  .cell.filled .node { background: var(--fill); }
+
+  .srcSquare {
+    position: absolute; left: 22px; top: 22px;
+    width: 30px; height: 30px; border-radius: 8px;
+    background: var(--src); z-index: 3;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="titlePill">Game9_4</div>
+  <div id="card">
+    <div id="header">
+      <button id="resetBtn">重置</button>
+      <div id="status"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  const ROWS = 7, COLS = 7, BUDGET = 90;
+  // Initial layout. 'O' = obstacle, 'S' = source (arms 'D'). Others: subset of U/D/L/R.
+  const LAYOUT = [
+    ["L",  "O",  "DL", "UD",  "ULR", "UD",  "UR"],
+    ["LR", "O",  "U",  "DR",  "UR",  "DL",  "UL"],
+    ["UDR","UDL","UD", "UR",  "R",   "ULR", "R" ],
+    ["L",  "LR", "DR", "S",   "O",   "DR",  "DR"],
+    ["UR", "DR", "DR", "LR",  "UD",  "UL",  "LR"],
+    ["UDR","UD", "UD", "LR",  "DLR", "UD",  "ULR"],
+    ["DL", "UD", "R",  "O",   "D",   "O",   "D" ]
+  ];
+  const SOURCE = { col: 3, row: 3, initArms: "D" };
+  const OPP = { U: "D", D: "U", L: "R", R: "L" };
+  const DELTA = { U: [0, -1], D: [0, 1], L: [-1, 0], R: [1, 0] };
+  const ROT_CW = { U: "R", R: "D", D: "L", L: "U" };
+
+  const board = document.getElementById("board");
+  const statusEl = document.getElementById("status");
+  const resetBtn = document.getElementById("resetBtn");
+
+  let cells;   // 2D array of cell records
+  let moves;   // moves made
+  let status;  // 'playing' | 'won' | 'lost'
+
+  function typeOf(armsArr) {
+    const n = armsArr.length;
+    if (n === 1) return "end";
+    if (n === 3) return "tee";
+    if (n === 4) return "cross";
+    // n === 2
+    const s = armsArr.slice().sort().join("");
+    if (s === "DU" || s === "LR") return "straight";
+    return "elbow";
+  }
+
+  function rotate(armsArr) { return armsArr.map(d => ROT_CW[d]); }
+
+  function build() {
+    board.innerHTML = "";
+    cells = [];
+    moves = 0;
+    status = "playing";
+    for (let r = 0; r < ROWS; r++) {
+      cells[r] = [];
+      for (let c = 0; c < COLS; c++) {
+        const code = LAYOUT[r][c];
+        const el = document.createElement("div");
+        el.className = "cell";
+        el.dataset.col = c;
+        el.dataset.row = r;
+        let rec;
+        if (code === "O") {
+          el.classList.add("obstacle-cell");
+          const blk = document.createElement("div");
+          blk.className = "obstacle";
+          el.appendChild(blk);
+          el.dataset.type = "obstacle";
+          rec = { col: c, row: r, obstacle: true };
+        } else {
+          el.classList.add("pipe");
+          const isSrc = code === "S";
+          const arms = (isSrc ? SOURCE.initArms : code).split("");
+          rec = { col: c, row: r, obstacle: false, source: isSrc,
+                  arms: arms, filled: false, el: el, type: typeOf(arms) };
+          el.dataset.type = isSrc ? "source" : rec.type;
+          renderTile(el, rec);
+          el.addEventListener("click", () => onCellClick(rec));
+        }
+        cells[r][c] = rec;
+        board.appendChild(el);
+      }
+    }
+    computeFlow();
+    render();
+  }
+
+  function renderTile(el, rec) {
+    // remove existing arms/node/square
+    el.querySelectorAll(".arm,.node,.srcSquare").forEach(n => n.remove());
+    if (rec.source) {
+      // source: colored arms + blue square (no gray node)
+      rec.arms.forEach(d => {
+        const a = document.createElement("div");
+        a.className = "arm " + d;
+        el.appendChild(a);
+      });
+      const sq = document.createElement("div");
+      sq.className = "srcSquare";
+      el.appendChild(sq);
+    } else {
+      rec.arms.forEach(d => {
+        const a = document.createElement("div");
+        a.className = "arm " + d;
+        el.appendChild(a);
+      });
+      const node = document.createElement("div");
+      node.className = "node";
+      el.appendChild(node);
+    }
+    el.dataset.arms = rec.arms.slice().sort().join("");
+  }
+
+  function computeFlow() {
+    // clear
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++) {
+        const rec = cells[r][c];
+        if (rec && !rec.obstacle) rec.filled = false;
+      }
+    const src = cells[SOURCE.row][SOURCE.col];
+    src.filled = true;
+    const stack = [src];
+    while (stack.length) {
+      const cur = stack.pop();
+      for (const d of cur.arms) {
+        const [dx, dy] = DELTA[d];
+        const nc = cur.col + dx, nr = cur.row + dy;
+        if (nc < 0 || nc >= COLS || nr < 0 || nr >= ROWS) continue;
+        const nb = cells[nr][nc];
+        if (!nb || nb.obstacle || nb.filled) continue;
+        if (nb.arms.indexOf(OPP[d]) !== -1) { nb.filled = true; stack.push(nb); }
+      }
+    }
+  }
+
+  function filledCount() {
+    let n = 0;
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++) {
+        const rec = cells[r][c];
+        if (rec && !rec.obstacle && rec.filled) n++;
+      }
+    return n;
+  }
+
+  function onCellClick(rec) {
+    if (status === "lost") return;         // locked after failure
+    if (rec.obstacle) return;              // clicking obstacle does nothing
+    rec.arms = rotate(rec.arms);
+    renderTile(rec.el, rec);
+    moves++;
+    computeFlow();
+    const fc = filledCount();
+    if (fc >= 44) status = "won";
+    else if (BUDGET - moves <= 0) status = "lost";
+    else status = "playing";
+    render();
+  }
+
+  function render() {
+    // filled classes
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++) {
+        const rec = cells[r][c];
+        if (!rec || rec.obstacle) continue;
+        rec.el.classList.toggle("filled", !!rec.filled);
+      }
+    board.classList.toggle("lost", status === "lost");
+    const fc = filledCount();
+    const remaining = Math.max(0, BUDGET - moves);
+    statusEl.classList.remove("won", "lost");
+    if (status === "won") {
+      statusEl.classList.add("won");
+      statusEl.textContent = "🎉 完成!";
+    } else if (status === "lost") {
+      statusEl.classList.add("lost");
+      statusEl.textContent = "❌ 失败! 剩余步数不足";
+    } else {
+      statusEl.innerHTML = '<span class="score">' + fc + '/44</span> · 剩余: ' + remaining + ' · Playing';
+    }
+    updateState(fc, remaining);
+  }
+
+  function updateState(fc, remaining) {
+    const cellList = [];
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++) {
+        const rec = cells[r][c];
+        if (!rec) continue;
+        if (rec.obstacle) {
+          cellList.push({ col: c, row: r, obstacle: true });
+        } else {
+          cellList.push({
+            col: c, row: r, obstacle: false, source: !!rec.source,
+            type: rec.type, arms: rec.arms.slice(), filled: !!rec.filled
+          });
+        }
+      }
+    window.__GAME_STATE__ = {
+      rows: ROWS, cols: COLS,
+      obstacles: [[1,0],[1,1],[4,3],[3,6],[5,6]],
+      source: { col: SOURCE.col, row: SOURCE.row },
+      cells: cellList,
+      filledCount: fc,
+      moves: moves,
+      remaining: remaining,
+      movesBudget: BUDGET,
+      status: status,
+      won: status === "won",
+      lost: status === "lost"
+    };
+  }
+
+  resetBtn.addEventListener("click", build);
+  build();
+})();
+</script>
+</body>
+</html>

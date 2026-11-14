@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game7_2</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    background:#eef1f4;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+    color:#334155;
+    -webkit-font-smoothing:antialiased;
+  }
+  #wrap{display:flex;flex-direction:column;align-items:center;padding-top:26px;}
+  #title{color:#2f6fd0;font-weight:700;font-size:26px;margin:0 0 10px;}
+  #resetBtn{
+    background:#fff;border:1px solid #d7dde5;border-radius:8px;
+    padding:6px 16px;font-size:15px;color:#3a4656;cursor:pointer;margin-bottom:14px;
+  }
+  #resetBtn:hover{background:#f6f8fa;}
+  #status{display:flex;gap:14px;margin-bottom:14px;}
+  .pill{
+    background:#fff;border:1px solid #dbe2ea;border-radius:8px;
+    padding:6px 14px;font-size:15px;color:#3a5170;white-space:nowrap;
+  }
+  #card{
+    background:#fff;border-radius:16px;padding:12px;
+    box-shadow:0 1px 3px rgba(0,0,0,0.06);
+  }
+  #board{
+    position:relative;background:#dfe4ea;border-radius:10px;
+    width:560px;height:555px;
+  }
+  .bridge{
+    position:absolute;background:#2b2f36;z-index:1;
+  }
+  .island{
+    position:absolute;width:64px;height:64px;border-radius:50%;
+    background:#fff;border:3px solid #2b2f36;box-sizing:border-box;
+    display:flex;align-items:center;justify-content:center;
+    font-weight:700;font-size:20px;color:#2b2f36;cursor:pointer;
+    z-index:3;user-select:none;
+  }
+  .island.state-done{border-color:#1f9d55;color:#1f9d55;}
+  .island.state-error{border-color:#e24d3b;color:#e24d3b;}
+  .island.selected{border-color:#2b6cb0;color:#2b6cb0;}
+  .island.golden{box-shadow:0 0 0 4px #f5b820;}
+  #msg{margin-top:14px;font-size:16px;color:#8a94a3;font-weight:600;min-height:22px;}
+  #msg.win{color:#1f9d55;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <h1 id="title">Game7_2</h1>
+  <button id="resetBtn">重置</button>
+  <div id="status">
+    <span class="pill" id="pillMoves">操作：0</span>
+    <span class="pill" id="pillIllegal">非法：0</span>
+    <span class="pill" id="pillGolden">金桥：未完成</span>
+  </div>
+  <div id="card">
+    <div id="board"></div>
+  </div>
+  <div id="msg">进行中</div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  // ---- Fixed level layout (observed). (col,row,value) ----
+  var LEVEL = [
+    {col:1,row:0,value:1,golden:true},
+    {col:3,row:0,value:2,golden:true},
+    {col:0,row:1,value:2},
+    {col:2,row:1,value:1},
+    {col:4,row:1,value:1},
+    {col:0,row:3,value:3},
+    {col:3,row:3,value:2},
+    {col:0,row:5,value:2},
+    {col:4,row:5,value:2}
+  ];
+  var CELL=93, OX=46, OY=49; // grid pixel mapping within board
+
+  var board=document.getElementById("board");
+  var islands=[];   // {id,col,row,value,golden,el}
+  var bridges=[];   // {a,b} island ids (a<b)
+  var selected=null;
+  var moves=0, illegal=0, won=false;
+
+  function key(a,b){return a<b?a+"-"+b:b+"-"+a;}
+  function centerX(is){return OX+is.col*CELL;}
+  function centerY(is){return OY+is.row*CELL;}
+
+  // build islands
+  LEVEL.forEach(function(l,i){
+    var is={id:i,col:l.col,row:l.row,value:l.value,golden:!!l.golden};
+    var el=document.createElement("div");
+    el.className="island"+(is.golden?" golden":"");
+    el.style.left=(centerX(is)-32)+"px";
+    el.style.top=(centerY(is)-32)+"px";
+    el.textContent=is.value;
+    el.dataset.id=i;
+    el.dataset.col=is.col;
+    el.dataset.row=is.row;
+    el.dataset.value=is.value;
+    el.addEventListener("click",function(ev){ev.stopPropagation();onIslandClick(is);});
+    board.appendChild(el);
+    is.el=el;
+    islands.push(is);
+  });
+
+  function islandAt(col,row){
+    for(var i=0;i<islands.length;i++) if(islands[i].col===col&&islands[i].row===row) return islands[i];
+    return null;
+  }
+  function hasBridge(a,b){
+    var k=key(a,b);
+    return bridges.some(function(br){return key(br.a,br.b)===k;});
+  }
+  // Is there an island strictly between a and b (must share row or col)
+  function islandBetween(a,b){
+    if(a.row===b.row){
+      var lo=Math.min(a.col,b.col),hi=Math.max(a.col,b.col);
+      for(var c=lo+1;c<hi;c++) if(islandAt(c,a.row)) return true;
+    } else if(a.col===b.col){
+      var lo2=Math.min(a.row,b.row),hi2=Math.max(a.row,b.row);
+      for(var r=lo2+1;r<hi2;r++) if(islandAt(a.col,r)) return true;
+    }
+    return false;
+  }
+  // Would bridge a-b cross an existing perpendicular bridge?
+  function crossesExisting(a,b,ignoreKey){
+    var horiz=a.row===b.row;
+    for(var i=0;i<bridges.length;i++){
+      var br=bridges[i];
+      if(ignoreKey && key(br.a,br.b)===ignoreKey) continue;
+      var p=islands[br.a], q=islands[br.b];
+      var ph=p.row===q.row;
+      if(ph===horiz) continue; // parallel, cannot cross
+      // determine the horizontal one (H) and vertical one (V)
+      var H,Va,Vb,Ha,Hb;
+      if(horiz){ Ha=a;Hb=b; Va=p;Vb=q; }
+      else { Ha=p;Hb=q; Va=a;Vb=b; }
+      var hRow=Ha.row;
+      var hLo=Math.min(Ha.col,Hb.col), hHi=Math.max(Ha.col,Hb.col);
+      var vCol=Va.col;
+      var vLo=Math.min(Va.row,Vb.row), vHi=Math.max(Va.row,Vb.row);
+      // strict interior crossing
+      if(vCol>hLo && vCol<hHi && hRow>vLo && hRow<vHi) return true;
+    }
+    return false;
+  }
+  function degree(is){
+    var d=0;
+    bridges.forEach(function(br){ if(br.a===is.id||br.b===is.id) d++; });
+    return d;
+  }
+  function neighbors(is){ // nearest island in each of 4 directions with nothing between
+    var res=[];
+    // left
+    for(var c=is.col-1;c>=0;c--){var o=islandAt(c,is.row); if(o){res.push(o);break;}}
+    for(var c2=is.col+1;c2<=4;c2++){var o2=islandAt(c2,is.row); if(o2){res.push(o2);break;}}
+    for(var r=is.row-1;r>=0;r--){var o3=islandAt(is.col,r); if(o3){res.push(o3);break;}}
+    for(var r2=is.row+1;r2<=5;r2++){var o4=islandAt(is.col,r2); if(o4){res.push(o4);break;}}
+    return res;
+  }
+  // available additional connections (geometric legality, not already connected)
+  function availableCount(is){
+    var n=0;
+    neighbors(is).forEach(function(o){
+      if(hasBridge(is.id,o.id)) return;
+      if(islandBetween(is,o)) return;            // (won't happen for nearest neighbor)
+      if(crossesExisting(is,o,null)) return;     // blocked by an existing bridge
+      n++;
+    });
+    return n;
+  }
+
+  // connected components over current bridges
+  function components(){
+    var parent=islands.map(function(_,i){return i;});
+    function find(x){while(parent[x]!==x){parent[x]=parent[parent[x]];x=parent[x];}return x;}
+    function uni(a,b){parent[find(a)]=find(b);}
+    bridges.forEach(function(br){uni(br.a,br.b);});
+    var comp={};
+    islands.forEach(function(is){var r=find(is.id); (comp[r]=comp[r]||[]).push(is.id);});
+    return Object.keys(comp).map(function(k){return comp[k];});
+  }
+
+  function classify(){
+    // returns map id -> 'done'|'error'|'' (incomplete)
+    var res={};
+    var comps=components();
+    var closedErrorSet={};
+    comps.forEach(function(list){
+      if(list.length===islands.length) return; // whole board, not premature
+      var allSatisfied=list.every(function(id){return degree(islands[id])===islands[id].value;});
+      // a component with >1 island (or a satisfied singleton) fully satisfied & isolated = premature closed
+      if(allSatisfied && list.length>1){
+        list.forEach(function(id){closedErrorSet[id]=true;});
+      }
+    });
+    islands.forEach(function(is){
+      var d=degree(is);
+      if(d>is.value){res[is.id]="error";return;}
+      if(closedErrorSet[is.id]){res[is.id]="error";return;}
+      if(d+availableCount(is)<is.value){res[is.id]="error";return;} // starved: can never reach
+      if(d===is.value){res[is.id]="done";return;}
+      res[is.id]="";
+    });
+    return res;
+  }
+
+  function renderBridges(){
+    // remove existing bridge dom
+    Array.prototype.slice.call(board.querySelectorAll(".bridge")).forEach(function(e){e.remove();});
+    bridges.forEach(function(br){
+      var a=islands[br.a], b=islands[br.b];
+      var ax=centerX(a),ay=centerY(a),bx=centerX(b),by=centerY(b);
+      var el=document.createElement("div");
+      el.className="bridge";
+      el.dataset.a=br.a; el.dataset.b=br.b;
+      if(a.row===b.row){
+        var x1=Math.min(ax,bx)+30, x2=Math.max(ax,bx)-30;
+        el.style.left=x1+"px"; el.style.top=(ay-1.5)+"px";
+        el.style.width=(x2-x1)+"px"; el.style.height="3px";
+      } else {
+        var y1=Math.min(ay,by)+30, y2=Math.max(ay,by)-30;
+        el.style.top=y1+"px"; el.style.left=(ax-1.5)+"px";
+        el.style.height=(y2-y1)+"px"; el.style.width="3px";
+      }
+      board.insertBefore(el, board.firstChild);
+    });
+  }
+
+  function render(){
+    renderBridges();
+    var cls=classify();
+    islands.forEach(function(is){
+      var c="island"+(is.golden?" golden":"");
+      if(selected===is.id) c+=" selected";
+      else if(cls[is.id]==="done") c+=" state-done";
+      else if(cls[is.id]==="error") c+=" state-error";
+      is.el.className=c;
+    });
+    document.getElementById("pillMoves").textContent="操作："+moves;
+    document.getElementById("pillIllegal").textContent="非法："+illegal;
+    var golden=isGoldenDone();
+    document.getElementById("pillGolden").textContent="金桥："+(golden?"已完成":"未完成");
+    var msg=document.getElementById("msg");
+    if(won){ msg.textContent="🎉 完成！已锁定"; msg.className="win"; }
+    else { msg.textContent="进行中"; msg.className=""; }
+    updateState(cls);
+  }
+
+  function goldenIds(){
+    var ids=islands.filter(function(is){return is.golden;}).map(function(is){return is.id;});
+    return ids;
+  }
+  function isGoldenDone(){
+    var g=goldenIds();
+    if(g.length<2) return false;
+    return hasBridge(g[0],g[1]);
+  }
+
+  function checkWin(){
+    if(bridges.length===0) return false;
+    // all islands satisfied and single connected component containing all
+    var allSat=islands.every(function(is){return degree(is)===is.value;});
+    if(!allSat) return false;
+    var comps=components();
+    return comps.length===1 && comps[0].length===islands.length;
+  }
+
+  function onIslandClick(is){
+    if(won) return;
+    if(selected===null){ selected=is.id; render(); return; }
+    if(selected===is.id){ selected=null; render(); return; } // deselect
+    var a=islands[selected], b=is;
+    selected=null;
+    // determine legality
+    var sameLine=(a.row===b.row)||(a.col===b.col);
+    if(!sameLine){ illegal++; render(); return; }               // diagonal
+    if(islandBetween(a,b)){ illegal++; render(); return; }       // island in between
+    if(!hasBridge(a.id,b.id) && crossesExisting(a,b,null)){ illegal++; render(); return; } // crossing
+    // toggle bridge (valid operation)
+    var k=key(a.id,b.id);
+    var idx=bridges.findIndex(function(br){return key(br.a,br.b)===k;});
+    if(idx>=0) bridges.splice(idx,1);
+    else bridges.push({a:Math.min(a.id,b.id),b:Math.max(a.id,b.id)});
+    moves++;
+    if(checkWin()) won=true;
+    render();
+  }
+
+  function reset(){
+    bridges=[]; selected=null; moves=0; illegal=0; won=false; render();
+  }
+
+  document.getElementById("resetBtn").addEventListener("click",reset);
+  board.addEventListener("click",function(){ /* click on empty board: no-op, keep selection */ });
+
+  function updateState(cls){
+    var st={
+      rows:6, cols:5,
+      moves:moves, illegal:illegal,
+      goldenDone:isGoldenDone(),
+      won:won,
+      selected:selected,
+      islands:islands.map(function(is){
+        return {id:is.id, col:is.col, row:is.row, value:is.value,
+                golden:is.golden, degree:degree(is),
+                status:(selected===is.id?"selected":(cls?cls[is.id]:""))||"incomplete"};
+      }),
+      bridges:bridges.map(function(br){
+        var a=islands[br.a],b=islands[br.b];
+        return {a:br.a,b:br.b,
+                horizontal:a.row===b.row,
+                from:{col:a.col,row:a.row}, to:{col:b.col,row:b.row}};
+      })
+    };
+    window.__GAME_STATE__=st;
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

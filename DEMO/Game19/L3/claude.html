@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game19-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef1f5;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1f2d3d;
+  }
+  #app {
+    position: relative;
+    padding: 140px 0 0 210px;
+    min-height: 100vh;
+  }
+  #title {
+    position: absolute;
+    left: 210px; top: 138px;
+    font-size: 30px;
+    font-weight: 500;
+    color: #1f2d3d;
+  }
+  #restart {
+    position: absolute;
+    left: 982px; top: 133px;
+    width: 88px; height: 40px;
+    background: #1f2d3d;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  #restart:active { background: #2b3b50; }
+
+  /* Board */
+  #board {
+    position: absolute;
+    left: 220px; top: 198px;
+    width: 384px; height: 384px;
+  }
+  .cell {
+    position: absolute;
+    width: 56px; height: 56px;
+    border: 1px solid #d3d9e0;
+    border-radius: 8px;
+    background: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    color: #1f2d3d;
+    cursor: pointer;
+    user-select: none;
+  }
+  .cell.given {
+    background: #dbe2ec;
+    border-color: #b9c4d3;
+    font-weight: 700;
+    cursor: default;
+  }
+  .cell.selected {
+    border: 2px solid #c2560f;
+    background: #fdf3e3;
+  }
+  /* inequality glyphs */
+  .ineq {
+    position: absolute;
+    color: #c2560f;
+    font-weight: 700;
+    font-size: 18px;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    line-height: 1;
+  }
+
+  /* Right panel */
+  #divider {
+    position: absolute;
+    left: 845px; top: 190px;
+    width: 1px; height: 260px;
+    background: #d3d9e0;
+  }
+  #panel {
+    position: absolute;
+    left: 865px; top: 194px;
+    width: 260px;
+  }
+  .label {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: #8a94a3;
+    font-weight: 600;
+    margin: 0 0 6px 0;
+  }
+  #status {
+    font-size: 28px;
+    font-weight: 600;
+    color: #1f2d3d;
+    margin: 0 0 30px 0;
+  }
+  #keypad {
+    display: grid;
+    grid-template-columns: repeat(4, 40px);
+    grid-gap: 12px;
+  }
+  .key {
+    width: 40px; height: 40px;
+    background: #1f2d3d;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    font-size: 17px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .key:active { background: #2b3b50; }
+  .key.clear {
+    background: #8b2130;
+  }
+  .key.clear:active { background: #a12a3b; }
+  #message {
+    margin-top: 18px;
+    color: #c0392b;
+    font-size: 15px;
+    min-height: 18px;
+    visibility: hidden;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game19-3</div>
+  <button id="restart">Restart</button>
+  <div id="board"></div>
+  <div id="divider"></div>
+  <div id="panel">
+    <div class="label">STATUS</div>
+    <div id="status">Playing</div>
+    <div class="label">KEYPAD</div>
+    <div id="keypad">
+      <button class="key" data-val="1">1</button>
+      <button class="key" data-val="2">2</button>
+      <button class="key" data-val="3">3</button>
+      <button class="key" data-val="4">4</button>
+      <button class="key" data-val="5">5</button>
+      <button class="key clear" data-val="0">&times;</button>
+    </div>
+    <div id="message">Invalid move</div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const N = 5;
+  const STEP = 82;      // cell size + gap
+  const CELL = 56;
+  const GAP = STEP - CELL; // 26
+
+  // Level layout (observed). Givens: map "r,c" -> value
+  const GIVENS = { "1,2": 1, "1,3": 3, "2,0": 4, "2,1": 1, "4,0": 3 };
+
+  // Inequality constraints as pairs where a < b (small < large).
+  // Horizontal and vertical both normalized to "less-than" pairs.
+  const LESS = [
+    [[0,1],[0,2]],   // (0,1) < (0,2)
+    [[0,3],[0,4]],   // (0,3) < (0,4)
+    [[3,3],[3,2]],   // (3,2) > (3,3)  =>  (3,3) < (3,2)
+    [[4,3],[4,2]],   // (4,2) > (4,3)  =>  (4,3) < (4,2)
+    [[4,3],[4,4]],   // (4,3) < (4,4)
+    [[1,4],[0,4]],   // (0,4) > (1,4)  =>  (1,4) < (0,4)
+    [[2,1],[1,1]],   // (1,1) > (2,1)  =>  (2,1) < (1,1)
+    [[3,1],[4,1]],   // (3,1) < (4,1)
+  ];
+
+  // For rendering glyphs, describe each between two adjacent cells.
+  // dir: 'h' (a is left of b) or 'v' (a is above b). sym is what to draw.
+  // We derive from LESS pairs which are adjacent.
+  const GLYPHS = [];
+  LESS.forEach(([a, b]) => {
+    const [ar, ac] = a, [br, bc] = b;
+    if (ar === br && Math.abs(ac - bc) === 1) {
+      // horizontal
+      const left = Math.min(ac, bc), right = Math.max(ac, bc);
+      // symbol points to smaller. If left cell < right cell => '<'
+      const leftIsSmaller = (ac === left) ? (a === a) : false;
+      // Determine: which of left/right is the smaller (a)
+      const smallerCol = ac; // a is smaller
+      const sym = (smallerCol === left) ? '<' : '>';
+      GLYPHS.push({ type: 'h', row: ar, col: left, sym });
+    } else if (ac === bc && Math.abs(ar - br) === 1) {
+      const top = Math.min(ar, br), bot = Math.max(ar, br);
+      const smallerRow = ar; // a is smaller
+      // arrow points to smaller: if smaller is bottom => 'v', else '^'
+      const sym = (smallerRow === bot) ? 'v' : '^';
+      GLYPHS.push({ type: 'v', row: top, col: ac, sym });
+    }
+  });
+
+  const board = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const messageEl = document.getElementById('message');
+
+  // grid[r][c] = value (0 = empty)
+  const grid = [];
+  const givenFlag = [];
+  const cellEls = [];
+  let selected = null; // {r,c} or null
+  let solved = false;
+
+  function keyOf(r, c) { return r + ',' + c; }
+
+  function initState() {
+    for (let r = 0; r < N; r++) {
+      grid[r] = [];
+      givenFlag[r] = [];
+      cellEls[r] = [];
+      for (let c = 0; c < N; c++) {
+        const g = GIVENS[keyOf(r, c)];
+        givenFlag[r][c] = g !== undefined;
+        grid[r][c] = g !== undefined ? g : 0;
+      }
+    }
+  }
+
+  function buildBoard() {
+    board.innerHTML = '';
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        const el = document.createElement('div');
+        el.className = 'cell';
+        el.style.left = (c * STEP) + 'px';
+        el.style.top = (r * STEP) + 'px';
+        el.dataset.row = r;
+        el.dataset.col = c;
+        el.addEventListener('click', () => onCellClick(r, c));
+        board.appendChild(el);
+        cellEls[r][c] = el;
+      }
+    }
+    // glyphs
+    GLYPHS.forEach(g => {
+      const el = document.createElement('div');
+      el.className = 'ineq';
+      el.textContent = g.sym;
+      let left, top;
+      if (g.type === 'h') {
+        left = g.col * STEP + CELL + GAP / 2;
+        top = g.row * STEP + CELL / 2;
+      } else {
+        left = g.col * STEP + CELL / 2;
+        top = g.row * STEP + CELL + GAP / 2;
+      }
+      el.style.left = left + 'px';
+      el.style.top = top + 'px';
+      board.appendChild(el);
+    });
+  }
+
+  function renderCells() {
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        const el = cellEls[r][c];
+        el.className = 'cell';
+        if (givenFlag[r][c]) el.classList.add('given');
+        if (selected && selected.r === r && selected.c === c) el.classList.add('selected');
+        el.textContent = grid[r][c] ? String(grid[r][c]) : '';
+      }
+    }
+  }
+
+  function showMessage(msg) {
+    messageEl.textContent = msg;
+    messageEl.style.visibility = 'visible';
+  }
+  function clearMessage() {
+    messageEl.style.visibility = 'hidden';
+  }
+
+  function onCellClick(r, c) {
+    if (solved) return;
+    if (givenFlag[r][c]) {
+      selected = null;
+      showMessage('Invalid move');
+      renderCells();
+      updateState();
+      return;
+    }
+    clearMessage();
+    selected = { r, c };
+    renderCells();
+    updateState();
+  }
+
+  function onKey(val) {
+    if (solved) return;
+    if (!selected) return;
+    clearMessage();
+    const { r, c } = selected;
+    grid[r][c] = val; // 0 means clear
+    renderCells();
+    checkSolved();
+    updateState();
+  }
+
+  function checkSolved() {
+    // full?
+    for (let r = 0; r < N; r++)
+      for (let c = 0; c < N; c++)
+        if (!grid[r][c]) return;
+    // rows & cols are permutations of 1..N
+    for (let r = 0; r < N; r++) {
+      const seen = new Set();
+      for (let c = 0; c < N; c++) seen.add(grid[r][c]);
+      if (seen.size !== N) return;
+    }
+    for (let c = 0; c < N; c++) {
+      const seen = new Set();
+      for (let r = 0; r < N; r++) seen.add(grid[r][c]);
+      if (seen.size !== N) return;
+    }
+    // inequality constraints
+    for (const [a, b] of LESS) {
+      if (!(grid[a[0]][a[1]] < grid[b[0]][b[1]])) return;
+    }
+    solved = true;
+    selected = null;
+    statusEl.textContent = 'Solved';
+    renderCells();
+  }
+
+  function restart() {
+    solved = false;
+    selected = null;
+    for (let r = 0; r < N; r++)
+      for (let c = 0; c < N; c++)
+        if (!givenFlag[r][c]) grid[r][c] = 0;
+    statusEl.textContent = 'Playing';
+    clearMessage();
+    renderCells();
+    updateState();
+  }
+
+  function updateState() {
+    const cells = [];
+    for (let r = 0; r < N; r++) {
+      const row = [];
+      for (let c = 0; c < N; c++) row.push(grid[r][c] || null);
+      cells.push(row);
+    }
+    window.__GAME_STATE__ = {
+      rows: N,
+      cols: N,
+      grid: cells,
+      givens: Object.keys(GIVENS).map(k => {
+        const [r, c] = k.split(',').map(Number);
+        return { row: r, col: c, value: GIVENS[k] };
+      }),
+      constraints: LESS.map(([a, b]) => ({
+        smaller: { row: a[0], col: a[1] },
+        larger: { row: b[0], col: b[1] }
+      })),
+      selected: selected ? { row: selected.r, col: selected.c } : null,
+      status: solved ? 'Solved' : 'Playing',
+      solved: solved
+    };
+  }
+
+  // keypad wiring
+  document.querySelectorAll('.key').forEach(btn => {
+    btn.addEventListener('click', () => onKey(parseInt(btn.dataset.val, 10)));
+  });
+  document.getElementById('restart').addEventListener('click', restart);
+
+  initState();
+  buildBoard();
+  renderCells();
+  updateState();
+})();
+</script>
+</body>
+</html>

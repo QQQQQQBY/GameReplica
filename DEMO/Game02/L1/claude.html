@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game2-1</title>
+<style>
+  :root{
+    --cell:58px; --gap:8px;
+    --bg:#f2f5f9;
+    --empty:#eef2f7; --empty-border:#e2e8f0;
+    --gold:#facc15;
+    --ghost-fill:#d1dcf5; --ghost-border:#2563eb;
+    --navy:#243b53; --navy-hover:#1b2d42;
+    --disabled:#94a3b8;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#1f2937;}
+  #app{position:relative;max-width:1000px;margin:0 auto;padding:130px 40px 40px 40px;}
+  #title{position:absolute;left:40px;top:140px;font-size:26px;font-weight:400;color:#334155;}
+  #toolbar{position:absolute;right:40px;top:138px;display:flex;gap:12px;}
+  .btn{font-size:15px;padding:10px 20px;border:none;border-radius:10px;color:#fff;cursor:pointer;font-family:inherit;}
+  .btn-restart{background:var(--navy);}
+  .btn-restart:hover{background:var(--navy-hover);}
+  .btn-undo{background:var(--navy);}
+  .btn-undo:hover{background:var(--navy-hover);}
+  .btn-undo:disabled{background:var(--disabled);cursor:default;}
+
+  #main{display:flex;align-items:flex-start;gap:0;margin-top:40px;}
+
+  #board-wrap{position:relative;}
+  #board{
+    position:relative;
+    width:calc(6*var(--cell) + 5*var(--gap));
+    height:calc(6*var(--cell) + 5*var(--gap));
+    display:grid;
+    grid-template-columns:repeat(6,var(--cell));
+    grid-template-rows:repeat(6,var(--cell));
+    gap:var(--gap);
+  }
+  .empty{background:var(--empty);border:1px solid var(--empty-border);border-radius:8px;}
+
+  .block{
+    position:absolute;
+    border-radius:9px;
+    display:flex;align-items:center;justify-content:center;
+    color:#fff;font-size:20px;font-weight:500;
+    cursor:pointer;
+    box-shadow:0 3px 6px rgba(15,23,42,0.25);
+    user-select:none;
+  }
+  .block.selected{outline:4px solid var(--gold);outline-offset:-1px;box-shadow:0 4px 10px rgba(15,23,42,0.35);}
+
+  .ghost{
+    position:absolute;
+    width:var(--cell);height:var(--cell);
+    background:var(--ghost-fill);
+    border:2px dashed var(--ghost-border);
+    border-radius:8px;
+    cursor:pointer;
+    z-index:5;
+  }
+
+  /* exit marker */
+  #exit{
+    position:absolute;
+    width:var(--cell);height:var(--cell);
+    background:#e1eeeb;border:2px solid #16a34a;border-radius:8px;
+    display:flex;align-items:center;justify-content:center;
+    color:#16a34a;font-size:22px;font-weight:600;
+  }
+
+  #panel{margin-left:40px;padding-left:40px;border-left:1px solid #d5dde6;min-width:160px;}
+  #panel .label{font-size:12px;letter-spacing:1px;color:#8593a3;font-weight:600;margin-bottom:10px;}
+  #status{font-size:22px;font-weight:600;color:#1f2937;margin-bottom:18px;}
+  #panel .stat{font-size:15px;color:#334155;margin:12px 0;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game2-1</div>
+  <div id="toolbar">
+    <button class="btn btn-undo" id="undoBtn" disabled>Undo</button>
+    <button class="btn btn-restart" id="restartBtn">Restart</button>
+  </div>
+  <div id="main">
+    <div id="board-wrap">
+      <div id="board"></div>
+      <div id="exit">&gt;</div>
+    </div>
+    <div id="panel">
+      <div class="label">STATUS</div>
+      <div id="status">Playing</div>
+      <div class="stat">Moves: <span id="moves">0</span></div>
+      <div class="stat">History: <span id="history">0</span></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const N = 6;
+  const CELL = 58, GAP = 8, PITCH = CELL + GAP;
+
+  // Initial layout. dir: 'h' horizontal, 'v' vertical. row/col = anchor (top-left cell). len = length in cells.
+  // target: R must exit right along its row.
+  const INITIAL = [
+    {id:'E', color:'#0891b2', dir:'h', row:0, col:0, len:3},
+    {id:'B', color:'#ea580c', dir:'v', row:0, col:4, len:3},
+    {id:'A', color:'#0f766e', dir:'v', row:1, col:2, len:2},
+    {id:'R', color:'#dc2626', dir:'h', row:2, col:0, len:2, target:true},
+    {id:'F', color:'#be185d', dir:'h', row:3, col:4, len:2},
+    {id:'C', color:'#7c3aed', dir:'h', row:4, col:4, len:2},
+    {id:'D', color:'#475569', dir:'v', row:4, col:2, len:2},
+  ];
+  const EXIT = {row:2, side:'right'}; // exit on the right of row 2
+
+  let blocks = [];      // current blocks
+  let selected = null;  // block id
+  let moves = 0, history = 0, won = false;
+  let undoStack = [];    // list of {id, row, col}
+
+  const boardEl = document.getElementById('board');
+  const exitEl = document.getElementById('exit');
+  const undoBtn = document.getElementById('undoBtn');
+  const restartBtn = document.getElementById('restartBtn');
+
+  function clone(arr){ return arr.map(b => Object.assign({}, b)); }
+
+  function cellsOf(b){
+    const cells = [];
+    for(let i=0;i<b.len;i++){
+      cells.push(b.dir==='h' ? [b.row, b.col+i] : [b.row+i, b.col]);
+    }
+    return cells;
+  }
+
+  // occupancy grid excluding a given block id
+  function occGrid(exceptId){
+    const g = Array.from({length:N}, () => Array(N).fill(null));
+    for(const b of blocks){
+      if(b.id===exceptId) continue;
+      for(const [r,c] of cellsOf(b)) g[r][c] = b.id;
+    }
+    return g;
+  }
+
+  // reachable anchor positions for block b (excluding current position)
+  function reachable(b){
+    const g = occGrid(b.id);
+    const res = [];
+    if(b.dir==='h'){
+      // move left
+      for(let c=b.col-1; c>=0; c--){
+        if(g[b.row][c]!==null) break;
+        res.push({row:b.row, col:c});
+      }
+      // move right
+      for(let c=b.col+1; c+b.len-1<N; c++){
+        if(g[b.row][c+b.len-1]!==null) break;
+        res.push({row:b.row, col:c});
+      }
+    } else {
+      // move up
+      for(let r=b.row-1; r>=0; r--){
+        if(g[r][b.col]!==null) break;
+        res.push({row:r, col:b.col});
+      }
+      // move down
+      for(let r=b.row+1; r+b.len-1<N; r++){
+        if(g[r+b.len-1][b.col]!==null) break;
+        res.push({row:r, col:b.col});
+      }
+    }
+    return res;
+  }
+
+  function px(v){ return v*PITCH; }
+
+  function render(){
+    // clear
+    boardEl.innerHTML = '';
+    // empty cells background grid
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const d = document.createElement('div');
+        d.className='empty';
+        boardEl.appendChild(d);
+      }
+    }
+    // blocks
+    for(const b of blocks){
+      const el = document.createElement('div');
+      el.className='block' + (selected===b.id ? ' selected' : '');
+      el.dataset.id = b.id;
+      el.dataset.row = b.row;
+      el.dataset.col = b.col;
+      el.dataset.len = b.len;
+      el.dataset.dir = b.dir;
+      if(b.target) el.dataset.target = 'true';
+      el.textContent = b.id;
+      el.style.background = b.color;
+      el.style.left = px(b.col) + 'px';
+      el.style.top = px(b.row) + 'px';
+      if(b.dir==='h'){
+        el.style.width = (b.len*CELL + (b.len-1)*GAP) + 'px';
+        el.style.height = CELL + 'px';
+      } else {
+        el.style.width = CELL + 'px';
+        el.style.height = (b.len*CELL + (b.len-1)*GAP) + 'px';
+      }
+      el.addEventListener('click', function(ev){
+        ev.stopPropagation();
+        if(won) return;
+        selectBlock(b.id);
+      });
+      boardEl.appendChild(el);
+    }
+    // ghosts for selected
+    if(selected && !won){
+      const b = blocks.find(x=>x.id===selected);
+      if(b){
+        for(const pos of reachable(b)){
+          const g = document.createElement('div');
+          g.className='ghost';
+          g.dataset.row = pos.row;
+          g.dataset.col = pos.col;
+          g.style.left = px(pos.col) + 'px';
+          g.style.top = px(pos.row) + 'px';
+          g.addEventListener('click', function(ev){
+            ev.stopPropagation();
+            moveBlock(b.id, pos.row, pos.col);
+          });
+          boardEl.appendChild(g);
+        }
+      }
+    }
+    // exit marker position: right of column 5 (col index 6), at exit row
+    exitEl.style.left = px(N) + 4 + 'px';
+    exitEl.style.top = px(EXIT.row) + 'px';
+
+    // panel
+    document.getElementById('moves').textContent = moves;
+    document.getElementById('history').textContent = history;
+    document.getElementById('status').textContent = won ? 'Solved!' : 'Playing';
+    undoBtn.disabled = (undoStack.length===0);
+
+    updateState();
+  }
+
+  function selectBlock(id){
+    selected = id;
+    render();
+  }
+
+  function moveBlock(id, row, col){
+    const b = blocks.find(x=>x.id===id);
+    if(!b) return;
+    if(b.row===row && b.col===col) return;
+    undoStack.push({id:b.id, row:b.row, col:b.col});
+    b.row = row; b.col = col;
+    moves++; history++;
+    selected = null;
+    checkWin();
+    render();
+  }
+
+  function checkWin(){
+    // Win (inferred, unverified): the target block R reaches the exit edge on its row.
+    const t = blocks.find(x=>x.target);
+    if(!t) return;
+    if(t.dir==='h' && t.row===EXIT.row && (t.col + t.len - 1) === N-1){
+      // reached rightmost column adjacent to exit -> treat as solved
+      won = true;
+    }
+  }
+
+  function undo(){
+    if(undoStack.length===0) return;
+    const last = undoStack.pop();
+    const b = blocks.find(x=>x.id===last.id);
+    b.row = last.row; b.col = last.col;
+    moves = Math.max(0, moves-1);
+    history = Math.max(0, history-1);
+    won = false;
+    selected = last.id; // re-select the reverted block (observed behavior)
+    render();
+  }
+
+  function restart(){
+    blocks = clone(INITIAL);
+    selected = null;
+    moves = 0; history = 0; won = false;
+    undoStack = [];
+    render();
+  }
+
+  // click empty area of board / page: original does NOT deselect on empty-cell click, so no-op.
+  boardEl.addEventListener('click', function(ev){ /* ignore background clicks */ });
+
+  // Arrow keys: original does not move blocks with arrow keys -> no-op (kept for parity).
+  document.addEventListener('keydown', function(ev){
+    if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(ev.key)){
+      ev.preventDefault();
+      // no movement (matches original observed behavior)
+    }
+  });
+
+  undoBtn.addEventListener('click', undo);
+  restartBtn.addEventListener('click', restart);
+
+  function updateState(){
+    window.__GAME_STATE__ = {
+      rows: N, cols: N,
+      moves: moves,
+      history: history,
+      won: won,
+      status: won ? 'Solved' : 'Playing',
+      selected: selected,
+      exit: { row: EXIT.row, side: EXIT.side },
+      blocks: blocks.map(b => ({
+        id: b.id,
+        color: b.color,
+        orientation: b.dir === 'h' ? 'horizontal' : 'vertical',
+        length: b.len,
+        row: b.row,
+        col: b.col,
+        target: !!b.target,
+        cells: cellsOf(b).map(([r,c]) => ({row:r, col:c}))
+      }))
+    };
+  }
+
+  // init
+  restart();
+})();
+</script>
+</body>
+</html>

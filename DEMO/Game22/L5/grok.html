@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Masyu</title>
+<style>
+  :root {
+    --bg: #eef2f6;
+    --grid-line: #64748b;
+    --cell-bg: #f4f7fb;
+    --black-pearl: #111827;
+    --white-fill: #ffffff;
+    --white-ring: #475569;
+    --select-ring: #dc2626;
+    --loop: #1e293b;
+    --btn: #243b53;
+    --text: #1f2937;
+    --muted: #64748b;
+    --cell: 47px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1280px; height: 720px; overflow: hidden;
+    background: var(--bg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: var(--text);
+    user-select: none;
+  }
+  .title {
+    position: absolute;
+    left: 210px; top: 96px;
+    font-size: 36px;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+    color: #111827;
+    line-height: 1;
+  }
+  .board-wrap {
+    position: absolute;
+    left: 204px; top: 150px;
+    width: calc(10 * var(--cell));
+    height: calc(10 * var(--cell));
+    background: var(--cell-bg);
+    border: 2px solid var(--grid-line);
+    box-sizing: content-box;
+  }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(10, var(--cell));
+    grid-template-rows: repeat(10, var(--cell));
+    width: calc(10 * var(--cell));
+    height: calc(10 * var(--cell));
+    position: relative;
+  }
+  .cell {
+    width: var(--cell);
+    height: var(--cell);
+    border-right: 1px solid var(--grid-line);
+    border-bottom: 1px solid var(--grid-line);
+    position: relative;
+    cursor: pointer;
+    background: transparent;
+  }
+  .cell:nth-child(10n) { border-right: none; }
+  .cell:nth-child(n+91) { border-bottom: none; }
+  .pearl {
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 34px; height: 34px;
+    margin: -17px 0 0 -17px;
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .pearl.black { background: var(--black-pearl); }
+  .pearl.white {
+    background: var(--white-fill);
+    border: 3px solid var(--white-ring);
+    box-sizing: border-box;
+  }
+  .pearl.selected {
+    box-shadow: 0 0 0 3px var(--select-ring);
+  }
+  .edges-layer, .hits-layer {
+    position: absolute;
+    left: 0; top: 0;
+    width: 100%; height: 100%;
+    z-index: 1;
+  }
+  .edges-layer { pointer-events: none; z-index: 1; }
+  .hits-layer { pointer-events: none; z-index: 3; }
+  .edge {
+    position: absolute;
+    background: var(--loop);
+    border-radius: 2px;
+  }
+  .edge.h { height: 6px; margin-top: -3px; }
+  .edge.v { width: 6px; margin-left: -3px; }
+  .hit {
+    position: absolute;
+    background: transparent;
+    cursor: pointer;
+    pointer-events: auto;
+  }
+  /* only a short mid segment is clickable so cell centers stay free */
+  .hit.h { height: 12px; margin-top: -6px; }
+  .hit.v { width: 12px; margin-left: -6px; }
+  .side {
+    position: absolute;
+    left: 930px; top: 90px;
+    width: 160px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .check-btn {
+    display: block;
+    width: 150px;
+    padding: 12px 20px;
+    border: none;
+    border-radius: 999px;
+    background: var(--btn);
+    color: #fff;
+    font-size: 22px;
+    font-weight: 700;
+    cursor: pointer;
+    text-align: center;
+  }
+  .check-btn:hover { filter: brightness(1.08); }
+  .stat {
+    font-size: 18px;
+    color: var(--text);
+    line-height: 1.4;
+  }
+  .stat .label {
+    display: block;
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 16px;
+  }
+  .stat .value {
+    font-weight: 700;
+    font-size: 22px;
+    color: #1f2937;
+  }
+  .stat.win .value { color: #15803d; }
+</style>
+</head>
+<body>
+  <h1 class="title">Masyu</h1>
+  <div class="board-wrap" id="boardWrap">
+    <div class="board" id="board"></div>
+    <div class="edges-layer" id="edgesLayer"></div>
+    <div class="hits-layer" id="hitsLayer"></div>
+  </div>
+  <aside class="side">
+    <button class="check-btn" id="checkBtn" type="button">Check</button>
+    <div class="stat" id="statusStat">
+      <span class="label">Status</span>
+      <span class="value" id="statusVal">Playing</span>
+    </div>
+    <div class="stat" id="errorsStat">
+      <span class="label">Errors</span>
+      <span class="value" id="errorsVal">0</span>
+    </div>
+  </aside>
+<script>
+(function () {
+  const ROWS = 10, COLS = 10, CELL = 47;
+
+  // Preset pearls [col, row, 'black'|'white'] — observed from original
+  const PRESET = [
+    [9,0,'black'],[8,1,'black'],[7,2,'black'],[4,3,'black'],[8,3,'black'],[8,4,'black'],
+    [3,5,'black'],[1,6,'black'],[5,6,'black'],[0,7,'black'],[3,7,'black'],[5,7,'black'],
+    [8,7,'black'],[3,8,'black'],[0,9,'black'],[8,9,'black'],
+    [7,0,'white'],[0,1,'white'],[1,1,'white'],[4,1,'white'],[9,1,'white'],[3,2,'white'],
+    [8,2,'white'],[6,3,'white'],[1,4,'white'],[2,4,'white'],[4,4,'white'],[0,5,'white'],
+    [8,5,'white'],[9,5,'white'],[3,6,'white'],[9,6,'white'],[2,7,'white'],[7,7,'white'],
+  ];
+
+  let pearls; // [r][c] = {kind, preset, selected}
+  let H; // [r][c] horizontal between (c,r)-(c+1,r)
+  let V; // [r][c] vertical between (c,r)-(c,r+1)
+  let status = 'Playing';
+  let errors = 0;
+  let dragStart = null;
+  let dragMoved = false;
+
+  function emptyPearls() {
+    const g = [];
+    for (let r = 0; r < ROWS; r++) {
+      g[r] = [];
+      for (let c = 0; c < COLS; c++) g[r][c] = { kind: null, preset: false, selected: false };
+    }
+    for (const [c, r, k] of PRESET) {
+      g[r][c] = { kind: k, preset: true, selected: false };
+    }
+    return g;
+  }
+
+  function emptyEdges() {
+    H = Array.from({ length: ROWS }, () => Array(COLS - 1).fill(false));
+    V = Array.from({ length: ROWS - 1 }, () => Array(COLS).fill(false));
+  }
+
+  function clearSelection() {
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++) pearls[r][c].selected = false;
+  }
+
+  function clearPlayerPearls() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (!pearls[r][c].preset) {
+          pearls[r][c] = { kind: null, preset: false, selected: false };
+        } else {
+          pearls[r][c].selected = false;
+        }
+      }
+    }
+  }
+
+  function resetAll() {
+    pearls = emptyPearls();
+    emptyEdges();
+    status = 'Playing';
+    errors = 0;
+    dragStart = null;
+    render();
+    syncState();
+  }
+
+  function neighbors(c, r) {
+    const out = [];
+    if (c > 0 && H[r][c - 1]) out.push([c - 1, r]);
+    if (c < COLS - 1 && H[r][c]) out.push([c + 1, r]);
+    if (r > 0 && V[r - 1][c]) out.push([c, r - 1]);
+    if (r < ROWS - 1 && V[r][c]) out.push([c, r + 1]);
+    return out;
+  }
+
+  function degree(c, r) { return neighbors(c, r).length; }
+
+  function dirOf(c1, r1, c2, r2) {
+    if (c2 === c1 + 1 && r2 === r1) return 'E';
+    if (c2 === c1 - 1 && r2 === r1) return 'W';
+    if (r2 === r1 + 1 && c2 === c1) return 'S';
+    if (r2 === r1 - 1 && c2 === c1) return 'N';
+    return null;
+  }
+
+  function opposite(d) { return { N: 'S', S: 'N', E: 'W', W: 'E' }[d]; }
+  function isStraight(a, b) { return opposite(a) === b; }
+
+  function validate() {
+    let err = 0;
+    const used = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const d = degree(c, r);
+        if (d !== 0 && d !== 2) err++;
+        if (d === 2) used.push([c, r]);
+        if (pearls[r][c].kind && d !== 2) err++;
+        if (pearls[r][c].kind === 'black' && d === 2) {
+          const nb = neighbors(c, r);
+          const d1 = dirOf(c, r, nb[0][0], nb[0][1]);
+          const d2 = dirOf(c, r, nb[1][0], nb[1][1]);
+          if (isStraight(d1, d2)) err++;
+          for (const [nc, nr] of nb) {
+            if (degree(nc, nr) !== 2) { err++; continue; }
+            const nn = neighbors(nc, nr);
+            const other = nn.find(([x, y]) => !(x === c && y === r));
+            if (!other) { err++; continue; }
+            const into = dirOf(nc, nr, c, r);
+            const out = dirOf(nc, nr, other[0], other[1]);
+            if (!isStraight(into, out)) err++;
+          }
+        }
+        if (pearls[r][c].kind === 'white' && d === 2) {
+          const nb = neighbors(c, r);
+          const d1 = dirOf(c, r, nb[0][0], nb[0][1]);
+          const d2 = dirOf(c, r, nb[1][0], nb[1][1]);
+          if (!isStraight(d1, d2)) err++;
+          let turned = false;
+          for (const [nc, nr] of nb) {
+            if (degree(nc, nr) !== 2) continue;
+            const nn = neighbors(nc, nr);
+            const other = nn.find(([x, y]) => !(x === c && y === r));
+            if (!other) continue;
+            const into = dirOf(nc, nr, c, r);
+            const out = dirOf(nc, nr, other[0], other[1]);
+            if (!isStraight(into, out)) turned = true;
+          }
+          if (!turned) err++;
+        }
+      }
+    }
+    const edgeCount = H.flat().filter(Boolean).length + V.flat().filter(Boolean).length;
+    if (edgeCount > 0 && used.length) {
+      const start = used[0];
+      const seen = new Set([start[0] + ',' + start[1]]);
+      const q = [start];
+      while (q.length) {
+        const [c, r] = q.pop();
+        for (const [nc, nr] of neighbors(c, r)) {
+          const k = nc + ',' + nr;
+          if (!seen.has(k)) { seen.add(k); q.push([nc, nr]); }
+        }
+      }
+      if (seen.size !== used.length) err++;
+    }
+    return err;
+  }
+
+  function onCellClick(c, r) {
+    if (dragMoved) return;
+    status = 'Playing';
+    const cell = pearls[r][c];
+    if (cell.preset) {
+      clearSelection();
+      render(); syncState();
+      return;
+    }
+    if (!cell.kind) {
+      clearSelection();
+      pearls[r][c] = { kind: 'white', preset: false, selected: true };
+    } else if (cell.kind === 'white') {
+      pearls[r][c] = { kind: 'black', preset: false, selected: false };
+    } else {
+      pearls[r][c] = { kind: null, preset: false, selected: false };
+    }
+    render(); syncState();
+  }
+
+  function toggleEdge(type, r, c) {
+    status = 'Playing';
+    if (type === 'H') {
+      if (r < 0 || r >= ROWS || c < 0 || c >= COLS - 1) return;
+      H[r][c] = !H[r][c];
+    } else {
+      if (r < 0 || r >= ROWS - 1 || c < 0 || c >= COLS) return;
+      V[r][c] = !V[r][c];
+    }
+    render(); syncState();
+  }
+
+  function edgeBetween(c1, r1, c2, r2) {
+    if (r1 === r2 && Math.abs(c1 - c2) === 1)
+      return { type: 'H', r: r1, c: Math.min(c1, c2) };
+    if (c1 === c2 && Math.abs(r1 - r2) === 1)
+      return { type: 'V', r: Math.min(r1, r2), c: c1 };
+    return null;
+  }
+
+  function setEdge(type, r, c, on) {
+    if (type === 'H') {
+      if (r >= 0 && r < ROWS && c >= 0 && c < COLS - 1) H[r][c] = on;
+    } else {
+      if (r >= 0 && r < ROWS - 1 && c >= 0 && c < COLS) V[r][c] = on;
+    }
+  }
+
+  function onCheck() {
+    const playerAdded = (() => {
+      for (let r = 0; r < ROWS; r++)
+        for (let c = 0; c < COLS; c++)
+          if (!pearls[r][c].preset && pearls[r][c].kind) return true;
+      return false;
+    })();
+    errors = validate();
+    if (playerAdded) {
+      // Observed: Check clears player-added pearls back to preset-only board
+      clearPlayerPearls();
+      emptyEdges();
+      errors = 0;
+      status = 'Playing';
+    } else {
+      const edgeCount = H.flat().filter(Boolean).length + V.flat().filter(Boolean).length;
+      let allOn = edgeCount > 0;
+      for (const [c, r] of PRESET.map(p => [p[0], p[1]])) {
+        if (degree(c, r) !== 2) allOn = false;
+      }
+      if (allOn && errors === 0) status = 'Solved';
+      else status = 'Playing';
+    }
+    render(); syncState();
+  }
+
+  function centerPx(c, r) {
+    return { x: c * CELL + CELL / 2, y: r * CELL + CELL / 2 };
+  }
+
+  function render() {
+    const board = document.getElementById('board');
+    const edgesLayer = document.getElementById('edgesLayer');
+    const hitsLayer = document.getElementById('hitsLayer');
+    board.innerHTML = '';
+    edgesLayer.innerHTML = '';
+    hitsLayer.innerHTML = '';
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const div = document.createElement('div');
+        div.className = 'cell';
+        div.dataset.row = String(r);
+        div.dataset.col = String(c);
+        const p = pearls[r][c];
+        if (p.kind) {
+          const pearl = document.createElement('div');
+          pearl.className = 'pearl ' + p.kind + (p.selected ? ' selected' : '');
+          pearl.dataset.kind = p.kind;
+          pearl.dataset.preset = p.preset ? '1' : '0';
+          div.appendChild(pearl);
+        }
+        div.addEventListener('click', (e) => {
+          e.stopPropagation();
+          onCellClick(c, r);
+        });
+        div.addEventListener('mousedown', (e) => {
+          if (e.button !== 0) return;
+          dragStart = { c, r };
+          dragMoved = false;
+        });
+        board.appendChild(div);
+      }
+    }
+
+    const PAD = 16; // leave cell centers free for pearl clicks
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS - 1; c++) {
+        const a = centerPx(c, r), b = centerPx(c + 1, r);
+        const hit = document.createElement('div');
+        hit.className = 'hit h';
+        hit.style.left = (a.x + PAD) + 'px';
+        hit.style.top = a.y + 'px';
+        hit.style.width = Math.max(8, (b.x - a.x) - PAD * 2) + 'px';
+        hit.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleEdge('H', r, c);
+        });
+        hitsLayer.appendChild(hit);
+        if (H[r][c]) {
+          const el = document.createElement('div');
+          el.className = 'edge h';
+          el.style.left = a.x + 'px';
+          el.style.top = a.y + 'px';
+          el.style.width = (b.x - a.x) + 'px';
+          el.dataset.type = 'H';
+          el.dataset.row = r;
+          el.dataset.col = c;
+          edgesLayer.appendChild(el);
+        }
+      }
+    }
+    for (let r = 0; r < ROWS - 1; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const a = centerPx(c, r), b = centerPx(c, r + 1);
+        const hit = document.createElement('div');
+        hit.className = 'hit v';
+        hit.style.left = a.x + 'px';
+        hit.style.top = (a.y + PAD) + 'px';
+        hit.style.height = Math.max(8, (b.y - a.y) - PAD * 2) + 'px';
+        hit.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleEdge('V', r, c);
+        });
+        hitsLayer.appendChild(hit);
+        if (V[r][c]) {
+          const el = document.createElement('div');
+          el.className = 'edge v';
+          el.style.left = a.x + 'px';
+          el.style.top = a.y + 'px';
+          el.style.height = (b.y - a.y) + 'px';
+          el.dataset.type = 'V';
+          el.dataset.row = r;
+          el.dataset.col = c;
+          edgesLayer.appendChild(el);
+        }
+      }
+    }
+
+    document.getElementById('statusVal').textContent = status;
+    document.getElementById('errorsVal').textContent = String(errors);
+    document.getElementById('statusStat').classList.toggle('win', status === 'Solved');
+  }
+
+  document.addEventListener('mouseup', (e) => {
+    if (!dragStart) return;
+    const wrap = document.getElementById('boardWrap');
+    const rect = wrap.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const sc = dragStart.c, sr = dragStart.r;
+    dragStart = null;
+    if (x < 0 || y < 0 || x > COLS * CELL || y > ROWS * CELL) return;
+    const c = Math.min(COLS - 1, Math.max(0, Math.floor(x / CELL)));
+    const r = Math.min(ROWS - 1, Math.max(0, Math.floor(y / CELL)));
+    if (sc === c && sr === r) return;
+    dragMoved = true;
+    status = 'Playing';
+    let cc = sc, rr = sr;
+    while (cc !== c || rr !== r) {
+      let nc = cc, nr = rr;
+      if (cc < c) nc = cc + 1;
+      else if (cc > c) nc = cc - 1;
+      else if (rr < r) nr = rr + 1;
+      else if (rr > r) nr = rr - 1;
+      const ed = edgeBetween(cc, rr, nc, nr);
+      if (ed) setEdge(ed.type, ed.r, ed.c, true);
+      cc = nc; rr = nr;
+    }
+    render(); syncState();
+    setTimeout(() => { dragMoved = false; }, 0);
+  });
+
+  function syncState() {
+    const pearlList = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const p = pearls[r][c];
+        if (p.kind) {
+          pearlList.push({
+            row: r, col: c,
+            kind: p.kind,
+            preset: p.preset,
+            selected: !!p.selected,
+          });
+        }
+      }
+    }
+    const edges = [];
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS - 1; c++)
+        if (H[r][c]) edges.push({ type: 'H', row: r, col: c });
+    for (let r = 0; r < ROWS - 1; r++)
+      for (let c = 0; c < COLS; c++)
+        if (V[r][c]) edges.push({ type: 'V', row: r, col: c });
+
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      cellSize: CELL,
+      pearls: pearlList,
+      edges,
+      status,
+      errors,
+      won: status === 'Solved',
+    };
+  }
+
+  document.getElementById('checkBtn').addEventListener('click', onCheck);
+  resetAll();
+})();
+</script>
+</body>
+</html>

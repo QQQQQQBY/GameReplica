@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game23_5</title>
+<style>
+  :root{
+    --cell: 100px;
+    --board-left: 515px;
+    --board-top: 49px;
+    --dark: #4e6a4d;
+    --light: #e6dcab;
+  }
+  *{ box-sizing: border-box; }
+  html,body{ margin:0; padding:0; }
+  body{
+    min-height: 1120px;
+    background: linear-gradient(135deg,#ece5d6 0%, #e4e6d4 45%, #d9e3d1 100%);
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color:#1f2a1e;
+  }
+
+  /* ---- Sidebar (fixed) ---- */
+  #sidebar{
+    position: fixed;
+    left:0; top:0;
+    width: var(--board-left);
+    height:100vh;
+    pointer-events:none;
+  }
+  #sidebar > *{ pointer-events:auto; position:absolute; left:192px; }
+  #title{ top:388px; font-size:64px; font-weight:800; letter-spacing:1px; margin:0; }
+  #statusBox{
+    top:463px; width:290px;
+    background:#f4f1e6; border:1px solid #dcd6c0; border-radius:8px;
+    padding:14px 18px; font-size:16px; font-weight:700; color:#1f2a1e;
+  }
+  .info{ color:#5c6b54; font-size:14px; font-weight:600; line-height:1.42; width:300px; }
+  #infoPlayer{ top:527px; }
+  #infoRules{ top:551px; }
+  #infoCapture{ top:591px; }
+  #infoCounters{ top:615px; }
+  #restartBtn{
+    top:660px;
+    background:#c15b4d; color:#fff; border:none; border-radius:7px;
+    padding:11px 24px; font-size:16px; font-weight:700; cursor:pointer;
+  }
+  #restartBtn:hover{ background:#ac4e41; }
+
+  /* ---- Board ---- */
+  #board{
+    position:absolute;
+    top: var(--board-top);
+    left: var(--board-left);
+    width: calc(var(--cell) * 10);
+    height: calc(var(--cell) * 10);
+    display:grid;
+    grid-template-columns: repeat(10, var(--cell));
+    grid-template-rows: repeat(10, var(--cell));
+  }
+  .cell{
+    width:var(--cell); height:var(--cell);
+    position:relative;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .cell.light{ background: var(--light); }
+  .cell.dark{ background: var(--dark); }
+  .cell.selected::after{
+    content:""; position:absolute; inset:5px;
+    border:4px solid #d9a520; border-radius:12px;
+    pointer-events:none;
+  }
+  .cell.dark{ cursor:default; }
+  .cell.dark.playable{ cursor:pointer; }
+
+  .piece{
+    width:76px; height:76px; border-radius:50%;
+    position:relative;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .piece.black{
+    background: radial-gradient(circle at 34% 30%, #3b3b3b 0%, #232323 45%, #101010 100%);
+    box-shadow: inset 0 -4px 6px rgba(0,0,0,.5), 0 2px 3px rgba(0,0,0,.35);
+    border:1px solid #050505;
+  }
+  .piece.white{
+    background: radial-gradient(circle at 34% 30%, #fdfaf0 0%, #f3efdf 55%, #e2dcc4 100%);
+    box-shadow: inset 0 -4px 6px rgba(120,110,80,.35), 0 2px 3px rgba(0,0,0,.28);
+    border:1px solid #cfc8ad;
+  }
+  .piece .crown{ font-size:34px; line-height:1; }
+  .piece.black.king .crown{ color:#e7c14b; }
+  .piece.white.king .crown{ color:#b3892a; }
+
+  .dot{
+    width:34px; height:34px; border-radius:50%;
+    background: rgba(111,148,87,.92);
+    border:2px solid rgba(60,90,50,.9);
+    position:absolute; pointer-events:none;
+  }
+  /* dot must be clickable target -> allow pointer through to cell */
+</style>
+</head>
+<body>
+  <div id="sidebar">
+    <h1 id="title">Game23_5</h1>
+    <div id="statusBox">Playing</div>
+    <div id="infoPlayer" class="info"></div>
+    <div id="infoRules" class="info">Rules: International men · flying kings · mandatory longest capture</div>
+    <div id="infoCapture" class="info"></div>
+    <div id="infoCounters" class="info"></div>
+    <button id="restartBtn">Restart</button>
+  </div>
+  <div id="board"></div>
+
+<script>
+(function(){
+  "use strict";
+  const N = 10;
+  const boardEl = document.getElementById('board');
+
+  // grid[r][c] = null | {color:'black'|'white', king:bool, captured:bool}
+  let grid, currentPlayer, selected, moves, sequencesForSelected, progress,
+      capturedThisTurn, activeFrom, status, winner, noProgress, longestRoute, chainActive;
+
+  function inB(r,c){ return r>=0 && r<N && c>=0 && c<N; }
+  function isPlayable(r,c){ return ((r+c)%2)===1; }
+  function opp(color){ return color==='black' ? 'white' : 'black'; }
+
+  function initGrid(){
+    grid = [];
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){
+        let p=null;
+        if(isPlayable(r,c)){
+          if(r<=3) p={color:'black',king:false,captured:false};
+          else if(r>=6) p={color:'white',king:false,captured:false};
+        }
+        row.push(p);
+      }
+      grid.push(row);
+    }
+  }
+
+  function resetGame(){
+    initGrid();
+    currentPlayer='black';
+    status='playing'; winner=null;
+    noProgress=0; longestRoute=0; chainActive=false;
+    clearSelection();
+    recomputeMoves();
+    render();
+  }
+
+  function clearSelection(){
+    selected=null; sequencesForSelected=null; progress=0;
+    capturedThisTurn=[]; activeFrom=null;
+  }
+
+  // ----- move generation -----
+  // Single-jump options from (r,c) for a piece of given color/king, on current grid.
+  function jumpsFrom(r,c,color,king){
+    const res=[];
+    const dirs=[[-1,-1],[-1,1],[1,-1],[1,1]];
+    for(const [dr,dc] of dirs){
+      if(!king){
+        const mr=r+dr, mc=c+dc, lr=r+2*dr, lc=c+2*dc;
+        if(inB(lr,lc)){
+          const mid=grid[mr][mc];
+          if(mid && !mid.captured && mid.color!==color && grid[lr][lc]===null){
+            res.push({landR:lr,landC:lc,capR:mr,capC:mc});
+          }
+        }
+      } else {
+        // flying king: scan outward
+        let i=1, foundEnemy=null;
+        while(inB(r+dr*i,c+dc*i)){
+          const cr=r+dr*i, cc=c+dc*i, cell=grid[cr][cc];
+          if(cell===null){ i++; continue; }
+          if(cell.captured){ break; }          // blocked by already-captured piece
+          if(cell.color===color){ break; }      // own piece blocks
+          // enemy piece
+          foundEnemy={r:cr,c:cc};
+          break;
+        }
+        if(foundEnemy){
+          // landing squares beyond the enemy, consecutive empties
+          let j=1;
+          while(true){
+            const lr=foundEnemy.r+dr*j, lc=foundEnemy.c+dc*j;
+            if(!inB(lr,lc) || grid[lr][lc]!==null) break;
+            res.push({landR:lr,landC:lc,capR:foundEnemy.r,capC:foundEnemy.c});
+            j++;
+          }
+        }
+      }
+    }
+    return res;
+  }
+
+  // Recursive capture sequences from (r,c). Returns list of {path:[{r,c}], caps:[{r,c}]}
+  function captureSeqs(r,c,color,king){
+    const jumps=jumpsFrom(r,c,color,king);
+    if(jumps.length===0) return [];
+    const results=[];
+    for(const j of jumps){
+      const capPiece=grid[j.capR][j.capC];
+      capPiece.captured=true;
+      const p=grid[r][c]; grid[r][c]=null; grid[j.landR][j.landC]=p;
+      const cont=captureSeqs(j.landR,j.landC,color,king);
+      if(cont.length===0){
+        results.push({path:[{r:j.landR,c:j.landC}], caps:[{r:j.capR,c:j.capC}]});
+      } else {
+        for(const s of cont){
+          results.push({path:[{r:j.landR,c:j.landC},...s.path], caps:[{r:j.capR,c:j.capC},...s.caps]});
+        }
+      }
+      grid[j.landR][j.landC]=null; grid[r][c]=p;
+      capPiece.captured=false;
+    }
+    return results;
+  }
+
+  function simpleMovesFrom(r,c,color,king){
+    const res=[];
+    if(!king){
+      const fwd = color==='black' ? 1 : -1;
+      for(const dc of [-1,1]){
+        const nr=r+fwd, nc=c+dc;
+        if(inB(nr,nc) && grid[nr][nc]===null) res.push({r:nr,c:nc});
+      }
+    } else {
+      const dirs=[[-1,-1],[-1,1],[1,-1],[1,1]];
+      for(const [dr,dc] of dirs){
+        let i=1;
+        while(inB(r+dr*i,c+dc*i) && grid[r+dr*i][c+dc*i]===null){
+          res.push({r:r+dr*i,c:c+dc*i}); i++;
+        }
+      }
+    }
+    return res;
+  }
+
+  // Compute all legal moves for a player.
+  // Returns {maxCap, moves:[{fromR,fromC,path:[{r,c}],caps:[{r,c}]}]}
+  function computeAllMoves(color){
+    let maxCap=0;
+    const allCaps=[];
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const p=grid[r][c];
+      if(p && !p.captured && p.color===color){
+        const seqs=captureSeqs(r,c,color,p.king);
+        for(const s of seqs){
+          if(s.caps.length>maxCap) maxCap=s.caps.length;
+          allCaps.push({fromR:r,fromC:c,path:s.path,caps:s.caps});
+        }
+      }
+    }
+    if(maxCap>0){
+      return {maxCap, moves: allCaps.filter(m=>m.caps.length===maxCap)};
+    }
+    const simple=[];
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const p=grid[r][c];
+      if(p && p.color===color){
+        for(const d of simpleMovesFrom(r,c,color,p.king)){
+          simple.push({fromR:r,fromC:c,path:[{r:d.r,c:d.c}],caps:[]});
+        }
+      }
+    }
+    return {maxCap:0, moves:simple};
+  }
+
+  function recomputeMoves(){
+    const res=computeAllMoves(currentPlayer);
+    moves=res.moves;
+    longestRoute=res.maxCap;
+    if(status==='playing' && moves.length===0){
+      status='won'; winner=opp(currentPlayer);
+    }
+  }
+
+  // ----- interaction -----
+  function movesFromCell(r,c){
+    return moves.filter(m=>m.fromR===r && m.fromC===c);
+  }
+
+  function onCellClick(r,c){
+    if(status!=='playing') return;
+    if(!isPlayable(r,c)) return;
+
+    // Mid multi-capture: only accept continuation landing squares
+    if(selected && sequencesForSelected){
+      const nextTargets = sequencesForSelected
+        .filter(s=>s.path.length>progress)
+        .map(s=>s.path[progress]);
+      if(nextTargets.some(t=>t.r===r && t.c===c)){
+        stepSelected(r,c);
+        return;
+      }
+      if(chainActive) return; // forced to continue chain, ignore other clicks
+    }
+
+    // Not mid-chain: selection logic
+    const p=grid[r][c];
+    if(p && p.color===currentPlayer && !p.captured){
+      const mv=movesFromCell(r,c);
+      if(mv.length>0){
+        selected={r,c};
+        sequencesForSelected=mv.map(m=>({path:m.path,caps:m.caps}));
+        progress=0; capturedThisTurn=[]; activeFrom={r,c};
+        render();
+      } else {
+        clearSelection(); render();
+      }
+      return;
+    }
+
+    // clicked a target of currently selected piece (first step)
+    if(selected){
+      const targets=sequencesForSelected.filter(s=>s.path.length>progress).map(s=>s.path[progress]);
+      if(targets.some(t=>t.r===r && t.c===c)){
+        stepSelected(r,c);
+        return;
+      }
+    }
+    // otherwise deselect
+    clearSelection(); render();
+  }
+
+  function stepSelected(r,c){
+    // filter sequences that match this step
+    const matching=sequencesForSelected.filter(s=>{
+      const t=s.path[progress];
+      return t && t.r===r && t.c===c;
+    });
+    const isCapture = matching[0].caps.length>0;
+    // move the piece on the grid
+    const from=activeFrom;
+    const p=grid[from.r][from.c];
+    grid[from.r][from.c]=null;
+    grid[r][c]=p;
+    activeFrom={r,c};
+
+    if(isCapture){
+      const capCoord=matching[0].caps[progress];
+      const capPiece=grid[capCoord.r][capCoord.c];
+      if(capPiece){ capPiece.captured=true; capturedThisTurn.push(capCoord); }
+    }
+    progress++;
+
+    // any continuation?
+    const cont=matching.filter(s=>s.path.length>progress);
+    if(cont.length>0){
+      sequencesForSelected=cont;
+      chainActive=true;
+      render();
+      return;
+    }
+    // finalize move
+    finalizeMove(isCapture);
+  }
+
+  function finalizeMove(wasCapture){
+    // remove captured pieces
+    for(const cp of capturedThisTurn){ grid[cp.r][cp.c]=null; }
+    // promotion
+    const pos=activeFrom;
+    const p=grid[pos.r][pos.c];
+    if(p && !p.king){
+      if((p.color==='black' && pos.r===N-1) || (p.color==='white' && pos.r===0)){
+        p.king=true;
+      }
+    }
+    // no-progress counter
+    if(wasCapture) noProgress=0; else noProgress++;
+
+    chainActive=false;
+    clearSelection();
+    currentPlayer=opp(currentPlayer);
+    recomputeMoves();
+    if(status==='playing' && noProgress>=40){ status='draw'; winner=null; }
+    render();
+  }
+
+  function restart(){ resetGame(); }
+
+  // ----- rendering -----
+  function currentTargets(){
+    if(!selected || !sequencesForSelected) return [];
+    return sequencesForSelected
+      .filter(s=>s.path.length>progress)
+      .map(s=>s.path[progress]);
+  }
+
+  function render(){
+    boardEl.innerHTML='';
+    const targets=currentTargets();
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const cell=document.createElement('div');
+        cell.className='cell '+(isPlayable(r,c)?'dark':'light');
+        cell.dataset.row=r; cell.dataset.col=c;
+        if(isPlayable(r,c)) cell.classList.add('playable');
+        if(selected && selected.r===r && selected.c===c) cell.classList.add('selected');
+        const p=grid[r][c];
+        if(p){
+          const pe=document.createElement('div');
+          pe.className='piece '+p.color+(p.king?' king':'');
+          pe.dataset.color=p.color;
+          pe.dataset.king=p.king?'1':'0';
+          if(p.king){
+            const cr=document.createElement('span');
+            cr.className='crown'; cr.textContent='♛';
+            pe.appendChild(cr);
+          }
+          cell.appendChild(pe);
+        }
+        if(targets.some(t=>t.r===r && t.c===c)){
+          const dot=document.createElement('div');
+          dot.className='dot';
+          cell.appendChild(dot);
+        }
+        boardEl.appendChild(cell);
+      }
+    }
+    renderStatus();
+    updateGameState();
+  }
+
+  function renderStatus(){
+    const box=document.getElementById('statusBox');
+    if(status==='playing') box.textContent='Playing';
+    else if(status==='draw') box.textContent='Draw';
+    else box.textContent=(winner==='black'?'Black wins!':'White wins!');
+
+    document.getElementById('infoPlayer').textContent='Current player: '+currentPlayer;
+    const capReq = longestRoute>0 ? 'yes' : 'no';
+    document.getElementById('infoCapture').textContent='Capture required: '+capReq+' · Chain: '+(chainActive?'active':'none');
+    document.getElementById('infoCounters').textContent=
+      'Longest remaining route: '+longestRoute+' · No-progress: '+noProgress+'/40 · Flying kings: enabled';
+  }
+
+  function updateGameState(){
+    const pieces=[];
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const p=grid[r][c];
+      if(p) pieces.push({row:r,col:c,color:p.color,king:!!p.king});
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      currentPlayer:currentPlayer,
+      status:status,          // 'playing' | 'won' | 'draw'
+      winner:winner,
+      captureRequired: longestRoute>0,
+      longestRoute:longestRoute,
+      noProgress:noProgress,
+      noProgressLimit:40,
+      flyingKings:true,
+      chainActive:chainActive,
+      selected: selected ? {row:selected.r, col:selected.c} : null,
+      legalTargets: currentTargets().map(t=>({row:t.r,col:t.c})),
+      pieces:pieces
+    };
+  }
+
+  boardEl.addEventListener('click', function(e){
+    const cell=e.target.closest('.cell');
+    if(!cell) return;
+    onCellClick(parseInt(cell.dataset.row,10), parseInt(cell.dataset.col,10));
+  });
+  document.getElementById('restartBtn').addEventListener('click', restart);
+
+  resetGame();
+})();
+</script>
+</body>
+</html>

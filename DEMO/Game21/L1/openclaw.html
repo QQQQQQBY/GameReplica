@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game21-1</title>
+<style>
+  :root{
+    --bg:#eef2f5;
+    --title:#1f2933;
+    --cell-bg:#f7f9fa;
+    --given-bg:#cdd8e2;
+    --line:#334155;
+    --thin:#c8d0d8;
+    --key-bg:#d1d9e0;
+    --key-hover:#bfc9d2;
+    --sel:#2b6cff;
+    --num:#1f2933;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--title);
+    min-height:100vh;
+  }
+  #layout{
+    display:flex;
+    align-items:flex-start;
+    gap:120px;
+    padding:180px 0 0 190px;
+  }
+  #left h1{
+    font-size:32px;
+    font-weight:600;
+    margin:0 0 18px 0;
+    color:var(--title);
+  }
+  /* Board */
+  #board{
+    display:grid;
+    grid-template-columns:repeat(3,79px);
+    grid-template-rows:repeat(3,79px);
+    border:3px solid var(--line);
+    width:max-content;
+    background:var(--line);
+  }
+  .cell{
+    position:relative;
+    background:var(--cell-bg);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-size:30px;
+    color:var(--num);
+    cursor:pointer;
+    user-select:none;
+    /* default thin interior borders; cage edges overridden below */
+    border-right:1px solid var(--thin);
+    border-bottom:1px solid var(--thin);
+    border-top:1px solid transparent;
+    border-left:1px solid transparent;
+  }
+  /* Thick cage boundaries (based on observed cages) */
+  /* Cages:
+     C1 "5+": (0,0),(1,0)
+     C2 "3+": (0,1),(0,2)
+     C3 "4+": (1,1),(1,2)
+     C4 "3+": (2,0),(2,1)
+     C5 "3" : (2,2) given
+  */
+  .thick-right{border-right:3px solid var(--line) !important;}
+  .thick-bottom{border-bottom:3px solid var(--line) !important;}
+  .thick-left{border-left:3px solid var(--line) !important;}
+  .thick-top{border-top:3px solid var(--line) !important;}
+
+  .cell.given{background:var(--given-bg);cursor:default;}
+  .cell.selected{
+    outline:3px solid var(--sel);
+    outline-offset:-3px;
+    z-index:2;
+  }
+  .cell .clue{
+    position:absolute;
+    top:3px;left:5px;
+    font-size:12px;
+    color:#7a8794;
+    line-height:1;
+    pointer-events:none;
+  }
+  .cell .val{font-size:30px;line-height:1;}
+
+  /* Right panel */
+  #right{
+    padding-top:4px;
+    border-left:1px solid #d6dde3;
+    padding-left:24px;
+    min-height:210px;
+  }
+  #restart{
+    position:absolute;
+    top:190px;
+    left:935px;
+    background:#1f2d3d;
+    color:#fff;
+    border:none;
+    border-radius:8px;
+    padding:12px 20px;
+    font-size:16px;
+    font-weight:600;
+    cursor:pointer;
+    font-family:inherit;
+  }
+  #restart:hover{background:#28384a;}
+  .label{
+    font-size:12px;
+    letter-spacing:1px;
+    color:#8a97a3;
+    font-weight:600;
+    margin-bottom:6px;
+  }
+  #status{
+    font-size:28px;
+    font-weight:600;
+    color:var(--title);
+    margin-bottom:22px;
+  }
+  #keypad{
+    display:grid;
+    grid-template-columns:repeat(3,58px);
+    grid-auto-rows:52px;
+    gap:12px;
+    width:max-content;
+  }
+  .key{
+    background:var(--key-bg);
+    border:none;
+    border-radius:10px;
+    font-size:22px;
+    color:var(--title);
+    cursor:pointer;
+    font-family:inherit;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+  .key:hover{background:var(--key-hover);}
+</style>
+</head>
+<body>
+  <button id="restart">Restart</button>
+  <div id="layout">
+    <div id="left">
+      <h1>Game21-1</h1>
+      <div id="board"></div>
+    </div>
+    <div id="right">
+      <div class="label">STATUS</div>
+      <div id="status">Playing</div>
+      <div class="label">KEYPAD</div>
+      <div id="keypad">
+        <button class="key" data-num="1">1</button>
+        <button class="key" data-num="2">2</button>
+        <button class="key" data-num="3">3</button>
+        <button class="key" data-num="clear" style="grid-column:1;">&times;</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  const N = 3;
+
+  // Cage definitions (observed). Each: id, clue label, target, op, member cells [row,col].
+  // op: 'add' means sum of members === target; 'given' means single fixed value.
+  const CAGES = [
+    {id:"c1", label:"5+", target:5, op:"add",   cells:[[0,0],[1,0]]},
+    {id:"c2", label:"3+", target:3, op:"add",   cells:[[0,1],[0,2]]},
+    {id:"c3", label:"4+", target:4, op:"add",   cells:[[1,1],[1,2]]},
+    {id:"c4", label:"3+", target:3, op:"add",   cells:[[2,0],[2,1]]},
+    {id:"c5", label:"3",  target:3, op:"given", cells:[[2,2]], value:3}
+  ];
+
+  // Given (pre-filled, locked) cells
+  const GIVENS = {}; // "r,c" -> value
+  CAGES.forEach(cg=>{ if(cg.op==="given"){ GIVENS[cg.cells[0][0]+","+cg.cells[0][1]] = cg.value; }});
+
+  // Map each cell -> cage id and clue (clue only shown in the cage's top-left cell)
+  const cellCage = {}; // "r,c" -> cageId
+  const clueCell = {}; // "r,c" -> label (only the anchor cell of each cage)
+  CAGES.forEach(cg=>{
+    // anchor = topmost-then-leftmost cell
+    let anchor = cg.cells[0];
+    cg.cells.forEach(c=>{
+      if(c[0] < anchor[0] || (c[0]===anchor[0] && c[1] < anchor[1])) anchor = c;
+      cellCage[c[0]+","+c[1]] = cg.id;
+    });
+    clueCell[anchor[0]+","+anchor[1]] = cg.label;
+  });
+
+  // Determine thick borders: an edge is thick if neighbor is in a different cage (or grid edge handled by board border)
+  function cageOf(r,c){
+    if(r<0||c<0||r>=N||c>=N) return null;
+    return cellCage[r+","+c];
+  }
+
+  // State
+  let grid;      // grid[r][c] = number 0..3 (0 = empty)
+  let selected;  // {r,c} or null
+  let solved;
+
+  function freshGrid(){
+    const g = [];
+    for(let r=0;r<N;r++){ g.push([]); for(let c=0;c<N;c++){ const key=r+","+c; g[r].push(GIVENS[key]!==undefined?GIVENS[key]:0); } }
+    return g;
+  }
+
+  const boardEl = document.getElementById("board");
+  const statusEl = document.getElementById("status");
+  const cellEls = {}; // "r,c" -> element
+
+  function buildBoard(){
+    boardEl.innerHTML = "";
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const key = r+","+c;
+        const el = document.createElement("div");
+        el.className = "cell";
+        el.dataset.row = r;
+        el.dataset.col = c;
+        el.dataset.cage = cellCage[key];
+        // thick borders where cage differs from neighbor
+        const my = cageOf(r,c);
+        if(cageOf(r,c+1) !== my) el.classList.add("thick-right");
+        if(cageOf(r+1,c) !== my) el.classList.add("thick-bottom");
+        if(cageOf(r,c-1) !== my) el.classList.add("thick-left");
+        if(cageOf(r-1,c) !== my) el.classList.add("thick-top");
+
+        if(GIVENS[key]!==undefined){ el.classList.add("given"); el.dataset.given="true"; }
+        else { el.dataset.given="false"; }
+
+        // clue label
+        if(clueCell[key]!==undefined){
+          const cl = document.createElement("span");
+          cl.className = "clue";
+          cl.textContent = clueCell[key];
+          el.appendChild(cl);
+        }
+        const v = document.createElement("span");
+        v.className = "val";
+        el.appendChild(v);
+
+        el.addEventListener("click", ()=>onCellClick(r,c));
+        cellEls[key] = el;
+        boardEl.appendChild(el);
+      }
+    }
+  }
+
+  function onCellClick(r,c){
+    if(solved) return;                       // locked after solve
+    const key = r+","+c;
+    if(GIVENS[key]!==undefined) return;      // given cells not selectable
+    if(selected && selected.r===r && selected.c===c){
+      selected = null;                       // toggle off
+    } else {
+      selected = {r,c};
+    }
+    render();
+  }
+
+  function enterNumber(n){
+    if(solved) return;
+    if(!selected) return;
+    grid[selected.r][selected.c] = n;
+    checkSolved();
+    render();
+  }
+
+  function clearCell(){
+    if(solved) return;
+    if(!selected) return;
+    grid[selected.r][selected.c] = 0;
+    render();
+  }
+
+  function isLatinComplete(){
+    // all filled
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++) if(grid[r][c]===0) return false;
+    // rows & cols each contain 1..N uniquely
+    for(let r=0;r<N;r++){
+      const seen=new Set();
+      for(let c=0;c<N;c++){ const v=grid[r][c]; if(v<1||v>N||seen.has(v)) return false; seen.add(v); }
+    }
+    for(let c=0;c<N;c++){
+      const seen=new Set();
+      for(let r=0;r<N;r++){ const v=grid[r][c]; if(v<1||v>N||seen.has(v)) return false; seen.add(v); }
+    }
+    return true;
+  }
+
+  function cagesSatisfied(){
+    for(const cg of CAGES){
+      if(cg.op==="given"){
+        const [r,c]=cg.cells[0];
+        if(grid[r][c]!==cg.value) return false;
+      } else if(cg.op==="add"){
+        let sum=0;
+        for(const [r,c] of cg.cells){ if(grid[r][c]===0) return false; sum+=grid[r][c]; }
+        if(sum!==cg.target) return false;
+      }
+    }
+    return true;
+  }
+
+  function checkSolved(){
+    if(isLatinComplete() && cagesSatisfied()){
+      solved = true;
+      selected = null;
+    }
+  }
+
+  function render(){
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const key=r+","+c;
+        const el=cellEls[key];
+        const valEl = el.querySelector(".val");
+        valEl.textContent = grid[r][c]===0 ? "" : String(grid[r][c]);
+        if(selected && selected.r===r && selected.c===c) el.classList.add("selected");
+        else el.classList.remove("selected");
+        el.dataset.value = grid[r][c]===0 ? "" : String(grid[r][c]);
+        el.dataset.selected = (selected && selected.r===r && selected.c===c) ? "true":"false";
+      }
+    }
+    statusEl.textContent = solved ? "Solved" : "Playing";
+    statusEl.dataset.status = solved ? "Solved" : "Playing";
+    updateState();
+  }
+
+  function updateState(){
+    const cells = [];
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const key=r+","+c;
+      cells.push({
+        row:r, col:c,
+        value: grid[r][c]===0 ? null : grid[r][c],
+        given: GIVENS[key]!==undefined,
+        cage: cellCage[key]
+      });
+    }
+    window.__GAME_STATE__ = {
+      rows:N, cols:N,
+      cells: cells,
+      cages: CAGES.map(cg=>({
+        id:cg.id, label:cg.label, target:cg.target, op:cg.op,
+        cells: cg.cells.map(x=>({row:x[0],col:x[1]}))
+      })),
+      selected: selected ? {row:selected.r, col:selected.c} : null,
+      status: solved ? "Solved" : "Playing",
+      solved: solved
+    };
+  }
+
+  function restart(){
+    grid = freshGrid();
+    selected = null;
+    solved = false;
+    render();
+  }
+
+  // Wire keypad
+  document.getElementById("keypad").addEventListener("click", (e)=>{
+    const btn = e.target.closest(".key");
+    if(!btn) return;
+    const num = btn.dataset.num;
+    if(num==="clear") clearCell();
+    else enterNumber(parseInt(num,10));
+  });
+
+  document.getElementById("restart").addEventListener("click", restart);
+
+  // Keyboard support (1/2/3 to fill selected, Backspace/Delete/0 to clear)
+  document.addEventListener("keydown", (e)=>{
+    if(e.key==="1"||e.key==="2"||e.key==="3"){ enterNumber(parseInt(e.key,10)); }
+    else if(e.key==="Backspace"||e.key==="Delete"||e.key==="0"){ clearCell(); }
+  });
+
+  // init
+  buildBoard();
+  restart();
+})();
+</script>
+</body>
+</html>

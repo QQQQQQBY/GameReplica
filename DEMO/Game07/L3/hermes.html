@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game7_3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef1f4;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+    color: #2b2f36;
+  }
+  #app { width: 1280px; margin: 0 auto; position: relative; }
+  #title {
+    text-align: center;
+    color: #2f6fd0;
+    font-weight: 800;
+    font-size: 30px;
+    padding-top: 18px;
+    letter-spacing: 1px;
+  }
+  #reset-wrap { text-align: center; margin-top: 8px; }
+  #reset-btn {
+    background: #ffffff;
+    border: 1px solid #cfd6df;
+    border-radius: 8px;
+    color: #2b2f36;
+    font-size: 15px;
+    padding: 6px 16px;
+    cursor: pointer;
+  }
+  #reset-btn:hover { background: #f5f7fa; }
+  #status-bar {
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    margin-top: 12px;
+  }
+  .pill {
+    background: #ffffff;
+    border: 1px solid #d7dde5;
+    border-radius: 16px;
+    padding: 5px 14px;
+    font-size: 14px;
+    color: #444a52;
+    white-space: nowrap;
+  }
+  #board {
+    position: relative;
+    width: 588px;
+    height: 560px;
+    margin: 18px auto 0 auto;
+    background: #dfe3ea;
+    border: 1px solid #d0d6df;
+    border-radius: 18px;
+  }
+  /* board internal coordinate origin: board left = screen 344, top = screen 140.
+     node screen (sx,sy) -> board-local (sx-344, sy-140) */
+  .node {
+    position: absolute;
+    width: 66px;
+    height: 66px;
+    margin-left: -33px;
+    margin-top: -33px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 3px solid #2b2f36;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 26px;
+    font-weight: 800;
+    color: #1b1f26;
+    cursor: pointer;
+    z-index: 3;
+    user-select: none;
+  }
+  .node.relay { border-color: #8b5cf6; }
+  .node.selected { box-shadow: 0 0 0 4px #2b6cb0; }
+  .bridge {
+    position: absolute;
+    background: #33383f;
+    z-index: 1;
+  }
+  #game-status {
+    text-align: center;
+    margin: 22px auto 30px auto;
+    font-size: 18px;
+    color: #333;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game7_3</div>
+  <div id="reset-wrap"><button id="reset-btn">重置</button></div>
+  <div id="status-bar">
+    <div class="pill" id="pill-ops">操作：0</div>
+    <div class="pill" id="pill-illegal">非法：0</div>
+    <div class="pill" id="pill-relay">继电器：0/2 | 双桥锁定</div>
+  </div>
+  <div id="board"></div>
+  <div id="game-status">进行中</div>
+</div>
+
+<script>
+(function () {
+  // Board local origin relative to screen: board left ~344, top ~140.
+  var BOARD_LEFT = 344, BOARD_TOP = 140;
+
+  // Nodes: id, grid col/row (0-based sparse grid), number, type, screen center.
+  var NODES = [
+    { id: 'A', col: 0, row: 0, num: 4, type: 'relay',  sx: 400, sy: 183 },
+    { id: 'B', col: 2, row: 0, num: 4, type: 'relay',  sx: 720, sy: 183 },
+    { id: 'C', col: 0, row: 1, num: 6, type: 'relay',  sx: 400, sy: 423 },
+    { id: 'D', col: 2, row: 1, num: 7, type: 'relay',  sx: 720, sy: 423 },
+    { id: 'E', col: 3, row: 1, num: 3, type: 'normal', sx: 879, sy: 423 },
+    { id: 'F', col: 1, row: 2, num: 2, type: 'normal', sx: 479, sy: 583 },
+    { id: 'G', col: 2, row: 2, num: 6, type: 'normal', sx: 719, sy: 583 },
+    { id: 'H', col: 3, row: 2, num: 4, type: 'normal', sx: 879, sy: 583 },
+    { id: 'I', col: 0, row: 3, num: 2, type: 'normal', sx: 400, sy: 663 }
+  ];
+
+  var byId = {};
+  NODES.forEach(function (n) { byId[n.id] = n; });
+
+  // Precompute board-local pixel center for each node.
+  NODES.forEach(function (n) {
+    n.bx = n.sx - BOARD_LEFT;
+    n.by = n.sy - BOARD_TOP;
+  });
+
+  // Determine orthogonal adjacency (same row or col, nothing between).
+  function areAdjacent(a, b) {
+    if (a.id === b.id) return false;
+    if (a.col === b.col) {
+      var lo = Math.min(a.row, b.row), hi = Math.max(a.row, b.row);
+      if (lo === hi) return false;
+      for (var i = 0; i < NODES.length; i++) {
+        var m = NODES[i];
+        if (m.col === a.col && m.row > lo && m.row < hi) return false;
+      }
+      return true;
+    }
+    if (a.row === b.row) {
+      var lo2 = Math.min(a.col, b.col), hi2 = Math.max(a.col, b.col);
+      if (lo2 === hi2) return false;
+      for (var j = 0; j < NODES.length; j++) {
+        var m2 = NODES[j];
+        if (m2.row === a.row && m2.col > lo2 && m2.col < hi2) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  // State
+  var state = {
+    rows: 4,
+    cols: 4,
+    doubleLocked: true,
+    relaysNeeded: 2,
+    relaysActive: 0,
+    ops: 0,
+    illegal: 0,
+    selected: null,           // node id or null
+    bridges: [],              // [{a, b}] with a<b by id
+    status: 'in_progress',    // 'in_progress' | ...
+    nodes: NODES.map(function (n) {
+      return { id: n.id, row: n.row, col: n.col, num: n.num, type: n.type };
+    })
+  };
+
+  var boardEl = document.getElementById('board');
+
+  function bridgeKey(x, y) {
+    return x < y ? x + '-' + y : y + '-' + x;
+  }
+  function hasBridge(x, y) {
+    var k = bridgeKey(x, y);
+    return state.bridges.some(function (br) { return bridgeKey(br.a, br.b) === k; });
+  }
+
+  function render() {
+    // Clear board
+    boardEl.innerHTML = '';
+
+    // Bridges (single lines only; doubles locked)
+    state.bridges.forEach(function (br) {
+      var a = byId[br.a], b = byId[br.b];
+      var el = document.createElement('div');
+      el.className = 'bridge';
+      el.setAttribute('data-bridge', bridgeKey(br.a, br.b));
+      if (a.by === b.by) {
+        // horizontal
+        var x1 = Math.min(a.bx, b.bx), x2 = Math.max(a.bx, b.bx);
+        el.style.left = x1 + 'px';
+        el.style.top = (a.by - 1) + 'px';
+        el.style.width = (x2 - x1) + 'px';
+        el.style.height = '2px';
+      } else {
+        var y1 = Math.min(a.by, b.by), y2 = Math.max(a.by, b.by);
+        el.style.left = (a.bx - 1) + 'px';
+        el.style.top = y1 + 'px';
+        el.style.width = '2px';
+        el.style.height = (y2 - y1) + 'px';
+      }
+      boardEl.appendChild(el);
+    });
+
+    // Nodes
+    NODES.forEach(function (n) {
+      var el = document.createElement('div');
+      el.className = 'node ' + (n.type === 'relay' ? 'relay' : 'normal');
+      if (state.selected === n.id) el.className += ' selected';
+      el.setAttribute('data-id', n.id);
+      el.setAttribute('data-row', n.row);
+      el.setAttribute('data-col', n.col);
+      el.setAttribute('data-num', n.num);
+      el.setAttribute('data-type', n.type);
+      el.setAttribute('data-selected', state.selected === n.id ? 'true' : 'false');
+      el.style.left = n.bx + 'px';
+      el.style.top = n.by + 'px';
+      el.textContent = String(n.num);
+      boardEl.appendChild(el);
+    });
+
+    // Pills
+    document.getElementById('pill-ops').textContent = '操作：' + state.ops;
+    document.getElementById('pill-illegal').textContent = '非法：' + state.illegal;
+    var relayText = '继电器：' + state.relaysActive + '/' + state.relaysNeeded +
+                    ' | ' + (state.doubleLocked ? '双桥锁定' : '双桥解锁');
+    document.getElementById('pill-relay').textContent = relayText;
+
+    // Bottom status
+    var st = document.getElementById('game-status');
+    if (state.status === 'in_progress') st.textContent = '进行中';
+    else st.textContent = state.status;
+
+    syncGlobalState();
+  }
+
+  function syncGlobalState() {
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: state.cols,
+      ops: state.ops,
+      illegal: state.illegal,
+      relaysActive: state.relaysActive,
+      relaysNeeded: state.relaysNeeded,
+      doubleLocked: state.doubleLocked,
+      selected: state.selected,
+      status: state.status,
+      nodes: NODES.map(function (n) {
+        return {
+          id: n.id, row: n.row, col: n.col, num: n.num, type: n.type,
+          selected: state.selected === n.id
+        };
+      }),
+      bridges: state.bridges.map(function (br) {
+        var a = byId[br.a], b = byId[br.b];
+        return {
+          a: { id: a.id, row: a.row, col: a.col },
+          b: { id: b.id, row: b.row, col: b.col },
+          count: 1
+        };
+      })
+    };
+  }
+
+  // Click on a node
+  function onNodeClick(id) {
+    var node = byId[id];
+    if (state.selected === null) {
+      state.selected = id;                 // select
+      render();
+      return;
+    }
+    if (state.selected === id) {
+      state.selected = null;               // deselect
+      render();
+      return;
+    }
+    var first = byId[state.selected];
+    // Attempt to connect first -> node
+    if (!areAdjacent(first, node)) {
+      // diagonal / misaligned / through-island => illegal
+      state.illegal += 1;
+      state.selected = null;
+      render();
+      return;
+    }
+    if (hasBridge(first.id, node.id)) {
+      // double bridge locked => illegal, keep single bridge
+      state.illegal += 1;
+      state.selected = null;
+      render();
+      return;
+    }
+    // valid single bridge
+    state.bridges.push({ a: first.id, b: node.id });
+    state.ops += 1;
+    state.selected = null;
+    render();
+  }
+
+  // Delegated click handling on board
+  boardEl.addEventListener('click', function (ev) {
+    var target = ev.target;
+    while (target && target !== boardEl && !target.hasAttribute('data-id')) {
+      target = target.parentNode;
+    }
+    if (target && target.hasAttribute && target.hasAttribute('data-id')) {
+      onNodeClick(target.getAttribute('data-id'));
+    }
+    // click on empty board area: ignored (no counts, selection persists)
+  });
+
+  // Suppress context menu so right-click is a no-op (matches original)
+  boardEl.addEventListener('contextmenu', function (ev) {
+    ev.preventDefault();
+  });
+
+  // Reset
+  document.getElementById('reset-btn').addEventListener('click', function () {
+    state.ops = 0;
+    state.illegal = 0;
+    state.relaysActive = 0;
+    state.doubleLocked = true;
+    state.selected = null;
+    state.bridges = [];
+    state.status = 'in_progress';
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

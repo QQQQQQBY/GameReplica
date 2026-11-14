@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game14-3</title>
+<style>
+  :root{
+    --bg:#eef2f6;
+    --ink:#1f2937;
+    --gray:#6b7280;
+    --navy:#4e6074;
+    --water:#4b81bd;
+    --wall:#334155;
+    --amber:#b7791f;
+    --btnborder:#cbd2da;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--ink);
+    width:1280px;height:720px;position:relative;overflow:hidden;
+  }
+  #title{position:absolute;left:40px;top:38px;font-size:34px;font-weight:600;color:#334155;}
+  #restart{
+    position:absolute;right:40px;top:196px;
+    background:var(--navy);color:#fff;border:none;border-radius:8px;
+    padding:10px 22px;font-size:16px;font-weight:600;cursor:pointer;
+  }
+  #restart:hover{filter:brightness(1.08);}
+
+  /* board */
+  #board{position:absolute;left:230px;top:150px;width:430px;height:400px;}
+  .jug-wrap{position:absolute;bottom:60px;width:82px;text-align:center;}
+  .jug-label{position:absolute;top:-22px;left:0;width:100%;font-size:13px;color:var(--gray);white-space:nowrap;}
+  .jug{
+    position:relative;width:82px;
+    border:3px solid var(--wall);border-top:none;
+    border-radius:0 0 16px 16px;
+    background:linear-gradient(to bottom, rgba(255,255,255,0) 0, rgba(255,255,255,0) 100%);
+    background-image:repeating-linear-gradient(to top, rgba(51,65,85,0.10) 0, rgba(51,65,85,0.10) 1px, transparent 1px, transparent 21px);
+    cursor:pointer;overflow:hidden;
+  }
+  .jug.selected{border-color:var(--amber);box-shadow:0 0 0 2px var(--amber);}
+  .jug .water{
+    position:absolute;left:0;right:0;bottom:0;
+    background:var(--water);
+  }
+  .jug .amount{
+    position:absolute;left:0;right:0;top:6px;
+    text-align:center;font-size:22px;font-weight:700;color:var(--ink);
+    z-index:3;
+  }
+  .jug .target{
+    position:absolute;left:0;right:0;height:0;
+    border-top:2px dashed var(--amber);z-index:2;
+  }
+  .jug .target-label, .target-label{
+    position:absolute;left:88px;transform:translateY(50%);
+    font-size:13px;font-weight:700;color:var(--amber);z-index:4;white-space:nowrap;
+  }
+  .btns{position:absolute;bottom:0;left:-2px;width:86px;display:flex;gap:6px;justify-content:center;}
+  .btns button{
+    background:#fff;border:1px solid var(--btnborder);border-radius:6px;
+    padding:4px 8px;font-size:13px;font-weight:700;color:var(--ink);cursor:pointer;
+  }
+  .btns button:hover{background:#f3f5f8;}
+
+  /* status panel */
+  #divider{position:absolute;left:820px;top:170px;width:1px;height:340px;background:#d3d9e0;}
+  #panel{position:absolute;left:860px;top:250px;width:360px;}
+  .stat-label{font-size:13px;letter-spacing:1px;color:var(--gray);text-transform:uppercase;}
+  .stat-value{font-size:30px;font-weight:700;color:var(--ink);margin:2px 0 22px;}
+  #invalid{color:#c0392b;font-size:16px;font-weight:600;height:20px;visibility:hidden;}
+</style>
+</head>
+<body>
+  <div id="title">Game14-3</div>
+  <button id="restart">Restart</button>
+
+  <div id="board"></div>
+
+  <div id="divider"></div>
+  <div id="panel">
+    <div class="stat-label">STATUS</div>
+    <div class="stat-value" id="status">Playing</div>
+    <div class="stat-label">MOVES</div>
+    <div class="stat-value" id="moves">0</div>
+    <div id="invalid">Invalid move</div>
+  </div>
+
+<script>
+(function(){
+  var PX_PER_L = 21;          // pixels per liter for water/jug height
+  var HEADROOM = 70;          // empty rim above max fill (for number)
+  var BASE_GAP = 40;          // px between adjacent jug left edges beyond width
+  var JUG_W = 82;
+  var caps = [9,5,3];
+  var target = {jug:0, amount:7};  // Jug1 must equal 7
+
+  var state = {
+    caps: caps.slice(),
+    target: {jug:0, amount:7},
+    jugs: [0,0,0],
+    moves: 0,
+    selected: null,
+    solved: false
+  };
+  window.__GAME_STATE__ = state;
+
+  var board = document.getElementById('board');
+  var statusEl = document.getElementById('status');
+  var movesEl = document.getElementById('moves');
+  var invalidEl = document.getElementById('invalid');
+
+  // layout jugs left-to-right sharing a baseline
+  var jugEls = [];
+  function buildBoard(){
+    board.innerHTML = '';
+    jugEls = [];
+    var x = 30;
+    for(var i=0;i<caps.length;i++){
+      var cap = caps[i];
+      var jugHeight = cap*PX_PER_L + HEADROOM;
+      var wrap = document.createElement('div');
+      wrap.className = 'jug-wrap';
+      wrap.style.left = x + 'px';
+      wrap.style.height = (jugHeight+40) + 'px';
+
+      var label = document.createElement('div');
+      label.className = 'jug-label';
+      label.textContent = 'Jug ' + (i+1) + ' · ' + cap + 'L';
+      wrap.appendChild(label);
+
+      var jug = document.createElement('div');
+      jug.className = 'jug';
+      jug.style.height = jugHeight + 'px';
+      jug.setAttribute('data-index', i);
+      jug.setAttribute('data-capacity', cap);
+      jug.setAttribute('data-amount', '0');
+      jug.setAttribute('data-selected', 'false');
+
+      var amount = document.createElement('div');
+      amount.className = 'amount';
+      amount.textContent = '0';
+      jug.appendChild(amount);
+
+      var water = document.createElement('div');
+      water.className = 'water';
+      water.style.height = '0px';
+      jug.appendChild(water);
+
+      // target marker on the designated jug (line inside jug)
+      if(i === state.target.jug){
+        var tline = document.createElement('div');
+        tline.className = 'target';
+        tline.style.bottom = (state.target.amount*PX_PER_L) + 'px';
+        jug.appendChild(tline);
+      }
+
+      jug.addEventListener('click', (function(idx){ return function(e){ onJugClick(idx); }; })(i));
+      wrap.appendChild(jug);
+
+      // target numeric label placed in wrap (outside jug overflow) so it is not clipped
+      if(i === state.target.jug){
+        var tlab = document.createElement('div');
+        tlab.className = 'target-label';
+        // position relative to wrap: bottom offset = btn area? jug bottom sits at wrap bottom-? 
+        // jug is placed after label; wrap bottom:60 for jug-wrap. Position from wrap bottom.
+        tlab.style.bottom = (40 + state.target.amount*PX_PER_L) + 'px';
+        tlab.textContent = state.target.amount;
+        wrap.appendChild(tlab);
+      }
+
+      var btns = document.createElement('div');
+      btns.className = 'btns';
+      btns.style.bottom = (-34) + 'px';
+      var fill = document.createElement('button');
+      fill.textContent = 'Fill';
+      fill.setAttribute('data-action','fill');
+      fill.setAttribute('data-index', i);
+      fill.addEventListener('click', (function(idx){ return function(e){ e.stopPropagation(); onFill(idx); }; })(i));
+      var empty = document.createElement('button');
+      empty.textContent = 'Empty';
+      empty.setAttribute('data-action','empty');
+      empty.setAttribute('data-index', i);
+      empty.addEventListener('click', (function(idx){ return function(e){ e.stopPropagation(); onEmpty(idx); }; })(i));
+      btns.appendChild(fill);
+      btns.appendChild(empty);
+      wrap.appendChild(btns);
+
+      board.appendChild(wrap);
+      jugEls.push({jug:jug, amount:amount, water:water});
+      x += JUG_W + BASE_GAP;
+    }
+  }
+
+  function showInvalid(){ invalidEl.style.visibility = 'visible'; }
+  function clearInvalid(){ invalidEl.style.visibility = 'hidden'; }
+
+  function checkSolved(){
+    if(state.jugs[state.target.jug] === state.target.amount){
+      state.solved = true;
+      statusEl.textContent = 'Solved';
+    }
+  }
+
+  function render(){
+    for(var i=0;i<caps.length;i++){
+      var el = jugEls[i];
+      el.amount.textContent = state.jugs[i];
+      el.water.style.height = (state.jugs[i]*PX_PER_L) + 'px';
+      el.jug.setAttribute('data-amount', String(state.jugs[i]));
+      var sel = (state.selected === i);
+      el.jug.setAttribute('data-selected', sel ? 'true':'false');
+      if(sel) el.jug.classList.add('selected'); else el.jug.classList.remove('selected');
+    }
+    movesEl.textContent = state.moves;
+    statusEl.textContent = state.solved ? 'Solved' : 'Playing';
+  }
+
+  function onFill(i){
+    if(state.solved){ return; }
+    if(state.jugs[i] >= caps[i]){ state.selected=null; showInvalid(); render(); return; }
+    clearInvalid();
+    state.jugs[i] = caps[i];
+    state.moves++;
+    state.selected = null;
+    checkSolved();
+    render();
+  }
+
+  function onEmpty(i){
+    if(state.solved){ return; }
+    if(state.jugs[i] <= 0){ state.selected=null; showInvalid(); render(); return; }
+    clearInvalid();
+    state.jugs[i] = 0;
+    state.moves++;
+    state.selected = null;
+    checkSolved();
+    render();
+  }
+
+  function onJugClick(i){
+    if(state.solved){ return; }
+    if(state.selected === null){
+      // select this jug
+      state.selected = i;
+      render();
+      return;
+    }
+    if(state.selected === i){
+      // clicking same jug again: deselect
+      state.selected = null;
+      render();
+      return;
+    }
+    // attempt pour selected -> i
+    var src = state.selected;
+    var dst = i;
+    var space = caps[dst] - state.jugs[dst];
+    var transfer = Math.min(state.jugs[src], space);
+    if(transfer <= 0){
+      state.selected = null;
+      showInvalid();
+      render();
+      return;
+    }
+    clearInvalid();
+    state.jugs[src] -= transfer;
+    state.jugs[dst] += transfer;
+    state.moves++;
+    state.selected = null;
+    checkSolved();
+    render();
+  }
+
+  function reset(){
+    state.jugs = [0,0,0];
+    state.moves = 0;
+    state.selected = null;
+    state.solved = false;
+    clearInvalid();
+    statusEl.textContent = 'Playing';
+    render();
+  }
+
+  document.getElementById('restart').addEventListener('click', function(){ reset(); });
+
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_4</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{background:#f5f5f5;font-family:-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",Arial,sans-serif;
+       display:flex;align-items:flex-start;justify-content:center;min-height:100vh;}
+  #card{background:#fff;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.08);
+        margin-top:24px;padding:22px 26px 26px;display:inline-block;}
+  #title{font-weight:800;font-size:30px;color:#111;text-align:center;margin:2px 0 16px;
+         font-family:Georgia,"Times New Roman",serif;}
+  #board{position:relative;margin:0 auto;}
+  .cell{position:absolute;box-sizing:border-box;display:flex;align-items:center;justify-content:center;
+        background:#fff;}
+  .cell.inside{background:#fff5d7;}
+  .clue{font-size:20px;font-weight:600;color:#222;font-family:Georgia,serif;line-height:1;}
+  .star{font-size:24px;color:#b8860b;line-height:1;}
+  .cell.inside .star{color:#0a7a2a;}
+  .tri{font-size:20px;color:#888;line-height:1;}
+  .cell.inside .tri{color:#cc0000;}
+  .dot{position:absolute;width:7px;height:7px;border-radius:50%;background:#333;
+       transform:translate(-50%,-50%);}
+  .edge{position:absolute;background:transparent;cursor:pointer;}
+  .edge.h{transform:translate(0,-50%);}
+  .edge.v{transform:translate(-50%,0);}
+  .edge .line{position:absolute;background:transparent;}
+  .edge.h .line{left:6px;right:6px;top:50%;height:4px;transform:translateY(-50%);}
+  .edge.v .line{top:6px;bottom:6px;left:50%;width:4px;transform:translateX(-50%);}
+  .edge.on .line{background:#111111;}
+  .edge.fixed .line{background:#1a6fd0;}
+  .edge.fixed{cursor:default;}
+  #status{text-align:center;margin-top:18px;}
+  #statusWord{color:#666;font-size:18px;margin-bottom:6px;}
+  #statusWord.win{color:#0a7a2a;font-weight:700;}
+  #counts{color:#444;font-size:16px;}
+  #counts span{margin:0 12px;}
+  #resetBtn{display:block;margin:16px auto 0;padding:8px 26px;font-size:16px;
+            background:#fafafa;color:#333;border:1px solid #bbb;border-radius:6px;cursor:pointer;}
+  #resetBtn:hover{background:#f0f0f0;}
+</style>
+</head>
+<body>
+<div id="card">
+  <div id="title">Game10_4</div>
+  <div id="board"></div>
+  <div id="status">
+    <div id="statusWord">Playing</div>
+    <div id="counts">
+      <span>宝藏在环内 <b id="treasCnt">0</b>/<b id="treasTot">3</b></span>
+      <span>禁区在环外 <b id="forbCnt">3</b>/<b id="forbTot">3</b></span>
+    </div>
+  </div>
+  <button id="resetBtn">重置</button>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  // ---- Puzzle definition (observed) ----
+  const CR = 8, CC = 9;          // cell rows/cols
+  const DR = CR+1, DC = CC+1;    // dot rows/cols (9 x 10)
+  const GAP = 40;                // px between dots
+  const OX = 20, OY = 20;        // board padding so edge dots not clipped
+
+  // clue numbers: null where none
+  const CLUES = [
+    [3,1,null,0,null,3,null,null,1],
+    [null,2,2,0,null,null,3,2,null],
+    [null,null,2,2,2,1,1,1,2],
+    [1,null,0,1,null,null,1,3,null],
+    [null,null,0,1,0,null,0,null,null],
+    [null,null,2,null,null,null,2,3,null],
+    [1,null,3,2,2,2,1,null,null],
+    [0,0,null,null,3,null,null,0,null]
+  ];
+  const STARS = [[2,0],[4,1],[5,4]];       // treasures -> inside
+  const TRIS  = [[0,2],[5,1],[7,3]];       // forbidden -> outside
+  // fixed blue edges: horizontal H(dr,dc) between dot(dr,dc)-(dr,dc+1); vertical V(dr,dc) between dot(dr,dc)-(dr+1,dc)
+  const FIXED_H = [[1,8],[5,7]];
+  const FIXED_V = [[0,6],[3,0],[6,2]];
+
+  const board = document.getElementById('board');
+  board.style.width  = (OX*2 + (DC-1)*GAP) + 'px';
+  board.style.height = (OY*2 + (DR-1)*GAP) + 'px';
+
+  const isStar = (r,c)=>STARS.some(p=>p[0]===r&&p[1]===c);
+  const isTri  = (r,c)=>TRIS.some(p=>p[0]===r&&p[1]===c);
+
+  // edge state maps
+  // horizontal edges keyed "dr_dc" for dr in 0..CR, dc in 0..CC-1
+  // vertical edges keyed "dr_dc" for dr in 0..CR-1, dc in 0..CC
+  const hOn = {}, vOn = {}, hFixed = {}, vFixed = {};
+  FIXED_H.forEach(([r,c])=>{hFixed[r+"_"+c]=true;});
+  FIXED_V.forEach(([r,c])=>{vFixed[r+"_"+c]=true;});
+
+  // ---- DOM: cells ----
+  const cellEls = [];
+  for(let r=0;r<CR;r++){
+    cellEls[r]=[];
+    for(let c=0;c<CC;c++){
+      const d=document.createElement('div');
+      d.className='cell';
+      d.style.left=(OX + c*GAP)+'px';
+      d.style.top =(OY + r*GAP)+'px';
+      d.style.width=GAP+'px';
+      d.style.height=GAP+'px';
+      d.dataset.row=r; d.dataset.col=c;
+      if(isStar(r,c)){
+        const s=document.createElement('span');s.className='star';s.textContent='★';
+        d.appendChild(s);d.dataset.type='star';
+      }else if(isTri(r,c)){
+        const t=document.createElement('span');t.className='tri';t.textContent='▲';
+        d.appendChild(t);d.dataset.type='triangle';
+      }else if(CLUES[r][c]!==null){
+        const n=document.createElement('span');n.className='clue';n.textContent=CLUES[r][c];
+        d.appendChild(n);d.dataset.type='clue';d.dataset.clue=CLUES[r][c];
+      }else{
+        d.dataset.type='empty';
+      }
+      board.appendChild(d);
+      cellEls[r][c]=d;
+    }
+  }
+
+  // ---- DOM: edges (clickable) ----
+  const hEdgeEls={}, vEdgeEls={};
+  function makeEdge(type,dr,dc){
+    const e=document.createElement('div');
+    e.className='edge '+type;
+    const ln=document.createElement('div');ln.className='line';e.appendChild(ln);
+    if(type==='h'){
+      e.style.left=(OX + dc*GAP)+'px';
+      e.style.top =(OY + dr*GAP)+'px';
+      e.style.width=GAP+'px';e.style.height='14px';
+    }else{
+      e.style.left=(OX + dc*GAP)+'px';
+      e.style.top =(OY + dr*GAP)+'px';
+      e.style.width='14px';e.style.height=GAP+'px';
+    }
+    e.dataset.etype=type;e.dataset.dr=dr;e.dataset.dc=dc;
+    board.appendChild(e);
+    return e;
+  }
+  for(let dr=0;dr<=CR;dr++)for(let dc=0;dc<CC;dc++){
+    const k=dr+"_"+dc;const e=makeEdge('h',dr,dc);hEdgeEls[k]=e;
+    if(hFixed[k]) e.classList.add('fixed');
+    e.addEventListener('click',()=>toggle('h',dr,dc));
+  }
+  for(let dr=0;dr<CR;dr++)for(let dc=0;dc<=CC;dc++){
+    const k=dr+"_"+dc;const e=makeEdge('v',dr,dc);vEdgeEls[k]=e;
+    if(vFixed[k]) e.classList.add('fixed');
+    e.addEventListener('click',()=>toggle('v',dr,dc));
+  }
+
+  // ---- DOM: dots (on top, decorative) ----
+  for(let dr=0;dr<DR;dr++)for(let dc=0;dc<DC;dc++){
+    const d=document.createElement('div');d.className='dot';
+    d.style.left=(OX + dc*GAP)+'px';
+    d.style.top =(OY + dr*GAP)+'px';
+    board.appendChild(d);
+  }
+
+  function toggle(type,dr,dc){
+    const k=dr+"_"+dc;
+    if(type==='h'){ if(hFixed[k]) return; hOn[k]=!hOn[k]; }
+    else{ if(vFixed[k]) return; vOn[k]=!vOn[k]; }
+    render();
+  }
+
+  // edge presence (fixed OR toggled on) for loop logic
+  function hasH(dr,dc){const k=dr+"_"+dc;return !!(hOn[k]||hFixed[k]);}
+  function hasV(dr,dc){const k=dr+"_"+dc;return !!(vOn[k]||vFixed[k]);}
+
+  // ---- inside/outside via ray-cast parity using vertical edges ----
+  // cell(r,c) inside if number of vertical loop-edges strictly to its left in row r is odd.
+  function computeInside(){
+    const inside=[];
+    for(let r=0;r<CR;r++){
+      inside[r]=[];
+      let cnt=0;
+      for(let c=0;c<CC;c++){
+        // vertical edge at dot-col c, cell-row r is between cell(r,c-1) and cell(r,c)
+        if(hasV(r,c)) cnt++;              // crossing left border of this cell
+        inside[r][c]=(cnt%2===1);
+      }
+    }
+    return inside;
+  }
+
+  // ---- single closed loop check including all fixed edges ----
+  function edgesList(){
+    const list=[];
+    for(let dr=0;dr<=CR;dr++)for(let dc=0;dc<CC;dc++) if(hasH(dr,dc)) list.push(['h',dr,dc]);
+    for(let dr=0;dr<CR;dr++)for(let dc=0;dc<=CC;dc++) if(hasV(dr,dc)) list.push(['v',dr,dc]);
+    return list;
+  }
+  function isSingleLoop(){
+    const list=edgesList();
+    if(list.length===0) return false;
+    // every fixed edge already included by hasH/hasV; check degree==2 at every touched dot & connected
+    const deg={}, adj={};
+    function key(r,c){return r+"_"+c;}
+    function add(a,b){(adj[a]=adj[a]||[]).push(b);(adj[b]=adj[b]||[]).push(a);deg[a]=(deg[a]||0)+1;deg[b]=(deg[b]||0)+1;}
+    list.forEach(([t,dr,dc])=>{
+      if(t==='h') add(key(dr,dc),key(dr,dc+1));
+      else add(key(dr,dc),key(dr+1,dc));
+    });
+    for(const d in deg){ if(deg[d]!==2) return false; }
+    // connected
+    const nodes=Object.keys(adj);
+    const seen={};const st=[nodes[0]];seen[nodes[0]]=1;let cnt=1;
+    while(st.length){const x=st.pop();for(const y of adj[x]){if(!seen[y]){seen[y]=1;cnt++;st.push(y);}}}
+    return cnt===nodes.length;
+  }
+
+  // ---- render + state ----
+  function render(){
+    // edges
+    for(const k in hEdgeEls){ hEdgeEls[k].classList.toggle('on', !!hOn[k] && !hFixed[k]); }
+    for(const k in vEdgeEls){ vEdgeEls[k].classList.toggle('on', !!vOn[k] && !vFixed[k]); }
+    const inside=computeInside();
+    let treas=0, forbOut=0;
+    for(let r=0;r<CR;r++)for(let c=0;c<CC;c++){
+      cellEls[r][c].classList.toggle('inside', inside[r][c]);
+    }
+    STARS.forEach(([r,c])=>{ if(inside[r][c]) treas++; });
+    TRIS.forEach(([r,c])=>{ if(!inside[r][c]) forbOut++; });
+    const loopOk=isSingleLoop();
+    const won = loopOk && treas===STARS.length && forbOut===TRIS.length;
+    document.getElementById('treasCnt').textContent=treas;
+    document.getElementById('forbCnt').textContent=forbOut;
+    const sw=document.getElementById('statusWord');
+    sw.textContent = won ? 'You Win!' : 'Playing';
+    sw.classList.toggle('win', won);
+
+    // expose machine-readable state
+    const edgesOn=[];
+    for(let dr=0;dr<=CR;dr++)for(let dc=0;dc<CC;dc++){const k=dr+"_"+dc;
+      if(hOn[k]||hFixed[k]) edgesOn.push({type:'h',row:dr,col:dc,fixed:!!hFixed[k]});}
+    for(let dr=0;dr<CR;dr++)for(let dc=0;dc<=CC;dc++){const k=dr+"_"+dc;
+      if(vOn[k]||vFixed[k]) edgesOn.push({type:'v',row:dr,col:dc,fixed:!!vFixed[k]});}
+    const cells=[];
+    for(let r=0;r<CR;r++)for(let c=0;c<CC;c++){
+      cells.push({row:r,col:c,type:cellEls[r][c].dataset.type,
+        clue:CLUES[r][c],inside:inside[r][c]});
+    }
+    window.__GAME_STATE__={
+      rows:CR, cols:CC, dotRows:DR, dotCols:DC,
+      clues:CLUES,
+      stars:STARS.map(p=>({row:p[0],col:p[1],inside:inside[p[0]][p[1]]})),
+      forbidden:TRIS.map(p=>({row:p[0],col:p[1],inside:inside[p[0]][p[1]]})),
+      fixedEdges:{h:FIXED_H.map(e=>({row:e[0],col:e[1]})),v:FIXED_V.map(e=>({row:e[0],col:e[1]}))},
+      edges:edgesOn,
+      cells:cells,
+      treasuresInside:treas, treasuresTotal:STARS.length,
+      forbiddenOutside:forbOut, forbiddenTotal:TRIS.length,
+      isSingleLoop:loopOk,
+      status: won ? 'won' : 'playing',
+      won:won
+    };
+  }
+
+  function resetGame(){
+    for(const k in hOn) delete hOn[k];
+    for(const k in vOn) delete vOn[k];
+    render();
+  }
+  document.getElementById('resetBtn').addEventListener('click',resetGame);
+
+  render();
+})();
+</script>
+</body>
+</html>

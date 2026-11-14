@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_4</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#080b11; --pipe:#647388; --lit:#22d3ee;
+    --src:#3b82f6; --wall:#39415a; --text:#c7d0dd; --muted:#8b95a7;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",monospace,sans-serif;
+    display:flex; flex-direction:column; align-items:center; justify-content:flex-start;
+    padding-top:24px; user-select:none;
+  }
+  #title-badge{
+    font-size:13px; color:#9db4e6; background:rgba(60,90,160,0.15);
+    border:1px solid rgba(90,120,200,0.25); border-radius:8px;
+    padding:3px 12px; margin-bottom:14px; letter-spacing:.5px;
+  }
+  #statusbar{
+    display:flex; align-items:center; gap:14px; margin-bottom:10px;
+    width:566px; max-width:92vw;
+  }
+  #reset-btn{
+    background:#1a212e; color:var(--text); border:1px solid #2b3446;
+    border-radius:8px; padding:6px 16px; font-size:14px; cursor:pointer;
+  }
+  #reset-btn:hover{ background:#232c3d; }
+  #divider{ width:1px; height:20px; background:#2b3446; }
+  #status-text{ font-size:14px; color:var(--muted); }
+  #status-text.fail{ color:#ef4444; font-weight:600; }
+  #board{
+    position:relative; background:var(--panel); border-radius:14px;
+    padding:8px; display:grid; gap:0;
+  }
+  .cell{
+    position:relative; width:74px; height:74px;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .cell.pipe{ cursor:pointer; }
+  .cell.pipe:hover .hoverlay{ opacity:1; }
+  .hoverlay{
+    position:absolute; inset:6px; border-radius:10px;
+    background:rgba(120,140,180,0.10); opacity:0; transition:opacity .08s;
+    pointer-events:none;
+  }
+  .locked .cell.pipe{ cursor:default; }
+  .locked .cell.pipe:hover .hoverlay{ opacity:0; }
+  /* wall */
+  .cell.wall .wallbox{
+    position:absolute; inset:8px; border-radius:12px; background:var(--wall);
+  }
+  /* pipe svg-like drawing using divs: node + arms */
+  .node{
+    position:absolute; width:20px; height:20px; border-radius:50%;
+    background:var(--pipe); z-index:2;
+  }
+  .arm{
+    position:absolute; background:var(--pipe); z-index:1;
+  }
+  .arm.h{ height:14px; border-radius:7px; top:50%; transform:translateY(-50%); }
+  .arm.v{ width:14px; border-radius:7px; left:50%; transform:translateX(-50%); }
+  /* arm reaching from center to each edge */
+  .arm.U{ width:14px; left:50%; transform:translateX(-50%); top:6px; bottom:50%; border-radius:7px; }
+  .arm.D{ width:14px; left:50%; transform:translateX(-50%); bottom:6px; top:50%; border-radius:7px; }
+  .arm.L{ height:14px; top:50%; transform:translateY(-50%); left:6px; right:50%; border-radius:7px; }
+  .arm.R{ height:14px; top:50%; transform:translateY(-50%); right:6px; left:50%; border-radius:7px; }
+  /* lit */
+  .cell.lit .node, .cell.lit .arm{ background:var(--lit); }
+  /* source */
+  .cell.source .node{ background:var(--src); width:30px; height:30px; border-radius:8px; z-index:3; }
+  .cell.source .arm{ background:var(--lit); }
+</style>
+</head>
+<body>
+  <div id="title-badge">Game9_4</div>
+  <div id="statusbar">
+    <button id="reset-btn">重置</button>
+    <div id="divider"></div>
+    <div id="status-text"></div>
+  </div>
+  <div id="board"></div>
+
+<script>
+(function(){
+  const ROWS=6, COLS=7, START_MOVES=90, LEVEL=1, TOTAL_LEVELS=44;
+  const DIRS=['U','R','D','L'];
+  const OPP={U:'D',D:'U',L:'R',R:'L'};
+  const DELTA={U:[-1,0],D:[1,0],L:[0,-1],R:[0,1]};
+
+  // Initial layout observed from original (row,col): arms string or WALL or SRC
+  // Source at (2,3) with initial down output.
+  const INIT = {
+    '0,0':'RL','0,1':'WALL','0,2':'U','0,3':'RD','0,4':'UR','0,5':'DL','0,6':'UL',
+    '1,0':'URD','1,1':'UDL','1,2':'UD','1,3':'UR','1,4':'R','1,5':'URL','1,6':'R',
+    '2,0':'L','2,1':'RL','2,2':'RD','2,3':'SRC','2,4':'WALL','2,5':'RD','2,6':'RD',
+    '3,0':'UR','3,1':'RD','3,2':'RD','3,3':'RL','3,4':'UD','3,5':'UL','3,6':'RL',
+    '4,0':'URD','4,1':'UD','4,2':'UD','4,3':'RL','4,4':'RDL','4,5':'UD','4,6':'URL',
+    '5,0':'DL','5,1':'UD','5,2':'R','5,3':'WALL','5,4':'D','5,5':'WALL','5,6':'D'
+  };
+  const SRC_INIT_DIR='D';
+
+  const board=document.getElementById('board');
+  const statusText=document.getElementById('status-text');
+  board.style.gridTemplateColumns=`repeat(${COLS},74px)`;
+  board.style.gridTemplateRows=`repeat(${ROWS},74px)`;
+
+  let state=null;
+  const cellEls={}; // "r,c" -> element
+
+  function rotateCW(arms){
+    // arms: array of dirs. CW: U->R->R->D->D->L->L->U
+    const m={U:'R',R:'D',D:'L',L:'U'};
+    return arms.map(d=>m[d]);
+  }
+
+  function buildState(){
+    const cells={};
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const key=r+','+c;
+        const v=INIT[key];
+        if(v===undefined) { cells[key]={row:r,col:c,type:'empty'}; continue; }
+        if(v==='WALL'){ cells[key]={row:r,col:c,type:'wall'}; continue; }
+        if(v==='SRC'){ cells[key]={row:r,col:c,type:'source',arms:[SRC_INIT_DIR],lit:true}; continue; }
+        cells[key]={row:r,col:c,type:'pipe',arms:v.split(''),lit:false};
+      }
+    }
+    return {
+      rows:ROWS, cols:COLS, level:LEVEL, totalLevels:TOTAL_LEVELS,
+      movesLeft:START_MOVES, status:'playing', // playing|fail|win
+      source:{row:2,col:3}, cells
+    };
+  }
+
+  function computeLit(){
+    // BFS from source over matching interfaces
+    for(const k in state.cells){ const cell=state.cells[k]; if(cell.type==='pipe') cell.lit=false; }
+    const src=state.cells['2,3']; if(!src) return;
+    src.lit=true;
+    const q=[[src.row,src.col]];
+    const seen=new Set(['2,3']);
+    while(q.length){
+      const [r,c]=q.shift();
+      const cell=state.cells[r+','+c];
+      for(const d of cell.arms){
+        const [dr,dc]=DELTA[d]; const nr=r+dr, nc=c+dc;
+        const nk=nr+','+nc; const nb=state.cells[nk];
+        if(!nb) continue;
+        if(nb.type!=='pipe'&&nb.type!=='source') continue;
+        if(!nb.arms) continue;
+        if(nb.arms.indexOf(OPP[d])===-1) continue; // must connect back
+        if(seen.has(nk)) continue;
+        seen.add(nk); nb.lit=true; q.push([nr,nc]);
+      }
+    }
+  }
+
+  function checkWin(){
+    // win = every pipe cell lit (fully connected to source)
+    for(const k in state.cells){
+      const cell=state.cells[k];
+      if(cell.type==='pipe' && !cell.lit) return false;
+    }
+    return true;
+  }
+
+  function render(){
+    // update each cell dom
+    for(const k in state.cells){
+      const cell=state.cells[k];
+      const el=cellEls[k];
+      el.className='cell '+(cell.type==='empty'?'empty':cell.type);
+      if(cell.type==='pipe') el.classList.add('pipe');
+      if(cell.lit) el.classList.add('lit');
+      el.innerHTML='';
+      const hov=document.createElement('div'); hov.className='hoverlay'; el.appendChild(hov);
+      if(cell.type==='wall'){ const w=document.createElement('div'); w.className='wallbox'; el.appendChild(w); }
+      else if(cell.type==='pipe'||cell.type==='source'){
+        (cell.arms||[]).forEach(d=>{
+          const a=document.createElement('div'); a.className='arm '+d; el.appendChild(a);
+        });
+        const n=document.createElement('div'); n.className='node'; el.appendChild(n);
+      }
+      // data attributes for machine readability
+      el.dataset.row=cell.row; el.dataset.col=cell.col; el.dataset.type=cell.type;
+      el.dataset.arms=(cell.arms||[]).join(''); el.dataset.lit=cell.lit?'1':'0';
+    }
+    board.classList.toggle('locked', state.status!=='playing');
+    // status text
+    if(state.status==='fail'){
+      statusText.className='fail';
+      statusText.textContent='✕ 失败! 剩余步数不足';
+    } else if(state.status==='win'){
+      statusText.className='';
+      statusText.style.color='#22c55e';
+      statusText.textContent=`${state.level}/${state.totalLevels} · 剩余: ${state.movesLeft} · 完成!`;
+    } else {
+      statusText.className=''; statusText.style.color='';
+      statusText.textContent=`${state.level}/${state.totalLevels} · 剩余: ${state.movesLeft} · Playing`;
+    }
+    syncGlobal();
+  }
+
+  function syncGlobal(){
+    const cellsArr=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const cell=state.cells[r+','+c];
+      if(!cell) continue;
+      cellsArr.push({row:cell.row,col:cell.col,type:cell.type,
+        arms:(cell.arms||[]).slice(), lit:!!cell.lit});
+    }
+    window.__GAME_STATE__={
+      rows:state.rows, cols:state.cols,
+      level:state.level, totalLevels:state.totalLevels,
+      movesLeft:state.movesLeft, status:state.status,
+      source:{row:state.source.row,col:state.source.col},
+      walls:cellsArr.filter(c=>c.type==='wall').map(c=>({row:c.row,col:c.col})),
+      cells:cellsArr,
+      won: state.status==='win'
+    };
+  }
+
+  function onCellClick(r,c){
+    if(state.status!=='playing') return; // locked
+    const cell=state.cells[r+','+c];
+    if(!cell || (cell.type!=='pipe' && cell.type!=='source')) return; // invalid: wall/empty
+    cell.arms=rotateCW(cell.arms);
+    state.movesLeft-=1;
+    computeLit();
+    if(checkWin()){ state.status='win'; }
+    else if(state.movesLeft<=0){ state.status='fail'; }
+    render();
+  }
+
+  function buildDom(){
+    board.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const key=r+','+c;
+        const el=document.createElement('div');
+        el.className='cell';
+        el.addEventListener('click',()=>onCellClick(r,c));
+        cellEls[key]=el; board.appendChild(el);
+      }
+    }
+  }
+
+  function init(){
+    state=buildState();
+    computeLit();
+    render();
+  }
+
+  document.getElementById('reset-btn').addEventListener('click',init);
+
+  buildDom();
+  init();
+})();
+</script>
+</body>
+</html>

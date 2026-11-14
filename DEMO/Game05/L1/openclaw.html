@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 5-1</title>
+<style>
+  :root{
+    --board-border:#3a4252;
+    --cell-bg:#f4f6f8;
+    --cell-line:#dfe3e8;
+    --card:#ffffff;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:linear-gradient(135deg,#eef1f7 0%,#eaf3f0 100%);
+    min-height:100vh;
+    color:#1f2430;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:940px;margin:0 auto;padding:70px 40px 40px;}
+  .topbar{display:flex;align-items:flex-start;justify-content:space-between;}
+  .title{font-size:40px;font-weight:800;margin:0;letter-spacing:-.5px;color:#1f2430;}
+  .subtitle{font-size:15px;font-weight:700;margin:6px 0 0;color:#2b3240;}
+  #restart{
+    background:#111827;color:#fff;border:none;border-radius:10px;
+    font-size:15px;font-weight:700;padding:11px 20px;cursor:pointer;
+  }
+  #restart:hover{background:#1c2536;}
+  .card{
+    background:var(--card);border-radius:22px;margin-top:26px;
+    box-shadow:0 10px 30px rgba(30,40,60,.08);
+    padding:24px;display:flex;justify-content:center;align-items:center;min-height:390px;
+  }
+  #board{
+    position:relative;
+    border:3px solid var(--board-border);
+    border-radius:10px;
+    background:var(--cell-bg);
+    /* size set via JS through --cell */
+  }
+  .cell{
+    position:absolute;
+    background:var(--cell-bg);
+    border:1px solid var(--cell-line);
+    border-radius:6px;
+  }
+  .exit{
+    background:#f4c430;
+    background-image:repeating-linear-gradient(45deg,
+      rgba(255,255,255,.55) 0 8px, rgba(0,0,0,0) 8px 16px);
+    border:1px solid #d9a900;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .exit span{font-size:11px;font-weight:700;color:#5a4600;letter-spacing:.5px;}
+  .block{
+    position:absolute;
+    border-radius:9px;
+    display:flex;align-items:center;justify-content:center;
+    color:#fff;font-weight:800;font-size:28px;
+    box-shadow:inset 0 -6px 10px rgba(0,0,0,.18),inset 0 3px 8px rgba(255,255,255,.35);
+    cursor:pointer;
+    user-select:none;
+    z-index:2;
+  }
+  .block.selected{
+    box-shadow:inset 0 -6px 10px rgba(0,0,0,.18),inset 0 3px 8px rgba(255,255,255,.35),
+      0 0 0 4px #0b0f16;
+    z-index:3;
+  }
+  .block.fixed{cursor:default;}
+  .b-C{background:#17a2b8;background-image:linear-gradient(180deg,#22b6cd,#0f8fa3);}
+  .b-T{background:#e23b3b;background-image:linear-gradient(180deg,#ee5050,#cf2b2b);}
+  .b-A,.b-B{background:#2f6fe0;background-image:linear-gradient(180deg,#4a83ec,#255fc9);}
+  .hint{text-align:center;color:#6b7280;font-size:14px;margin-top:18px;}
+  #winmsg{text-align:center;color:#177a3a;font-size:16px;font-weight:800;margin-top:10px;min-height:20px;}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div>
+        <h1 class="title">Game 5-1</h1>
+        <p class="subtitle" id="status">Unlocked</p>
+      </div>
+      <button id="restart">Restart</button>
+    </div>
+    <div class="card">
+      <div id="board"></div>
+    </div>
+    <div class="hint">Select a block, then use the arrow keys to move it one cell at a time.</div>
+    <div id="winmsg"></div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=4, COLS=4, CELL=88, GAP=0;
+  // Initial level definition (0-based row,col). Confirmed layout.
+  // orient: 'v' vertical-only(2x1), 'h' horizontal-only(1x2), 'free' single all-dir, 'fixed' immovable single.
+  function initialBlocks(){
+    return [
+      {id:'C', label:'C', row:0, col:0, w:1, h:2, orient:'v',    movable:true},
+      {id:'T', label:'T', row:1, col:1, w:2, h:1, orient:'h',    movable:true},
+      {id:'A', label:'A', row:2, col:1, w:1, h:1, orient:'free', movable:true},
+      {id:'B', label:'B', row:2, col:2, w:1, h:1, orient:'fixed',movable:false}
+    ];
+  }
+  const EXITS=[{row:3,col:1},{row:3,col:2}];
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const winEl=document.getElementById('winmsg');
+
+  let blocks, selectedId;
+
+  board.style.width=(COLS*CELL)+'px';
+  board.style.height=(ROWS*CELL)+'px';
+
+  function cellsOf(b){
+    const arr=[];
+    for(let dr=0;dr<b.h;dr++)for(let dc=0;dc<b.w;dc++)arr.push([b.row+dr,b.col+dc]);
+    return arr;
+  }
+  function occupied(exceptId){
+    const map={};
+    blocks.forEach(b=>{ if(b.id!==exceptId) cellsOf(b).forEach(([r,c])=>{map[r+'_'+c]=b.id;}); });
+    return map;
+  }
+  function inBounds(b,nr,nc){
+    return nr>=0 && nc>=0 && (nr+b.h)<=ROWS && (nc+b.w)<=COLS;
+  }
+
+  function buildStatic(){
+    board.innerHTML='';
+    // background cells
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const d=document.createElement('div');
+      d.className='cell';
+      d.style.left=(c*CELL)+'px';
+      d.style.top=(r*CELL)+'px';
+      d.style.width=CELL+'px';
+      d.style.height=CELL+'px';
+      d.dataset.row=r; d.dataset.col=c;
+      board.appendChild(d);
+    }
+    // exits
+    EXITS.forEach(e=>{
+      const d=document.createElement('div');
+      d.className='cell exit';
+      d.style.left=(e.col*CELL)+'px';
+      d.style.top=(e.row*CELL)+'px';
+      d.style.width=CELL+'px';
+      d.style.height=CELL+'px';
+      d.dataset.exit='1'; d.dataset.row=e.row; d.dataset.col=e.col;
+      d.innerHTML='<span>EXIT</span>';
+      board.appendChild(d);
+    });
+    // block elements
+    blocks.forEach(b=>{
+      const el=document.createElement('div');
+      el.className='block b-'+b.id+(b.movable?'':' fixed');
+      el.dataset.id=b.id;
+      el.dataset.orient=b.orient;
+      el.textContent=b.label;
+      el.addEventListener('click',(ev)=>{ ev.stopPropagation(); selectBlock(b.id); });
+      b._el=el;
+      board.appendChild(el);
+    });
+    board.addEventListener('click',()=>{ /* clicking empty board does not deselect (E7) */ });
+  }
+
+  function selectBlock(id){
+    const b=blocks.find(x=>x.id===id);
+    if(!b||!b.movable) return;      // B not selectable (E5)
+    selectedId=id;
+    render();
+  }
+
+  function tryMove(dir){
+    if(!selectedId) return;
+    const b=blocks.find(x=>x.id===selectedId);
+    if(!b||!b.movable) return;
+    let dr=0,dc=0;
+    if(dir==='ArrowUp')dr=-1;
+    else if(dir==='ArrowDown')dr=1;
+    else if(dir==='ArrowLeft')dc=-1;
+    else if(dir==='ArrowRight')dc=1;
+    else return;
+    // axis lock
+    if(b.orient==='v' && dc!==0) return;   // vertical only up/down (E3)
+    if(b.orient==='h' && dr!==0) return;   // horizontal only left/right (E4)
+    const nr=b.row+dr, nc=b.col+dc;
+    if(!inBounds(b,nr,nc)) return;         // wall/border (E1)
+    // collision: new cells must be empty (no push, E2/E6)
+    const occ=occupied(b.id);
+    const testCells=[];
+    for(let hh=0;hh<b.h;hh++)for(let ww=0;ww<b.w;ww++)testCells.push([nr+hh,nc+ww]);
+    for(const [rr,cc] of testCells){ if(occ[rr+'_'+cc]) return; }
+    b.row=nr; b.col=nc;
+    render();
+  }
+
+  // Win check: inferred (F2) — all EXIT cells covered by a movable block.
+  // Not observed as confirmed; provided so page is potentially completable.
+  function checkWin(){
+    const occAll={};
+    blocks.forEach(b=>{ cellsOf(b).forEach(([r,c])=>{ occAll[r+'_'+c]=b.id; }); });
+    return EXITS.every(e=>{
+      const id=occAll[e.row+'_'+e.col];
+      if(!id) return false;
+      const bl=blocks.find(x=>x.id===id);
+      return bl && bl.movable;
+    });
+  }
+
+  function render(){
+    blocks.forEach(b=>{
+      const el=b._el;
+      el.style.left=(b.col*CELL)+'px';
+      el.style.top=(b.row*CELL)+'px';
+      el.style.width=(b.w*CELL)+'px';
+      el.style.height=(b.h*CELL)+'px';
+      el.classList.toggle('selected', b.movable && b.id===selectedId);
+    });
+    const won=checkWin();
+    statusEl.textContent = won ? 'Solved' : 'Unlocked';
+    winEl.textContent = won ? 'You Win!' : '';
+    updateState(won);
+  }
+
+  function updateState(won){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      selected: selectedId||null,
+      blocks: blocks.map(b=>({
+        id:b.id, label:b.label,
+        row:b.row, col:b.col, w:b.w, h:b.h,
+        orient:b.orient, movable:b.movable,
+        selected:(b.movable && b.id===selectedId)
+      })),
+      exits: EXITS.map(e=>({row:e.row,col:e.col})),
+      won: !!won
+    };
+  }
+
+  function reset(){
+    blocks=initialBlocks();
+    selectedId='T';           // T selected by default (A13/C5)
+    buildStatic();
+    render();
+  }
+
+  document.getElementById('restart').addEventListener('click',reset);
+  window.addEventListener('keydown',(e)=>{
+    if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)){
+      e.preventDefault();
+      tryMove(e.key);
+    }
+  });
+
+  reset();
+})();
+</script>
+</body>
+</html>

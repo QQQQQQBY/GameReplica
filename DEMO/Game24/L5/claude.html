@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 7-5</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background:
+      radial-gradient(1200px 500px at 50% -100px, rgba(52,211,153,0.10), transparent 60%),
+      #0d1117;
+    color: #e6edf3;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    min-height: 100%;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 20px 30px 40px; }
+
+  .topbar { display: flex; align-items: flex-start; justify-content: space-between; }
+  h1 { font-size: 52px; font-weight: 700; letter-spacing: -1px; color: #f0f4f8; }
+  #restart {
+    background: #1b2230; color: #e6edf3; border: 1px solid #2c3444;
+    border-radius: 10px; padding: 12px 20px; font-size: 16px; cursor: pointer;
+  }
+  #restart:hover { background: #232c3c; }
+
+  .modes { display: flex; gap: 10px; margin-top: 22px; }
+  .mode-btn {
+    background: #1b2230; color: #c3cbd6; border: 1px solid #2c3444;
+    border-radius: 10px; padding: 12px 22px; font-size: 16px; cursor: pointer;
+  }
+  .mode-btn.active { border-color: #34d399; color: #6ee7b7; background: rgba(52,211,153,0.08); }
+
+  .cols { display: grid; grid-template-columns: repeat(8, 1fr); gap: 16px; margin-top: 22px; }
+  .col-btn {
+    background: #171d29; color: #c3cbd6; border: 1px solid #262d3b;
+    border-radius: 10px; padding: 14px 0; font-size: 16px; cursor: pointer; text-align: center;
+  }
+  .col-btn:hover { background: #1f2736; }
+  .col-btn:disabled { color: #4a5262; cursor: default; background: #141a24; }
+
+  .board {
+    margin-top: 22px; padding: 16px;
+    background: #10151d; border: 1px solid #232b39; border-radius: 16px;
+    display: grid; grid-template-columns: repeat(8, 1fr); gap: 16px;
+  }
+  .cell {
+    position: relative; aspect-ratio: 1 / 1; border-radius: 12px;
+    background: #141a24; border: 1px solid #1e2632;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .cell.target { border: 2px solid #34d399; }
+  .cell.target::after {
+    content: ""; position: absolute; top: 8px; right: 8px;
+    width: 8px; height: 8px; border-radius: 50%; background: #34d399;
+  }
+  .cell.blocked {
+    background:
+      repeating-linear-gradient(45deg, #3a4250 0 6px, #2a2f3a 6px 12px);
+    border: 1px solid #313a48;
+  }
+  /* the sphere token */
+  .ball {
+    width: 72%; height: 72%; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #3a4658, #232c3a 55%, #1a212c 100%);
+  }
+  .cell.red .ball {
+    background: radial-gradient(circle at 35% 30%, #ff8a8a, #e04a4a 55%, #c22f2f 100%);
+    box-shadow: 0 0 14px rgba(240,80,80,0.55);
+  }
+  .cell.yellow .ball {
+    background: radial-gradient(circle at 35% 30%, #ffe89a, #eec24a 55%, #d9a52e 100%);
+    box-shadow: 0 0 14px rgba(240,200,70,0.5);
+  }
+
+  .status {
+    margin-top: 22px; padding: 18px 24px;
+    background: #10151d; border: 1px solid #232b39; border-radius: 12px;
+    display: flex; gap: 48px; font-size: 17px; flex-wrap: wrap;
+  }
+  .status .label { color: #7a8697; }
+  .status .val { color: #e6edf3; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <h1>Game 7-5</h1>
+    <button id="restart">Restart</button>
+  </div>
+
+  <div class="modes">
+    <button class="mode-btn" id="mode-drop" data-mode="Drop">Drop</button>
+    <button class="mode-btn" id="mode-pop" data-mode="PopOut">PopOut</button>
+  </div>
+
+  <div class="cols" id="cols"></div>
+
+  <div class="board" id="board"></div>
+
+  <div class="status">
+    <div><span class="label">Current: </span><span class="val" id="s-current"></span></div>
+    <div><span class="label">Mode: </span><span class="val" id="s-mode"></span></div>
+    <div><span class="label">Status: </span><span class="val" id="s-status"></span></div>
+    <div><span class="label">Target: </span><span class="val" id="s-target"></span></div>
+    <div><span class="label">Pops: </span><span class="val" id="s-pops"></span></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const ROWS = 7, COLS = 8, TARGET = 5;
+  // Fixed level layout (0-based row,col)
+  const TARGETS = [[2,5],[3,3],[3,4]];
+  const BLOCKED = [[4,3],[4,4],[5,1],[5,6]];
+  const isBlocked = (r,c) => BLOCKED.some(b => b[0]===r && b[1]===c);
+  const isTarget  = (r,c) => TARGETS.some(t => t[0]===r && t[1]===c);
+
+  let state;
+  function initState() {
+    const grid = [];
+    for (let r=0;r<ROWS;r++){ const row=[]; for(let c=0;c<COLS;c++) row.push(null); grid.push(row); }
+    state = {
+      rows: ROWS, cols: COLS, target: TARGET,
+      grid: grid,               // null | 'red' | 'yellow'
+      targets: TARGETS.map(t=>({row:t[0],col:t[1]})),
+      blocked: BLOCKED.map(b=>({row:b[0],col:b[1]})),
+      current: 'red',
+      mode: 'Drop',
+      status: 'Playing',        // 'Playing' | 'Red wins!' | 'Yellow wins!'
+      pops: { red: 3, yellow: 3 },
+      won: false,
+      winner: null
+    };
+  }
+
+  // For a column, the "floor" is one row above the topmost blocked cell,
+  // or the bottom row if no blocked cell. Cells below a blocked cell are unreachable.
+  function columnFloor(c) {
+    let firstBlocked = ROWS; // none
+    for (let r=0;r<ROWS;r++){ if (isBlocked(r,c)) { firstBlocked = r; break; } }
+    return firstBlocked - 1; // lowest usable row in the reachable segment
+  }
+
+  // Drop: lowest empty row from floor upward. Returns row or -1 if full/invalid.
+  function dropRow(c) {
+    const floor = columnFloor(c);
+    if (floor < 0) return -1;
+    for (let r=floor; r>=0; r--) {
+      if (isBlocked(r,c)) return -1;
+      if (state.grid[r][c] === null) return r;
+    }
+    return -1;
+  }
+
+  // Bottom piece row of a column (for pop): the piece resting at/above floor,
+  // i.e. the lowest occupied row in the reachable segment.
+  function bottomPieceRow(c) {
+    const floor = columnFloor(c);
+    if (floor < 0) return -1;
+    if (state.grid[floor][c] === null) return -1; // nothing at the bottom
+    return floor;
+  }
+
+  function canPop(c) {
+    if (state.won) return false;
+    if (state.pops[state.current] <= 0) return false;
+    const br = bottomPieceRow(c);
+    if (br < 0) return false;
+    return state.grid[br][c] === state.current;
+  }
+
+  function checkWinner() {
+    const dirs = [[0,1],[1,0],[1,1],[1,-1]];
+    for (let r=0;r<ROWS;r++){
+      for (let c=0;c<COLS;c++){
+        const color = state.grid[r][c];
+        if (!color) continue;
+        for (const [dr,dc] of dirs){
+          const cells = [];
+          let ok = true;
+          for (let k=0;k<TARGET;k++){
+            const rr=r+dr*k, cc=c+dc*k;
+            if (rr<0||rr>=ROWS||cc<0||cc>=COLS){ ok=false; break; }
+            if (state.grid[rr][cc] !== color){ ok=false; break; }
+            cells.push([rr,cc]);
+          }
+          if (!ok) continue;
+          // require at least one target cell in the line
+          if (cells.some(([rr,cc]) => isTarget(rr,cc))) {
+            return color;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function afterMove() {
+    const w = checkWinner();
+    if (w) {
+      state.won = true; state.winner = w;
+      state.status = (w === 'red') ? 'Red wins!' : 'Yellow wins!';
+    } else {
+      state.current = (state.current === 'red') ? 'yellow' : 'red';
+    }
+  }
+
+  function doDrop(c) {
+    if (state.won) return;
+    if (state.mode !== 'Drop') return;
+    const r = dropRow(c);
+    if (r < 0) return; // invalid: full/blocked
+    state.grid[r][c] = state.current;
+    afterMove();
+    render();
+  }
+
+  function doPop(c) {
+    if (state.won) return;
+    if (state.mode !== 'PopOut') return;
+    if (!canPop(c)) return;
+    const floor = columnFloor(c);
+    // remove bottom (floor) piece, shift everything above down by one
+    for (let r=floor; r>=1; r--) {
+      if (isBlocked(r-1,c)) { state.grid[r][c] = null; break; }
+      state.grid[r][c] = state.grid[r-1][c];
+      if (r-1 === 0) state.grid[0][c] = null;
+    }
+    // handle case floor==0
+    if (floor === 0) state.grid[0][c] = null;
+    state.pops[state.current] -= 1;
+    afterMove();
+    render();
+  }
+
+  function setMode(m) {
+    if (state.won) { /* mode can still toggle visually? original allowed; keep simple: allow */ }
+    state.mode = m;
+    render();
+  }
+
+  // ---- rendering ----
+  const boardEl = document.getElementById('board');
+  const colsEl = document.getElementById('cols');
+
+  function buildBoard() {
+    boardEl.innerHTML = '';
+    for (let r=0;r<ROWS;r++){
+      for (let c=0;c<COLS;c++){
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.row = r; cell.dataset.col = c;
+        if (isBlocked(r,c)) cell.classList.add('blocked');
+        if (isTarget(r,c)) cell.classList.add('target');
+        if (!isBlocked(r,c)) {
+          const ball = document.createElement('div');
+          ball.className = 'ball';
+          cell.appendChild(ball);
+        }
+        boardEl.appendChild(cell);
+      }
+    }
+  }
+
+  function buildCols() {
+    colsEl.innerHTML = '';
+    for (let c=0;c<COLS;c++){
+      const b = document.createElement('button');
+      b.className = 'col-btn';
+      b.dataset.col = c;
+      b.addEventListener('click', () => {
+        if (state.mode === 'Drop') doDrop(c); else doPop(c);
+      });
+      colsEl.appendChild(b);
+    }
+  }
+
+  function render() {
+    // cells
+    const cells = boardEl.children;
+    for (let i=0;i<cells.length;i++){
+      const cell = cells[i];
+      const r = +cell.dataset.row, c = +cell.dataset.col;
+      cell.classList.remove('red','yellow');
+      const v = state.grid[r][c];
+      if (v === 'red') cell.classList.add('red');
+      else if (v === 'yellow') cell.classList.add('yellow');
+    }
+    // mode buttons
+    document.getElementById('mode-drop').classList.toggle('active', state.mode==='Drop');
+    document.getElementById('mode-pop').classList.toggle('active', state.mode==='PopOut');
+    // col buttons
+    const btns = colsEl.children;
+    for (let c=0;c<COLS;c++){
+      const b = btns[c];
+      if (state.mode === 'Drop') {
+        b.textContent = 'Col ' + (c+1);
+        b.disabled = state.won || dropRow(c) < 0;
+      } else {
+        b.textContent = 'Pop ' + (c+1);
+        b.disabled = !canPop(c);
+      }
+    }
+    // status
+    document.getElementById('s-current').textContent = state.current === 'red' ? 'Red' : 'Yellow';
+    document.getElementById('s-mode').textContent = state.mode;
+    document.getElementById('s-status').textContent = state.status;
+    document.getElementById('s-target').textContent = String(state.target);
+    document.getElementById('s-pops').textContent = 'R' + state.pops.red + ' Y' + state.pops.yellow;
+    // expose state
+    window.__GAME_STATE__ = {
+      rows: state.rows, cols: state.cols, target: state.target,
+      grid: state.grid.map(row => row.slice()),
+      targets: state.targets, blocked: state.blocked,
+      current: state.current, mode: state.mode, status: state.status,
+      pops: { red: state.pops.red, yellow: state.pops.yellow },
+      won: state.won, winner: state.winner
+    };
+  }
+
+  document.getElementById('mode-drop').addEventListener('click', () => setMode('Drop'));
+  document.getElementById('mode-pop').addEventListener('click', () => setMode('PopOut'));
+  document.getElementById('restart').addEventListener('click', () => { initState(); render(); });
+
+  initState();
+  buildBoard();
+  buildCols();
+  render();
+})();
+</script>
+</body>
+</html>

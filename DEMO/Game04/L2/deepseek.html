@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pipe Puzzle</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 1280px; height: 720px; overflow: hidden; background: #000; }
+body {
+    display: flex; justify-content: center; align-items: center;
+    font-family: 'Segoe UI', Arial, sans-serif; user-select: none;
+}
+#game {
+    position: relative; width: 1280px; height: 720px; background: #0a0e12;
+}
+#header {
+    position: absolute; top: 0; left: 0; width: 1280px; height: 160px;
+    display: flex; align-items: center; justify-content: center;
+}
+#palette {
+    position: absolute; top: 0;
+    width: 200px; height: 160px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+    gap: 3px; padding: 8px;
+}
+#palette-l { left: 0; }
+#palette-r { right: 0; }
+.dot {
+    width: 16px; height: 16px; border-radius: 50%;
+    border: 2px solid rgba(255,255,255,0.25);
+}
+#title { color: #ccc; font-size: 22px; text-align: center; letter-spacing: 3px; }
+#moves { color: #777; font-size: 13px; text-align: center; margin-top: 6px; }
+#board {
+    position: absolute; left: 50%; top: 160px;
+    transform: translateX(-50%);
+}
+.cell {
+    position: absolute; cursor: pointer;
+}
+.cell:hover { filter: brightness(1.4); }
+.cell.fixed { cursor: default; }
+.cell.fixed:hover { filter: none; }
+#win {
+    position: absolute; top: 0; left: 0; width: 1280px; height: 720px;
+    display: none; align-items: center; justify-content: center;
+    background: rgba(0,0,0,0.8); z-index: 100;
+}
+#win div {
+    color: #fff; font-size: 52px; font-weight: bold;
+    text-shadow: 0 0 30px rgba(255,255,255,0.6);
+}
+#hint {
+    position: absolute; bottom: 15px; left: 0; width: 1280px;
+    text-align: center; color: #333; font-size: 12px;
+}
+</style>
+</head>
+<body>
+<div id="game">
+    <div id="header">
+        <div id="palette-l" class="palette"></div>
+        <div id="title"><div>PIPE PUZZLE</div><div id="moves">Moves: 0</div></div>
+        <div id="palette-r" class="palette"></div>
+    </div>
+    <div id="board"></div>
+    <div id="win"><div>You Win!</div></div>
+    <div id="hint">Click cells to rotate pipes &bull; Connect same-colored endpoints</div>
+</div>
+<script>
+// ====== COLORS ======
+const C = {
+    R:'#ff0000',G:'#00ff00',B:'#0000ff',Y:'#ffff00',M:'#ff00ff',C:'#00ffff'
+};
+
+// ====== GRID DEFINITION ======
+// 5 columns x 7 rows
+// Each cell: {col: color_char, conns: [up,right,down,left], fixed: bool}
+// conns uses 0-based directions: 0=up, 1=right, 2=down, 3=left
+
+const GRID = [
+    // Row 0 (top row)
+    [
+        {col:'C',c:[0,0,0,1],fixed:true},   // cyan endpoint left
+        {col:'C',c:[0,1,0,1]},               // cyan horizontal
+        {col:'G',c:[0,1,0,1]},               // green horizontal
+        {col:'Y',c:[0,1,0,1]},               // yellow horizontal
+        {col:'C',c:[0,1,0,0],fixed:true},    // cyan endpoint right
+    ],
+    // Row 1
+    [
+        {col:'C',c:[1,0,1,0]},               // cyan vertical
+        {col:'C',c:[1,0,1,0]},               // cyan vertical
+        {col:'C',c:[1,0,1,0]},               // cyan vertical
+        {col:'B',c:[1,0,1,0]},               // blue vertical
+        {col:'C',c:[1,0,1,0]},               // cyan vertical
+    ],
+    // Row 2
+    [
+        {col:'Y',c:[0,1,0,1]},               // yellow horizontal
+        {col:'Y',c:[0,1,0,1]},               // yellow horizontal
+        {col:'Y',c:[0,1,0,1]},               // yellow horizontal
+        {col:'B',c:[0,1,0,1]},               // blue horizontal
+        {col:'Y',c:[0,1,0,1]},               // yellow horizontal
+    ],
+    // Row 3
+    [
+        {col:'C',c:[1,0,1,0]},               // cyan vertical
+        {col:'G',c:[1,0,1,0]},               // green vertical
+        {col:'G',c:[1,0,1,0]},               // green vertical
+        {col:'B',c:[1,0,1,0]},               // blue vertical
+        {col:'C',c:[1,0,1,0]},               // cyan vertical
+    ],
+    // Row 4
+    [
+        {col:'B',c:[0,1,0,1]},               // blue horizontal
+        {col:'B',c:[0,1,0,1]},               // blue horizontal
+        {col:'B',c:[0,1,0,1]},               // blue horizontal
+        {col:'B',c:[0,1,0,1]},               // blue horizontal
+        {col:'B',c:[0,1,0,1]},               // blue horizontal
+    ],
+    // Row 5
+    [
+        {col:'Y',c:[1,0,1,0]},               // yellow vertical
+        {col:'Y',c:[1,0,1,0]},               // yellow vertical
+        {col:'Y',c:[1,0,1,0]},               // yellow vertical
+        {col:'R',c:[1,0,1,0]},               // red vertical
+        {col:'Y',c:[1,0,1,0]},               // yellow vertical
+    ],
+    // Row 6 (bottom row)
+    [
+        {col:'Y',c:[0,0,0,1],fixed:true},    // yellow endpoint left
+        {col:'Y',c:[0,1,0,1]},               // yellow horizontal
+        {col:'R',c:[0,1,0,1]},               // red horizontal
+        {col:'R',c:[0,1,0,1]},               // red horizontal
+        {col:'Y',c:[0,1,0,0],fixed:true},    // yellow endpoint right
+    ],
+];
+
+const ROWS = 7, COLS = 5;
+const CS = 104; // cell size
+const BOARD_W = COLS * CS, BOARD_H = ROWS * CS;
+
+// Rotation state
+let rot = [];
+for (let r = 0; r < ROWS; r++) { rot[r] = [0,0,0,0,0]; }
+let moves = 0, won = false;
+
+// ====== HELPERS ======
+function getC(r, c) {
+    const cell = GRID[r][c];
+    if (cell.fixed) return cell.c;
+    const n = rot[r][c] % 4;
+    const a = [...cell.c];
+    for (let i = 0; i < n; i++) { const x = a.pop(); a.unshift(x); }
+    return a;
+}
+
+// ====== DRAWING ======
+function drawPalette(el) {
+    const colors = ['R','G','B','Y','M','C'];
+    el.innerHTML = colors.map(k =>
+        `<div class="dot" style="background:${C[k]};box-shadow:0 0 6px ${C[k]}"></div>`
+    ).join('') + colors.map(k =>
+        `<div class="dot" style="background:${C[k]};box-shadow:0 0 6px ${C[k]}"></div>`
+    ).join('');
+}
+
+function drawCell(r, c) {
+    const cell = GRID[r][c];
+    const conn = getC(r, c);
+    const color = C[cell.col] || '#888';
+    const hw = CS / 2, pw = 16;
+
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 100 100');
+    svg.setAttribute('width', CS); svg.setAttribute('height', CS);
+
+    // Center hub
+    const hub = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    hub.setAttribute('x', 50 - pw/2); hub.setAttribute('y', 50 - pw/2);
+    hub.setAttribute('width', pw); hub.setAttribute('height', pw);
+    hub.setAttribute('fill', color); svg.appendChild(hub);
+
+    // Arms
+    const arms = [
+        {x:50-pw/2,y:0,w:pw,h:50},           // up
+        {x:50,y:50-pw/2,w:50,h:pw},           // right
+        {x:50-pw/2,y:50,w:pw,h:50},           // down
+        {x:0,y:50-pw/2,w:50,h:pw},            // left
+    ];
+    const caps = [
+        {cx:50,cy:0},{cx:100,cy:50},{cx:50,cy:100},{cx:0,cy:50}
+    ];
+
+    for (let d = 0; d < 4; d++) {
+        if (conn[d]) {
+            const a = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+            a.setAttribute('x', arms[d].x); a.setAttribute('y', arms[d].y);
+            a.setAttribute('width', arms[d].w); a.setAttribute('height', arms[d].h);
+            a.setAttribute('fill', color); svg.appendChild(a);
+
+            const cap = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+            cap.setAttribute('cx', caps[d].cx); cap.setAttribute('cy', caps[d].cy);
+            cap.setAttribute('r', pw/2); cap.setAttribute('fill', color);
+            svg.appendChild(cap);
+        }
+    }
+
+    // Endpoint dot
+    if (cell.fixed) {
+        for (let d = 0; d < 4; d++) {
+            if (conn[d]) {
+                const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                dot.setAttribute('cx', caps[d].cx); dot.setAttribute('cy', caps[d].cy);
+                dot.setAttribute('r', 11);
+                dot.setAttribute('fill', color);
+                dot.setAttribute('stroke', 'rgba(255,255,255,0.5)');
+                dot.setAttribute('stroke-width', '2');
+                svg.appendChild(dot);
+            }
+        }
+    }
+
+    // Border
+    const b = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    b.setAttribute('x',0);b.setAttribute('y',0);b.setAttribute('width',100);b.setAttribute('height',100);
+    b.setAttribute('fill','none');b.setAttribute('stroke','rgba(255,255,255,0.06)');b.setAttribute('stroke-width','0.5');
+    svg.appendChild(b);
+
+    return svg;
+}
+
+function drawBoard() {
+    const board = document.getElementById('board');
+    board.innerHTML = ''; board.style.width = BOARD_W+'px'; board.style.height = BOARD_H+'px';
+
+    for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+            const div = document.createElement('div');
+            div.className = 'cell' + (GRID[r][c].fixed ? ' fixed' : '');
+            div.style.left = (c*CS)+'px'; div.style.top = (r*CS)+'px';
+            div.style.width = CS+'px'; div.style.height = CS+'px';
+            div.dataset.r = r; div.dataset.c = c;
+
+            if (!GRID[r][c].fixed) {
+                div.addEventListener('click', () => click(r, c));
+            }
+            div.appendChild(drawCell(r, c));
+            board.appendChild(div);
+        }
+    }
+}
+
+function click(r, c) {
+    if (won || GRID[r][c].fixed) return;
+    rot[r][c] = (rot[r][c] + 1) % 4;
+    moves++;
+    document.getElementById('moves').textContent = 'Moves: ' + moves;
+
+    // Redraw cell
+    const div = document.querySelector(`[data-r="${r}"][data-c="${c}"]`);
+    div.innerHTML = ''; div.appendChild(drawCell(r, c));
+
+    updateState(); checkWin();
+}
+
+function checkWin() {
+    const eps = {};
+    for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+            if (GRID[r][c].fixed) {
+                const conn = getC(r, c);
+                const color = GRID[r][c].col;
+                if (!eps[color]) eps[color] = [];
+                for (let d = 0; d < 4; d++) {
+                    if (conn[d]) { eps[color].push({r,c,d}); break; }
+                }
+            }
+        }
+    }
+
+    for (const color in eps) {
+        const e = eps[color];
+        if (e.length === 2 && !connected(e[0], e[1], color)) return false;
+    }
+
+    won = true;
+    document.getElementById('win').style.display = 'flex';
+    updateState();
+    return true;
+}
+
+function connected(from, to, color) {
+    const visited = new Set();
+    const queue = [from];
+    visited.add(from.r+','+from.c);
+    const dirs = [[-1,0,0,2],[0,1,1,3],[1,0,2,0],[0,-1,3,1]];
+
+    while (queue.length) {
+        const {r,c} = queue.shift();
+        if (r === to.r && c === to.c) return true;
+        const conn = getC(r, c);
+        for (const [dr,dc,outD,inD] of dirs) {
+            if (conn[outD]) {
+                const nr = r+dr, nc = c+dc, key = nr+','+nc;
+                if (nr>=0 && nr<ROWS && nc>=0 && nc<COLS && !visited.has(key)) {
+                    if (getC(nr,nc)[inD] && GRID[nr][nc].col === color) {
+                        visited.add(key); queue.push({r:nr,c:nc});
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+function updateState() {
+    const cells = [];
+    for (let r = 0; r < ROWS; r++) {
+        cells[r] = [];
+        for (let c = 0; c < COLS; c++) {
+            cells[r][c] = {
+                row:r, col:c,
+                color: GRID[r][c].col,
+                connections: getC(r, c),
+                fixed: GRID[r][c].fixed,
+                rotation: GRID[r][c].fixed ? 0 : rot[r][c]
+            };
+        }
+    }
+    window.__GAME_STATE__ = { rows:ROWS, cols:COLS, moves, won, cells };
+}
+
+// ====== INIT ======
+drawPalette(document.getElementById('palette-l'));
+drawPalette(document.getElementById('palette-r'));
+drawBoard();
+updateState();
+</script>
+</body>
+</html>

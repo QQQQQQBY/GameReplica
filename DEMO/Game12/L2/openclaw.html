@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game10-2</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #f4f6f8;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1f2937;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 40px 40px 40px 40px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; }
+  .title { font-size: 30px; font-weight: 600; color: #374151; margin: 0; }
+  .restart {
+    background: #263b53; color: #ffffff; border: none;
+    font-size: 16px; font-weight: 500; padding: 12px 22px;
+    border-radius: 8px; cursor: pointer;
+  }
+  .restart:hover { background: #2f4a67; }
+  .layout { display: flex; gap: 36px; align-items: flex-start; }
+
+  .board-card {
+    background: #ffffff; border-radius: 16px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    padding: 40px; flex: 0 0 auto;
+  }
+  .board {
+    position: relative;
+    width: 380px; height: 380px;
+  }
+  /* connection lines (decorative, not interactive) */
+  .line {
+    position: absolute; background: #93a4b8; z-index: 1;
+    border-radius: 8px;
+  }
+  .node {
+    position: absolute; width: 52px; height: 52px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: #ffffff;
+    border: 3px solid #2f4055;
+    z-index: 3;
+    cursor: pointer;
+    padding: 0;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .node .disc {
+    width: 30px; height: 30px; border-radius: 50%;
+    background: transparent;
+  }
+  .node[data-piece="black"] .disc { background: #111827; }
+  .node[data-piece="blue"]  .disc { background: #2563eb; }
+  /* selected: gold ring */
+  .node[data-selected="true"] {
+    box-shadow: 0 0 0 4px #f5b301;
+    border-color: #f5b301;
+  }
+  /* valid move target: blue ring */
+  .node[data-target="true"] {
+    box-shadow: 0 0 0 4px #3b82f6;
+    border-color: #3b82f6;
+  }
+  /* winning piece: green ring */
+  .node[data-win="true"] {
+    box-shadow: 0 0 0 4px #15a24a, 0 0 8px 4px rgba(21,162,74,0.35);
+    border-color: #15a24a;
+  }
+
+  .status {
+    flex: 1 1 auto; padding-left: 8px; border-left: 1px solid #e5e7eb; min-width: 240px;
+  }
+  .status .label {
+    font-size: 12px; letter-spacing: 1px; color: #9ca3af;
+    text-transform: uppercase; font-weight: 600; margin-bottom: 6px;
+  }
+  .status .headline { font-size: 26px; font-weight: 600; margin: 0 0 18px 0; color: #111827; }
+  .status .row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 14px 0; border-bottom: 1px solid #eef1f4;
+    font-size: 16px;
+  }
+  .status .row .k { color: #4b5563; }
+  .status .row .v { font-weight: 700; color: #111827; }
+  .status .msg { margin-top: 16px; font-size: 15px; font-weight: 600; color: #dc2626; min-height: 20px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <h1 class="title">Game10-2</h1>
+      <button class="restart" id="restartBtn">Restart</button>
+    </div>
+    <div class="layout">
+      <div class="board-card">
+        <div class="board" id="board"></div>
+      </div>
+      <div class="status">
+        <div class="label">STATUS</div>
+        <h2 class="headline" id="headline">Playing</h2>
+        <div class="row"><span class="k">Current</span><span class="v" id="curVal">Black</span></div>
+        <div class="row"><span class="k">Phase</span><span class="v" id="phaseVal">Placing</span></div>
+        <div class="row"><span class="k">Black to place</span><span class="v" id="blackVal">3</span></div>
+        <div class="row"><span class="k">Blue to place</span><span class="v" id="blueVal">3</span></div>
+        <div class="msg" id="msg"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  // ---- board geometry ----
+  var BOARD = 380;          // px
+  var MARGIN = 24;          // inset of corner nodes from board edge
+  // three coordinate values (col x / row y) in px within the board
+  var POS = [MARGIN, BOARD / 2, BOARD - MARGIN]; // [0, 190, 356]
+
+  // adjacency by the drawn connections (row/col edges + diagonals through center)
+  // index = row*3 + col
+  var ADJ = {
+    0: [1, 3, 4],
+    1: [0, 2, 4],
+    2: [1, 5, 4],
+    3: [0, 6, 4],
+    4: [0, 1, 2, 3, 5, 6, 7, 8],
+    5: [2, 8, 4],
+    6: [3, 7, 4],
+    7: [6, 8, 4],
+    8: [5, 7, 4]
+  };
+  // 8 winning lines (3 rows, 3 cols, 2 diagonals) as node indices
+  var LINES = [
+    [0,1,2],[3,4,5],[6,7,8],   // rows
+    [0,3,6],[1,4,7],[2,5,8],   // cols
+    [0,4,8],[2,4,6]            // diagonals
+  ];
+
+  var boardEl = document.getElementById('board');
+  var nodeEls = [];
+
+  // ---- game state ----
+  var state;
+  function freshState() {
+    return {
+      rows: 3, cols: 3,
+      // cells[i] = null | 'black' | 'blue'
+      cells: [null,null,null, null,null,null, null,null,null],
+      current: 'black',
+      phase: 'placing',           // 'placing' | 'moving'
+      toPlace: { black: 3, blue: 3 },
+      selected: null,             // node index selected in moving phase
+      winner: null,               // null | 'black' | 'blue'
+      winningLine: null,          // [i,i,i] | null
+      message: ''
+    };
+  }
+
+  function idx(r, c) { return r * 3 + c; }
+  function rc(i) { return { row: Math.floor(i / 3), col: i % 3 }; }
+
+  function checkWin() {
+    for (var L = 0; L < LINES.length; L++) {
+      var a = LINES[L][0], b = LINES[L][1], c = LINES[L][2];
+      var v = state.cells[a];
+      if (v && state.cells[b] === v && state.cells[c] === v) {
+        return { color: v, line: LINES[L].slice() };
+      }
+    }
+    return null;
+  }
+
+  function validTargets(i) {
+    var out = [];
+    var neigh = ADJ[i] || [];
+    for (var k = 0; k < neigh.length; k++) {
+      if (state.cells[neigh[k]] === null) out.push(neigh[k]);
+    }
+    return out;
+  }
+
+  function otherColor(c) { return c === 'black' ? 'blue' : 'black'; }
+  function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+  // ---- interaction ----
+  function onNodeClick(i) {
+    if (state.winner) { return; }           // E5: locked after win
+    state.message = '';
+
+    if (state.phase === 'placing') {
+      if (state.cells[i] !== null) {          // E1
+        state.message = 'Illegal placement';
+        render();
+        return;
+      }
+      state.cells[i] = state.current;
+      state.toPlace[state.current] -= 1;
+
+      var w = checkWin();
+      if (w) { finishWin(w); return; }
+
+      state.current = otherColor(state.current);
+      if (state.toPlace.black === 0 && state.toPlace.blue === 0) {
+        state.phase = 'moving';               // C4
+      }
+      render();
+      return;
+    }
+
+    // moving phase
+    var occupant = state.cells[i];
+    if (state.selected === null) {
+      if (occupant === null) { return; }      // click empty w/o selection = no-op
+      if (occupant !== state.current) {        // E2
+        state.message = 'Select your own piece';
+        render();
+        return;
+      }
+      state.selected = i;                     // C5 select
+      render();
+      return;
+    }
+
+    // a piece is already selected
+    if (occupant === state.current) {         // C7 reselect own piece
+      state.selected = i;
+      state.message = '';
+      render();
+      return;
+    }
+    // clicking a destination
+    var targets = validTargets(state.selected);
+    if (targets.indexOf(i) === -1) {           // E3
+      state.message = 'Illegal move';
+      render();
+      return;
+    }
+    // perform move
+    state.cells[i] = state.current;
+    state.cells[state.selected] = null;
+    state.selected = null;
+
+    var w2 = checkWin();
+    if (w2) { finishWin(w2); return; }
+
+    state.current = otherColor(state.current);
+    render();
+  }
+
+  function finishWin(w) {
+    state.winner = w.color;
+    state.winningLine = w.line;
+    state.selected = null;
+    state.message = cap(w.color) + ' wins';
+    render();
+  }
+
+  function restart() {
+    state = freshState();
+    render();
+  }
+
+  // ---- rendering ----
+  function buildBoard() {
+    // lines first (z below nodes)
+    // helper to add a rectangular line between two node positions
+    function addLine(r1, c1, r2, c2) {
+      var x1 = POS[c1], y1 = POS[r1], x2 = POS[c2], y2 = POS[r2];
+      var dx = x2 - x1, dy = y2 - y1;
+      var len = Math.sqrt(dx * dx + dy * dy);
+      var ang = Math.atan2(dy, dx) * 180 / Math.PI;
+      var thick = 16;
+      var el = document.createElement('div');
+      el.className = 'line';
+      el.style.width = len + 'px';
+      el.style.height = thick + 'px';
+      el.style.left = x1 + 'px';
+      el.style.top = (y1 - thick / 2) + 'px';
+      el.style.transformOrigin = '0 50%';
+      el.style.transform = 'rotate(' + ang + 'deg)';
+      boardEl.appendChild(el);
+    }
+    // rows
+    addLine(0,0,0,1); addLine(0,1,0,2);
+    addLine(1,0,1,1); addLine(1,1,1,2);
+    addLine(2,0,2,1); addLine(2,1,2,2);
+    // cols
+    addLine(0,0,1,0); addLine(1,0,2,0);
+    addLine(0,1,1,1); addLine(1,1,2,1);
+    addLine(0,2,1,2); addLine(1,2,2,2);
+    // diagonals through center
+    addLine(0,0,1,1); addLine(1,1,2,2);
+    addLine(0,2,1,1); addLine(1,1,2,0);
+
+    // nodes
+    for (var r = 0; r < 3; r++) {
+      for (var c = 0; c < 3; c++) {
+        var i = idx(r, c);
+        var btn = document.createElement('button');
+        btn.className = 'node';
+        btn.setAttribute('data-index', i);
+        btn.setAttribute('data-row', r);
+        btn.setAttribute('data-col', c);
+        btn.style.left = POS[c] + 'px';
+        btn.style.top = POS[r] + 'px';
+        var disc = document.createElement('span');
+        disc.className = 'disc';
+        btn.appendChild(disc);
+        (function (ni) { btn.addEventListener('click', function () { onNodeClick(ni); }); })(i);
+        boardEl.appendChild(btn);
+        nodeEls[i] = btn;
+      }
+    }
+  }
+
+  function render() {
+    var targets = (state.phase === 'moving' && state.selected !== null && !state.winner)
+      ? validTargets(state.selected) : [];
+    for (var i = 0; i < 9; i++) {
+      var el = nodeEls[i];
+      var piece = state.cells[i];
+      if (piece) el.setAttribute('data-piece', piece); else el.removeAttribute('data-piece');
+      if (state.selected === i && !state.winner) el.setAttribute('data-selected', 'true');
+      else el.removeAttribute('data-selected');
+      if (targets.indexOf(i) !== -1) el.setAttribute('data-target', 'true');
+      else el.removeAttribute('data-target');
+      if (state.winningLine && state.winningLine.indexOf(i) !== -1) el.setAttribute('data-win', 'true');
+      else el.removeAttribute('data-win');
+    }
+
+    document.getElementById('curVal').textContent = cap(state.current);
+    document.getElementById('phaseVal').textContent = cap(state.phase);
+    document.getElementById('blackVal').textContent = String(state.toPlace.black);
+    document.getElementById('blueVal').textContent = String(state.toPlace.blue);
+    document.getElementById('headline').textContent =
+      state.winner ? (cap(state.winner) + ' Wins') : 'Playing';
+    document.getElementById('msg').textContent = state.message || '';
+
+    syncGlobal();
+  }
+
+  function syncGlobal() {
+    var black = [], blue = [];
+    for (var i = 0; i < 9; i++) {
+      var p = rc(i);
+      if (state.cells[i] === 'black') black.push({ row: p.row, col: p.col });
+      else if (state.cells[i] === 'blue') blue.push({ row: p.row, col: p.col });
+    }
+    var sel = null;
+    if (state.selected !== null) { var s = rc(state.selected); sel = { row: s.row, col: s.col }; }
+    var winLine = null;
+    if (state.winningLine) {
+      winLine = state.winningLine.map(function (i) { var q = rc(i); return { row: q.row, col: q.col }; });
+    }
+    window.__GAME_STATE__ = {
+      rows: 3, cols: 3,
+      phase: state.phase,
+      current: state.current,
+      toPlace: { black: state.toPlace.black, blue: state.toPlace.blue },
+      cells: state.cells.map(function (v, i) {
+        var q = rc(i); return { row: q.row, col: q.col, piece: v };
+      }),
+      black: black,
+      blue: blue,
+      selected: sel,
+      winner: state.winner,
+      winningLine: winLine,
+      message: state.message || '',
+      gameOver: !!state.winner
+    };
+  }
+
+  document.getElementById('restartBtn').addEventListener('click', restart);
+
+  buildBoard();
+  restart();
+})();
+</script>
+</body>
+</html>

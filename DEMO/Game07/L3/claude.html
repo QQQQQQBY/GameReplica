@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game7_3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eaeef3;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  #title {
+    text-align: center;
+    color: #3f6bcc;
+    font-weight: 700;
+    font-size: 22px;
+    padding-top: 16px;
+    letter-spacing: 1px;
+  }
+  #resetWrap { text-align: center; margin-top: 8px; }
+  #resetBtn {
+    background: #ffffff;
+    border: 1px solid #c7ccd6;
+    border-radius: 5px;
+    font-size: 14px;
+    color: #333;
+    padding: 5px 14px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  #resetBtn:hover { background: #f3f5f8; }
+  #status {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .chip {
+    background: #fbfbfc;
+    border: 1px solid #d3d7de;
+    border-radius: 5px;
+    padding: 5px 12px;
+    font-size: 13px;
+    color: #6a4a3a;
+    white-space: nowrap;
+  }
+  #board {
+    position: absolute;
+    left: 50%;
+    top: 130px;
+    transform: translateX(-50%);
+    width: 586px;
+    height: 585px;
+    background: #d9dcea;
+    border: 1px solid #cfd3e2;
+    border-radius: 16px;
+    box-shadow: 0 6px 18px rgba(80,90,120,0.12);
+  }
+  .bridge {
+    position: absolute;
+    background: #363636;
+    z-index: 1;
+  }
+  .node {
+    position: absolute;
+    width: 66px;
+    height: 66px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 3px solid #333333;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 21px;
+    font-weight: 700;
+    color: #222222;
+    cursor: pointer;
+    z-index: 2;
+    user-select: none;
+  }
+  .node.relay { border: 4px solid #7c4dff; }
+  .node.sat   { color: #1f9d4e; border-color: #1f9d4e; }
+  .node.relay.sat { border-color: #7c4dff; color: #1f9d4e; }
+  .node.over  { color: #e23b2e; border-color: #e23b2e; }
+  .node.relay.over { border-color: #7c4dff; color: #e23b2e; }
+  .node.selected {
+    box-shadow: 0 0 0 4px rgba(74,144,226,0.55);
+  }
+</style>
+</head>
+<body>
+  <div id="title">Game7_3</div>
+  <div id="resetWrap"><button id="resetBtn">重置</button></div>
+  <div id="status">
+    <span class="chip" id="chipOps">操作：0</span>
+    <span class="chip" id="chipIll">非法：0</span>
+    <span class="chip" id="chipRelay">继电器：0/2 | 双桥锁定</span>
+  </div>
+  <div id="board"></div>
+
+<script>
+(function () {
+  var board = document.getElementById('board');
+  var R = 33; // circle radius
+
+  // Node definitions. cx/cy = center pixel relative to board top-left.
+  // row/col are the 0-based logical grid coordinates.
+  var NODES = [
+    { id:'TL',    row:0, col:0, value:4, relay:true,  cx:53,  cy:53  },
+    { id:'TR',    row:0, col:2, value:4, relay:true,  cx:373, cy:53  },
+    { id:'midL',  row:1, col:0, value:6, relay:true,  cx:53,  cy:293 },
+    { id:'midC',  row:1, col:2, value:7, relay:true,  cx:373, cy:293 },
+    { id:'n3',    row:1, col:3, value:3, relay:false, cx:533, cy:293 },
+    { id:'n2b',   row:2, col:1, value:2, relay:false, cx:133, cy:453 },
+    { id:'n6b',   row:2, col:2, value:6, relay:false, cx:373, cy:453 },
+    { id:'n4b',   row:2, col:3, value:4, relay:false, cx:533, cy:453 },
+    { id:'n2a',   row:3, col:0, value:2, relay:false, cx:53,  cy:533 }
+  ];
+  var NMAP = {};
+  NODES.forEach(function (n) { NMAP[n.id] = n; });
+
+  // Adjacency edges (nearest collinear neighbours, nothing between).
+  var EDGES = [
+    ['TL','TR'], ['midL','midC'], ['midC','n3'],
+    ['n2b','n6b'], ['n6b','n4b'],
+    ['TL','midL'], ['midL','n2a'],
+    ['TR','midC'], ['midC','n6b'], ['n3','n4b']
+  ];
+  function ekey(a, b) { return a < b ? a + '|' + b : b + '|' + a; }
+  var EDGESET = {};
+  EDGES.forEach(function (e) { EDGESET[ekey(e[0], e[1])] = true; });
+  // Only two designated relay bridges exist (the horizontal links between the
+  // paired relay nodes). Other purple-purple links are NOT relay bridges.
+  var RELAY_EDGES = {};
+  RELAY_EDGES[ekey('TL', 'TR')] = true;
+  RELAY_EDGES[ekey('midL', 'midC')] = true;
+  function isRelayEdge(a, b) { return !!RELAY_EDGES[ekey(a, b)]; }
+
+  // Mutable state
+  var counts = {};            // ekey -> 0..2
+  EDGES.forEach(function (e) { counts[ekey(e[0], e[1])] = 0; });
+  var selected = null;
+  var ops = 0, illegal = 0, relayCount = 0, unlocked = false, won = false;
+
+  var nodeEls = {};
+
+  function buildNodes() {
+    NODES.forEach(function (n) {
+      var el = document.createElement('div');
+      el.className = 'node' + (n.relay ? ' relay' : '');
+      el.style.left = (n.cx - R) + 'px';
+      el.style.top  = (n.cy - R) + 'px';
+      el.textContent = n.value;
+      el.dataset.id = n.id;
+      el.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        onNodeClick(n.id);
+      });
+      board.appendChild(el);
+      nodeEls[n.id] = el;
+    });
+  }
+
+  function degreeOf(id) {
+    var d = 0;
+    for (var k in counts) {
+      var parts = k.split('|');
+      if (parts[0] === id || parts[1] === id) d += counts[k];
+    }
+    return d;
+  }
+
+  function connectedAllSatisfied() {
+    // every node satisfied?
+    for (var i = 0; i < NODES.length; i++) {
+      if (degreeOf(NODES[i].id) !== NODES[i].value) return false;
+    }
+    // connectivity over edges that currently have >=1 bridge
+    var adj = {};
+    NODES.forEach(function (n) { adj[n.id] = []; });
+    for (var k in counts) {
+      if (counts[k] > 0) {
+        var p = k.split('|');
+        adj[p[0]].push(p[1]);
+        adj[p[1]].push(p[0]);
+      }
+    }
+    var seen = {}, stack = [NODES[0].id];
+    seen[NODES[0].id] = true;
+    while (stack.length) {
+      var cur = stack.pop();
+      adj[cur].forEach(function (nb) {
+        if (!seen[nb]) { seen[nb] = true; stack.push(nb); }
+      });
+    }
+    return NODES.every(function (n) { return seen[n.id]; });
+  }
+
+  function onNodeClick(id) {
+    if (won) return;
+    if (selected === null) {
+      selected = id;
+      render();
+      return;
+    }
+    if (selected === id) {
+      selected = null;
+      render();
+      return;
+    }
+    var a = selected, b = id;
+    selected = null;
+
+    if (!EDGESET[ekey(a, b)]) {
+      // non-collinear or blocked by an intervening node
+      illegal++;
+      render();
+      return;
+    }
+
+    var k = ekey(a, b);
+    var c = counts[k];
+    var next = (c + 1) % 3;
+
+    // single -> double blocked while doubles locked, unless it is a relay edge
+    if (c === 1 && next === 2 && !unlocked && !isRelayEdge(a, b)) {
+      illegal++;
+      render();
+      return;
+    }
+
+    counts[k] = next;
+    ops++;
+
+    if (next === 2 && isRelayEdge(a, b) && relayCount < 2) {
+      relayCount++;
+      if (relayCount >= 2) unlocked = true;
+    }
+
+    if (connectedAllSatisfied()) won = true;
+    render();
+  }
+
+  function boardClick() {
+    if (selected !== null) { selected = null; render(); }
+  }
+  board.addEventListener('click', boardClick);
+
+  document.getElementById('resetBtn').addEventListener('click', function () {
+    for (var k in counts) counts[k] = 0;
+    selected = null; ops = 0; illegal = 0; relayCount = 0; unlocked = false; won = false;
+    render();
+  });
+
+  function render() {
+    // bridges
+    var old = board.querySelectorAll('.bridge');
+    for (var i = 0; i < old.length; i++) old[i].remove();
+
+    EDGES.forEach(function (e) {
+      var k = ekey(e[0], e[1]);
+      var c = counts[k];
+      if (c === 0) return;
+      var A = NMAP[e[0]], B = NMAP[e[1]];
+      var vertical = (A.cx === B.cx);
+      var offsets = (c === 2) ? [-3, 3] : [0];
+      offsets.forEach(function (off) {
+        var d = document.createElement('div');
+        d.className = 'bridge';
+        if (vertical) {
+          var y1 = Math.min(A.cy, B.cy), y2 = Math.max(A.cy, B.cy);
+          d.style.left = (A.cx + off - 1.5) + 'px';
+          d.style.top = y1 + 'px';
+          d.style.width = '3px';
+          d.style.height = (y2 - y1) + 'px';
+        } else {
+          var x1 = Math.min(A.cx, B.cx), x2 = Math.max(A.cx, B.cx);
+          d.style.top = (A.cy + off - 1.5) + 'px';
+          d.style.left = x1 + 'px';
+          d.style.height = '3px';
+          d.style.width = (x2 - x1) + 'px';
+        }
+        board.appendChild(d);
+      });
+    });
+
+    // nodes
+    NODES.forEach(function (n) {
+      var el = nodeEls[n.id];
+      var deg = degreeOf(n.id);
+      el.classList.remove('sat', 'over', 'selected');
+      if (deg === n.value) el.classList.add('sat');
+      else if (deg > n.value) el.classList.add('over');
+      if (selected === n.id) el.classList.add('selected');
+    });
+
+    // status
+    document.getElementById('chipOps').textContent = '操作：' + ops;
+    document.getElementById('chipIll').textContent = '非法：' + illegal;
+    document.getElementById('chipRelay').textContent =
+      '继电器：' + relayCount + '/2 | ' + (unlocked ? '双桥开放' : '双桥锁定');
+
+    updateGameState();
+  }
+
+  function updateGameState() {
+    var nodesOut = NODES.map(function (n) {
+      var deg = degreeOf(n.id);
+      var st = deg === n.value ? 'satisfied' : (deg > n.value ? 'over' : 'under');
+      return { id:n.id, row:n.row, col:n.col, value:n.value, relay:n.relay, degree:deg, status:st };
+    });
+    var bridgesOut = [];
+    EDGES.forEach(function (e) {
+      var c = counts[ekey(e[0], e[1])];
+      if (c > 0) bridgesOut.push({ a:e[0], b:e[1], count:c, relay:isRelayEdge(e[0], e[1]) });
+    });
+    window.__GAME_STATE__ = {
+      rows: 4, cols: 4,
+      nodes: nodesOut,
+      bridges: bridgesOut,
+      operations: ops,
+      illegal: illegal,
+      relays: { count: relayCount, needed: 2, unlocked: unlocked },
+      selected: selected,
+      won: won
+    };
+  }
+
+  buildNodes();
+  render();
+})();
+</script>
+</body>
+</html>

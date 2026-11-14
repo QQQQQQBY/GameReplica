@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game19-4</title>
+<style>
+  :root{
+    --page:#eef2f6;
+    --cell-border:#cbd5e1;
+    --diag-border:#c4b5fd;
+    --given-bg:#d7e0ec;
+    --given-border:#94a3b8;
+    --navy:#243b53;
+    --red:#7f1d1d;
+    --ineq:#b45309;
+    --sel-bg:#fdf3e3;
+    --sel-border:#c2410c;
+    --text:#1e293b;
+    --muted:#64748b;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--text);
+    width:1280px;height:720px;overflow:hidden;position:relative;
+  }
+  #layout{position:absolute;left:210px;top:95px;display:flex;gap:0;align-items:flex-start;}
+  #left{width:560px;}
+  #topbar{display:flex;justify-content:space-between;align-items:center;width:815px;}
+  #title{font-size:28px;font-weight:600;color:#1e293b;}
+  #restart{
+    background:var(--navy);color:#fff;border:none;border-radius:8px;
+    padding:10px 20px;font-size:16px;cursor:pointer;font-weight:500;
+  }
+  #restart:hover{background:#1b2d40;}
+  #main{display:flex;gap:0;align-items:flex-start;margin-top:30px;}
+
+  /* board */
+  #board{position:relative;}
+  .grid{display:grid;grid-template-columns:repeat(6,64px);grid-template-rows:repeat(6,64px);gap:18px;}
+  .cell{
+    width:64px;height:64px;background:#fff;border:2px solid var(--cell-border);
+    border-radius:10px;display:flex;align-items:center;justify-content:center;
+    font-size:26px;font-weight:600;color:var(--text);cursor:pointer;position:relative;
+    user-select:none;
+  }
+  .cell.diag{border-color:var(--diag-border);}
+  .cell.given{background:var(--given-bg);cursor:default;}
+  .cell.given:not(.diag){border-color:var(--given-border);}
+  .cell.selected{background:var(--sel-bg);border-color:var(--sel-border);}
+  .cell:not(.given):not(.selected):hover{border-color:#94a3b8;}
+
+  /* inequality signs */
+  .ineq{position:absolute;color:var(--ineq);font-size:22px;font-weight:700;
+    display:flex;align-items:center;justify-content:center;pointer-events:none;line-height:1;}
+  .ineq.h{width:18px;height:64px;}
+  .ineq.v{width:64px;height:18px;}
+
+  /* panel */
+  #panel{margin-left:35px;padding-left:35px;border-left:1px solid #d5dde6;min-height:420px;}
+  .lbl{font-size:12px;letter-spacing:1px;color:var(--muted);font-weight:600;margin-bottom:6px;}
+  #status{font-size:26px;font-weight:700;color:#1e293b;margin-bottom:26px;}
+  #keypad{display:grid;grid-template-columns:repeat(4,48px);grid-auto-rows:48px;gap:14px;}
+  .key{
+    background:var(--navy);color:#fff;border:none;border-radius:8px;
+    font-size:20px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;
+  }
+  .key:hover{background:#1b2d40;}
+  .key.clear{background:var(--red);}
+  .key.clear:hover{background:#651616;}
+</style>
+</head>
+<body>
+<div id="layout">
+  <div>
+    <div id="topbar">
+      <div id="title">Game19-4</div>
+      <button id="restart">Restart</button>
+    </div>
+    <div id="main">
+      <div id="board">
+        <div class="grid" id="grid"></div>
+        <div id="ineqs"></div>
+      </div>
+      <div id="panel">
+        <div class="lbl">STATUS</div>
+        <div id="status">Playing</div>
+        <div class="lbl">KEYPAD</div>
+        <div id="keypad"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const N=6;
+  // givens: {"r,c": value}
+  const GIVENS={"1,2":4,"1,4":6,"2,3":5,"3,1":2,"3,4":5,"4,3":6,"5,5":6};
+  // inequalities: list of {a:[r,c], b:[r,c]} meaning value(a) < value(b)
+  const LT=[
+    // horizontal
+    {a:[0,1],b:[0,2]},{a:[0,3],b:[0,4]},{a:[2,0],b:[2,1]},{a:[3,5],b:[3,4]},{a:[4,4],b:[4,5]},
+    // vertical
+    {a:[1,1],b:[0,1]},{a:[1,2],b:[0,2]},{a:[0,3],b:[1,3]},{a:[3,1],b:[2,1]},{a:[3,5],b:[2,5]},{a:[3,3],b:[4,3]},{a:[4,1],b:[5,1]}
+  ];
+  const isDiag=(r,c)=> (r===c)||(r+c===N-1);
+
+  const grid=[];      // grid[r][c] = value or 0
+  let selected=null;  // [r,c] or null
+  let solved=false;
+
+  const gridEl=document.getElementById('grid');
+  const ineqEl=document.getElementById('ineqs');
+  const statusEl=document.getElementById('status');
+  const keypadEl=document.getElementById('keypad');
+  const cellEls={};
+
+  function initGrid(){
+    grid.length=0;
+    for(let r=0;r<N;r++){grid.push(new Array(N).fill(0));}
+    for(const k in GIVENS){const [r,c]=k.split(',').map(Number);grid[r][c]=GIVENS[k];}
+  }
+
+  function buildBoard(){
+    gridEl.innerHTML='';
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const d=document.createElement('div');
+        d.className='cell';
+        if(isDiag(r,c)) d.classList.add('diag');
+        const isGiven=(r+','+c) in GIVENS;
+        if(isGiven) d.classList.add('given');
+        d.dataset.row=r;d.dataset.col=c;
+        d.addEventListener('click',()=>onCellClick(r,c));
+        gridEl.appendChild(d);
+        cellEls[r+','+c]=d;
+      }
+    }
+  }
+
+  function buildIneqs(){
+    ineqEl.innerHTML='';
+    const step=64+18;
+    for(const lt of LT){
+      const [ar,ac]=lt.a,[br,bc]=lt.b;
+      const el=document.createElement('div');
+      el.className='ineq';
+      if(ar===br){ // horizontal neighbors
+        const left = ac<bc ? [ar,ac] : [br,bc];
+        const leftIsSmaller = (ac<bc); // a<b; a is 'left'? a smaller. left cell smaller => '<'
+        // determine sign: point toward smaller value
+        // if left cell value smaller -> '<'
+        const smallerIsLeft = (lt.a[1] < lt.b[1]) ? true : false; // a is smaller; is a the left one?
+        el.classList.add('h');
+        el.textContent = smallerIsLeft ? '<' : '>';
+        const row=Math.min(ar,br);
+        const midCol=Math.min(ac,bc);
+        el.style.left=(midCol*step+64)+'px';
+        el.style.top=(row*step)+'px';
+      } else { // vertical neighbors
+        el.classList.add('v');
+        const smallerIsTop = (lt.a[0] < lt.b[0]) ? true : false; // a smaller; is a the top one?
+        el.textContent = smallerIsTop ? '\u2227' : '\u2228'; // ^ up (top smaller) : v down (top bigger)
+        const col=Math.min(ac,bc);
+        const topRow=Math.min(ar,br);
+        el.style.left=(col*step)+'px';
+        el.style.top=(topRow*step+64)+'px';
+      }
+      ineqEl.appendChild(el);
+    }
+  }
+
+  function buildKeypad(){
+    keypadEl.innerHTML='';
+    const layout=[1,2,3,4,5,6,'X'];
+    for(const v of layout){
+      const b=document.createElement('button');
+      b.className='key'+(v==='X'?' clear':'');
+      b.textContent=(v==='X')?'\u2715':v;
+      b.dataset.val=v;
+      b.addEventListener('click',()=>onKey(v));
+      keypadEl.appendChild(b);
+    }
+  }
+
+  function onCellClick(r,c){
+    if(solved) return;
+    if((r+','+c) in GIVENS) return; // given cells not selectable
+    selected=[r,c];
+    render();
+  }
+
+  function onKey(v){
+    if(solved) return;
+    if(!selected) return;
+    const [r,c]=selected;
+    if((r+','+c) in GIVENS) return;
+    if(v==='X'){grid[r][c]=0;}
+    else{grid[r][c]=v;}
+    checkSolved();
+    render();
+  }
+
+  function checkSolved(){
+    // full
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++)if(!grid[r][c])return setSolved(false);
+    // rows & cols unique 1..6
+    for(let r=0;r<N;r++){if(new Set(grid[r]).size!==N)return setSolved(false);}
+    for(let c=0;c<N;c++){const s=new Set();for(let r=0;r<N;r++)s.add(grid[r][c]);if(s.size!==N)return setSolved(false);}
+    // diagonals unique
+    const md=new Set(),ad=new Set();
+    for(let i=0;i<N;i++){md.add(grid[i][i]);ad.add(grid[i][N-1-i]);}
+    if(md.size!==N||ad.size!==N)return setSolved(false);
+    // inequalities
+    for(const lt of LT){
+      const va=grid[lt.a[0]][lt.a[1]],vb=grid[lt.b[0]][lt.b[1]];
+      if(!(va<vb))return setSolved(false);
+    }
+    setSolved(true);
+  }
+  function setSolved(v){solved=v;if(v)selected=null;}
+
+  function onRestart(){
+    initGrid();selected=null;solved=false;render();
+  }
+
+  function render(){
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const el=cellEls[r+','+c];
+        const v=grid[r][c];
+        el.textContent=v?v:'';
+        const sel=selected&&selected[0]===r&&selected[1]===c;
+        el.classList.toggle('selected',!!sel);
+      }
+    }
+    statusEl.textContent=solved?'Solved':'Playing';
+    updateState();
+  }
+
+  function updateState(){
+    const cells=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      cells.push({row:r,col:c,value:grid[r][c]||0,given:((r+','+c) in GIVENS),diagonal:isDiag(r,c)});
+    }
+    window.__GAME_STATE__={
+      rows:N,cols:N,
+      grid:grid.map(row=>row.slice()),
+      cells:cells,
+      givens:Object.keys(GIVENS).map(k=>{const [r,c]=k.split(',').map(Number);return{row:r,col:c,value:GIVENS[k]};}),
+      inequalities:LT.map(lt=>({smaller:{row:lt.a[0],col:lt.a[1]},larger:{row:lt.b[0],col:lt.b[1]}})),
+      selected:selected?{row:selected[0],col:selected[1]}:null,
+      status:solved?'Solved':'Playing',
+      solved:solved
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click',onRestart);
+
+  initGrid();buildBoard();buildIneqs();buildKeypad();render();
+})();
+</script>
+</body>
+</html>

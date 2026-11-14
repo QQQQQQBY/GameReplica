@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mines Puzzle</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #eef2f6;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      color: #1f2937;
+      overflow: hidden;
+      user-select: none;
+    }
+    .page {
+      width: 1280px;
+      height: 720px;
+      position: relative;
+      background: #eef2f6;
+      margin: 0 auto;
+    }
+    /* Board: outer 204,262 → 458,516 ; cell 84 */
+    .board {
+      position: absolute;
+      left: 204px;
+      top: 262px;
+      width: 254px;
+      height: 254px;
+    }
+    .cell {
+      position: absolute;
+      width: 84px;
+      height: 84px;
+      background: #f4f7fb;
+      cursor: pointer;
+    }
+    .cell[data-locked="1"] {
+      background: #d7e0ec; /* ~ rgb(215,224,236) */
+      cursor: default;
+    }
+    .cell.selected {
+      /* blue border drawn via outline inset using box-shadow on edges */
+      box-shadow:
+        inset 0 0 0 3px #2563eb;
+      z-index: 2;
+    }
+    /* Walls as pseudo-elements on board */
+    .wall {
+      position: absolute;
+      background: #334155;
+      pointer-events: none;
+      z-index: 3;
+    }
+    .clue {
+      position: absolute;
+      left: 7px;
+      top: 5px;
+      display: flex;
+      align-items: flex-start;
+      gap: 3px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #64748b;
+      line-height: 1;
+      z-index: 1;
+      pointer-events: none;
+    }
+    .clue .flag {
+      width: 11px;
+      height: 13px;
+      position: relative;
+      margin-top: 0;
+    }
+    .clue .flag::before {
+      content: "";
+      position: absolute;
+      left: 2px;
+      top: 0;
+      width: 2px;
+      height: 13px;
+      background: #64748b;
+      border-radius: 1px;
+    }
+    .clue .flag::after {
+      content: "";
+      position: absolute;
+      left: 4px;
+      top: 1px;
+      width: 0;
+      height: 0;
+      border-style: solid;
+      border-width: 4px 0 4px 8px;
+      border-color: transparent transparent transparent #64748b;
+    }
+    .value {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      font-weight: 700;
+      color: #1f2937;
+      pointer-events: none;
+      z-index: 1;
+    }
+    .cell[data-locked="1"] .value {
+      font-size: 30px;
+      color: #1f2937;
+    }
+
+    /* Right panel — absolute positions matched to original screenshot */
+    .btn-new {
+      position: absolute;
+      left: 997px;
+      top: 203px;
+      width: 78px;
+      height: 40px;
+      border: none;
+      border-radius: 10px;
+      background: #243b53;
+      color: #f8fafc;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      letter-spacing: 0.2px;
+    }
+    .mines-label {
+      position: absolute;
+      left: 887px;
+      top: 262px;
+      font-size: 15px;
+      font-weight: 600;
+      color: #334155;
+    }
+    .mines-count {
+      position: absolute;
+      left: 887px;
+      top: 288px;
+      font-size: 30px;
+      font-weight: 700;
+      color: #1f2937;
+      line-height: 1;
+    }
+    .btn-num {
+      position: absolute;
+      top: 356px;
+      width: 58px;
+      height: 48px;
+      border: none;
+      border-radius: 12px;
+      background: #d8e0ea;
+      color: #1f2937;
+      font-size: 20px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-num[data-num="1"] { left: 887px; }
+    .btn-num[data-num="2"] { left: 953px; }
+    .btn-num[data-num="3"] { left: 1019px; }
+    .btn-clear {
+      position: absolute;
+      left: 887px;
+      top: 412px;
+      width: 58px;
+      height: 48px;
+      border: none;
+      border-radius: 12px;
+      background: #d8e0ea;
+      color: #1f2937;
+      font-size: 20px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="page" id="page">
+    <div class="board" id="board" aria-label="puzzle board"></div>
+    <button type="button" class="btn-new" id="btnNew">New</button>
+    <div class="mines-label">Mines</div>
+    <div class="mines-count" id="minesCount">1</div>
+    <button type="button" class="btn-num" data-num="1">1</button>
+    <button type="button" class="btn-num" data-num="2">2</button>
+    <button type="button" class="btn-num" data-num="3">3</button>
+    <button type="button" class="btn-clear" id="btnClear">?</button>
+  </div>
+  <script>
+(function () {
+  const ROWS = 3;
+  const COLS = 3;
+  const CELL = 84;
+  const BOARD_LEFT = 204;
+  const BOARD_TOP = 262;
+
+  // Openings (no internal wall) between adjacent cells — edges as "a-b" with a < b in row-major
+  // Vertical openings (between col c and c+1 at row r): (1,0)-(2,0), (1,1)-(2,1), (0,2)-(1,2)
+  // Horizontal openings (between row r and r+1 at col c): (0,0)-(0,1)
+  const OPEN_V = new Set(["1,0|2,0", "1,1|2,1", "0,2|1,2"]);
+  const OPEN_H = new Set(["0,0|0,1"]);
+
+  // Initial clues: corner small number + optional flag
+  const CLUES = {
+    "0,0": { n: 1, flag: true },
+    "1,0": { n: 2, flag: true },
+    "1,1": { n: 3, flag: true },
+    "0,2": { n: 2, flag: true },
+    "2,2": { n: 3, flag: false },
+  };
+  const LOCKED = new Set(["2,2"]);
+  const LOCKED_VALUE = { "2,2": 3 };
+
+  /** @type {{rows:number,cols:number,selected:{row:number,col:number}|null,cells:Array<Array<{row:number,col:number,value:number|null,clue:number|null,flag:boolean,locked:boolean}>>,mines:number,walls:object}} */
+  const state = {
+    rows: ROWS,
+    cols: COLS,
+    selected: null,
+    cells: [],
+    mines: 1,
+    openings: { vertical: [...OPEN_V], horizontal: [...OPEN_H] },
+  };
+
+  const boardEl = document.getElementById("board");
+  const cellEls = [];
+
+  function key(c, r) { return c + "," + r; }
+
+  function initState() {
+    state.selected = null;
+    state.cells = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) {
+        const k = key(c, r);
+        const clue = CLUES[k];
+        row.push({
+          row: r,
+          col: c,
+          value: LOCKED.has(k) ? LOCKED_VALUE[k] : null,
+          clue: clue ? clue.n : null,
+          flag: clue ? !!clue.flag : false,
+          locked: LOCKED.has(k),
+        });
+      }
+      state.cells.push(row);
+    }
+  }
+
+  function renderWalls() {
+    boardEl.querySelectorAll(".wall").forEach((w) => w.remove());
+    const T = 3;
+    const inset = 1;
+    const bw = COLS * CELL + inset * 2; // 254
+    const bh = ROWS * CELL + inset * 2;
+
+    function addWall(l, t, w, h) {
+      const el = document.createElement("div");
+      el.className = "wall";
+      el.style.left = l + "px";
+      el.style.top = t + "px";
+      el.style.width = w + "px";
+      el.style.height = h + "px";
+      boardEl.appendChild(el);
+    }
+
+    // Outer
+    addWall(0, 0, bw, T);
+    addWall(0, bh - T, bw, T);
+    addWall(0, 0, T, bh);
+    addWall(bw - T, 0, T, bh);
+
+    // Internal vertical walls between (c,r) and (c+1,r)
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS - 1; c++) {
+        const k = key(c, r) + "|" + key(c + 1, r);
+        if (OPEN_V.has(k)) continue;
+        const x = inset + (c + 1) * CELL - Math.floor(T / 2);
+        const y = inset + r * CELL;
+        addWall(x, y, T, CELL);
+      }
+    }
+    // Internal horizontal walls
+    for (let r = 0; r < ROWS - 1; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const k = key(c, r) + "|" + key(c, r + 1);
+        if (OPEN_H.has(k)) continue;
+        const x = inset + c * CELL;
+        const y = inset + (r + 1) * CELL - Math.floor(T / 2);
+        addWall(x, y, CELL, T);
+      }
+    }
+  }
+
+  function buildCells() {
+    boardEl.innerHTML = "";
+    cellEls.length = 0;
+    const inset = 1;
+    for (let r = 0; r < ROWS; r++) {
+      const rowEls = [];
+      for (let c = 0; c < COLS; c++) {
+        const el = document.createElement("div");
+        el.className = "cell";
+        el.style.left = inset + c * CELL + "px";
+        el.style.top = inset + r * CELL + "px";
+        el.dataset.col = String(c);
+        el.dataset.row = String(r);
+        el.setAttribute("role", "button");
+
+        const clueEl = document.createElement("div");
+        clueEl.className = "clue";
+        el.appendChild(clueEl);
+
+        const valEl = document.createElement("div");
+        valEl.className = "value";
+        el.appendChild(valEl);
+
+        el.addEventListener("click", () => onCellClick(c, r));
+        boardEl.appendChild(el);
+        rowEls.push(el);
+      }
+      cellEls.push(rowEls);
+    }
+    renderWalls();
+  }
+
+  function syncDOM() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = state.cells[r][c];
+        const el = cellEls[r][c];
+        el.dataset.locked = cell.locked ? "1" : "0";
+        el.dataset.value = cell.value == null ? "" : String(cell.value);
+        el.dataset.clue = cell.clue == null ? "" : String(cell.clue);
+        el.dataset.flag = cell.flag ? "1" : "0";
+        el.classList.toggle(
+          "selected",
+          !!(state.selected && state.selected.col === c && state.selected.row === r)
+        );
+
+        const clueEl = el.querySelector(".clue");
+        clueEl.innerHTML = "";
+        if (cell.clue != null) {
+          const span = document.createElement("span");
+          span.textContent = String(cell.clue);
+          clueEl.appendChild(span);
+          if (cell.flag) {
+            const f = document.createElement("span");
+            f.className = "flag";
+            clueEl.appendChild(f);
+          }
+        }
+
+        const valEl = el.querySelector(".value");
+        // Locked cell shows its fixed value as center number.
+        // Editable cells show player value.
+        if (cell.locked) {
+          valEl.textContent = cell.value != null ? String(cell.value) : "";
+        } else {
+          valEl.textContent = cell.value != null ? String(cell.value) : "";
+        }
+      }
+    }
+    document.getElementById("minesCount").textContent = String(state.mines);
+    updateGameState();
+  }
+
+  function updateGameState() {
+    const cells = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = state.cells[r][c];
+        cells.push({
+          row: r,
+          col: c,
+          value: cell.value,
+          clue: cell.clue,
+          flag: cell.flag,
+          locked: cell.locked,
+        });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      selected: state.selected
+        ? { row: state.selected.row, col: state.selected.col }
+        : null,
+      cells,
+      mines: state.mines,
+      openings: {
+        vertical: [...OPEN_V],
+        horizontal: [...OPEN_H],
+      },
+    };
+  }
+
+  function onCellClick(c, r) {
+    const cell = state.cells[r][c];
+    if (cell.locked) return;
+    state.selected = { row: r, col: c };
+    syncDOM();
+  }
+
+  function placeNumber(n) {
+    if (!state.selected) return;
+    const { row, col } = state.selected;
+    const cell = state.cells[row][col];
+    if (cell.locked) return;
+    cell.value = n;
+    syncDOM();
+  }
+
+  function clearNumber() {
+    if (!state.selected) return;
+    const { row, col } = state.selected;
+    const cell = state.cells[row][col];
+    if (cell.locked) return;
+    cell.value = null;
+    syncDOM();
+  }
+
+  function onNew() {
+    initState();
+    syncDOM();
+  }
+
+  document.getElementById("btnNew").addEventListener("click", onNew);
+  document.getElementById("btnClear").addEventListener("click", clearNumber);
+  document.querySelectorAll(".btn-num").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      placeNumber(Number(btn.dataset.num));
+    });
+  });
+
+  // Boot
+  initState();
+  buildCells();
+  syncDOM();
+})();
+  </script>
+</body>
+</html>

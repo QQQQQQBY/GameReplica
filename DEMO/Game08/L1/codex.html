@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_1</title>
+<style>
+  html,body{margin:0;height:100%;}
+  body{
+    background:#0e1420;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;align-items:flex-start;justify-content:center;min-height:100vh;
+  }
+  .wrap{position:relative;margin-top:30px;}
+  .title-chip{
+    position:absolute;top:-14px;left:50%;transform:translateX(-50%);
+    background:#1c2740;color:#76abdf;font-size:12px;font-weight:700;
+    padding:3px 12px;border-radius:8px;letter-spacing:.5px;z-index:2;
+  }
+  .panel{background:#16202f;border-radius:16px;padding:26px;width:490px;box-shadow:0 0 40px rgba(0,0,0,.35);}
+  .toolbar{display:flex;align-items:center;gap:24px;margin-bottom:18px;padding:0 6px;}
+  .reset-btn{background:#1f2c3f;color:#d6e2f2;border:none;border-radius:8px;padding:9px 20px;font-size:14px;cursor:pointer;}
+  .reset-btn:hover{background:#26364d;}
+  .status{color:#8fa2bd;font-size:14px;font-weight:600;}
+  .status .win{color:#34d399;}
+  .board{position:relative;background:#0a0f18;border-radius:12px;width:490px;height:490px;box-sizing:border-box;}
+  .cell{position:absolute;width:122.5px;height:122.5px;box-sizing:border-box;cursor:pointer;}
+  .cell.empty{cursor:default;}
+  .cell .hl{position:absolute;inset:0;border-radius:8px;background:rgba(120,150,200,.10);opacity:0;transition:opacity .08s;pointer-events:none;}
+  .cell:not(.empty):hover .hl{opacity:1;}
+  .pipe{position:absolute;inset:0;}
+  .seg{position:absolute;background:#38bdf8;}
+  .board.win .seg{background:#34d399;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="title-chip">Game8_1</div>
+  <div class="panel">
+    <div class="toolbar">
+      <button class="reset-btn" id="resetBtn">重置</button>
+      <div class="status" id="status"></div>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  const ORDER=['N','E','S','W'];
+  const OPP={N:'S',S:'N',E:'W',W:'E'};
+  const DR={N:-1,S:1,E:0,W:0}, DC={N:0,S:0,E:1,W:-1};
+  const INIT=[
+    ['end:S','end:S','elbow:E,S','empty'],
+    ['line:N,S','end:S','elbow:N,E','elbow:N,E'],
+    ['end:E','end:N','end:W','line:N,S'],
+    ['end:W','line:N,S','elbow:S,W','end:N']
+  ];
+  const CELL=122.5, THICK=17, BALL=32;
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const ROWS=4, COLS=4, TOTAL_STUBS=22;
+  let tiles=[];
+
+  function parseTile(spec){
+    if(spec==='empty') return {type:'empty',dirs:[]};
+    const p=spec.split(':');
+    return {type:p[0],dirs:p[1]?p[1].split(','):[]};
+  }
+  function rotCW(dirs){ return dirs.map(x=>ORDER[(ORDER.indexOf(x)+1)%4]); }
+  function setStyle(el,l,t,w,h){el.style.left=l+'px';el.style.top=t+'px';el.style.width=w+'px';el.style.height=h+'px';}
+
+  function buildPipe(pipeEl,type,dirs){
+    pipeEl.innerHTML='';
+    const cx=CELL/2, cy=CELL/2, t=THICK, half=t/2;
+    dirs.forEach(function(dir){
+      const seg=document.createElement('div');seg.className='seg';seg.style.borderRadius=(t/2)+'px';
+      if(dir==='N') setStyle(seg,cx-half,0,t,cy);
+      if(dir==='S') setStyle(seg,cx-half,cy,t,cy);
+      if(dir==='W') setStyle(seg,0,cy-half,cx,t);
+      if(dir==='E') setStyle(seg,cx,cy-half,cx,t);
+      pipeEl.appendChild(seg);
+    });
+    if(type==='end'){
+      const ball=document.createElement('div');ball.className='seg';ball.style.borderRadius='50%';
+      setStyle(ball,cx-BALL/2,cy-BALL/2,BALL,BALL);
+      pipeEl.appendChild(ball);
+    }
+  }
+
+  function render(t){
+    buildPipe(t.pipeEl,t.type,t.dirs);
+    t.el.dataset.dirs=t.dirs.slice().sort().join('')||'';
+  }
+
+  function grid(){
+    const g={};
+    for(const t of tiles) g[t.r+','+t.c]=t.dirs;
+    return g;
+  }
+
+  function connectedCount(){
+    const g=grid();
+    let cnt=0;
+    for(const t of tiles){
+      for(const d of t.dirs){
+        const nr=t.r+DR[d], nc=t.c+DC[d];
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS) continue;
+        const nd=g[nr+','+nc]||[];
+        if(nd.indexOf(OPP[d])>=0) cnt++;
+      }
+    }
+    return cnt;
+  }
+
+  function update(){
+    const cnt=connectedCount();
+    const won=(cnt===TOTAL_STUBS);
+    if(won){
+      statusEl.innerHTML='<span class="win">🎉 完成!</span>';
+      board.classList.add('win');
+    }else{
+      statusEl.textContent=cnt+'/'+TOTAL_STUBS+' · Playing';
+      board.classList.remove('win');
+    }
+    syncState(cnt,won);
+  }
+
+  function syncState(cnt,won){
+    const objs=tiles.map(function(t){
+      return {row:t.r,col:t.c,type:t.type,dirs:t.dirs.slice()};
+    });
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS, totalStubs:TOTAL_STUBS,
+      connected:cnt, won:won,
+      tiles:objs
+    };
+  }
+
+  function buildBoard(){
+    board.innerHTML='';
+    tiles=[];
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const spec=INIT[r][c];
+        const info=parseTile(spec);
+        const cell=document.createElement('div');
+        cell.className='cell'+(info.type==='empty'?' empty':'');
+        cell.style.left=(c*CELL)+'px';
+        cell.style.top=(r*CELL)+'px';
+        cell.dataset.row=r;cell.dataset.col=c;cell.dataset.type=info.type;
+        const hl=document.createElement('div');hl.className='hl';cell.appendChild(hl);
+        const pipe=document.createElement('div');pipe.className='pipe';cell.appendChild(pipe);
+        const t={r:r,c:c,type:info.type,dirs:info.dirs.slice(),el:cell,pipeEl:pipe};
+        if(info.type!=='empty'){
+          cell.addEventListener('click',function(){
+            t.dirs=rotCW(t.dirs);
+            render(t);
+            update();
+          });
+        }
+        board.appendChild(cell);
+        tiles.push(t);
+        render(t);
+      }
+    }
+    update();
+  }
+
+  function reset(){
+    for(const t of tiles){
+      const info=parseTile(INIT[t.r][t.c]);
+      t.dirs=info.dirs.slice();
+      render(t);
+    }
+    update();
+  }
+
+  document.getElementById('resetBtn').addEventListener('click',reset);
+  buildBoard();
+})();
+</script>
+</body>
+</html>

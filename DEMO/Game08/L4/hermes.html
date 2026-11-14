@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_4</title>
+<style>
+  html,body{margin:0;padding:0;background:#0a0f18;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;}
+  #wrap{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding-top:14px;box-sizing:border-box;}
+  #titleTag{background:#16283f;color:#8fc7ff;font-size:13px;padding:3px 12px;border-radius:12px;margin-bottom:10px;letter-spacing:.5px;}
+  #panel{background:#16202f;border-radius:14px;padding:14px;box-shadow:0 8px 40px rgba(0,0,0,.5);}
+  #statusbar{display:flex;align-items:center;gap:12px;margin:2px 4px 12px 4px;height:26px;}
+  #resetBtn{background:#263550;color:#cfe3ff;border:none;border-radius:8px;padding:5px 14px;font-size:14px;cursor:pointer;font-family:inherit;}
+  #resetBtn:hover{background:#324567;}
+  #statusText{color:#8fb0d8;font-size:15px;white-space:nowrap;}
+  #statusText .done{color:#33d196;font-weight:600;}
+  #board{position:relative;display:grid;grid-template-columns:repeat(6,83px);grid-template-rows:repeat(6,83px);background:#05080e;}
+  .cell{position:relative;width:83px;height:83px;box-sizing:border-box;background:#05080e;cursor:pointer;}
+  .cell.locked{cursor:not-allowed;}
+  .cell .frame{position:absolute;inset:5px;border-radius:9px;border:2px solid transparent;pointer-events:none;z-index:3;}
+  .cell.locked .frame{border-color:#e8952f;}
+  .cell.gate .frame{border-color:#e2413a;}
+  .cell.gate.open .frame{border-color:#2fbf6b;}
+  .cell.source{background:#25230e;}
+  .cell .tag{position:absolute;top:2px;right:4px;font-size:12px;color:#fff;z-index:4;line-height:1;pointer-events:none;}
+  .cell .bolt{position:absolute;top:1px;right:3px;font-size:13px;z-index:4;pointer-events:none;}
+  .cell svg{position:absolute;inset:0;width:83px;height:83px;z-index:2;transition:none;}
+  .pipe{stroke:#37bbf6;stroke-width:9;stroke-linecap:round;fill:none;}
+  .node{fill:#37bbf6;}
+  body.solved .pipe{stroke:#33d196;}
+  body.solved .node{fill:#33d196;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="titleTag">Game8_4</div>
+  <div id="panel">
+    <div id="statusbar">
+      <button id="resetBtn">重置</button>
+      <div id="statusText"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  const N=6, CELL=83;
+  // Fixed level data observed from original game. arms use U/D/L/R.
+  const INIT=[
+    ['D','R','UDL','LR','L','U'],
+    ['D','R','DR','L','L','DR'],
+    ['DL','UDL','DR','DLR','DL','R'],
+    ['U','D','LR','DL','DL','UD'],
+    ['UR','ULR','UDLR','L','U','U'],
+    ['L','DR','UL','L','DLR','L']
+  ];
+  const LOCKS=[[0,1],[1,3],[2,2],[2,3],[2,4],[4,3]];
+  const GATES=[[1,2],[5,1]];
+  const SOURCE=[4,0];
+  const lockSet=new Set(LOCKS.map(p=>p[0]+','+p[1]));
+  const gateSet=new Set(GATES.map(p=>p[0]+','+p[1]));
+  const DELTA={U:[-1,0],D:[1,0],L:[0,-1],R:[0,1]};
+  const OPP={U:'D',D:'U',L:'R',R:'L'};
+  const ORDER='UDLR';
+  function norm(a){return ORDER.split('').filter(d=>a.indexOf(d)>=0).join('');}
+  function rotCW(a){const m={U:'R',R:'D',D:'L',L:'U'};return norm(a.split('').map(d=>m[d]).join(''));}
+  function kindOf(a){const n=a.length;if(n===1)return'END';if(n===4)return'CROSS';if(n===3)return'T';return(a==='UD'||a==='LR')?'STRAIGHT':'ELBOW';}
+
+  // state: current arms per cell
+  let cur=INIT.map(r=>r.slice());
+
+  const board=document.getElementById('board');
+  const statusText=document.getElementById('statusText');
+  const cellEls=[];
+
+  function pipeSVG(arms){
+    const cx=CELL/2, cy=CELL/2;
+    const end={U:[cx,3],D:[cx,CELL-3],L:[3,cy],R:[CELL-3,cy]};
+    let s='<svg viewBox="0 0 '+CELL+' '+CELL+'">';
+    for(const d of arms){
+      s+='<line class="pipe" x1="'+cx+'" y1="'+cy+'" x2="'+end[d][0]+'" y2="'+end[d][1]+'"/>';
+    }
+    // endpoint node ball for END tiles
+    if(arms.length===1){
+      const d=arms[0];
+      s+='<circle class="node" cx="'+end[d][0]+'" cy="'+end[d][1]+'" r="6"/>';
+    }
+    // small center hub
+    s+='<circle class="node" cx="'+cx+'" cy="'+cy+'" r="4"/>';
+    s+='</svg>';
+    return s;
+  }
+
+  function buildCell(r,c){
+    const el=document.createElement('div');
+    el.className='cell';
+    el.dataset.row=r; el.dataset.col=c;
+    const key=r+','+c;
+    if(lockSet.has(key)) el.classList.add('locked');
+    if(gateSet.has(key)) el.classList.add('gate');
+    if(r===SOURCE[0]&&c===SOURCE[1]) el.classList.add('source');
+    el.dataset.kind=kindOf(norm(INIT[r][c]));
+    const svgHolder=document.createElement('div'); svgHolder.className='svgHolder';
+    el.appendChild(svgHolder);
+    const frame=document.createElement('div'); frame.className='frame'; el.appendChild(frame);
+    if(r===SOURCE[0]&&c===SOURCE[1]){
+      const b=document.createElement('div'); b.className='bolt'; b.textContent='⚡'; el.appendChild(b);
+    }
+    if(gateSet.has(key)){
+      const t=document.createElement('div'); t.className='tag'; t.textContent='关'; el.appendChild(t);
+    }
+    el.addEventListener('click',()=>onCellClick(r,c));
+    board.appendChild(el);
+    return el;
+  }
+
+  function renderCell(r,c){
+    const el=cellEls[r][c];
+    const arms=cur[r][c];
+    el.querySelector('.svgHolder').innerHTML=pipeSVG(arms);
+    el.dataset.arms=arms;
+  }
+
+  function has(r,c,d){return r>=0&&r<N&&c>=0&&c<N&&cur[r][c].indexOf(d)>=0;}
+
+  function matchedCount(){
+    let m=0;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      for(const d of cur[r][c]){
+        const nr=r+DELTA[d][0], nc=c+DELTA[d][1];
+        if(has(nr,nc,OPP[d])) m++;
+      }
+    }
+    return m;
+  }
+  const TOTAL=(function(){let t=0;for(let r=0;r<N;r++)for(let c=0;c<N;c++)t+=INIT[r][c].length;return t;})();
+
+  // Gate mid-game rule (inferred): gate open when source elbow orientation is {D,R} or {U,L}
+  function gateOpen(solved){
+    if(solved) return true;
+    const s=norm(cur[SOURCE[0]][SOURCE[1]]);
+    return s==='DR'||s==='UL';
+  }
+
+  function update(){
+    const m=matchedCount();
+    const solved=(m===TOTAL);
+    document.body.classList.toggle('solved',solved);
+    const open=gateOpen(solved);
+    // gate cell visuals
+    for(const [gr,gc] of GATES){
+      const el=cellEls[gr][gc];
+      el.classList.toggle('open',open);
+      const tag=el.querySelector('.tag'); if(tag) tag.textContent=open?'开':'关';
+    }
+    // status text
+    if(solved){
+      statusText.innerHTML='<span class="done">🎉 完成!</span>';
+    }else{
+      statusText.textContent=m+'/'+TOTAL+' · '+(open?'闸门开启':'闸门关闭')+' · Playing';
+    }
+    syncState(m,solved,open);
+  }
+
+  let lastMsgTimer=null;
+  function flashLocked(){
+    statusText.textContent='锁定格不可旋转';
+    if(lastMsgTimer) clearTimeout(lastMsgTimer);
+    lastMsgTimer=setTimeout(update,900);
+  }
+
+  function onCellClick(r,c){
+    if(lockSet.has(r+','+c)){ flashLocked(); return; }
+    cur[r][c]=rotCW(cur[r][c]);
+    renderCell(r,c);
+    update();
+  }
+
+  function resetPuzzle(){
+    cur=INIT.map(row=>row.slice());
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++) renderCell(r,c);
+    update();
+  }
+
+  function syncState(matched,solved,gate){
+    const cells=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const arms=cur[r][c];
+      cells.push({row:r,col:c,arms:arms.split(''),
+        kind:kindOf(norm(INIT[r][c])),
+        locked:lockSet.has(r+','+c),
+        isGate:gateSet.has(r+','+c),
+        isSource:(r===SOURCE[0]&&c===SOURCE[1])});
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      cells:cells,
+      source:{row:SOURCE[0],col:SOURCE[1]},
+      locks:LOCKS.map(p=>({row:p[0],col:p[1]})),
+      gates:GATES.map(p=>({row:p[0],col:p[1],open:gate})),
+      matched:matched, total:TOTAL,
+      gateOpen:gate,
+      solved:solved,
+      status: solved?'完成':'Playing'
+    };
+  }
+
+  // build board
+  for(let r=0;r<N;r++){
+    cellEls.push([]);
+    for(let c=0;c<N;c++){
+      cellEls[r].push(buildCell(r,c));
+    }
+  }
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++) renderCell(r,c);
+  document.getElementById('resetBtn').addEventListener('click',resetPuzzle);
+  update();
+})();
+</script>
+</body>
+</html>

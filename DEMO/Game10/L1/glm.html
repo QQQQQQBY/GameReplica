@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Marking Puzzle</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 1280px; height: 720px;
+    background: #f5f5f5;
+    font-family: 'Courier New', monospace;
+    overflow: hidden;
+  }
+  body { position: relative; }
+
+  /* Content column wrapper (centered narrow vertical band) */
+  #stage {
+    position: absolute;
+    left: 510px; top: 0;
+    width: 260px; height: 720px;
+  }
+
+  /* Title block */
+  #title {
+    position: absolute;
+    left: 76px; top: 25px;     /* absolute x 586.. */
+    width: 110px; height: 18px;
+    text-align: center;
+    font-weight: bold;
+    font-size: 14px;
+    letter-spacing: 1px;
+    background: linear-gradient(90deg,
+      #c03030 0%, #c07030 18%, #c0b030 36%,
+      #40a040 54%, #3070c0 72%, #2090c0 86%, #9050b0 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    line-height: 18px;
+  }
+  /* red bar under title (decorative) */
+  #topbar {
+    position: absolute;
+    left: 149px; top: 42px;      /* x 659..693 */
+    width: 34px; height: 2px;
+    background: #b53030;
+  }
+
+  /* Cup grid + cells + V-shapes share an absolute grid */
+  #grid {
+    position: absolute;
+    left: 0; top: 0;
+    width: 260px; height: 720px;
+  }
+
+  /* A "cup" element */
+  .cup {
+    position: absolute;
+    width: 8px; height: 9px;
+    background:
+      transparent;
+  }
+  .cup::before {
+    /* top rim */
+    content: '';
+    position: absolute;
+    left: 0; top: 0;
+    width: 8px; height: 5px;
+    border: 2px solid #2a2a2a;
+    border-bottom: none;
+    background: transparent;
+    box-sizing: border-box;
+  }
+  .cup::after {
+    /* red bottom line */
+    content: '';
+    position: absolute;
+    left: 1px; top: 6px;
+    width: 6px; height: 3px;
+    border-bottom: 2px solid #b53030;
+  }
+
+  /* A cell (clickable) - invisible click target covering the band region in its column */
+  .cell {
+    position: absolute;
+    width: 36px; height: 40px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  /* black highlight bar (left-click reveal) */
+  .cell .blackbar {
+    position: absolute;
+    left: 50%; top: 0;
+    transform: translateX(-50%);
+    width: 4px; height: 100%;
+    background: #1a1a1a;
+    display: none;
+  }
+  .cell[data-state="black"] .blackbar { display: block; }
+  /* heart mark (right-click flag) */
+  .cell .heart {
+    position: absolute;
+    left: 50%; top: 50%;
+    transform: translate(-50%,-50%);
+    width: 16px; height: 14px;
+    display: none;
+  }
+  .cell[data-state="heart"] .heart { display: block; }
+  .cell[data-state="heart"] { /* heart sits above blackbar area */ }
+
+  /* heart drawn with two rounded lobes + triangle tip */
+  .heart::before, .heart::after {
+    content: '';
+    position: absolute;
+    width: 8px; height: 12px;
+    background: #c03030;
+    border-radius: 8px 8px 0 0;
+    top: 0;
+  }
+  .heart::before { left: 0; transform: rotate(-45deg); transform-origin: 0 100%; }
+  .heart::after  { left: 8px; transform: rotate(45deg); transform-origin: 100% 100%; }
+
+  /* V-shape (funnel + colored balls) decorative */
+  .vshape {
+    position: absolute;
+    width: 20px; height: 16px;
+    pointer-events: none;
+  }
+
+  /* red ground line */
+  #ground {
+    position: absolute;
+    left: 0; top: 176px;
+    width: 260px; height: 2px;
+    background: #b53030;
+  }
+
+  /* bottom text line */
+  #btext {
+    position: absolute;
+    left: 105px; top: 388px;
+    width: 90px; height: 16px;
+    font-size: 8px;
+    color: #444;
+    text-align: center;
+    line-height: 8px;
+  }
+  /* bottom framed box (shield/tag) */
+  #frame {
+    position: absolute;
+    left: 100px; top: 423px;
+    width: 100px; height: 30px;
+    border: 2px solid #b53030;
+    border-radius: 40px / 12px;
+    background: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    color: #2a2a2a;
+    font-size: 10px;
+    font-weight: bold;
+  }
+  #frame .ico { line-height: 16px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="title">PUZZLE</div>
+  <div id="topbar"></div>
+  <div id="grid"></div>
+  <div id="ground"></div>
+  <div id="btext">mark &amp; flag</div>
+  <div id="frame"><span class="ico">M</span><span class="ico">0</span></div>
+</div>
+
+<script>
+(function(){
+  // Geometry (screen px), matching observed original
+  const COLS = [525, 571, 617, 663, 709, 755];      // 6 cup columns
+  const CUPROWS = [96, 142, 188, 234, 280, 326];     // 6 cup rows
+  const BANDS = [121, 167, 213, 259, 305];           // 5 cell/vshape band centers
+  const GAPS = [548, 594, 640, 686, 732];            // 5 gap centers (vshapes)
+  const STAGE_LEFT = 510; // stage origin
+
+  const grid = document.getElementById('grid');
+
+  // --- Cups (36) ---
+  CUPROWS.forEach((cy, r) => {
+    COLS.forEach((cx, c) => {
+      const cup = document.createElement('div');
+      cup.className = 'cup';
+      cup.style.left = (cx - STAGE_LEFT - 4) + 'px';
+      cup.style.top = (cy - 4) + 'px';
+      cup.dataset.row = r;
+      cup.dataset.col = c;
+      grid.appendChild(cup);
+    });
+  });
+
+  // --- V-shapes (decorative funnel + balls) ---
+  // color palette
+  const PAL = {
+    R: '#b53030', O: '#c07030', Y: '#c0a030', G: '#40a040',
+    B: '#3070c0', C: '#2090c0', P: '#9050b0'
+  };
+  // layout per (gapIndex, bandIndex): null or array of ball colors
+  // 'A' type: single funnel with one ball; 'B' type: funnel with multi balls
+  const VMAP = [
+    // band0: A, ., B, B, B
+    ['A', null, 'B', 'B', 'B'],
+    // band1: ., B, A, A, .
+    [null, 'B', 'A', 'A', null],
+    // band2: A, A, ., A, B
+    ['A', 'A', null, 'A', 'B'],
+    // band3: B, A, ., B, B
+    ['B', 'A', null, 'B', 'B'],
+    // band4: A, ., ., B, .
+    ['A', null, null, 'B', null]
+  ];
+  function buildV(type){
+    const v = document.createElement('div');
+    v.className = 'vshape';
+    // funnel: top wide, neck, base
+    const top = document.createElement('div');
+    top.style.cssText = 'position:absolute;left:2px;top:0;width:16px;height:3px;border:1px solid #b53030;border-bottom:none;background:transparent;';
+    const neck = document.createElement('div');
+    neck.style.cssText = 'position:absolute;left:8px;top:3px;width:4px;height:8px;background:#b53030;';
+    const base = document.createElement('div');
+    base.style.cssText = 'position:absolute;left:2px;top:11px;width:16px;height:4px;border:1px solid #b53030;border-top:none;border-radius:0 0 8px 8px;';
+    v.appendChild(top); v.appendChild(neck); v.appendChild(base);
+    // balls
+    const balls = (type==='A') ? ['B'] : ['B','P','R','C','O'];
+    const positions = (type==='A')
+      ? [{x:7,y:4}]
+      : [{x:3,y:4},{x:11,y:5},{x:3,y:7},{x:11,y:8},{x:7,y:9}];
+    balls.forEach((col,i) => {
+      if(i>=positions.length) return;
+      const b = document.createElement('div');
+      b.style.cssText = `position:absolute;width:3px;height:3px;border-radius:50%;background:${PAL[col]||'#888'};left:${positions[i].x}px;top:${positions[i].y}px;`;
+      v.appendChild(b);
+    });
+    return v;
+  }
+  VMAP.forEach((row, bi) => {
+    row.forEach((type, gi) => {
+      if(!type) return;
+      const v = buildV(type);
+      v.style.left = (GAPS[gi] - STAGE_LEFT - 10) + 'px';
+      v.style.top = (BANDS[bi] - 8) + 'px';
+      grid.appendChild(v);
+    });
+  });
+
+  // --- Cells (30): 6 cols x 5 bands, clickable ---
+  // state per cell: 0=untouched, 1=black, 2=heart
+  const state = []; // [col][band]
+  for(let c=0;c<6;c++){ state[c]=[]; for(let b=0;b<5;b++) state[c][b]=0; }
+
+  const cellEls = [];
+  for(let b=0;b<5;b++){
+    cellEls[b]=[];
+    for(let c=0;c<6;c++){
+      const cell = document.createElement('div');
+      cell.className='cell';
+      cell.style.left = (COLS[c]-STAGE_LEFT-18)+'px';
+      cell.style.top = (BANDS[b]-20)+'px';
+      cell.dataset.col=c; cell.dataset.band=b; cell.dataset.state='0';
+
+      const bar=document.createElement('div'); bar.className='blackbar';
+      const ht=document.createElement('div'); ht.className='heart';
+      cell.appendChild(bar); cell.appendChild(ht);
+
+      cell.addEventListener('contextmenu', function(e){ e.preventDefault(); setCell(c,b,'heart'); });
+      cell.addEventListener('click', function(){ setCell(c,b,'black'); });
+      grid.appendChild(cell);
+      cellEls[b][c]=cell;
+    }
+  }
+
+  function setCell(c,b,target){
+    // target: 'black' or 'heart'
+    const cur = state[c][b];
+    const targetCode = target==='heart'?2:1;
+    // toggle: if already target -> untouched; else -> target
+    state[c][b] = (cur===targetCode) ? 0 : targetCode;
+    syncCell(c,b);
+    syncGameState();
+  }
+  function syncCell(c,b){
+    const s = state[c][b];
+    cellEls[b][c].dataset.state = s===1?'black':(s===2?'heart':'0');
+  }
+  function syncGameState(){
+    const cells=[];
+    for(let b=0;b<5;b++){
+      for(let c=0;c<6;c++){
+        const st = state[c][b];
+        cells.push({col:c,band:b, state: st===0?'untouched':(st===1?'black':'heart')});
+      }
+    }
+    window.__GAME_STATE__ = {
+      cols: 6,
+      bands: 5,
+      cupRows: CUPROWS.length, // 6
+      gapVShapes: VMAP,
+      cells: cells,
+      ended: false
+    };
+  }
+  syncGameState();
+
+  // expose reset helper
+  window.__reset__ = function(){
+    for(let c=0;c<6;c++) for(let b=0;b<5;b++){ state[c][b]=0; syncCell(c,b);} syncGameState();
+  };
+})();
+</script>
+</body>
+</html>

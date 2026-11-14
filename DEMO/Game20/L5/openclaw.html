@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Game20-5</title>
+<style>
+  :root{
+    --bg:#eef1f5; --ink:#2c3e54; --muted:#8a94a2; --line:#c9d0da;
+    --given-bg:#d9dde3; --sel:#3b6fd4; --err:#d24b4b; --errbg:#f8dcdc;
+    --conflict:#f4d58a; --panel-btn:#2c3e54;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:var(--ink);}
+  #app{position:relative;width:1280px;height:720px;}
+  #title{position:absolute;left:200px;top:100px;font-size:34px;font-weight:600;color:var(--ink);}
+  #restart{position:absolute;left:928px;top:100px;background:var(--panel-btn);color:#fff;border:none;border-radius:10px;
+    padding:12px 20px;font-size:17px;cursor:pointer;font-weight:600;}
+  #restart:hover{background:#3a5169;}
+
+  /* board */
+  #boardWrap{position:absolute;left:230px;top:196px;}
+  #board{position:relative;display:grid;grid-template-columns:repeat(6,56px);grid-template-rows:repeat(6,56px);
+    border:2px solid #6b7686;background:#6b7686;gap:1px;}
+  .cell{background:#f7f9fb;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:600;
+    color:var(--ink);cursor:pointer;position:relative;user-select:none;}
+  .cell.given{background:var(--given-bg);cursor:default;color:#2c3e54;}
+  .cell.wrong{color:var(--err);background:var(--errbg);}
+  .cell.selected{outline:3px solid var(--sel);outline-offset:-3px;z-index:2;}
+  .cell.conflict{background:var(--conflict);}
+  .notes{position:absolute;top:3px;left:0;width:100%;display:flex;justify-content:center;gap:3px;
+    font-size:10px;line-height:1;color:#8a94a2;font-weight:400;}
+  /* clue numbers */
+  .clue{position:absolute;color:var(--muted);font-size:15px;font-weight:500;display:flex;align-items:center;justify-content:center;}
+  .clue.left{left:-26px;width:20px;height:56px;}
+  .clue.right{right:-26px;width:20px;height:56px;}
+  .clue.top{top:-26px;width:56px;height:20px;}
+  .clue.bottom{bottom:-26px;width:56px;height:20px;}
+
+  /* right panel */
+  #panel{position:absolute;left:895px;top:196px;width:260px;}
+  #panel .divider{position:absolute;left:-30px;top:0;height:430px;width:1px;background:#d3d9e1;}
+  .lbl{font-size:12px;letter-spacing:1px;color:var(--muted);margin-top:18px;font-weight:600;}
+  #status{font-size:30px;font-weight:700;color:var(--ink);margin-top:4px;}
+  #errors{font-size:22px;font-weight:600;color:var(--ink);margin-top:4px;}
+  #endnote{font-size:13px;color:var(--muted);margin-top:2px;min-height:16px;}
+  #notesBtn{margin-top:6px;background:var(--panel-btn);color:#fff;border:none;border-radius:9px;padding:10px 18px;
+    font-size:16px;cursor:pointer;font-weight:600;}
+  #notesBtn.active{background:var(--sel);box-shadow:0 0 0 3px rgba(59,111,212,.4);}
+  #keypad{margin-top:8px;display:grid;grid-template-columns:repeat(3,48px);grid-auto-rows:48px;gap:11px;}
+  .kbtn{background:var(--panel-btn);color:#fff;border:none;border-radius:10px;font-size:20px;font-weight:600;cursor:pointer;}
+  .kbtn:hover{background:#3a5169;}
+  #delBtn{background:var(--panel-btn);color:#fff;border:none;border-radius:10px;font-size:20px;cursor:pointer;
+    width:48px;height:48px;margin-top:11px;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game20-5</div>
+  <button id="restart">Restart</button>
+
+  <div id="boardWrap">
+    <div id="board"></div>
+  </div>
+
+  <div id="panel">
+    <div class="divider"></div>
+    <div class="lbl">STATUS</div>
+    <div id="status">Playing</div>
+    <div class="lbl">ERRORS</div>
+    <div id="errors">0 / 5</div>
+    <div id="endnote"></div>
+    <div class="lbl">MODE</div>
+    <button id="notesBtn">Notes</button>
+    <div class="lbl">KEYBOARD</div>
+    <div id="keypad">
+      <button class="kbtn" data-v="1">1</button>
+      <button class="kbtn" data-v="2">2</button>
+      <button class="kbtn" data-v="3">3</button>
+      <button class="kbtn" data-v="4">4</button>
+      <button class="kbtn" data-v="5">5</button>
+      <button class="kbtn" data-v="6">6</button>
+    </div>
+    <button id="delBtn">✕</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var SIZE=6, MAX_ERRORS=5;
+  // hidden solution (extracted by black-box probing)
+  var SOLUTION=[
+    [5,6,1,4,3,2],
+    [1,2,6,5,4,3],
+    [6,1,4,3,2,5],
+    [2,3,5,1,6,4],
+    [3,4,2,6,5,1],
+    [4,5,3,2,1,6]
+  ];
+  var GIVENS=[[0,2,1],[3,0,2],[3,2,5]];
+  // clues (static decoration)
+  var CLUE_LEFT=[2,3,1,4,3,3];
+  var CLUE_RIGHT=[4,4,2,2,3,3];
+  var CLUE_TOP={col:5,val:4};
+  var CLUE_BOTTOM={col:2,val:3};
+
+  var boardEl=document.getElementById('board');
+  var statusEl=document.getElementById('status');
+  var errorsEl=document.getElementById('errors');
+  var endnoteEl=document.getElementById('endnote');
+  var notesBtn=document.getElementById('notesBtn');
+
+  var state, cellEls=[];
+
+  function isGiven(r,c){ for(var i=0;i<GIVENS.length;i++){ if(GIVENS[i][0]===r&&GIVENS[i][1]===c) return GIVENS[i][2]; } return null; }
+
+  function newState(){
+    var cells=[];
+    for(var r=0;r<SIZE;r++){ var row=[]; for(var c=0;c<SIZE;c++){
+      var g=isGiven(r,c);
+      row.push({ value:g, given:g!==null, wrong:false, notes:[] });
+    } cells.push(row); }
+    return { rows:SIZE, cols:SIZE, cells:cells, selected:null, errors:0,
+             notesMode:false, status:"playing", won:false, gameOver:false };
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML=""; cellEls=[];
+    for(var r=0;r<SIZE;r++){ var rowEls=[]; for(var c=0;c<SIZE;c++){
+      var d=document.createElement('div');
+      d.className='cell'; d.dataset.row=r; d.dataset.col=c;
+      (function(rr,cc,el){ el.addEventListener('click',function(){ onCellClick(rr,cc); }); })(r,c,d);
+      boardEl.appendChild(d); rowEls.push(d);
+    } cellEls.push(rowEls); }
+    addClues();
+  }
+
+  function addClues(){
+    for(var r=0;r<SIZE;r++){
+      var l=document.createElement('div'); l.className='clue left'; l.style.top=(r*57)+'px'; l.textContent=CLUE_LEFT[r]; boardEl.appendChild(l);
+      var rt=document.createElement('div'); rt.className='clue right'; rt.style.top=(r*57)+'px'; rt.textContent=CLUE_RIGHT[r]; boardEl.appendChild(rt);
+    }
+    var t=document.createElement('div'); t.className='clue top'; t.style.left=(CLUE_TOP.col*57)+'px'; t.textContent=CLUE_TOP.val; boardEl.appendChild(t);
+    var b=document.createElement('div'); b.className='clue bottom'; b.style.left=(CLUE_BOTTOM.col*57)+'px'; b.textContent=CLUE_BOTTOM.val; boardEl.appendChild(b);
+  }
+
+  function onCellClick(r,c){
+    if(state.gameOver||state.won) return;
+    if(state.cells[r][c].given) return;
+    state.selected=[r,c];
+    render();
+  }
+
+  function conflictsFor(r,c,v){
+    // cells in same row/col that already hold value v (givens or correct entries)
+    var out=[];
+    for(var i=0;i<SIZE;i++){
+      if(i!==c){ var cc=state.cells[r][i]; if(cc.value===v && !cc.wrong) out.push([r,i]); }
+      if(i!==r){ var cr=state.cells[i][c]; if(cr.value===v && !cr.wrong) out.push([i,c]); }
+    }
+    return out;
+  }
+
+  function placeValue(v){
+    if(state.gameOver||state.won) return;
+    if(!state.selected) return;
+    var r=state.selected[0], c=state.selected[1];
+    var cell=state.cells[r][c];
+    if(cell.given) return;
+
+    if(state.notesMode){
+      var idx=cell.notes.indexOf(v);
+      if(idx>=0) cell.notes.splice(idx,1); else { cell.notes.push(v); cell.notes.sort(); }
+      cell.value=null; cell.wrong=false;
+      render(); return;
+    }
+
+    cell.notes=[];
+    cell.value=v;
+    if(v===SOLUTION[r][c]){
+      cell.wrong=false;
+    }else{
+      cell.wrong=true;
+      state.errors++;
+      if(state.errors>=MAX_ERRORS){ state.errors=MAX_ERRORS; state.gameOver=true; state.status="gameover"; }
+    }
+    checkWin();
+    render();
+  }
+
+  function deleteValue(){
+    if(state.gameOver||state.won) return;
+    if(!state.selected) return;
+    var r=state.selected[0], c=state.selected[1];
+    var cell=state.cells[r][c];
+    if(cell.given) return;
+    cell.value=null; cell.wrong=false; cell.notes=[];
+    render();
+  }
+
+  function checkWin(){
+    for(var r=0;r<SIZE;r++)for(var c=0;c<SIZE;c++){
+      if(state.cells[r][c].value!==SOLUTION[r][c]) return;
+    }
+    state.won=true; state.status="solved";
+  }
+
+  function render(){
+    // conflict computation for currently-placed wrong cells
+    for(var r=0;r<SIZE;r++)for(var c=0;c<SIZE;c++){
+      var el=cellEls[r][c], cell=state.cells[r][c];
+      el.className='cell';
+      el.textContent='';
+      var notesDiv=null;
+      if(cell.given) el.classList.add('given');
+      if(cell.value!==null && cell.value!==undefined){
+        el.textContent=cell.value;
+        if(cell.wrong) el.classList.add('wrong');
+      } else if(cell.notes && cell.notes.length){
+        notesDiv=document.createElement('div'); notesDiv.className='notes';
+        notesDiv.textContent=cell.notes.join(' ');
+        el.appendChild(notesDiv);
+      }
+    }
+    // highlight conflicts of wrong cells
+    for(var r2=0;r2<SIZE;r2++)for(var c2=0;c2<SIZE;c2++){
+      var cl=state.cells[r2][c2];
+      if(cl.wrong && cl.value!=null){
+        var conf=conflictsFor(r2,c2,cl.value);
+        for(var k=0;k<conf.length;k++){ cellEls[conf[k][0]][conf[k][1]].classList.add('conflict'); }
+      }
+    }
+    if(state.selected){ cellEls[state.selected[0]][state.selected[1]].classList.add('selected'); }
+
+    statusEl.textContent = state.won ? "Solved" : (state.gameOver ? "Game Over" : "Playing");
+    errorsEl.textContent = state.errors + " / " + MAX_ERRORS;
+    endnoteEl.textContent = state.won ? "Well done!" : (state.gameOver ? "Game Over" : "");
+    notesBtn.classList.toggle('active', state.notesMode);
+
+    updateGlobal();
+  }
+
+  function updateGlobal(){
+    var cells=[];
+    for(var r=0;r<SIZE;r++){ var row=[]; for(var c=0;c<SIZE;c++){
+      var cl=state.cells[r][c];
+      row.push({ row:r, col:c, value:(cl.value==null?null:cl.value), given:cl.given, wrong:cl.wrong, notes:cl.notes.slice() });
+    } cells.push(row); }
+    window.__GAME_STATE__={
+      rows:SIZE, cols:SIZE,
+      cells:cells,
+      selected: state.selected ? {row:state.selected[0], col:state.selected[1]} : null,
+      errors: state.errors, maxErrors: MAX_ERRORS,
+      notesMode: state.notesMode,
+      status: state.won?"solved":(state.gameOver?"gameover":"playing"),
+      won: state.won, gameOver: state.gameOver,
+      cluesLeft: CLUE_LEFT.slice(), cluesRight: CLUE_RIGHT.slice(),
+      clueTop:{col:CLUE_TOP.col,val:CLUE_TOP.val}, clueBottom:{col:CLUE_BOTTOM.col,val:CLUE_BOTTOM.val}
+    };
+  }
+
+  function restart(){ state=newState(); render(); }
+
+  // wire controls
+  document.getElementById('restart').addEventListener('click', restart);
+  notesBtn.addEventListener('click', function(){ if(state.gameOver||state.won) return; state.notesMode=!state.notesMode; render(); });
+  var kbtns=document.querySelectorAll('.kbtn');
+  for(var i=0;i<kbtns.length;i++){ (function(btn){ btn.addEventListener('click', function(){ placeValue(parseInt(btn.dataset.v,10)); }); })(kbtns[i]); }
+  document.getElementById('delBtn').addEventListener('click', deleteValue);
+
+  // keyboard support (focus-based)
+  document.addEventListener('keydown', function(e){
+    if(e.key>='1'&&e.key<='6'){ placeValue(parseInt(e.key,10)); }
+    else if(e.key==='Backspace'||e.key==='Delete'){ deleteValue(); }
+  });
+
+  buildBoard();
+  restart();
+})();
+</script>
+</body>
+</html>

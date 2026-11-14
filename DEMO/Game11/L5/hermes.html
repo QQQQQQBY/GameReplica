@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 9-5</title>
+<style>
+  :root{
+    --bg:#edf5ef;
+    --board:#196d44;
+    --cell:#196d44;
+    --cell-border:#12563a;
+    --gold:#f4c542;
+    --gold-border:#e0b53f;
+    --wall:#47556a;
+    --wall-stripe:#33415a;
+    --lock-bg:#76a0c0;
+    --black:#101418;
+    --white:#f8fafc;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#1d2b22;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:760px;margin:0 auto;padding:22px 16px 40px;}
+  .header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;}
+  .title{font-size:34px;font-weight:800;letter-spacing:.5px;}
+  .btns{display:flex;gap:10px;}
+  button{
+    font-family:inherit;font-size:16px;font-weight:600;color:#fff;
+    border:none;border-radius:10px;padding:10px 20px;cursor:pointer;
+  }
+  #passBtn{background:#5b7089;}
+  #passBtn:disabled{background:#9fb0c4;cursor:default;opacity:.85;}
+  #restartBtn{background:#15251e;}
+  .scorebox{
+    background:#ffffff;border-radius:12px;padding:12px 20px;text-align:center;
+    font-size:18px;font-weight:600;margin:0 auto 16px;max-width:340px;
+    box-shadow:0 1px 3px rgba(0,0,0,.08);
+  }
+  .board-frame{
+    background:#0f5b39;border-radius:16px;padding:8px;margin:0 auto;
+    width:704px;box-shadow:0 6px 18px rgba(0,0,0,.15);
+  }
+  .board{
+    display:grid;grid-template-columns:repeat(8,1fr);gap:3px;
+  }
+  .cell{
+    position:relative;width:100%;aspect-ratio:1/1;background:var(--cell);
+    border-radius:4px;display:flex;align-items:center;justify-content:center;
+    cursor:default;
+    background-image:linear-gradient(160deg,rgba(255,255,255,.05),rgba(0,0,0,.08));
+  }
+  .cell.corner{border:3px solid var(--gold-border);}
+  .cell.corner .corner-label{
+    position:absolute;top:2px;right:5px;color:var(--gold);font-size:15px;font-weight:800;
+  }
+  .cell.wall{
+    background:repeating-linear-gradient(45deg,var(--wall) 0 7px,var(--wall-stripe) 7px 14px);
+  }
+  .cell.locked{background:radial-gradient(circle at 50% 40%,#8fb2cd,#6e97b8);}
+  .cell.playable{cursor:pointer;}
+  .disc{
+    width:78%;height:78%;border-radius:50%;
+    box-shadow:inset 0 3px 6px rgba(255,255,255,.35),inset 0 -4px 8px rgba(0,0,0,.35),0 2px 4px rgba(0,0,0,.3);
+  }
+  .disc.black{background:radial-gradient(circle at 38% 32%,#3a4048,#101418 70%);}
+  .disc.white{background:radial-gradient(circle at 38% 32%,#ffffff,#dfe6ec 75%);}
+  .hint{width:26%;height:26%;border-radius:50%;background:var(--gold);}
+  .lock-icon{font-size:30px;line-height:1;filter:drop-shadow(0 1px 1px rgba(0,0,0,.3));}
+  .status{text-align:center;font-size:22px;font-weight:600;margin-top:18px;color:#26312a;}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div class="title">Game 9-5</div>
+      <div class="btns">
+        <button id="passBtn" disabled>Pass</button>
+        <button id="restartBtn">Restart</button>
+      </div>
+    </div>
+    <div class="scorebox" id="scorebox">Score: Black 2 · White 2</div>
+    <div class="board-frame">
+      <div class="board" id="board"></div>
+    </div>
+    <div class="status" id="status">Playing</div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  const ROWS=8, COLS=8;
+  const BLACK='B', WHITE='W', WALL='#', EMPTY='.';
+  const WALLS=[[2,2],[5,5]];
+  const LOCKS=[[2,3],[5,4]];
+  const CORNERS=[[0,0],[0,7],[7,0],[7,7]];
+  const UNLOCK_AT=12; // total moves after which locks open
+  const DIRS=[[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+
+  let state;
+
+  function isCorner(r,c){return CORNERS.some(p=>p[0]===r&&p[1]===c);}
+  function isWall(r,c){return state.grid[r][c]===WALL;}
+  function isLocked(r,c){
+    return LOCKS.some(p=>p[0]===r&&p[1]===c) && state.moves<UNLOCK_AT;
+  }
+
+  function init(){
+    const grid=[];
+    for(let r=0;r<ROWS;r++){grid.push(new Array(COLS).fill(EMPTY));}
+    WALLS.forEach(([r,c])=>grid[r][c]=WALL);
+    // initial discs (0-based): white (3,3),(4,4); black (3,4),(4,3)
+    grid[3][3]=WHITE; grid[4][4]=WHITE;
+    grid[3][4]=BLACK; grid[4][3]=BLACK;
+    state={grid, current:BLACK, moves:0, over:false, winner:null,
+           blackScore:0, whiteScore:0, validMoves:[]};
+    recompute();
+    render();
+  }
+
+  // returns list of flips for placing `color` at (r,c); empty if illegal
+  function flipsFor(r,c,color){
+    if(state.grid[r][c]!==EMPTY) return [];
+    if(isWall(r,c)) return [];
+    if(isLocked(r,c)) return [];
+    const opp = color===BLACK?WHITE:BLACK;
+    let all=[];
+    for(const [dr,dc] of DIRS){
+      let rr=r+dr, cc=c+dc, line=[];
+      while(rr>=0&&rr<ROWS&&cc>=0&&cc<COLS){
+        const v=state.grid[rr][cc];
+        if(v===opp){line.push([rr,cc]); rr+=dr; cc+=dc; continue;}
+        if(v===color){ if(line.length) all=all.concat(line); break; }
+        break; // empty, wall, or (locked handled as blocking since grid is EMPTY/WALL)
+      }
+    }
+    return all;
+  }
+
+  function computeValidMoves(color){
+    const mv=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      if(flipsFor(r,c,color).length>0) mv.push([r,c]);
+    }
+    return mv;
+  }
+
+  function computeScores(){
+    let b=0,w=0;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const v=state.grid[r][c];
+      if(v!==BLACK&&v!==WHITE) continue;
+      const pts=isCorner(r,c)?3:1;
+      if(v===BLACK)b+=pts; else w+=pts;
+    }
+    state.blackScore=b; state.whiteScore=w;
+  }
+
+  function recompute(){
+    computeScores();
+    state.validMoves=computeValidMoves(state.current);
+    // auto-pass: if current player has no move but opponent does, skip current player's turn
+    if(state.validMoves.length===0){
+      const other=state.current===BLACK?WHITE:BLACK;
+      const otherMoves=computeValidMoves(other);
+      if(otherMoves.length===0){
+        // neither can move -> game over
+        state.over=true;
+        if(state.blackScore>state.whiteScore) state.winner=BLACK;
+        else if(state.whiteScore>state.blackScore) state.winner=WHITE;
+        else state.winner='draw';
+      } else {
+        // auto-pass to opponent
+        state.current=other;
+        state.validMoves=otherMoves;
+      }
+    }
+    exposeState();
+  }
+
+  function place(r,c){
+    if(state.over) return;
+    const flips=flipsFor(r,c,state.current);
+    if(flips.length===0) return; // illegal -> no change, no count
+    state.grid[r][c]=state.current;
+    flips.forEach(([fr,fc])=>state.grid[fr][fc]=state.current);
+    state.moves++;
+    state.current = state.current===BLACK?WHITE:BLACK;
+    recompute();
+    // if new current has no moves but opponent does -> stays (Pass needed)
+    render();
+  }
+
+  function pass(){
+    if(state.over) return;
+    if(state.validMoves.length>0) return; // pass only legal when no moves
+    state.current = state.current===BLACK?WHITE:BLACK;
+    recompute();
+    render();
+  }
+
+  function exposeState(){
+    const discs=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const v=state.grid[r][c];
+      if(v===BLACK||v===WHITE) discs.push({row:r,col:c,color:v==='B'?'black':'white'});
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      board: state.grid.map(row=>row.map(v=>{
+        if(v==='B')return'black'; if(v==='W')return'white';
+        if(v==='#')return'wall'; return'empty';
+      })),
+      discs,
+      walls: WALLS.map(([r,c])=>({row:r,col:c})),
+      locks: LOCKS.map(([r,c])=>({row:r,col:c,locked:state.moves<UNLOCK_AT})),
+      corners: CORNERS.map(([r,c])=>({row:r,col:c,value:3})),
+      validMoves: state.validMoves.map(([r,c])=>({row:r,col:c})),
+      current: state.current==='B'?'black':'white',
+      moves: state.moves,
+      unlockAt: UNLOCK_AT,
+      blackScore: state.blackScore,
+      whiteScore: state.whiteScore,
+      canPass: !state.over && state.validMoves.length===0,
+      over: state.over,
+      winner: state.winner===BLACK?'black':(state.winner===WHITE?'white':state.winner)
+    };
+  }
+
+  const boardEl=document.getElementById('board');
+  const scoreEl=document.getElementById('scorebox');
+  const statusEl=document.getElementById('status');
+  const passBtn=document.getElementById('passBtn');
+  const restartBtn=document.getElementById('restartBtn');
+
+  function render(){
+    boardEl.innerHTML='';
+    const validSet=new Set(state.validMoves.map(m=>m[0]+','+m[1]));
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const v=state.grid[r][c];
+      const cell=document.createElement('div');
+      cell.className='cell';
+      cell.dataset.row=r; cell.dataset.col=c;
+      let type='empty';
+      if(v===WALL){cell.classList.add('wall');type='wall';}
+      else if(isLocked(r,c)){cell.classList.add('locked');type='locked';
+        const li=document.createElement('span');li.className='lock-icon';li.textContent='🔒';cell.appendChild(li);}
+      if(isCorner(r,c)){cell.classList.add('corner');
+        const lab=document.createElement('span');lab.className='corner-label';lab.textContent='3';cell.appendChild(lab);}
+      if(v===BLACK||v===WHITE){
+        const d=document.createElement('div');
+        d.className='disc '+(v===BLACK?'black':'white');
+        cell.appendChild(d);
+        type=v===BLACK?'black':'white';
+      }
+      const playable = !state.over && validSet.has(r+','+c);
+      if(playable){
+        cell.classList.add('playable');
+        const h=document.createElement('div');h.className='hint';cell.appendChild(h);
+        type='hint';
+      }
+      cell.dataset.state=type;
+      cell.addEventListener('click',()=>place(r,c));
+      boardEl.appendChild(cell);
+    }
+    scoreEl.textContent='Score: Black '+state.blackScore+' · White '+state.whiteScore;
+    if(state.over){
+      statusEl.textContent = state.winner==='draw' ? 'Draw'
+        : (state.winner===BLACK?'Black wins':'White wins');
+    } else {
+      statusEl.textContent='Playing';
+    }
+    passBtn.disabled = state.over || state.validMoves.length>0;
+    exposeState();
+  }
+
+  passBtn.addEventListener('click',pass);
+  restartBtn.addEventListener('click',init);
+
+  init();
+})();
+</script>
+</body>
+</html>

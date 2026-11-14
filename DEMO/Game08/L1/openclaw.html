@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_1</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;}
+  body{
+    background:#0e1420;
+    display:flex;align-items:center;justify-content:center;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    min-height:100vh;
+  }
+  .wrap{position:relative;}
+  .tag{
+    position:absolute;top:-14px;left:50%;transform:translateX(-50%);
+    background:#1a2740;color:#8ec5f0;
+    font-size:12px;font-weight:600;padding:3px 12px;border-radius:10px;
+    border:1px solid #2b3d5c;letter-spacing:.5px;z-index:2;
+  }
+  .card{
+    background:#16202f;border:1px solid #24344c;border-radius:16px;
+    padding:18px;box-shadow:0 20px 60px rgba(0,0,0,.5);
+    width:500px;
+  }
+  .header{
+    display:flex;align-items:center;gap:18px;
+    padding:6px 8px 16px 8px;
+  }
+  #resetBtn{
+    background:#1c2942;color:#cdd9ec;
+    border:1px solid #32466a;border-radius:10px;
+    padding:9px 20px;font-size:14px;cursor:pointer;
+  }
+  #resetBtn:hover{background:#243456;}
+  #status{color:#93a3bb;font-size:14px;}
+  #status.done{color:#34d399;font-weight:600;}
+  .board{
+    position:relative;background:#0a0f18;border-radius:12px;
+    width:472px;height:480px;
+    display:grid;
+    grid-template-columns:repeat(4,1fr);
+    grid-template-rows:repeat(4,1fr);
+    margin:0 auto;
+  }
+  .cell{
+    position:relative;
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;
+    border-radius:10px;
+  }
+  .cell.empty{cursor:default;}
+  .cell:hover{background:rgba(90,120,160,.10);}
+  .cell.empty:hover{background:rgba(90,120,160,.10);}
+  .cell svg{display:block;width:100%;height:100%;pointer-events:none;}
+  .pipe{
+    stroke:#38bdf8;
+    fill:#38bdf8;
+    transition:none;
+  }
+  .board.solved .pipe{stroke:#34d399;fill:#34d399;}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="tag">Game8_1</div>
+    <div class="card">
+      <div class="header">
+        <button id="resetBtn">重置</button>
+        <span id="status">8/22 · Playing</span>
+      </div>
+      <div class="board" id="board"></div>
+    </div>
+  </div>
+<script>
+(function(){
+  // ---- Fixed puzzle definition (observed from original) ----
+  // type: 'terminal' (1 arm), 'straight' (2 opposite arms), 'elbow' (2 adjacent arms), 'empty'
+  // dir index: 0=Up,1=Right,2=Down,3=Left ; rotation stored as number of 90deg CW turns
+  // Each piece has a canonical base arm-set; we store current rotation.
+  var DIRS=['U','R','D','L'];
+  var DV={U:[-1,0],R:[0,1],D:[1,0],L:[0,-1]};
+  var OPP={U:'D',D:'U',L:'R',R:'L'};
+
+  // Base arms defined at rotation 0, then we set initial rotation to reproduce
+  // the observed scrambled orientation.
+  // We define base canonically and choose initial rot so arms match observation.
+  // terminal base = ['U']; straight base = ['U','D']; elbow base = ['U','R']
+  // Observed initial orientation given as explicit arm list -> we compute rot to reach it.
+  var layout = [
+    // row 0
+    [ {t:'terminal', arms:['D']}, {t:'terminal', arms:['D']}, {t:'elbow', arms:['D','R']}, {t:'empty'} ],
+    // row 1
+    [ {t:'straight', arms:['U','D']}, {t:'terminal', arms:['D']}, {t:'elbow', arms:['U','R']}, {t:'elbow', arms:['U','R']} ],
+    // row 2
+    [ {t:'terminal', arms:['R']}, {t:'terminal', arms:['U']}, {t:'terminal', arms:['L']}, {t:'straight', arms:['U','D']} ],
+    // row 3
+    [ {t:'terminal', arms:['L']}, {t:'straight', arms:['U','D']}, {t:'elbow', arms:['D','L']}, {t:'terminal', arms:['U']} ]
+  ];
+
+  var ROWS=4, COLS=4;
+
+  function baseArms(t){
+    if(t==='terminal') return ['U'];
+    if(t==='straight') return ['U','D'];
+    if(t==='elbow') return ['U','R'];
+    return [];
+  }
+  function rotateArm(a,n){
+    var i=DIRS.indexOf(a);
+    return DIRS[(i+n)%4];
+  }
+  function armsAt(t,rot){
+    return baseArms(t).map(function(a){return rotateArm(a,((rot%4)+4)%4);});
+  }
+  // find rotation so that armsAt(t,rot) equals target arm set
+  function rotFor(t,target){
+    var ts=target.slice().sort().join('');
+    for(var r=0;r<4;r++){
+      var cur=armsAt(t,r).slice().sort().join('');
+      if(cur===ts) return r;
+    }
+    return 0;
+  }
+
+  // Build cells state
+  var cells=[]; // {r,c,t,rot,el,svg}
+  var board=document.getElementById('board');
+  for(var r=0;r<ROWS;r++){
+    for(var c=0;c<COLS;c++){
+      var def=layout[r][c];
+      var cell={r:r,c:c,t:def.t,rot:0};
+      if(def.t!=='empty'){
+        cell.rot=rotFor(def.t,def.arms);
+      }
+      cells.push(cell);
+    }
+  }
+  function cellAt(r,c){ if(r<0||c<0||r>=ROWS||c>=COLS)return null; return cells[r*COLS+c]; }
+
+  // ---- Rendering ----
+  var VB=100, CEN=50, R_BALL=13, W=15, END=6; // svg viewbox coords
+  function armPath(dir){
+    // line from center to edge in given dir
+    var ex=CEN, ey=CEN;
+    if(dir==='U'){ey=END;} else if(dir==='D'){ey=VB-END;}
+    else if(dir==='L'){ex=END;} else if(dir==='R'){ex=VB-END;}
+    return '<line class="pipe" x1="'+CEN+'" y1="'+CEN+'" x2="'+ex+'" y2="'+ey+'" stroke-width="'+W+'" stroke-linecap="round"/>';
+  }
+  function renderCell(cell){
+    var el=cell.el;
+    if(cell.t==='empty'){ el.innerHTML=''; return; }
+    var arms=armsAt(cell.t,cell.rot);
+    var svg='<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet">';
+    arms.forEach(function(d){ svg+=armPath(d); });
+    if(cell.t==='terminal'){
+      // ball at center
+      svg+='<circle class="pipe" cx="'+CEN+'" cy="'+CEN+'" r="'+R_BALL+'"/>';
+    } else if(cell.t==='straight'){
+      // ball mid
+      svg+='<circle class="pipe" cx="'+CEN+'" cy="'+CEN+'" r="'+R_BALL+'"/>';
+    }
+    svg+='</svg>';
+    el.innerHTML=svg;
+    // data attrs
+    el.setAttribute('data-arms', arms.slice().sort().join(''));
+    el.setAttribute('data-rot', cell.rot);
+  }
+
+  // build DOM
+  cells.forEach(function(cell){
+    var el=document.createElement('div');
+    el.className='cell'+(cell.t==='empty'?' empty':'');
+    el.setAttribute('data-row',cell.r);
+    el.setAttribute('data-col',cell.c);
+    el.setAttribute('data-type',cell.t);
+    cell.el=el;
+    if(cell.t!=='empty'){
+      el.addEventListener('click',function(){ rotateCell(cell); });
+    }
+    board.appendChild(el);
+    renderCell(cell);
+  });
+
+  // ---- Logic ----
+  function connectedCount(){
+    var cnt=0;
+    for(var i=0;i<cells.length;i++){
+      var cell=cells[i];
+      if(cell.t==='empty') continue;
+      var arms=armsAt(cell.t,cell.rot);
+      for(var k=0;k<arms.length;k++){
+        var a=arms[k];
+        var d=DV[a];
+        var n=cellAt(cell.r+d[0], cell.c+d[1]);
+        if(!n||n.t==='empty') continue;
+        var narms=armsAt(n.t,n.rot);
+        if(narms.indexOf(OPP[a])>=0) cnt++;
+      }
+    }
+    return cnt;
+  }
+  function totalArms(){
+    var t=0;
+    cells.forEach(function(c){ if(c.t!=='empty') t+=armsAt(c.t,c.rot).length; });
+    return t;
+  }
+  var TOTAL = totalArms(); // 22, constant
+
+  function update(){
+    var conn=connectedCount();
+    var won = conn===TOTAL;
+    var statusEl=document.getElementById('status');
+    if(won){
+      statusEl.textContent='🎉 完成!';
+      statusEl.classList.add('done');
+      board.classList.add('solved');
+    } else {
+      statusEl.textContent=conn+'/'+TOTAL+' · Playing';
+      statusEl.classList.remove('done');
+      board.classList.remove('solved');
+    }
+    syncState(conn,won);
+  }
+
+  function rotateCell(cell){
+    if(cell.t==='empty') return;
+    cell.rot=(cell.rot+1)%4;
+    renderCell(cell);
+    update();
+  }
+
+  // reset to initial scramble
+  var INITIAL=cells.map(function(c){return c.rot;});
+  function doReset(){
+    cells.forEach(function(c,i){ c.rot=INITIAL[i]; renderCell(c); });
+    update();
+  }
+  document.getElementById('resetBtn').addEventListener('click',doReset);
+
+  // ---- window.__GAME_STATE__ ----
+  function syncState(conn,won){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      totalPorts:TOTAL,
+      connectedPorts:conn,
+      won:!!won,
+      cells:cells.map(function(c){
+        return {
+          row:c.r, col:c.c, type:c.t,
+          rotation:c.rot,
+          arms:(c.t==='empty'?[]:armsAt(c.t,c.rot))
+        };
+      })
+    };
+  }
+
+  update();
+})();
+</script>
+</body>
+</html>

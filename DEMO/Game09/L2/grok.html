@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pipes</title>
+<style>
+  :root {
+    --page-bg: #0d1117;
+    --panel-bg: #161b26;
+    --panel-border: #232c3b;
+    --board-bg: #080b11;
+    --pipe: #64748b;
+    --pipe-lit: #3b82f6;
+    --pipe-win: #22d3ee;
+    --title: #3d6fce;
+    --header-text: #94a3b8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: var(--page-bg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    user-select: none;
+  }
+  .shell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .title {
+    color: var(--title);
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    line-height: 1;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .panel {
+    background: var(--panel-bg);
+    border: 2px solid var(--panel-border);
+    border-radius: 14px;
+    padding: 12px 22px 20px;
+    box-shadow: 0 10px 32px rgba(0,0,0,0.5);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .header {
+    color: var(--header-text);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 180px;
+  }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(6, 84px);
+    grid-template-rows: repeat(6, 84px);
+    gap: 0;
+    background: var(--board-bg);
+    border-radius: 4px;
+    padding: 6px;
+  }
+  .cell {
+    width: 84px;
+    height: 84px;
+    position: relative;
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    padding: 0;
+    outline: none;
+  }
+  .cell:focus-visible {
+    outline: 1px solid rgba(59,130,246,0.5);
+  }
+  /* pipe geometry: thickness ~17/87 of cell ≈ 16px at 84px cell */
+  .pipe {
+    position: absolute;
+    background: var(--pipe);
+    border-radius: 4px;
+    pointer-events: none;
+  }
+  .cell.lit .pipe { background: var(--pipe-lit); }
+  .cell.win .pipe { background: var(--pipe-win); }
+  .cell.source.lit .pipe { background: var(--pipe-lit); }
+  .cell.source.win .pipe { background: var(--pipe-win); }
+
+  .arm-n, .arm-s {
+    width: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .arm-n {
+    top: 0;
+    height: calc(50% + 8px);
+    border-radius: 4px 4px 0 0;
+  }
+  .arm-s {
+    bottom: 0;
+    height: calc(50% + 8px);
+    border-radius: 0 0 4px 4px;
+  }
+  .arm-w, .arm-e {
+    height: 16px;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .arm-w {
+    left: 0;
+    width: calc(50% + 8px);
+    border-radius: 4px 0 0 4px;
+  }
+  .arm-e {
+    right: 0;
+    width: calc(50% + 8px);
+    border-radius: 0 4px 4px 0;
+  }
+  .hub {
+    position: absolute;
+    width: 16px;
+    height: 16px;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    background: var(--pipe);
+    border-radius: 4px;
+    pointer-events: none;
+  }
+  .cell.lit .hub { background: var(--pipe-lit); }
+  .cell.win .hub { background: var(--pipe-win); }
+
+  .bulb {
+    position: absolute;
+    width: 30px;
+    height: 30px;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    background: var(--pipe);
+    border-radius: 8px;
+    pointer-events: none;
+  }
+  .cell.lit .bulb { background: var(--pipe-lit); }
+  .cell.win .bulb { background: var(--pipe-win); }
+</style>
+</head>
+<body>
+  <div class="shell">
+    <div class="title" id="title">Pipes</div>
+    <div class="panel" id="panel">
+      <div class="header" id="header">Medium</div>
+      <div class="board" id="board" role="grid" aria-label="Pipe puzzle board"></div>
+    </div>
+  </div>
+<script>
+(function () {
+  const ROWS = 6;
+  const COLS = 6;
+  const DIRS = {
+    N: { dr: -1, dc: 0, opp: 'S' },
+    S: { dr: 1, dc: 0, opp: 'N' },
+    W: { dr: 0, dc: -1, opp: 'E' },
+    E: { dr: 0, dc: 1, opp: 'W' },
+  };
+  const ROT_CW = { N: 'E', E: 'S', S: 'W', W: 'N' };
+
+  // Fixed observed initial layout: edges for each cell (0-based row,col)
+  // Source at (3,3) is an end piece pointing S, initially lit.
+  const INITIAL = [
+    ['SW', 'NW', 'E', 'NS', 'ESW', 'SW'],
+    ['EW', 'NW', 'EW', 'ES', 'E', 'NS'],
+    ['NES', 'ES', 'S', 'NES', 'NW', 'NS'],
+    ['NS', 'EW', 'SW', 'S', 'ES', 'ES'],
+    ['NS', 'NS', 'NW', 'EW', 'EW', 'ES'],
+    ['S', 'ES', 'EW', 'EW', 'NS', 'SW'],
+  ];
+  const SOURCE = { row: 3, col: 3 };
+
+  function parseEdges(str) {
+    return new Set(str.split(''));
+  }
+  function edgesToStr(set) {
+    return ['N', 'E', 'S', 'W'].filter((d) => set.has(d)).join('');
+  }
+  function rotateCW(set) {
+    return new Set([...set].map((d) => ROT_CW[d]));
+  }
+  function tileKind(set) {
+    const n = set.size;
+    if (n === 1) return 'end';
+    if (n === 3) return 'T';
+    if (n === 4) return 'cross';
+    if (n === 2) {
+      if ((set.has('N') && set.has('S')) || (set.has('E') && set.has('W'))) return 'straight';
+      return 'corner';
+    }
+    return 'empty';
+  }
+
+  const boardEl = document.getElementById('board');
+  const cells = []; // DOM
+  let edges = []; // Set[][]
+  let rotations = []; // number of CW clicks from initial
+  let lit = []; // bool[][]
+  let won = false;
+
+  function build() {
+    edges = INITIAL.map((row) => row.map(parseEdges));
+    rotations = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+    lit = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+    won = false;
+    boardEl.innerHTML = '';
+    cells.length = 0;
+    for (let r = 0; r < ROWS; r++) {
+      const rowDom = [];
+      for (let c = 0; c < COLS; c++) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cell';
+        btn.dataset.row = String(r);
+        btn.dataset.col = String(c);
+        btn.setAttribute('role', 'gridcell');
+        btn.addEventListener('click', () => onClick(r, c));
+        boardEl.appendChild(btn);
+        rowDom.push(btn);
+      }
+      cells.push(rowDom);
+    }
+    recompute();
+    renderAll();
+  }
+
+  function renderCell(r, c) {
+    const el = cells[r][c];
+    const e = edges[r][c];
+    const kind = tileKind(e);
+    el.innerHTML = '';
+    el.className = 'cell';
+    el.dataset.edges = edgesToStr(e);
+    el.dataset.kind = kind;
+    el.dataset.rotation = String(rotations[r][c] % 4);
+    if (r === SOURCE.row && c === SOURCE.col) el.classList.add('source');
+    if (lit[r][c]) el.classList.add('lit');
+    if (won) el.classList.add('win');
+
+    // hub always present for multi-arm; bulb for end pieces
+    if (kind === 'end') {
+      const bulb = document.createElement('div');
+      bulb.className = 'bulb';
+      el.appendChild(bulb);
+    } else {
+      const hub = document.createElement('div');
+      hub.className = 'hub';
+      el.appendChild(hub);
+    }
+    for (const d of e) {
+      const arm = document.createElement('div');
+      arm.className = 'pipe arm-' + d.toLowerCase();
+      arm.dataset.dir = d;
+      el.appendChild(arm);
+    }
+  }
+
+  function renderAll() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) renderCell(r, c);
+    }
+    syncState();
+  }
+
+  function recompute() {
+    // BFS from source along matching edges
+    const seen = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+    const q = [[SOURCE.row, SOURCE.col]];
+    seen[SOURCE.row][SOURCE.col] = true;
+    while (q.length) {
+      const [r, c] = q.shift();
+      for (const d of edges[r][c]) {
+        const { dr, dc, opp } = DIRS[d];
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
+        if (!edges[nr][nc].has(opp)) continue;
+        if (!seen[nr][nc]) {
+          seen[nr][nc] = true;
+          q.push([nr, nc]);
+        }
+      }
+    }
+    lit = seen;
+
+    // Win: every tile lit AND every on-board edge is mutually matched (no open ends)
+    let allLit = true;
+    let consistent = true;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (!lit[r][c]) allLit = false;
+        for (const d of edges[r][c]) {
+          const { dr, dc, opp } = DIRS[d];
+          const nr = r + dr;
+          const nc = c + dc;
+          if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) {
+            consistent = false;
+          } else if (!edges[nr][nc].has(opp)) {
+            consistent = false;
+          }
+        }
+      }
+    }
+    won = allLit && consistent;
+  }
+
+  function onClick(r, c) {
+    edges[r][c] = rotateCW(edges[r][c]);
+    rotations[r][c] = (rotations[r][c] + 1) % 4;
+    recompute();
+    renderAll();
+  }
+
+  function syncState() {
+    const tiles = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        tiles.push({
+          row: r,
+          col: c,
+          edges: edgesToStr(edges[r][c]),
+          kind: tileKind(edges[r][c]),
+          rotation: rotations[r][c] % 4,
+          lit: !!lit[r][c],
+          source: r === SOURCE.row && c === SOURCE.col,
+        });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      source: { row: SOURCE.row, col: SOURCE.col },
+      tiles,
+      litCount: tiles.filter((t) => t.lit).length,
+      won,
+      difficulty: 'Medium',
+    };
+  }
+
+  build();
+})();
+</script>
+</body>
+</html>

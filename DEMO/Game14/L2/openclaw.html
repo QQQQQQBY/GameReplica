@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game14-2</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef2f5;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1e2a38;
+  }
+  #app {
+    position: relative;
+    width: 100%;
+    min-height: 100vh;
+  }
+  #title {
+    position: absolute;
+    left: 235px;
+    top: 210px;
+    font-size: 34px;
+    font-weight: 600;
+    color: #1e2a38;
+    margin: 0;
+  }
+  #restart {
+    position: absolute;
+    left: 888px;
+    top: 205px;
+    background: #20364a;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 12px 22px;
+    font-size: 17px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  #restart:hover { background: #294763; }
+
+  #status-panel {
+    position: absolute;
+    left: 785px;
+    top: 265px;
+    padding-left: 22px;
+    border-left: 1px solid #cdd6de;
+    height: 120px;
+  }
+  .label {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: #8896a3;
+    font-weight: 600;
+    margin: 0 0 4px 0;
+  }
+  #status-value {
+    font-size: 30px;
+    font-weight: 700;
+    color: #1e2a38;
+    margin: 0 0 18px 0;
+  }
+  #moves-value {
+    font-size: 26px;
+    font-weight: 700;
+    color: #1e2a38;
+    margin: 0;
+  }
+  #invalid-msg {
+    margin-top: 14px;
+    color: #c0392b;
+    font-size: 14px;
+    min-height: 18px;
+  }
+
+  #jugs {
+    position: absolute;
+    left: 235px;
+    top: 290px;
+  }
+  .jug-wrap {
+    position: absolute;
+    width: 84px;
+  }
+  .jug-cap-label {
+    position: absolute;
+    top: -22px;
+    left: 0;
+    width: 84px;
+    text-align: center;
+    font-size: 13px;
+    color: #6b7885;
+  }
+  .jug {
+    position: absolute;
+    left: 0;
+    width: 84px;
+    background: #f2f6f9;
+    border: 2.5px solid #1e2a38;
+    border-top: none;
+    border-bottom-left-radius: 16px;
+    border-bottom-right-radius: 16px;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .jug.selected {
+    border-color: #d98a1f;
+    box-shadow: 0 0 0 1px #d98a1f;
+  }
+  .jug-water {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    background: #4a7fb5;
+    transition: none;
+  }
+  .jug-amount {
+    position: absolute;
+    top: 6px;
+    left: 0;
+    width: 100%;
+    text-align: center;
+    font-size: 17px;
+    font-weight: 600;
+    color: #1e2a38;
+    z-index: 3;
+  }
+  .tick {
+    position: absolute;
+    left: 0;
+    width: 100%;
+    border-top: 1px solid #dbe3ea;
+    z-index: 1;
+  }
+  .target-line {
+    position: absolute;
+    left: 0;
+    width: 100%;
+    border-top: 2px dashed #d98a1f;
+    z-index: 2;
+  }
+  .target-label {
+    position: absolute;
+    right: 2px;
+    font-size: 12px;
+    color: #d98a1f;
+    font-weight: 600;
+    z-index: 2;
+    transform: translateY(-8px);
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <h1 id="title">Game14-2</h1>
+  <button id="restart">Restart</button>
+
+  <div id="status-panel">
+    <p class="label">STATUS</p>
+    <p id="status-value">Playing</p>
+    <p class="label">MOVES</p>
+    <p id="moves-value">0</p>
+    <p id="invalid-msg"></p>
+  </div>
+
+  <div id="jugs"></div>
+</div>
+
+<script>
+(function () {
+  // Jug definitions: capacity, target (null if none), horizontal position
+  var JUGS = [
+    { name: "Jug 1", cap: 8, target: 4, x: 0 },
+    { name: "Jug 2", cap: 5, target: 4, x: 100 },
+    { name: "Jug 3", cap: 3, target: null, x: 200 }
+  ];
+  var INITIAL = [8, 0, 0];        // starting amounts
+  var MAX_H = 180;                // pixel height for the tallest jug (cap 8)
+  var PX_PER_L = MAX_H / 8;       // vertical pixels per litre (shared scale)
+
+  var state = {
+    caps: JUGS.map(function (j) { return j.cap; }),
+    amounts: INITIAL.slice(),
+    targets: JUGS.map(function (j) { return j.target; }),
+    selected: null,   // index of selected jug or null
+    moves: 0,
+    status: "Playing", // "Playing" | "Solved"
+    won: false,
+    invalid: false
+  };
+
+  var jugsRoot = document.getElementById("jugs");
+  var statusValueEl = document.getElementById("status-value");
+  var movesValueEl = document.getElementById("moves-value");
+  var invalidEl = document.getElementById("invalid-msg");
+  var jugEls = [];
+
+  function buildJugs() {
+    jugsRoot.innerHTML = "";
+    jugEls = [];
+    JUGS.forEach(function (def, i) {
+      var h = def.cap * PX_PER_L;
+
+      var wrap = document.createElement("div");
+      wrap.className = "jug-wrap";
+      wrap.style.left = def.x + "px";
+      wrap.style.top = (MAX_H - h) + "px";
+      wrap.style.height = h + "px";
+
+      var capLabel = document.createElement("div");
+      capLabel.className = "jug-cap-label";
+      capLabel.textContent = def.name + " · " + def.cap + "L";
+      wrap.appendChild(capLabel);
+
+      var jug = document.createElement("div");
+      jug.className = "jug";
+      jug.setAttribute("data-jug-index", String(i));
+      jug.style.height = h + "px";
+      jug.style.top = "0px";
+
+      var water = document.createElement("div");
+      water.className = "jug-water";
+      water.setAttribute("data-role", "water");
+
+      var amount = document.createElement("div");
+      amount.className = "jug-amount";
+      amount.setAttribute("data-role", "amount");
+
+      // tick lines at each litre
+      for (var l = 1; l < def.cap; l++) {
+        var tick = document.createElement("div");
+        tick.className = "tick";
+        tick.style.bottom = (l * PX_PER_L) + "px";
+        jug.appendChild(tick);
+      }
+
+      jug.appendChild(water);
+      jug.appendChild(amount);
+
+      // target marker
+      if (def.target != null) {
+        var tline = document.createElement("div");
+        tline.className = "target-line";
+        tline.style.bottom = (def.target * PX_PER_L) + "px";
+        jug.appendChild(tline);
+
+        var tlabel = document.createElement("div");
+        tlabel.className = "target-label";
+        tlabel.style.bottom = (def.target * PX_PER_L) + "px";
+        tlabel.textContent = String(def.target);
+        jug.appendChild(tlabel);
+      }
+
+      jug.addEventListener("click", function () { onJugClick(i); });
+
+      wrap.appendChild(jug);
+      jugsRoot.appendChild(wrap);
+      jugEls.push({ jug: jug, water: water, amount: amount });
+    });
+  }
+
+  function render() {
+    JUGS.forEach(function (def, i) {
+      var amt = state.amounts[i];
+      var els = jugEls[i];
+      els.water.style.height = (amt * PX_PER_L) + "px";
+      els.amount.textContent = String(amt);
+      if (state.selected === i) {
+        els.jug.classList.add("selected");
+        els.jug.setAttribute("data-selected", "true");
+      } else {
+        els.jug.classList.remove("selected");
+        els.jug.setAttribute("data-selected", "false");
+      }
+      els.jug.setAttribute("data-amount", String(amt));
+    });
+
+    statusValueEl.textContent = state.status;
+    movesValueEl.textContent = String(state.moves);
+    invalidEl.textContent = state.invalid ? "Invalid move" : "";
+
+    updateGlobal();
+  }
+
+  function updateGlobal() {
+    window.__GAME_STATE__ = {
+      caps: state.caps.slice(),
+      amounts: state.amounts.slice(),
+      targets: state.targets.slice(),
+      jugs: JUGS.map(function (def, i) {
+        return {
+          index: i,
+          name: def.name,
+          capacity: def.cap,
+          amount: state.amounts[i],
+          target: def.target,
+          selected: state.selected === i
+        };
+      }),
+      selected: state.selected,
+      moves: state.moves,
+      status: state.status,
+      won: state.won,
+      total: state.amounts.reduce(function (a, b) { return a + b; }, 0)
+    };
+  }
+
+  function checkWin() {
+    // Win: Jug1 == 4 and Jug2 == 4 (both target jugs at their target)
+    var win = true;
+    JUGS.forEach(function (def, i) {
+      if (def.target != null && state.amounts[i] !== def.target) win = false;
+    });
+    if (win) {
+      state.won = true;
+      state.status = "Solved";
+      state.selected = null;
+    }
+  }
+
+  function onJugClick(i) {
+    if (state.won) { return; } // locked after solve
+
+    // clear previous invalid flag on any interaction attempt
+    if (state.selected === null) {
+      // selecting a source: only non-empty jugs can be selected
+      if (state.amounts[i] > 0) {
+        state.selected = i;
+        state.invalid = false;
+      }
+      render();
+      return;
+    }
+
+    // a source is already selected
+    if (state.selected === i) {
+      // clicking the same jug deselects it
+      state.selected = null;
+      state.invalid = false;
+      render();
+      return;
+    }
+
+    // pour from selected -> i
+    var src = state.selected;
+    var dst = i;
+    var space = state.caps[dst] - state.amounts[dst];
+    var pour = Math.min(state.amounts[src], space);
+
+    if (pour <= 0) {
+      // invalid: dest full or src empty
+      state.invalid = true;
+      state.selected = null;
+      render();
+      return;
+    }
+
+    state.amounts[src] -= pour;
+    state.amounts[dst] += pour;
+    state.moves += 1;
+    state.selected = null;
+    state.invalid = false;
+    checkWin();
+    render();
+  }
+
+  function restart() {
+    state.amounts = INITIAL.slice();
+    state.selected = null;
+    state.moves = 0;
+    state.status = "Playing";
+    state.won = false;
+    state.invalid = false;
+    render();
+  }
+
+  document.getElementById("restart").addEventListener("click", restart);
+
+  buildJugs();
+  render();
+})();
+</script>
+</body>
+</html>

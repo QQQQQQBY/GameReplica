@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10-4</title>
+<style>
+  :root{
+    --bg:#f3f4f6; --card:#ffffff; --card-border:#e5e7eb;
+    --bar:#8ea1b8; --pt-stroke:#2b3a4a;
+    --black:#1f2a38; --blue:#2f6fed;
+    --green:#4ade80; --red:#ef4444; --gold:#f5b301; --dest:#93c5fd;
+    --title:#1f2937; --label:#64748b; --value:#1f2937;
+    --btn:#2b3a52; --msg:#dc2626; --sub:#94a3b8; --rowline:#eef2f6;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--title);}
+  .wrap{max-width:1200px;margin:0 auto;padding:24px 32px;}
+  .topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;}
+  .title{font-size:28px;font-weight:700;letter-spacing:.2px;}
+  .restart{background:var(--btn);color:#fff;border:none;border-radius:8px;padding:12px 22px;font-size:15px;font-weight:600;cursor:pointer;}
+  .restart:hover{filter:brightness(1.08);}
+  .layout{display:flex;gap:28px;align-items:flex-start;}
+  .board-card{background:var(--card);border:1px solid var(--card-border);border-radius:16px;padding:28px;flex:0 0 auto;box-shadow:0 1px 2px rgba(0,0,0,.03);}
+  .board{position:relative;}
+  .board svg{position:absolute;left:0;top:0;pointer-events:none;}
+  .point{position:absolute;width:32px;height:32px;border-radius:50%;background:#fff;border:2.5px solid var(--pt-stroke);
+         cursor:pointer;display:block;transition:none;box-sizing:border-box;}
+  .point[data-occupant="black"]{background:var(--black);border-color:var(--black);}
+  .point[data-occupant="blue"]{background:var(--blue);border-color:#1e4fd0;}
+  /* highlight rings */
+  .point.mill{box-shadow:0 0 0 4px var(--green);}
+  .point.removable{box-shadow:0 0 0 4px var(--red);}
+  .point.selected{box-shadow:0 0 0 4px var(--gold);}
+  .point.dest{box-shadow:0 0 0 4px var(--dest);}
+  /* removable takes priority visually over mill when applicable (non-mill pieces only get removable) */
+
+  .panel{flex:1 1 auto;max-width:420px;padding-left:26px;border-left:1px solid #e2e8f0;}
+  .status-label{font-size:12px;font-weight:700;letter-spacing:1.5px;color:var(--sub);text-transform:uppercase;}
+  .status-title{font-size:26px;font-weight:700;margin:6px 0 22px;}
+  .row{display:flex;justify-content:space-between;align-items:center;padding:16px 2px;border-bottom:1px solid var(--rowline);}
+  .row .k{color:var(--label);font-size:15px;}
+  .row .v{color:var(--value);font-weight:700;font-size:15px;}
+  .message{margin-top:20px;color:var(--msg);font-weight:600;font-size:15px;min-height:20px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div class="title">Game10-4</div>
+    <button class="restart" id="restartBtn">Restart</button>
+  </div>
+  <div class="layout">
+    <div class="board-card">
+      <div class="board" id="board"></div>
+    </div>
+    <div class="panel">
+      <div class="status-label">STATUS</div>
+      <div class="status-title" id="statusTitle">Playing</div>
+      <div class="row"><span class="k">Current</span><span class="v" id="v-current">Black</span></div>
+      <div class="row"><span class="k">Phase</span><span class="v" id="v-phase">Placing</span></div>
+      <div class="row"><span class="k">Black to place</span><span class="v" id="v-btp">9</span></div>
+      <div class="row"><span class="k">Blue to place</span><span class="v" id="v-utp">9</span></div>
+      <div class="row"><span class="k">Black pieces</span><span class="v" id="v-bp">0</span></div>
+      <div class="row"><span class="k">Blue pieces</span><span class="v" id="v-up">0</span></div>
+      <div class="row"><span class="k">Can fly</span><span class="v" id="v-fly">Black no / Blue no</span></div>
+      <div class="message" id="message"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  // ---- geometry (7x7 grid) ----
+  var STEP = 82, PAD = 40, DIAM = 32;
+  var SIZE = PAD*2 + 6*STEP; // board layer size
+
+  var POINTS = {
+    o_TL:[0,0], o_TM:[3,0], o_TR:[6,0],
+    o_ML:[0,3], o_MR:[6,3],
+    o_BL:[0,6], o_BM:[3,6], o_BR:[6,6],
+    m_TL:[1,1], m_TM:[3,1], m_TR:[5,1],
+    m_ML:[1,3], m_MR:[5,3],
+    m_BL:[1,5], m_BM:[3,5], m_BR:[5,5],
+    i_TL:[2,2], i_TM:[3,2], i_TR:[4,2],
+    i_ML:[2,3], i_MR:[4,3],
+    i_BL:[2,4], i_BM:[3,4], i_BR:[4,4]
+  };
+  var IDS = Object.keys(POINTS);
+
+  var MILLS = [
+    ['o_TL','o_TM','o_TR'],['o_TR','o_MR','o_BR'],['o_BR','o_BM','o_BL'],['o_BL','o_ML','o_TL'],
+    ['m_TL','m_TM','m_TR'],['m_TR','m_MR','m_BR'],['m_BR','m_BM','m_BL'],['m_BL','m_ML','m_TL'],
+    ['i_TL','i_TM','i_TR'],['i_TR','i_MR','i_BR'],['i_BR','i_BM','i_BL'],['i_BL','i_ML','i_TL'],
+    ['o_TM','m_TM','i_TM'],['o_MR','m_MR','i_MR'],['o_BM','m_BM','i_BM'],['o_ML','m_ML','i_ML']
+  ];
+
+  // adjacency = consecutive pairs within each mill line
+  var ADJ = {}; IDS.forEach(function(id){ ADJ[id] = {}; });
+  var EDGES = [];
+  function addEdge(a,b){
+    if(!ADJ[a][b]){ ADJ[a][b]=true; ADJ[b][a]=true; EDGES.push([a,b]); }
+  }
+  MILLS.forEach(function(m){ addEdge(m[0],m[1]); addEdge(m[1],m[2]); });
+
+  function px(col){ return PAD + col*STEP; }
+  function py(row){ return PAD + row*STEP; }
+
+  // ---- state ----
+  var G;
+  function freshState(){
+    var board = {}; IDS.forEach(function(id){ board[id]=null; });
+    return {
+      phase:'placing',          // placing | moving | removing
+      resumePhase:'placing',    // phase to resume after a removal
+      current:'black',
+      toPlace:{black:9, blue:9},
+      board:board,
+      selected:null,
+      message:'',
+      status:'Playing',
+      gameOver:false,
+      winner:null
+    };
+  }
+
+  function opp(c){ return c==='black'?'blue':'black'; }
+  function cap(c){ return c.charAt(0).toUpperCase()+c.slice(1); }
+  function count(c){ var n=0; IDS.forEach(function(id){ if(G.board[id]===c)n++; }); return n; }
+
+  function fullMillLines(color){
+    var res=[];
+    MILLS.forEach(function(m){
+      if(G.board[m[0]]===color && G.board[m[1]]===color && G.board[m[2]]===color) res.push(m);
+    });
+    return res;
+  }
+  function hasMill(color){ return fullMillLines(color).length>0; }
+  function inMill(id){
+    var color=G.board[id]; if(!color) return false;
+    return fullMillLines(color).some(function(m){ return m.indexOf(id)>=0; });
+  }
+  // removable opponent pieces: those not in a mill; if all are in mills -> all removable
+  function removableSet(byColor){
+    var target = opp(byColor);
+    var pieces = IDS.filter(function(id){ return G.board[id]===target; });
+    var free = pieces.filter(function(id){ return !inMill(id); });
+    return free.length>0 ? free : pieces;
+  }
+
+  function emptyPoints(){ return IDS.filter(function(id){ return !G.board[id]; }); }
+
+  function legalDestinations(id){
+    var color=G.board[id];
+    if(count(color)===3){ return emptyPoints(); } // flying
+    return Object.keys(ADJ[id]).filter(function(n){ return !G.board[n]; });
+  }
+  function hasAnyMove(color){
+    if(count(color)===3){ return emptyPoints().length>0; }
+    return IDS.some(function(id){
+      return G.board[id]===color && Object.keys(ADJ[id]).some(function(n){ return !G.board[n]; });
+    });
+  }
+
+  // ---- turn resolution ----
+  function afterAction(mover){
+    // called after a successful placement or move by `mover`
+    if(hasMill(mover)){
+      G.resumePhase = (G.toPlace.black===0 && G.toPlace.blue===0) ? 'moving' : 'placing';
+      G.phase='removing';
+      G.current=mover;
+      G.message = cap(mover)+' made a mill. Remove one '+cap(opp(mover))+' piece.';
+      return;
+    }
+    endTurn(mover);
+  }
+
+  function endTurn(mover){
+    G.current = opp(mover);
+    G.selected=null;
+    // phase transition placing -> moving
+    if(G.toPlace.black===0 && G.toPlace.blue===0){
+      G.phase='moving';
+    } else {
+      G.phase='placing';
+    }
+    checkEnd();
+  }
+
+  function checkEnd(){
+    // win conditions only apply once placement is over (moving phase reachable)
+    if(G.toPlace.black===0 && G.toPlace.blue===0){
+      if(count('black')<3){ endGame('blue','Black has fewer than 3 pieces'); return; }
+      if(count('blue')<3){ endGame('black','Blue has fewer than 3 pieces'); return; }
+      // no legal moves for the player to move -> they lose (inferred)
+      if(!hasAnyMove(G.current)){
+        endGame(opp(G.current), cap(G.current)+' has no legal moves'); return;
+      }
+    }
+  }
+
+  function endGame(winner, reason){
+    G.gameOver=true; G.winner=winner;
+    G.status = cap(winner)+' Wins';
+    G.phase = (G.toPlace.black===0&&G.toPlace.blue===0)?'moving':'placing';
+    G.message = reason;
+    G.selected=null;
+  }
+
+  // ---- click handling ----
+  function onPointClick(id){
+    if(G.gameOver) return;
+
+    if(G.phase==='removing'){
+      var rem = removableSet(G.current);
+      if(rem.indexOf(id)>=0){
+        var removed = G.board[id];
+        G.board[id]=null;
+        // removal completes the mover's turn
+        var mover=G.current;
+        endTurn(mover);
+        if(!G.gameOver) G.message='';
+        render(); return;
+      } else {
+        G.message='Illegal removal';
+        render(); return;
+      }
+    }
+
+    if(G.phase==='placing'){
+      if(G.board[id]) { return; } // occupied -> no-op
+      if(G.toPlace[G.current]<=0) return;
+      G.board[id]=G.current;
+      G.toPlace[G.current]--;
+      G.message='';
+      afterAction(G.current);
+      render(); return;
+    }
+
+    if(G.phase==='moving'){
+      if(G.selected===null){
+        if(G.board[id]===G.current){
+          G.selected=id; G.message='';
+        } else {
+          G.message='Select your own piece';
+        }
+        render(); return;
+      } else {
+        if(id===G.selected){ G.selected=null; render(); return; } // deselect
+        if(G.board[id]===G.current){ G.selected=id; render(); return; } // reselect
+        // attempt move
+        var dests=legalDestinations(G.selected);
+        if(dests.indexOf(id)>=0 && !G.board[id]){
+          G.board[id]=G.current;
+          G.board[G.selected]=null;
+          G.selected=null;
+          G.message='';
+          afterAction(G.current);
+          render(); return;
+        } else {
+          // invalid destination -> ignore
+          render(); return;
+        }
+      }
+    }
+  }
+
+  // ---- rendering ----
+  var boardEl=document.getElementById('board');
+  var pointEls={};
+  function buildBoard(){
+    boardEl.style.width=SIZE+'px';
+    boardEl.style.height=SIZE+'px';
+    // svg connectors (decorative)
+    var svgns='http://www.w3.org/2000/svg';
+    var svg=document.createElementNS(svgns,'svg');
+    svg.setAttribute('width',SIZE); svg.setAttribute('height',SIZE);
+    EDGES.forEach(function(e){
+      var a=POINTS[e[0]], b=POINTS[e[1]];
+      var line=document.createElementNS(svgns,'line');
+      line.setAttribute('x1',px(a[0])); line.setAttribute('y1',py(a[1]));
+      line.setAttribute('x2',px(b[0])); line.setAttribute('y2',py(b[1]));
+      line.setAttribute('stroke','#8ea1b8');
+      line.setAttribute('stroke-width','13');
+      line.setAttribute('stroke-linecap','round');
+      svg.appendChild(line);
+    });
+    boardEl.appendChild(svg);
+    // points
+    IDS.forEach(function(id){
+      var c=POINTS[id];
+      var d=document.createElement('div');
+      d.className='point';
+      d.style.left=(px(c[0])-DIAM/2)+'px';
+      d.style.top=(py(c[1])-DIAM/2)+'px';
+      d.setAttribute('data-id',id);
+      d.setAttribute('data-col',c[0]);
+      d.setAttribute('data-row',c[1]);
+      d.addEventListener('click',function(){ onPointClick(id); });
+      boardEl.appendChild(d);
+      pointEls[id]=d;
+    });
+  }
+
+  function render(){
+    var rem = (G.phase==='removing') ? removableSet(G.current) : [];
+    var dests = (G.phase==='moving' && G.selected!==null) ? legalDestinations(G.selected) : [];
+    IDS.forEach(function(id){
+      var el=pointEls[id];
+      var occ=G.board[id];
+      el.setAttribute('data-occupant', occ?occ:'empty');
+      var cls='point';
+      var isRemovable = rem.indexOf(id)>=0;
+      var isMill = occ && inMill(id);
+      if(isRemovable){ cls+=' removable'; }
+      else if(isMill){ cls+=' mill'; }
+      if(G.selected===id){ cls+=' selected'; }
+      if(dests.indexOf(id)>=0){ cls+=' dest'; }
+      el.className=cls;
+      el.setAttribute('data-inmill', isMill?'true':'false');
+    });
+
+    document.getElementById('statusTitle').textContent=G.status;
+    document.getElementById('v-current').textContent=cap(G.current);
+    var phaseLabel = G.phase.charAt(0).toUpperCase()+G.phase.slice(1);
+    document.getElementById('v-phase').textContent=phaseLabel;
+    document.getElementById('v-btp').textContent=G.toPlace.black;
+    document.getElementById('v-utp').textContent=G.toPlace.blue;
+    document.getElementById('v-bp').textContent=count('black');
+    document.getElementById('v-up').textContent=count('blue');
+    var placedDone = (G.toPlace.black===0 && G.toPlace.blue===0);
+    var flyB = (placedDone && count('black')===3)?'yes':'no';
+    var flyU = (placedDone && count('blue')===3)?'yes':'no';
+    document.getElementById('v-fly').textContent='Black '+flyB+' / Blue '+flyU;
+    document.getElementById('message').textContent=G.message||'';
+
+    updateGlobalState();
+  }
+
+  function updateGlobalState(){
+    var pts = IDS.map(function(id){
+      var c=POINTS[id];
+      return { id:id, col:c[0], row:c[1], occupant:G.board[id], inMill: G.board[id]?inMill(id):false };
+    });
+    window.__GAME_STATE__ = {
+      rows:7, cols:7,
+      title:'Game10-4',
+      phase:G.phase,
+      status:G.status,
+      current:G.current,
+      gameOver:G.gameOver,
+      winner:G.winner,
+      toPlace:{black:G.toPlace.black, blue:G.toPlace.blue},
+      blackPieces:count('black'),
+      bluePieces:count('blue'),
+      canFly:{ black: (G.toPlace.black===0&&G.toPlace.blue===0&&count('black')===3), blue: (G.toPlace.black===0&&G.toPlace.blue===0&&count('blue')===3) },
+      selected:G.selected,
+      message:G.message||'',
+      points:pts,
+      blackPositions: pts.filter(function(p){return p.occupant==='black';}).map(function(p){return {col:p.col,row:p.row};}),
+      bluePositions: pts.filter(function(p){return p.occupant==='blue';}).map(function(p){return {col:p.col,row:p.row};}),
+      mills:MILLS
+    };
+  }
+
+  function reset(){ G=freshState(); render(); }
+
+  document.getElementById('restartBtn').addEventListener('click', reset);
+
+  buildBoard();
+  reset();
+})();
+</script>
+</body>
+</html>

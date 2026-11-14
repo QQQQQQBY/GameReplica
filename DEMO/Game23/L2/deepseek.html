@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Pixel Art Replica</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: #f0efe7;
+  font-family: monospace;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 100vh;
+  user-select: none;
+}
+.toolbar {
+  background: #e0ddd5;
+  width: 100%;
+  padding: 4px 8px;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #999;
+}
+.toolbar button {
+  background: #ccc;
+  border: 1px solid #888;
+  padding: 4px 10px;
+  cursor: pointer;
+  font-family: monospace;
+  font-size: 13px;
+}
+.toolbar button.active { background: #aaf; border-color: #44f; }
+.toolbar button:hover { background: #ddd; }
+.toolbar .sep { width: 1px; height: 24px; background: #999; margin: 0 4px; }
+.toolbar span { font-size: 13px; color: #333; }
+
+.main-area {
+  display: flex;
+  gap: 24px;
+  padding: 16px;
+  align-items: flex-start;
+}
+.left-panel, .right-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.left-panel h3, .right-panel h3 {
+  font-size: 14px; margin-bottom: 4px; color: #555;
+}
+#ref-canvas, #draw-canvas {
+  image-rendering: pixelated;
+  border: 1px solid #888;
+}
+#draw-canvas { cursor: crosshair; }
+
+.palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 8px;
+  background: #e0ddd5;
+  border: 1px solid #999;
+  border-radius: 4px;
+  margin-top: 8px;
+  max-width: 320px;
+  justify-content: center;
+}
+.palette-swatch {
+  width: 24px; height: 24px;
+  border: 1px solid #666;
+  cursor: pointer;
+}
+.palette-swatch:hover { border-color: #000; }
+.palette-swatch.selected { border-color: #fff; outline: 2px solid #44f; }
+
+.status-bar {
+  width: 100%;
+  padding: 4px 12px;
+  background: #e0ddd5;
+  border-top: 1px solid #999;
+  font-size: 13px;
+  display: flex;
+  gap: 24px;
+  color: #333;
+}
+</style>
+</head>
+<body>
+<div class="toolbar" id="toolbar">
+  <button data-tool="pencil" class="active" title="Pencil (P)">&#9998; Pencil</button>
+  <button data-tool="eraser" title="Eraser (E)">&#128466; Eraser</button>
+  <button data-tool="fill" title="Fill (F)">&#128424; Fill</button>
+  <span class="sep"></span>
+  <button id="btn-undo" title="Undo (Ctrl+Z)">&#8617; Undo</button>
+  <button id="btn-redo" title="Redo (Ctrl+Y)">&#8618; Redo</button>
+  <span class="sep"></span>
+  <button id="btn-clear" title="Clear Canvas">&#128465; Clear</button>
+  <span class="sep"></span>
+  <span id="cursor-pos">Cursor: (0,0)</span>
+</div>
+<div class="main-area">
+  <div class="left-panel">
+    <h3>Reference</h3>
+    <canvas id="ref-canvas" width="320" height="320"></canvas>
+  </div>
+  <div class="right-panel">
+    <h3>Canvas</h3>
+    <canvas id="draw-canvas" width="320" height="320"></canvas>
+    <div class="palette" id="palette"></div>
+  </div>
+</div>
+<div class="status-bar">
+  <span id="status-tool">Tool: Pencil</span>
+  <span id="status-color">Color: #000000</span>
+  <span id="status-pixels">Pixels placed: 0</span>
+</div>
+<script>
+const COLS = 32, ROWS = 32;
+const CELL_SIZE = 10;
+
+const COLORS = [
+  '#000000','#FFFFFF','#FF0000','#00FF00','#0000FF',
+  '#FFFF00','#FF00FF','#00FFFF','#808080','#800000',
+  '#008000','#000080','#808000','#800080','#008080','#C0C0C0'
+];
+const COLOR_NAMES = [
+  'black','white','red','green','blue',
+  'yellow','magenta','cyan','gray','maroon',
+  'darkgreen','navy','olive','purple','teal','silver'
+];
+
+const refGrid = [];
+for (let r = 0; r < ROWS; r++) {
+  refGrid[r] = [];
+  for (let c = 0; c < COLS; c++) {
+    refGrid[r][c] = ((c * 3 + r * 7) % COLORS.length);
+  }
+}
+
+const canvasGrid = [];
+for (let r = 0; r < ROWS; r++) {
+  canvasGrid[r] = [];
+  for (let c = 0; c < COLS; c++) {
+    canvasGrid[r][c] = 0;
+  }
+}
+
+let cursorRow = 0, cursorCol = 0;
+let currentTool = 'pencil';
+let currentColor = 2;
+const undoStack = [], redoStack = [];
+const MAX_UNDO = 100;
+let pixelsPlaced = 0;
+
+const refCanvas = document.getElementById('ref-canvas');
+const refCtx = refCanvas.getContext('2d');
+const drawCanvas = document.getElementById('draw-canvas');
+const drawCtx = drawCanvas.getContext('2d');
+const paletteEl = document.getElementById('palette');
+const cursorPosEl = document.getElementById('cursor-pos');
+const statusToolEl = document.getElementById('status-tool');
+const statusColorEl = document.getElementById('status-color');
+const statusPixelsEl = document.getElementById('status-pixels');
+
+function renderRef() {
+  refCtx.fillStyle = '#f0efe7';
+  refCtx.fillRect(0, 0, refCanvas.width, refCanvas.height);
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      refCtx.fillStyle = COLORS[refGrid[r][c]];
+      refCtx.fillRect(c * CELL_SIZE + 1, r * CELL_SIZE + 1, CELL_SIZE - 2, CELL_SIZE - 2);
+    }
+  }
+  refCtx.strokeStyle = '#000'; refCtx.lineWidth = 1;
+  for (let r = 0; r <= ROWS; r++) {
+    refCtx.beginPath();
+    refCtx.moveTo(0, r * CELL_SIZE + 0.5);
+    refCtx.lineTo(COLS * CELL_SIZE, r * CELL_SIZE + 0.5);
+    refCtx.stroke();
+  }
+  for (let c = 0; c <= COLS; c++) {
+    refCtx.beginPath();
+    refCtx.moveTo(c * CELL_SIZE + 0.5, 0);
+    refCtx.lineTo(c * CELL_SIZE + 0.5, ROWS * CELL_SIZE);
+    refCtx.stroke();
+  }
+}
+
+function renderCanvas() {
+  drawCtx.fillStyle = '#f0efe7';
+  drawCtx.fillRect(0, 0, drawCanvas.width, drawCanvas.height);
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      drawCtx.fillStyle = COLORS[canvasGrid[r][c]];
+      drawCtx.fillRect(c * CELL_SIZE + 1, r * CELL_SIZE + 1, CELL_SIZE - 2, CELL_SIZE - 2);
+    }
+  }
+  drawCtx.strokeStyle = '#000'; drawCtx.lineWidth = 1;
+  for (let r = 0; r <= ROWS; r++) {
+    drawCtx.beginPath();
+    drawCtx.moveTo(0, r * CELL_SIZE + 0.5);
+    drawCtx.lineTo(COLS * CELL_SIZE, r * CELL_SIZE + 0.5);
+    drawCtx.stroke();
+  }
+  for (let c = 0; c <= COLS; c++) {
+    drawCtx.beginPath();
+    drawCtx.moveTo(c * CELL_SIZE + 0.5, 0);
+    drawCtx.lineTo(c * CELL_SIZE + 0.5, ROWS * CELL_SIZE);
+    drawCtx.stroke();
+  }
+  drawCtx.strokeStyle = '#44f'; drawCtx.lineWidth = 2;
+  drawCtx.strokeRect(cursorCol * CELL_SIZE, cursorRow * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+}
+
+function renderPalette() {
+  paletteEl.innerHTML = '';
+  COLORS.forEach((color, i) => {
+    const swatch = document.createElement('div');
+    swatch.className = 'palette-swatch' + (i === currentColor ? ' selected' : '');
+    swatch.style.backgroundColor = color;
+    swatch.title = COLOR_NAMES[i];
+    swatch.addEventListener('click', () => {
+      currentColor = i; currentTool = 'pencil';
+      updateToolbar(); renderPalette(); updateStatus(); updateGameState();
+    });
+    paletteEl.appendChild(swatch);
+  });
+}
+
+function updateToolbar() {
+  document.querySelectorAll('.toolbar button[data-tool]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tool === currentTool);
+  });
+}
+
+function updateStatus() {
+  cursorPosEl.textContent = 'Cursor: (' + cursorCol + ',' + cursorRow + ')';
+  statusToolEl.textContent = 'Tool: ' + currentTool.charAt(0).toUpperCase() + currentTool.slice(1);
+  statusColorEl.textContent = 'Color: ' + COLORS[currentColor] + ' (' + COLOR_NAMES[currentColor] + ')';
+  statusPixelsEl.textContent = 'Pixels placed: ' + pixelsPlaced;
+}
+
+function updateGameState() {
+  window.__GAME_STATE__ = {
+    rows: ROWS, cols: COLS,
+    cursor: { row: cursorRow, col: cursorCol },
+    tool: currentTool,
+    currentColor: currentColor,
+    currentColorName: COLOR_NAMES[currentColor],
+    currentColorHex: COLORS[currentColor],
+    pixelsPlaced: pixelsPlaced,
+    canvas: canvasGrid.map(row => row.map(c => ({ colorIndex: c, colorHex: COLORS[c], colorName: COLOR_NAMES[c] }))),
+    reference: refGrid.map(row => row.map(c => ({ colorIndex: c, colorHex: COLORS[c], colorName: COLOR_NAMES[c] })))
+  };
+}
+
+function pushUndo() {
+  const snapshot = canvasGrid.map(row => [...row]);
+  undoStack.push({ grid: snapshot, pixelsPlaced: pixelsPlaced });
+  if (undoStack.length > MAX_UNDO) undoStack.shift();
+  redoStack.length = 0;
+}
+
+function drawPixel(row, col) {
+  if (row < 0 || row >= ROWS || col < 0 || col >= COLS) return;
+  if (currentTool === 'pencil') {
+    if (canvasGrid[row][col] !== currentColor) {
+      pushUndo(); canvasGrid[row][col] = currentColor; pixelsPlaced++;
+    }
+  } else if (currentTool === 'eraser') {
+    if (canvasGrid[row][col] !== 0) {
+      pushUndo(); canvasGrid[row][col] = 0; pixelsPlaced++;
+    }
+  }
+}
+
+function floodFill(row, col) {
+  if (row < 0 || row >= ROWS || col < 0 || col >= COLS) return;
+  const targetColor = canvasGrid[row][col];
+  if (targetColor === currentColor) return;
+  pushUndo();
+  const stack = [[row, col]];
+  let count = 0;
+  while (stack.length > 0) {
+    const [r, c] = stack.pop();
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) continue;
+    if (canvasGrid[r][c] !== targetColor) continue;
+    canvasGrid[r][c] = currentColor; count++;
+    stack.push([r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]);
+  }
+  pixelsPlaced += count;
+  renderCanvas(); updateStatus(); updateGameState();
+}
+
+function undo() {
+  if (undoStack.length === 0) return;
+  redoStack.push({ grid: canvasGrid.map(row => [...row]), pixelsPlaced: pixelsPlaced });
+  const snapshot = undoStack.pop();
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) canvasGrid[r][c] = snapshot.grid[r][c];
+  pixelsPlaced = snapshot.pixelsPlaced;
+  renderCanvas(); updateStatus(); updateGameState();
+}
+
+function redo() {
+  if (redoStack.length === 0) return;
+  undoStack.push({ grid: canvasGrid.map(row => [...row]), pixelsPlaced: pixelsPlaced });
+  const snapshot = redoStack.pop();
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) canvasGrid[r][c] = snapshot.grid[r][c];
+  pixelsPlaced = snapshot.pixelsPlaced;
+  renderCanvas(); updateStatus(); updateGameState();
+}
+
+function clearCanvas() {
+  pushUndo();
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) canvasGrid[r][c] = 0;
+  pixelsPlaced = 0;
+  renderCanvas(); updateStatus(); updateGameState();
+}
+
+drawCanvas.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  const rect = drawCanvas.getBoundingClientRect();
+  const scaleX = drawCanvas.width / rect.width;
+  const scaleY = drawCanvas.height / rect.height;
+  const col = Math.floor((e.clientX - rect.left) * scaleX / CELL_SIZE);
+  const row = Math.floor((e.clientY - rect.top) * scaleY / CELL_SIZE);
+  if (row >= 0 && row < ROWS && col >= 0 && col < COLS) {
+    cursorRow = row; cursorCol = col;
+    if (currentTool === 'fill') { floodFill(row, col); }
+    else { pushUndo(); canvasGrid[row][col] = (currentTool === 'eraser') ? 0 : currentColor; pixelsPlaced++; }
+    renderCanvas(); updateStatus(); updateGameState();
+  }
+});
+
+drawCanvas.addEventListener('mousemove', (e) => {
+  const rect = drawCanvas.getBoundingClientRect();
+  const scaleX = drawCanvas.width / rect.width;
+  const scaleY = drawCanvas.height / rect.height;
+  const col = Math.floor((e.clientX - rect.left) * scaleX / CELL_SIZE);
+  const row = Math.floor((e.clientY - rect.top) * scaleY / CELL_SIZE);
+  if (row >= 0 && row < ROWS && col >= 0 && col < COLS && (cursorRow !== row || cursorCol !== col)) {
+    cursorRow = row; cursorCol = col;
+    renderCanvas(); updateStatus(); updateGameState();
+  }
+});
+
+drawCanvas.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  const rect = drawCanvas.getBoundingClientRect();
+  const scaleX = drawCanvas.width / rect.width;
+  const scaleY = drawCanvas.height / rect.height;
+  const col = Math.floor((e.clientX - rect.left) * scaleX / CELL_SIZE);
+  const row = Math.floor((e.clientY - rect.top) * scaleY / CELL_SIZE);
+  if (row >= 0 && row < ROWS && col >= 0 && col < COLS) {
+    pushUndo(); canvasGrid[row][col] = 0; pixelsPlaced++;
+    renderCanvas(); updateStatus(); updateGameState();
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  switch (e.key) {
+    case 'ArrowUp': e.preventDefault(); if (cursorRow > 0) cursorRow--; break;
+    case 'ArrowDown': e.preventDefault(); if (cursorRow < ROWS - 1) cursorRow++; break;
+    case 'ArrowLeft': e.preventDefault(); if (cursorCol > 0) cursorCol--; break;
+    case 'ArrowRight': e.preventDefault(); if (cursorCol < COLS - 1) cursorCol++; break;
+    case 'Enter': case ' ': e.preventDefault(); drawPixel(cursorRow, cursorCol); break;
+    case 'p': case 'P': currentTool = 'pencil'; updateToolbar(); updateStatus(); updateGameState(); return;
+    case 'e': case 'E': currentTool = 'eraser'; updateToolbar(); updateStatus(); updateGameState(); return;
+    case 'f': case 'F': currentTool = 'fill'; updateToolbar(); updateStatus(); updateGameState(); return;
+    case 'z': case 'Z': if (e.ctrlKey || e.metaKey) { e.preventDefault(); undo(); return; } break;
+    case 'y': case 'Y': if (e.ctrlKey || e.metaKey) { e.preventDefault(); redo(); return; } break;
+  }
+  renderCanvas(); updateStatus(); updateGameState();
+});
+
+document.querySelectorAll('.toolbar button[data-tool]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    currentTool = btn.dataset.tool;
+    updateToolbar(); updateStatus(); updateGameState();
+  });
+});
+document.getElementById('btn-undo').addEventListener('click', undo);
+document.getElementById('btn-redo').addEventListener('click', redo);
+document.getElementById('btn-clear').addEventListener('click', clearCanvas);
+
+renderRef(); renderCanvas(); renderPalette(); updateToolbar(); updateStatus(); updateGameState();
+</script>
+</body>
+</html>

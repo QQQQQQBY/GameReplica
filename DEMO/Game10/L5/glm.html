@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Flow Connect</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:1280px; height:720px; overflow:hidden; background:#f5eaea; font-family:'Trebuchet MS','Segoe UI',Arial,sans-serif; }
+  #app { position:relative; width:1280px; height:720px; }
+
+  /* ---- Header bar ---- */
+  #header { position:absolute; left:0; top:25px; width:1280px; height:20px; background:#000; }
+  #title { position:absolute; left:585px; top:27px; width:345px; height:16px; display:flex; align-items:flex-end; }
+  .tchar { display:inline-block; width:9px; height:14px; margin-right:1px; }
+  #pinkblock { position:absolute; left:960px; top:25px; width:170px; height:20px; background:#ff83cc; }
+  #redblock { position:absolute; left:1130px; top:25px; width:150px; height:20px; background:#900000; }
+
+  /* ---- Left panel (timeline) ---- */
+  #leftpanel { position:absolute; left:0; top:45px; width:460px; height:560px; background:#f5eaea; overflow:hidden; }
+  .ldiv { position:absolute; left:0; height:2px; width:460px; background:#000; }
+  .lmark { position:absolute; left:360px; width:7px; height:7px; background:#000; transform:translateY(-50%); }
+
+  /* ---- Board ---- */
+  #boardwrap { position:absolute; left:456px; top:115px; width:372px; height:358px; background:#fff4f4; border:1px solid #000; }
+  #board { position:absolute; left:0; top:0; width:372px; height:358px; }
+  /* grid lines */
+  .vline { position:absolute; top:0; width:1px; height:358px; background:#000; }
+  .hline { position:absolute; left:0; height:1px; width:372px; background:#000; }
+  /* nodes (diamonds) */
+  .node { position:absolute; width:8px; height:8px; transform:translate(-50%,-50%) rotate(45deg); background:#000; cursor:pointer; z-index:5; }
+  .node .core { position:absolute; left:1px; top:1px; width:6px; height:6px; background:#232323; }
+  /* paths (colored segments) */
+  .seg { position:absolute; z-index:2; }
+  .hseg { height:24px; transform:translateY(-50%); }
+  .vseg { width:24px; transform:translateX(-50%); }
+  /* endpoint colored node */
+  .ep { position:absolute; width:10px; height:10px; transform:translate(-50%,-50%) rotate(45deg); z-index:6; border:1px solid #000; }
+
+  /* colors */
+  .cB { background:#1a64c5; } .cR { background:#900000; } .cY { background:#f0e050; }
+  .cO { background:#ff6400; } .cP { background:#ff1ccc; } .cG { background:#60d070; }
+  .cp { background:#ff83cc; }
+
+  /* ---- Right panel (sections) ---- */
+  #rightpanel { position:absolute; left:895px; top:95px; width:385px; height:515px; background:#f5eaea; overflow:hidden; }
+  .rbar { position:absolute; left:0; width:385px; }
+  .rmarker { position:absolute; left:0; width:14px; height:14px; transform:translateY(-50%); }
+
+  /* ---- Bottom bar ---- */
+  #bottom { position:absolute; left:0; top:605px; width:1280px; height:75px; background:#000; }
+  #bottomtxt { position:absolute; left:950px; top:620px; color:#f0e050; font-weight:bold; font-size:13px; letter-spacing:2px; }
+  #btmshape { position:absolute; left:920px; top:612px; width:200px; height:50px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="header"></div>
+  <div id="title"></div>
+  <div id="pinkblock"></div>
+  <div id="redblock"></div>
+
+  <div id="leftpanel"></div>
+
+  <div id="boardwrap">
+    <div id="board"></div>
+  </div>
+
+  <div id="rightpanel"></div>
+
+  <div id="bottom"></div>
+  <div id="btmshape"></div>
+  <div id="bottomtxt">FLOW</div>
+</div>
+
+<script>
+(function(){
+  // ---- Geometry (from observation) ----
+  // global node positions: x=486..826, y=131..471; board origin 456,115
+  var STEP = 34;
+  var NC = 11, NR = 11;
+  var nodeX = [], nodeY = [];
+  for (var i=0;i<NC;i++) nodeX.push(486 - 456 + i*STEP);  // local x = 30 + i*34
+  for (var j=0;j<NR;j++) nodeY.push(131 - 115 + j*STEP); // local y = 16 + j*34
+
+  var COLORS = {B:'#1a64c5',R:'#900000',Y:'#f0e050',O:'#ff6400',P:'#ff1ccc',G:'#60d070',p:'#ff83cc'};
+
+  // ---- Game state ----
+  // segments: key "r,c,dir" -> color ; dir H = horizontal segment occupying cell (r,c) (between node (r,c) and (r,c+1))
+  // dir V = vertical segment in cell (r,c) (between node (r,c) and (r+1,c))
+  var segments = {};
+  var endpoints = {};
+  var moves = 0;
+  var won = false;
+
+  function setSeg(r,c,dir,col){ segments[r+','+c+','+dir]=col; }
+  function getSeg(r,c,dir){ return segments[r+','+c+','+dir]; }
+  function setEP(r,c,col){ endpoints[r+','+c]=col; }
+  function getEP(r,c){ return endpoints[r+','+c]; }
+
+  // Initial observed configuration - reconstruction of the visible board
+  // Top pink path spans x588-826 (c=3..9 horizontal segments on row 0)
+  // and a large pink fill area y~98-162 (rows 0-1)
+  function initState(){
+    segments={}; endpoints={};
+    // Top horizontal pink path: row 0 cells c=3..9 (x588-826)
+    for (var c=3;c<=9;c++) setSeg(0,c,'H','p');
+    // Pink fill rows 1 (and 0 already) cells c=3..9
+    for (var c2=3;c2<=9;c2++){ setSeg(1,c2,'H','p'); }
+    // Blue endpoint at node (0,2) x=554 (observed B##)
+    setEP(0,2,'B');
+    // Blue path segments scattered
+    setSeg(9,0,'H','B');
+    setSeg(7,0,'V','B'); setSeg(8,0,'V','B');
+    // Yellow path right side rows 8-9 c=6..9
+    for (var c5=6;c5<=9;c5++){ setSeg(8,c5,'H','Y'); setSeg(9,c5,'H','Y'); }
+    // Pink path row 4 c=6..9
+    for (var c6=6;c6<=9;c6++) setSeg(4,c6,'H','p');
+    // Blue path row 4 c=1..2
+    setSeg(4,1,'H','B'); setSeg(4,2,'H','B');
+    // endpoints
+    setEP(0,2,'B'); setEP(3,4,'O'); setEP(3,9,'Y'); setEP(6,0,'B'); setEP(7,10,'B');
+    setEP(8,8,'p'); setEP(9,1,'p'); setEP(10,8,'B'); setEP(10,9,'B');
+    setEP(4,6,'Y'); setEP(4,9,'Y');
+  }
+  initState();
+
+  // ---- DOM build ----
+  var board = document.getElementById('board');
+
+  function buildGrid(){
+    for (var i=0;i<NC;i++){
+      var v=document.createElement('div'); v.className='vline';
+      v.style.left=(nodeX[i]-1)+'px'; board.appendChild(v);
+    }
+    for (var j=0;j<NR;j++){
+      var h=document.createElement('div'); h.className='hline';
+      h.style.top=(nodeY[j]-1)+'px'; board.appendChild(h);
+    }
+    var b=document.createElement('div'); b.style.cssText='position:absolute;left:0;top:0;width:372px;height:358px;border:1px solid #000;'; board.appendChild(b);
+  }
+
+  function clearDynamic(){
+    var olds=board.querySelectorAll('.seg,.ep');
+    for (var i=0;i<olds.length;i++) olds[i].remove();
+  }
+
+  function renderSegments(){
+    clearDynamic();
+    for (var k in segments){
+      var parts=k.split(','); var r=+parts[0],c=+parts[1],dir=parts[2];
+      var col=segments[k];
+      var s=document.createElement('div');
+      s.className='seg '+(dir=='H'?'hseg':'vseg')+' c'+col;
+      s.setAttribute('data-r',r); s.setAttribute('data-c',c); s.setAttribute('data-dir',dir);
+      if(dir=='H'){
+        s.style.left=(nodeX[c]-4)+'px'; s.style.top=nodeY[r]+'px';
+        s.style.width=(STEP+8)+'px';
+      } else {
+        s.style.top=(nodeY[r]-4)+'px'; s.style.left=nodeX[c]+'px';
+        s.style.height=(STEP+8)+'px';
+      }
+      board.appendChild(s);
+    }
+    for (var k2 in endpoints){
+      var pp=k2.split(','); var er=+pp[0],ec=+pp[1];
+      var col2=endpoints[k2];
+      var e=document.createElement('div');
+      e.className='ep c'+col2;
+      e.style.left=nodeX[ec]+'px'; e.style.top=nodeY[er]+'px';
+      e.setAttribute('data-r',er); e.setAttribute('data-c',ec);
+      board.appendChild(e);
+    }
+  }
+
+  function buildNodes(){
+    for (var r=0;r<NR;r++){
+      for (var c=0;c<NC;c++){
+        var n=document.createElement('div');
+        n.className='node';
+        n.style.left=nodeX[c]+'px'; n.style.top=nodeY[r]+'px';
+        n.setAttribute('data-r',r); n.setAttribute('data-c',c);
+        var core=document.createElement('div'); core.className='core'; n.appendChild(core);
+        board.appendChild(n);
+      }
+    }
+  }
+
+  buildGrid();
+  buildNodes();
+  renderSegments();
+
+  // ---- Interaction: click a node toggles adjacent segments ----
+  board.addEventListener('click', function(ev){
+    if(won) return;
+    var t=ev.target.closest('.node');
+    if(!t) return;
+    var r=+t.getAttribute('data-r'), c=+t.getAttribute('data-c');
+    var hk=r+','+c+',H';
+    var vk=r+','+c+',V';
+    if(segments[hk]){ delete segments[hk]; }
+    else if(segments[vk]){ delete segments[vk]; }
+    else {
+      if(c<NC-1) segments[hk]='p';
+    }
+    moves++;
+    renderSegments();
+    updateState();
+  });
+
+  // ---- Left panel timeline ----
+  var lp=document.getElementById('leftpanel');
+  var ldivY=[108,128,144,164,180,184,192,212,228,240,244,248,252,280,296,300,316,320,328,332,336,340,348,356,384,385,388,392,396,400,402,405,416,420,424,425,432,436,450,459,470,508,516,564,596,608];
+  for (var li=0;li<ldivY.length;li++){
+    var d=document.createElement('div'); d.className='ldiv'; d.style.top=(ldivY[li]-45)+'px'; lp.appendChild(d);
+  }
+  var lmarkY=[124,176,232,236,244,252,312,364,436,472,504];
+  for (var mi=0;mi<lmarkY.length;mi++){
+    var m=document.createElement('div'); m.className='lmark'; m.style.top=(lmarkY[mi]-45)+'px'; lp.appendChild(m);
+  }
+
+  // ---- Right panel sections ----
+  var rp=document.getElementById('rightpanel');
+  var secs=[
+    {y:127,col:'P',h:4}, {y:163,col:null,h:2}, {y:193,col:null,h:2},
+    {y:241,col:'Y',h:25}, {y:295,col:null,h:2}, {y:367,col:null,h:2},
+    {y:394,col:'Y',h:8}, {y:443,col:'p',h:2}, {y:469,col:null,h:2},
+    {y:506,col:null,h:2}, {y:538,col:'R',h:8}, {y:592,col:null,h:2},
+    {y:603,col:'O',h:2}
+  ];
+  for (var si=0;si<secs.length;si++){
+    var s=secs[si];
+    var b=document.createElement('div'); b.className='rbar '+(s.col?'c'+s.col:'');
+    b.style.left='0px'; b.style.top=(s.y-95)+'px'; b.style.height=s.h+'px'; b.style.width='385px';
+    rp.appendChild(b);
+  }
+
+  // ---- Title colored text (decorative blocks) ----
+  var title=document.getElementById('title');
+  var tcols=['B','P','O','Y','R','G','B','Y','P','R','O','G','B','Y','P','R','O','G','B','Y','P','R','O','G','B','Y','P','R','O','G','B','Y','P','R'];
+  for (var ti=0;ti<tcols.length;ti++){
+    var cc=tcols[ti];
+    var sp=document.createElement('span'); sp.className='tchar c'+cc;
+    title.appendChild(sp);
+  }
+
+  // ---- Bottom shape (yellow) ----
+  var btm=document.getElementById('btmshape');
+  var bcols=['Y','Y','G','Y','Y','B','Y','Y','R','Y','Y','G','Y','Y'];
+  for (var bi=0;bi<bcols.length;bi++){
+    var seg=document.createElement('div');
+    seg.style.cssText='position:absolute;left:'+(bi*14)+'px;top:0;width:13px;height:14px;';
+    seg.className='c'+bcols[bi];
+    btm.appendChild(seg);
+  }
+
+  // ---- Global state ----
+  window.__GAME_STATE__={
+    rows:NR, cols:NC, step:STEP,
+    segments:segments, endpoints:endpoints,
+    moves:moves, won:won,
+    nodeX:nodeX, nodeY:nodeY
+  };
+  function updateState(){
+    window.__GAME_STATE__.segments=segments;
+    window.__GAME_STATE__.endpoints=endpoints;
+    window.__GAME_STATE__.moves=moves;
+    window.__GAME_STATE__.won=won;
+  }
+  window.__resetGame__=function(){ initState(); moves=0; won=false; renderSegments(); updateState(); };
+})();
+</script>
+</body>
+</html>

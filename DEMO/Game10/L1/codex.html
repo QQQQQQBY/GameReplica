@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_1</title>
+<style>
+  html,body{margin:0;padding:0;background:#f5f5f5;font-family:Arial,"Helvetica Neue",Helvetica,sans-serif;}
+  #wrap{display:flex;flex-direction:column;align-items:center;padding-top:18px;}
+  #title{font-size:22px;font-weight:bold;color:#073d89;margin:0 0 14px 0;}
+  #card{position:relative;background:#fff;border-radius:14px;box-shadow:0 1px 6px rgba(0,0,0,0.12);
+        padding:20px;width:322px;height:322px;box-sizing:border-box;}
+  #board{position:relative;width:282px;height:282px;margin:0 auto;}
+  .dot{position:absolute;width:5px;height:5px;border-radius:50%;background:#333;
+       transform:translate(-50%,-50%);}
+  .clue{position:absolute;transform:translate(-50%,-50%);font-weight:bold;color:#222;
+        font-size:15px;user-select:none;}
+  .edge{position:absolute;cursor:pointer;background:transparent;}
+  .edge.h{height:16px;transform:translateY(-8px);}
+  .edge.v{width:16px;transform:translateX(-8px);}
+  .edge .fill{position:absolute;background:#111;display:none;}
+  .edge.line .fill{display:block;}
+  .edge.h .fill{left:0;right:0;top:50%;height:4px;transform:translateY(-2px);}
+  .edge.v .fill{top:0;bottom:0;left:50%;width:4px;transform:translateX(-2px);}
+  .edge .xmark{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+       color:#cc0000;font-size:16px;font-weight:bold;line-height:1;display:none;}
+  .edge.cross .xmark{display:block;}
+  #status{margin:16px 0 12px 0;font-size:15px;color:#555;}
+  #status.won{color:#0a7a2a;font-weight:bold;}
+  #reset{background:#fff;color:#222;border:1px solid #bbb;border-radius:6px;
+         padding:7px 16px;font-size:14px;cursor:pointer;}
+  #reset:hover{background:#f0f0f0;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="title">Game10_1</div>
+  <div id="card">
+    <div id="board"></div>
+  </div>
+  <div id="status">Playing</div>
+  <button id="reset">重置</button>
+</div>
+<script>
+(function(){
+  const ROWS=5, COLS=5;         // cells
+  const GRID=ROWS+1, GCOLS=COLS+1; // dots
+  const STEP=56;                // px between dots (282/5 ~ 56.4)
+  const clues={
+    "0,0":1,"0,2":0,"0,3":0,"0,4":0,
+    "1,1":2,"1,2":1,"1,3":1,
+    "2,0":1,"2,1":1,"2,3":1,"2,4":2,
+    "3,0":2,"3,1":1,"3,3":0,"3,4":2,
+    "4,0":1,"4,3":3
+  };
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+
+  // edge state: 0 empty, 1 line, 2 cross
+  // H[r][c] r in 0..ROWS, c in 0..COLS-1
+  // V[r][c] r in 0..ROWS-1, c in 0..COLS
+  let H, V, won;
+  const hEls={}, vEls={};
+
+  function px(i){ return i*STEP; }
+
+  function build(){
+    board.innerHTML='';
+    // clues
+    for(const key in clues){
+      const [r,c]=key.split(',').map(Number);
+      const el=document.createElement('div');
+      el.className='clue';
+      el.dataset.row=r; el.dataset.col=c;
+      el.style.left=px(c)+STEP/2+'px';
+      el.style.top=px(r)+STEP/2+'px';
+      el.textContent=clues[key];
+      board.appendChild(el);
+    }
+    // dots
+    for(let r=0;r<GRID;r++)for(let c=0;c<GCOLS;c++){
+      const d=document.createElement('div');
+      d.className='dot';
+      d.style.left=px(c)+'px'; d.style.top=px(r)+'px';
+      board.appendChild(d);
+    }
+    // horizontal edges
+    for(let r=0;r<GRID;r++)for(let c=0;c<COLS;c++){
+      const e=makeEdge('h',r,c);
+      e.style.left=px(c)+'px';
+      e.style.top=px(r)+'px';
+      e.style.width=STEP+'px';
+      board.appendChild(e);
+      hEls[r+'_'+c]=e;
+    }
+    // vertical edges
+    for(let r=0;r<ROWS;r++)for(let c=0;c<GCOLS;c++){
+      const e=makeEdge('v',r,c);
+      e.style.left=px(c)+'px';
+      e.style.top=px(r)+'px';
+      e.style.height=STEP+'px';
+      board.appendChild(e);
+      vEls[r+'_'+c]=e;
+    }
+  }
+
+  function makeEdge(type,r,c){
+    const e=document.createElement('div');
+    e.className='edge '+type;
+    e.dataset.type=type; e.dataset.row=r; e.dataset.col=c;
+    const fill=document.createElement('div'); fill.className='fill';
+    const x=document.createElement('div'); x.className='xmark'; x.textContent='×';
+    e.appendChild(fill); e.appendChild(x);
+    e.addEventListener('click',function(ev){ ev.preventDefault(); leftClick(type,r,c); });
+    e.addEventListener('contextmenu',function(ev){ ev.preventDefault(); rightClick(type,r,c); });
+    return e;
+  }
+
+  function get(type,r,c){ return type==='h'?H[r][c]:V[r][c]; }
+  function set(type,r,c,val){ if(type==='h')H[r][c]=val; else V[r][c]=val; }
+
+  function leftClick(type,r,c){
+    if(won) return;
+    const cur=get(type,r,c);
+    set(type,r,c, cur===1?0:1); // empty->line, cross->line, line->empty
+    afterChange();
+  }
+  function rightClick(type,r,c){
+    if(won) return;
+    const cur=get(type,r,c);
+    set(type,r,c, cur===2?0:2); // empty->cross, line->cross, cross->empty
+    afterChange();
+  }
+
+  function render(){
+    for(let r=0;r<GRID;r++)for(let c=0;c<COLS;c++){
+      const e=hEls[r+'_'+c]; const s=H[r][c];
+      e.classList.toggle('line',s===1); e.classList.toggle('cross',s===2);
+    }
+    for(let r=0;r<ROWS;r++)for(let c=0;c<GCOLS;c++){
+      const e=vEls[r+'_'+c]; const s=V[r][c];
+      e.classList.toggle('line',s===1); e.classList.toggle('cross',s===2);
+    }
+    statusEl.textContent = won ? '完成! 🎉' : 'Playing';
+    statusEl.classList.toggle('won',won);
+  }
+
+  function afterChange(){
+    won=checkWin();
+    render();
+    updateState();
+  }
+
+  function checkWin(){
+    // gather line edges
+    const lines=[];
+    for(let r=0;r<GRID;r++)for(let c=0;c<COLS;c++) if(H[r][c]===1) lines.push(['h',r,c]);
+    for(let r=0;r<ROWS;r++)for(let c=0;c<GCOLS;c++) if(V[r][c]===1) lines.push(['v',r,c]);
+    if(lines.length===0) return false;
+    // clue satisfaction
+    for(const key in clues){
+      const [r,c]=key.split(',').map(Number);
+      let cnt=0;
+      if(H[r][c]===1)cnt++; if(H[r+1][c]===1)cnt++;
+      if(V[r][c]===1)cnt++; if(V[r][c+1]===1)cnt++;
+      if(cnt!==clues[key]) return false;
+    }
+    // vertex degrees 0 or 2
+    const deg={};
+    function ends(e){
+      const [t,r,c]=e;
+      return t==='h'? [[r,c],[r,c+1]] : [[r,c],[r+1,c]];
+    }
+    for(const e of lines){
+      for(const [vr,vc] of ends(e)){
+        const k=vr+','+vc; deg[k]=(deg[k]||0)+1;
+      }
+    }
+    for(const k in deg){ if(deg[k]!==2) return false; }
+    // single connected loop: BFS over line-vertices
+    const adj={};
+    for(const e of lines){
+      const [a,b]=ends(e);
+      const ka=a.join(','), kb=b.join(',');
+      (adj[ka]=adj[ka]||[]).push(kb);
+      (adj[kb]=adj[kb]||[]).push(ka);
+    }
+    const allV=Object.keys(deg);
+    const seen=new Set(); const stack=[allV[0]];
+    while(stack.length){
+      const v=stack.pop(); if(seen.has(v))continue; seen.add(v);
+      for(const w of (adj[v]||[])) stack.push(w);
+    }
+    return seen.size===allV.length;
+  }
+
+  function updateState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      clues: Object.assign({}, (function(){var o={};for(const k in clues){o[k]=clues[k];}return o;})()),
+      hEdges: H.map(row=>row.slice()),
+      vEdges: V.map(row=>row.slice()),
+      won: won,
+      status: won ? '完成! 🎉' : 'Playing'
+    };
+  }
+
+  function reset(){
+    H=[]; V=[];
+    for(let r=0;r<GRID;r++){H.push(new Array(COLS).fill(0));}
+    for(let r=0;r<ROWS;r++){V.push(new Array(GCOLS).fill(0));}
+    won=false;
+    render(); updateState();
+  }
+
+  document.getElementById('reset').addEventListener('click',reset);
+  document.addEventListener('contextmenu',function(e){
+    if(e.target.closest('.edge')) e.preventDefault();
+  });
+
+  build();
+  reset();
+})();
+</script>
+</body>
+</html>

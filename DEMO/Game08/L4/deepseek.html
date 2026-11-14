@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flow Free - Hex Grid</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+    background: #0e141e;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    font-family: Arial, sans-serif;
+    overflow: hidden;
+}
+#game-container {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 0;
+}
+#palette {
+    width: 80px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    margin-top: 130px;
+}
+.palette-dot {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    cursor: pointer;
+    border: 3px solid transparent;
+    transition: border-color 0.15s;
+    position: relative;
+}
+.palette-dot:hover {
+    border-color: rgba(255,255,255,0.6);
+}
+.palette-dot.selected {
+    border-color: #fff;
+    box-shadow: 0 0 12px rgba(255,255,255,0.5);
+}
+#board {
+    position: relative;
+    width: 520px;
+    height: 620px;
+}
+.hex-row {
+    position: absolute;
+    display: flex;
+}
+.hex-cell {
+    position: relative;
+    width: 44px;
+    height: 50px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.hex-cell::before {
+    content: '';
+    position: absolute;
+    width: 42px;
+    height: 48px;
+    background: #1a2332;
+    clip-path: polygon(25% 0%, 75% 0%, 100% 50%, 75% 100%, 25% 100%, 0% 50%);
+    z-index: 0;
+}
+.hex-cell:hover::before {
+    background: #243044;
+}
+.hex-cell.filled::before {
+    background: #1a2838;
+}
+.hex-cell .dot {
+    position: relative;
+    z-index: 1;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    pointer-events: none;
+}
+#win-overlay {
+    display: none;
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.7);
+    z-index: 100;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+}
+#win-overlay.visible {
+    display: flex;
+}
+#win-text {
+    color: #fff;
+    font-size: 36px;
+    font-weight: bold;
+    margin-bottom: 20px;
+}
+#restart-btn {
+    padding: 12px 32px;
+    font-size: 18px;
+    background: #4a90d9;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+}
+#restart-btn:hover {
+    background: #5aa0e9;
+}
+#message {
+    color: #aaa;
+    font-size: 14px;
+    text-align: center;
+    margin-top: 10px;
+}
+</style>
+</head>
+<body>
+<div id="game-container">
+    <div id="palette"></div>
+    <div id="board">
+        <div id="win-overlay">
+            <div id="win-text">You Win!</div>
+            <button id="restart-btn">Play Again</button>
+        </div>
+    </div>
+</div>
+<div id="message"></div>
+
+<script>
+// Game state
+const GAME_STATE = {
+    rows: 19,
+    cols: [8, 10, 5, 1, 9, 11, 4, 8, 4, 4, 10, 4, 1, 3, 11, 3, 7, 9, 2],
+    cells: [],        // 2D array [row][col] = {row, col, dotColor, pathColor, filled}
+    dotPairs: [],     // [{color, hex, positions: [{row, col}]}]
+    paletteColors: [], // colors available in palette
+    selectedPalette: null,
+    dragging: false,
+    dragStart: null,
+    dragPath: [],
+    won: false,
+    moves: 0
+};
+
+// Color definitions
+const COLORS = {
+    purple:  { hex: '#8b5cf6', rgb: 'rgb(139,92,246)', name: 'Purple' },
+    yellow:  { hex: '#eab308', rgb: 'rgb(234,179,8)', name: 'Yellow' },
+    orange:  { hex: '#f97316', rgb: 'rgb(249,115,22)', name: 'Orange' },
+    cyan:    { hex: '#06b6d4', rgb: 'rgb(6,182,212)', name: 'Cyan' },
+    green:   { hex: '#22c55e', rgb: 'rgb(34,197,94)', name: 'Green' },
+    red:     { hex: '#ef4444', rgb: 'rgb(239,68,68)', name: 'Red' },
+    blue:    { hex: '#3b82f6', rgb: 'rgb(59,130,246)', name: 'Blue' },
+    teal:    { hex: '#14b8a6', rgb: 'rgb(20,184,166)', name: 'Teal' },
+    pink:    { hex: '#ec4899', rgb: 'rgb(236,72,153)', name: 'Pink' },
+    lime:    { hex: '#84cc16', rgb: 'rgb(132,204,22)', name: 'Lime' },
+    indigo:  { hex: '#6366f1', rgb: 'rgb(99,102,241)', name: 'Indigo' },
+    amber:   { hex: '#f59e0b', rgb: 'rgb(245,158,11)', name: 'Amber' },
+    emerald: { hex: '#10b981', rgb: 'rgb(16,185,129)', name: 'Emerald' },
+    rose:    { hex: '#f43f5e', rgb: 'rgb(244,63,94)', name: 'Rose' },
+    sky:     { hex: '#0ea5e9', rgb: 'rgb(14,165,233)', name: 'Sky' },
+    violet:  { hex: '#8b5cf6', rgb: 'rgb(139,92,246)', name: 'Violet' },
+    fuchsia: { hex: '#d946ef', rgb: 'rgb(217,70,239)', name: 'Fuchsia' },
+    slate:   { hex: '#64748b', rgb: 'rgb(100,116,139)', name: 'Slate' },
+    coral:   { hex: '#fb7185', rgb: 'rgb(251,113,133)', name: 'Coral' },
+    mint:    { hex: '#34d399', rgb: 'rgb(52,211,153)', name: 'Mint' },
+    gold:    { hex: '#fbbf24', rgb: 'rgb(251,191,36)', name: 'Gold' },
+    plum:    { hex: '#a855f7', rgb: 'rgb(168,85,247)', name: 'Plum' },
+    navy:    { hex: '#1e40af', rgb: 'rgb(30,64,175)', name: 'Navy' },
+    olive:   { hex: '#65a30d', rgb: 'rgb(101,163,13)', name: 'Olive' },
+    ruby:    { hex: '#e11d48', rgb: 'rgb(225,29,72)', name: 'Ruby' },
+    aqua:    { hex: '#22d3ee', rgb: 'rgb(34,211,238)', name: 'Aqua' },
+    grape:   { hex: '#9333ea', rgb: 'rgb(147,51,234)', name: 'Grape' },
+    sand:    { hex: '#d4a574', rgb: 'rgb(212,165,116)', name: 'Sand' },
+    pine:    { hex: '#15803d', rgb: 'rgb(21,128,61)', name: 'Pine' },
+    cherry:  { hex: '#dc2626', rgb: 'rgb(220,38,38)', name: 'Cherry' },
+    ocean:   { hex: '#0284c7', rgb: 'rgb(2,132,199)', name: 'Ocean' },
+    berry:   { hex: '#7c3aed', rgb: 'rgb(124,58,237)', name: 'Berry' },
+    sun:     { hex: '#facc15', rgb: 'rgb(250,204,21)', name: 'Sun' },
+    leaf:    { hex: '#4ade80', rgb: 'rgb(74,222,128)', name: 'Leaf' },
+    flame:   { hex: '#ea580c', rgb: 'rgb(234,88,12)', name: 'Flame' },
+    frost:   { hex: '#38bdf8', rgb: 'rgb(56,189,248)', name: 'Frost' },
+    dusk:    { hex: '#6d28d9', rgb: 'rgb(109,40,217)', name: 'Dusk' },
+    moss:    { hex: '#4d7c0f', rgb: 'rgb(77,124,15)', name: 'Moss' },
+    brick:   { hex: '#b91c1c', rgb: 'rgb(185,28,28)', name: 'Brick' },
+    ice:     { hex: '#7dd3fc', rgb: 'rgb(125,211,252)', name: 'Ice' },
+    wine:    { hex: '#9f1239', rgb: 'rgb(159,18,57)', name: 'Wine' },
+    sage:    { hex: '#84cc84', rgb: 'rgb(132,204,132)', name: 'Sage' },
+    rust:    { hex: '#c2410c', rgb: 'rgb(194,65,12)', name: 'Rust' },
+    denim:   { hex: '#1d4ed8', rgb: 'rgb(29,78,216)', name: 'Denim' },
+    peach:   { hex: '#fb923c', rgb: 'rgb(251,146,60)', name: 'Peach' },
+    lagoon:  { hex: '#0891b2', rgb: 'rgb(8,145,178)', name: 'Lagoon' },
+    mulberry:{ hex: '#a21caf', rgb: 'rgb(162,28,175)', name: 'Mulberry' },
+    kiwi:    { hex: '#a3e635', rgb: 'rgb(163,230,53)', name: 'Kiwi' },
+    crimson: { hex: '#be123c', rgb: 'rgb(190,18,60)', name: 'Crimson' },
+    azure:   { hex: '#2563eb', rgb: 'rgb(37,99,235)', name: 'Azure' },
+    tangerine:{ hex: '#f97316', rgb: 'rgb(249,115,22)', name: 'Tangerine' },
+    jade:    { hex: '#059669', rgb: 'rgb(5,150,105)', name: 'Jade' },
+    magenta: { hex: '#c026d3', rgb: 'rgb(192,38,211)', name: 'Magenta' },
+    citron:  { hex: '#d9f99d', rgb: 'rgb(217,249,157)', name: 'Citron' },
+    scarlet: { hex: '#dc2626', rgb: 'rgb(220,38,38)', name: 'Scarlet' },
+    cobalt:  { hex: '#1e3a5f', rgb: 'rgb(30,58,95)', name: 'Cobalt' },
+    marigold:{ hex: '#f59e0b', rgb: 'rgb(245,158,11)', name: 'Marigold' },
+    teal2:   { hex: '#0d9488', rgb: 'rgb(13,148,136)', name: 'Teal' },
+    orchid:  { hex: '#c084fc', rgb: 'rgb(192,132,252)', name: 'Orchid' },
+    ginger:  { hex: '#d97706', rgb: 'rgb(217,119,6)', name: 'Ginger' },
+    seafoam: { hex: '#5eead4', rgb: 'rgb(94,234,212)', name: 'Seafoam' },
+    plum2:   { hex: '#9b59b6', rgb: 'rgb(155,89,182)', name: 'Plum' },
+    copper:  { hex: '#b45309', rgb: 'rgb(180,83,9)', name: 'Copper' },
+    arctic:  { hex: '#67e8f9', rgb: 'rgb(103,232,249)', name: 'Arctic' },
+    lavender:{ hex: '#a78bfa', rgb: 'rgb(167,139,250)', name: 'Lavender' },
+    topaz:   { hex: '#eab308', rgb: 'rgb(234,179,8)', name: 'Topaz' },
+    spruce:  { hex: '#166534', rgb: 'rgb(22,101,52)', name: 'Spruce' },
+    burgundy:{ hex: '#881337', rgb: 'rgb(136,19,55)', name: 'Burgundy' },
+    cerulean:{ hex: '#0284c7', rgb: 'rgb(2,132,199)', name: 'Cerulean' },
+    apricot: { hex: '#fdba74', rgb: 'rgb(253,186,116)', name: 'Apricot' },
+    fern:    { hex: '#4ade80', rgb: 'rgb(74,222,128)', name: 'Fern' },
+    cherry2: { hex: '#e11d48', rgb: 'rgb(225,29,72)', name: 'Cherry' },
+    horizon: { hex: '#38bdf8', rgb: 'rgb(56,189,248)', name: 'Horizon' },
+    lilac:   { hex: '#d8b4fe', rgb: 'rgb(216,180,254)', name: 'Lilac' },
+    maroon:  { hex: '#7f1d1d', rgb: 'rgb(127,29,29)', name: 'Maroon' },
+    mist:    { hex: '#bae6fd', rgb: 'rgb(186,230,253)', name: 'Mist' },
+    heather: { hex: '#c4b5fd', rgb: 'rgb(196,181,253)', name: 'Heather' },
+    clay:    { hex: '#a16207', rgb: 'rgb(161,98,7)', name: 'Cla' },
+    bay:     { hex: '#155e75', rgb: 'rgb(21,94,117)', name: 'Bay' },
+    blush:   { hex: '#fda4af', rgb: 'rgb(253,164,175)', name: 'Blush' },
+    periwinkle: { hex: '#c7d2fe', rgb: 'rgb(199,210,254)', name: 'Periwinkle' },
+    ochre:   { hex: '#92400e', rgb: 'rgb(146,64,14)', name: 'Ochre' },
+    sapphire:{ hex: '#1e3a8a', rgb: 'rgb(30,58,138)', name: 'Sapphire' },
+    salmon:  { hex: '#f43f5e', rgb: 'rgb(244,63,94)', name: 'Salmon' },
+    thistle: { hex: '#e9d5ff', rgb: 'rgb(233,213,255)', name: 'Thistle' },
+    mustard: { hex: '#a16207', rgb: 'rgb(161,98,7)', name: 'Mustard' },
+    marine:  { hex: '#1e3a8a', rgb: 'rgb(30,58,138)', name: 'Marine' },
+    coral2:  { hex: '#f472b6', rgb: 'rgb(244,114,182)', name: 'Coral' },
+    wisteria:{ hex: '#c084fc', rgb: 'rgb(192,132,252)', name: 'Wisteria' },
+    brass:   { hex: '#d4a574', rgb: 'rgb(212,165,116)', name: 'Brass' },
+    pool:    { hex: '#06b6d4', rgb: 'rgb(6,182,212)', name: 'Pool' },
+    flamingo:{ hex: '#fda4af', rgb: 'rgb(253,164,175)', name: 'Flamingo' },
+    amethyst:{ hex: '#a855f7', rgb: 'rgb(168,85,247)', name: 'Amethyst' }
+};
+
+const COLOR_KEYS = Object.keys(COLORS);
+
+// Hex grid constants
+const CELL_W = 42;
+const CELL_H = 48;
+const HEX_OFFSET_X = 22; // offset for odd rows
+const HEX_OFFSET_Y = 42; // vertical spacing between rows
+const BOARD_LEFT = 0;
+const BOARD_TOP = 20;
+
+// Initialize the game
+function initGame() {
+    GAME_STATE.won = false;
+    GAME_STATE.moves = 0;
+    GAME_STATE.selectedPalette = null;
+    GAME_STATE.dragging = false;
+    GAME_STATE.dragStart = null;
+    GAME_STATE.dragPath = [];
+
+    // Initialize cells
+    GAME_STATE.cells = [];
+    for (let r = 0; r < GAME_STATE.rows; r++) {
+        GAME_STATE.cells[r] = [];
+        for (let c = 0; c < GAME_STATE.cols[r]; c++) {
+            GAME_STATE.cells[r][c] = {
+                row: r, col: c,
+                dotColor: null,
+                pathColor: null,
+                filled: false
+            };
+        }
+    }
+
+    // Define dot pairs
+    // Each pair: [row, col, row, col, colorKey]
+    GAME_STATE.dotPairs = [
+        [0, 0, 0, 1, 'cyan'],       // row 0
+        [0, 2, 1, 1, 'orange'],
+        [0, 3, 1, 2, 'red'],
+        [0, 4, 3, 0, 'green'],
+        [0, 5, 0, 6, 'blue'],       // blue dots at row0 col5 and row0 col6
+        [0, 7, 1, 8, 'teal'],
+        [1, 0, 1, 5, 'green2'],
+        [1, 3, 1, 4, 'coral'],
+        [1, 6, 1, 9, 'blue2'],
+        [1, 7, 2, 0, 'red2'],
+        [2, 1, 3, 0, 'yellow'],
+        [2, 2, 2, 4, 'purple'],
+        [2, 3, 4, 0, 'blue3'],
+        [3, 0, 5, 5, 'red3'],
+        [4, 1, 4, 2, 'cyan2'],
+        [4, 3, 4, 4, 'green3'],
+        [4, 5, 4, 8, 'purple2'],
+        [4, 6, 4, 7, 'blue4'],
+        [5, 0, 5, 3, 'orange2'],
+        [5, 1, 5, 2, 'red4'],
+        [5, 4, 5, 6, 'coral2'],
+        [5, 7, 5, 9, 'yellow2'],
+        [5, 8, 5, 10, 'red5'],
+        [6, 0, 6, 3, 'purple3'],
+        [6, 1, 6, 2, 'green4'],
+        [7, 0, 7, 1, 'blue5'],
+        [7, 2, 7, 3, 'blue6'],
+        [7, 4, 7, 5, 'green5'],
+        [7, 6, 7, 7, 'blue7'],
+        [8, 0, 8, 1, 'orange3'],
+        [8, 2, 8, 3, 'yellow3'],
+        [9, 0, 9, 2, 'green6'],
+        [9, 1, 9, 3, 'green7'],
+        [10, 0, 10, 1, 'blue8'],
+        [10, 2, 10, 5, 'blue9'],
+        [10, 3, 10, 4, 'blue10'],
+        [10, 6, 10, 7, 'blue11'],
+        [10, 8, 11, 0, 'green8'],
+        [10, 9, 11, 2, 'red6'],
+        [11, 1, 11, 3, 'red7'],
+        [12, 0, 14, 0, 'blue12'],
+        [13, 0, 13, 1, 'blue13'],
+        [13, 2, 14, 10, 'green9'],
+        [14, 1, 14, 4, 'orange4'],
+        [14, 2, 14, 5, 'red8'],
+        [14, 3, 14, 9, 'yellow4'],
+        [14, 6, 14, 7, 'green10'],
+        [14, 8, 15, 0, 'red9'],
+        [15, 1, 15, 2, 'green11'],
+        [16, 0, 16, 3, 'blue14'],
+        [16, 1, 17, 1, 'blue15'],
+        [16, 2, 16, 4, 'green12'],
+        [16, 5, 17, 6, 'blue16'],
+        [16, 6, 17, 7, 'blue17'],
+        [17, 0, 17, 2, 'orange5'],
+        [17, 3, 17, 8, 'green13'],
+        [17, 4, 17, 5, 'red10'],
+        [17, 7, 18, 0, 'red11'],
+        [17, 9, 18, 1, 'green14'],
+        [18, 0, 18, 1, 'red12'],
+    ];
+
+    // Place dots on cells
+    GAME_STATE.paletteColors = [];
+    let colorIndex = 0;
+    GAME_STATE.dotPairs.forEach(pair => {
+        let colorKey = COLOR_KEYS[colorIndex % COLOR_KEYS.length];
+        colorIndex++;
+        pair[4] = colorKey;
+
+        let r1 = pair[0], c1 = pair[1];
+        let r2 = pair[2], c2 = pair[3];
+
+        if (r1 < GAME_STATE.rows && c1 < GAME_STATE.cols[r1]) {
+            GAME_STATE.cells[r1][c1].dotColor = colorKey;
+        }
+        if (r2 < GAME_STATE.rows && c2 < GAME_STATE.cols[r2]) {
+            GAME_STATE.cells[r2][c2].dotColor = colorKey;
+        }
+
+        if (!GAME_STATE.paletteColors.includes(colorKey)) {
+            GAME_STATE.paletteColors.push(colorKey);
+        }
+    });
+
+    // Build palette
+    buildPalette();
+    buildBoard();
+    updateState();
+    document.getElementById('win-overlay').classList.remove('visible');
+    document.getElementById('message').textContent = '';
+}
+
+function buildPalette() {
+    const palette = document.getElementById('palette');
+    palette.innerHTML = '';
+    GAME_STATE.paletteColors.forEach(colorKey => {
+        const dot = document.createElement('div');
+        dot.className = 'palette-dot';
+        dot.style.backgroundColor = COLORS[colorKey].hex;
+        dot.dataset.color = colorKey;
+        dot.addEventListener('click', () => selectPaletteColor(colorKey, dot));
+        palette.appendChild(dot);
+    });
+}
+
+function selectPaletteColor(colorKey, element) {
+    // Deselect all
+    document.querySelectorAll('.palette-dot').forEach(d => d.classList.remove('selected'));
+    if (GAME_STATE.selectedPalette === colorKey) {
+        GAME_STATE.selectedPalette = null;
+    } else {
+        GAME_STATE.selectedPalette = colorKey;
+        element.classList.add('selected');
+    }
+}
+
+function buildBoard() {
+    const board = document.getElementById('board');
+    // Remove existing rows (keep win overlay)
+    board.querySelectorAll('.hex-row').forEach(r => r.remove());
+
+    for (let r = 0; r < GAME_STATE.rows; r++) {
+        const row = document.createElement('div');
+        row.className = 'hex-row';
+        row.style.left = (r % 2 === 1 ? HEX_OFFSET_X : 0) + 'px';
+        row.style.top = (BOARD_TOP + r * HEX_OFFSET_Y) + 'px';
+
+        for (let c = 0; c < GAME_STATE.cols[r]; c++) {
+            const cell = document.createElement('div');
+            cell.className = 'hex-cell';
+            cell.dataset.row = r;
+            cell.dataset.col = c;
+            cell.style.width = CELL_W + 'px';
+            cell.style.height = CELL_H + 'px';
+
+            const cellData = GAME_STATE.cells[r][c];
+
+            // Add dot if present
+            if (cellData.dotColor) {
+                const dot = document.createElement('div');
+                dot.className = 'dot';
+                dot.style.backgroundColor = COLORS[cellData.dotColor].hex;
+                cell.appendChild(dot);
+            }
+
+            // Add path color indicator
+            if (cellData.pathColor && !cellData.dotColor) {
+                cell.classList.add('filled');
+                const dot = document.createElement('div');
+                dot.className = 'dot';
+                dot.style.backgroundColor = COLORS[cellData.pathColor].hex;
+                dot.style.width = '14px';
+                dot.style.height = '14px';
+                dot.style.opacity = '0.7';
+                cell.appendChild(dot);
+            }
+
+            // Event handlers
+            cell.addEventListener('mousedown', (e) => onCellMouseDown(r, c, e));
+            cell.addEventListener('mouseenter', (e) => onCellMouseEnter(r, c, e));
+            cell.addEventListener('mouseup', (e) => onCellMouseUp(r, c, e));
+
+            row.appendChild(cell);
+        }
+        board.appendChild(row);
+    }
+}
+
+function getCellElement(r, c) {
+    return document.querySelector('.hex-cell[data-row="' + r + '"][data-col="' + c + '"]');
+}
+
+function onCellMouseDown(r, c, e) {
+    if (GAME_STATE.won) return;
+    if (e.button !== 0) return;
+
+    const cellData = GAME_STATE.cells[r][c];
+    const colorKey = GAME_STATE.selectedPalette || cellData.dotColor;
+
+    if (!colorKey) return;
+
+    GAME_STATE.dragging = true;
+    GAME_STATE.dragStart = { row: r, col: c };
+    GAME_STATE.dragPath = [{ row: r, col: c }];
+    GAME_STATE.currentDragColor = colorKey;
+
+    updateCellHighlight();
+    e.preventDefault();
+}
+
+function onCellMouseEnter(r, c, e) {
+    if (!GAME_STATE.dragging) return;
+    if (GAME_STATE.won) return;
+
+    const lastPos = GAME_STATE.dragPath[GAME_STATE.dragPath.length - 1];
+
+    // Check if this cell is adjacent to the last cell in the path
+    if (!isAdjacent(lastPos.row, lastPos.col, r, c)) return;
+
+    // Check if this cell is already in the path
+    const inPath = GAME_STATE.dragPath.some(p => p.row === r && p.col === c);
+    if (inPath) {
+        // If it's the second-to-last cell, we're backtracking
+        if (GAME_STATE.dragPath.length >= 2) {
+            const prev = GAME_STATE.dragPath[GAME_STATE.dragPath.length - 2];
+            if (prev.row === r && prev.col === c) {
+                // Remove the last cell
+                const removed = GAME_STATE.dragPath.pop();
+                // Clear path color from the removed cell
+                if (GAME_STATE.cells[removed.row][removed.col].dotColor !== GAME_STATE.currentDragColor) {
+                    GAME_STATE.cells[removed.row][removed.col].pathColor = null;
+                    GAME_STATE.cells[removed.row][removed.col].filled = false;
+                }
+                updateCellHighlight();
+                return;
+            }
+        }
+        return;
+    }
+
+    const cellData = GAME_STATE.cells[r][c];
+
+    // Can't pass through a cell that has a different dot
+    if (cellData.dotColor && cellData.dotColor !== GAME_STATE.currentDragColor) return;
+
+    // Can't pass through a cell that has a different path color
+    if (cellData.pathColor && cellData.pathColor !== GAME_STATE.currentDragColor) return;
+
+    // Add to path
+    GAME_STATE.dragPath.push({ row: r, col: c });
+    if (!cellData.dotColor) {
+        cellData.pathColor = GAME_STATE.currentDragColor;
+        cellData.filled = true;
+    }
+    updateCellHighlight();
+}
+
+function onCellMouseUp(r, c, e) {
+    if (!GAME_STATE.dragging) return;
+    GAME_STATE.dragging = false;
+
+    const colorKey = GAME_STATE.currentDragColor;
+    const startCell = GAME_STATE.cells[GAME_STATE.dragStart.row][GAME_STATE.dragStart.col];
+    const endCell = GAME_STATE.cells[r][c];
+
+    // Check if we ended on a matching dot
+    if (endCell.dotColor === colorKey && (GAME_STATE.dragStart.row !== r || GAME_STATE.dragStart.col !== c)) {
+        // Valid connection! Keep the path
+        GAME_STATE.moves++;
+        // Mark the start cell as path-colored too
+        if (startCell.dotColor === colorKey) {
+            startCell.pathColor = colorKey;
+        }
+        if (endCell.dotColor === colorKey) {
+            endCell.pathColor = colorKey;
+        }
+        checkWin();
+    } else {
+        // Clear the path
+        clearPath();
+    }
+
+    GAME_STATE.currentDragColor = null;
+    GAME_STATE.dragStart = null;
+    GAME_STATE.dragPath = [];
+    rebuildBoard();
+    updateState();
+}
+
+function clearPath() {
+    if (!GAME_STATE.currentDragColor) return;
+    for (let r = 0; r < GAME_STATE.rows; r++) {
+        for (let c = 0; c < GAME_STATE.cols[r]; c++) {
+            const cell = GAME_STATE.cells[r][c];
+            if (cell.pathColor === GAME_STATE.currentDragColor && !cell.dotColor) {
+                cell.pathColor = null;
+                cell.filled = false;
+            }
+        }
+    }
+}
+
+function isAdjacent(r1, c1, r2, c2) {
+    // Same row - adjacent columns
+    if (r1 === r2 && Math.abs(c1 - c2) === 1) return true;
+
+    // Different rows - hex adjacency
+    if (Math.abs(r1 - r2) === 1) {
+        if (r1 % 2 === 0) {
+            // Even row: connects to same col or col-1 in next row
+            return c2 === c1 || c2 === c1 - 1;
+        } else {
+            // Odd row: connects to same col or col+1 in next row
+            return c2 === c1 || c2 === c1 + 1;
+        }
+    }
+
+    return false;
+}
+
+function updateCellHighlight() {
+    // Remove all highlights
+    document.querySelectorAll('.hex-cell.drag-hover').forEach(c => c.classList.remove('drag-hover'));
+
+    // Highlight current path cells
+    GAME_STATE.dragPath.forEach(({row, col}) => {
+        const el = getCellElement(row, col);
+        if (el && !GAME_STATE.cells[row][col].dotColor) {
+            el.classList.add('drag-hover');
+        }
+    });
+}
+
+function rebuildBoard() {
+    buildBoard();
+    updateCellHighlight();
+    // Restore path colors
+    for (let r = 0; r < GAME_STATE.rows; r++) {
+        for (let c = 0; c < GAME_STATE.cols[r]; c++) {
+            const cell = GAME_STATE.cells[r][c];
+            if (cell.pathColor && !cell.dotColor) {
+                const el = getCellElement(r, c);
+                if (el) {
+                    el.classList.add('filled');
+                }
+            }
+        }
+    }
+}
+
+function checkWin() {
+    // Check if all dot pairs are connected
+    let allConnected = true;
+    for (let pair of GAME_STATE.dotPairs) {
+        let colorKey = pair[4];
+        let r1 = pair[0], c1 = pair[1];
+        let r2 = pair[2], c2 = pair[3];
+
+        if (r1 >= GAME_STATE.rows || c1 >= GAME_STATE.cols[r1]) continue;
+        if (r2 >= GAME_STATE.rows || c2 >= GAME_STATE.cols[r2]) continue;
+
+        if (GAME_STATE.cells[r1][c1].pathColor !== colorKey ||
+            GAME_STATE.cells[r2][c2].pathColor !== colorKey) {
+            allConnected = false;
+            break;
+        }
+    }
+
+    if (allConnected) {
+        GAME_STATE.won = true;
+        document.getElementById('win-overlay').classList.add('visible');
+        document.getElementById('message').textContent = 'Congratulations! All pairs connected in ' + GAME_STATE.moves + ' moves.';
+    }
+}
+
+function updateState() {
+    window.__GAME_STATE__ = {
+        rows: GAME_STATE.rows,
+        cols: GAME_STATE.cols,
+        cells: GAME_STATE.cells.map(row => row.map(cell => ({
+            dotColor: cell.dotColor,
+            pathColor: cell.pathColor,
+            filled: cell.filled
+        }))),
+        dotPairs: GAME_STATE.dotPairs.map(p => ({r1: p[0], c1: p[1], r2: p[2], c2: p[3], color: p[4]})),
+        paletteColors: GAME_STATE.paletteColors,
+        selectedPalette: GAME_STATE.selectedPalette,
+        won: GAME_STATE.won,
+        moves: GAME_STATE.moves
+    };
+}
+
+// Initialize
+document.getElementById('restart-btn').addEventListener('click', () => {
+    initGame();
+});
+
+// Global mouseup to handle drag end outside board
+document.addEventListener('mouseup', () => {
+    if (GAME_STATE.dragging) {
+        GAME_STATE.dragging = false;
+        clearPath();
+        GAME_STATE.currentDragColor = null;
+        GAME_STATE.dragStart = null;
+        GAME_STATE.dragPath = [];
+        rebuildBoard();
+        updateState();
+    }
+});
+
+// Add drag-hover CSS
+const style = document.createElement('style');
+style.textContent = '.hex-cell.drag-hover::before { background: #2a4a6a !important; }';
+document.head.appendChild(style);
+
+initGame();
+</script>
+</body>
+</html>

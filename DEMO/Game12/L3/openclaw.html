@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef2f4;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #2b3a45;
+  }
+  #app { display: flex; align-items: flex-start; padding: 24px 32px; gap: 32px; }
+  #header {
+    position: absolute; top: 24px; left: 32px; right: 32px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  #title { font-size: 30px; font-weight: 600; color: #2b3a45; margin: 0; }
+  #restart {
+    background: #334657; color: #fff; border: none; border-radius: 8px;
+    padding: 12px 22px; font-size: 15px; cursor: pointer; font-weight: 500;
+  }
+  #restart:hover { background: #3d556a; }
+
+  #main { display: flex; align-items: flex-start; gap: 40px; margin-top: 56px; }
+
+  #board-card {
+    background: #ffffff; border-radius: 16px; padding: 24px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+  }
+  #board { position: relative; width: 560px; height: 560px; }
+  svg.lines { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+  svg.lines line { stroke: #9aa9b8; stroke-width: 14; stroke-linecap: round; }
+
+  .node {
+    position: absolute; width: 34px; height: 34px; border-radius: 50%;
+    background: #ffffff; border: 3px solid #2b3a45;
+    transform: translate(-50%, -50%); cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: none; z-index: 2;
+  }
+  /* enlarged transparent hit area so clicks near a node register */
+  .node::before {
+    content: ""; position: absolute; left: 50%; top: 50%;
+    width: 44px; height: 44px; transform: translate(-50%, -50%);
+    border-radius: 50%;
+  }
+  .node[data-occupant="black"] { background: #1f2d38; border-color: #16212a; }
+  .node[data-occupant="blue"]  { background: #2f6fed; border-color: #1e52c0; }
+
+  /* mill highlight (green) */
+  .node[data-mill="1"] { box-shadow: 0 0 0 5px #7fd18a; }
+  /* removable highlight (red) */
+  .node[data-removable="1"] { box-shadow: 0 0 0 5px #e57373; }
+  /* selected highlight (gold) */
+  .node[data-selected="1"] { box-shadow: 0 0 0 5px #f0c040; }
+  /* valid move target (light blue glow) */
+  .node[data-target="1"] { box-shadow: 0 0 0 6px rgba(120,170,255,0.55); }
+
+  #panel { min-width: 300px; padding-top: 4px; }
+  #status-label { font-size: 12px; letter-spacing: 1px; color: #8a97a3; font-weight: 600; }
+  #status-word { font-size: 26px; font-weight: 700; margin: 4px 0 20px 0; color: #2b3a45; }
+  .row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 14px 0; border-bottom: 1px solid #edf1f3; font-size: 15px;
+  }
+  .row .k { color: #55636e; }
+  .row .v { font-weight: 700; color: #2b3a45; }
+  #message { color: #d64545; font-weight: 600; font-size: 15px; margin-top: 16px; min-height: 20px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <h1 id="title">Game10-3</h1>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="main">
+    <div id="board-card">
+      <div id="board">
+        <svg class="lines" viewBox="0 0 560 560" id="lines"></svg>
+        <!-- nodes injected by JS -->
+      </div>
+    </div>
+    <div id="panel">
+      <div id="status-label">STATUS</div>
+      <div id="status-word">Playing</div>
+      <div class="row"><span class="k">Current</span><span class="v" id="v-current">Black</span></div>
+      <div class="row"><span class="k">Phase</span><span class="v" id="v-phase">Placing</span></div>
+      <div class="row"><span class="k">Black to place</span><span class="v" id="v-btp">9</span></div>
+      <div class="row"><span class="k">Blue to place</span><span class="v" id="v-utp">9</span></div>
+      <div class="row"><span class="k">Black pieces</span><span class="v" id="v-bp">0</span></div>
+      <div class="row"><span class="k">Blue pieces</span><span class="v" id="v-up">0</span></div>
+      <div id="message"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ---- Board geometry: 24 nodes ----
+  // ring: 0 outer, 1 middle, 2 inner. pos index 0..7 clockwise from top-left:
+  // 0 TL, 1 TM, 2 TR, 3 MR, 4 BR, 5 BM, 6 BL, 7 ML
+  // Coordinates within 560x560 board.
+  var B = 560;
+  var ringGap = 70;          // spacing between rings
+  var outer = 40;            // outer margin
+  function ringCoords(ring) {
+    var lo = outer + ring * ringGap;
+    var hi = B - outer - ring * ringGap;
+    var mid = B / 2;
+    return {
+      TL: [lo, lo], TM: [mid, lo], TR: [hi, lo],
+      MR: [hi, mid], BR: [hi, hi], BM: [mid, hi],
+      BL: [lo, hi], ML: [lo, mid]
+    };
+  }
+  var POSNAMES = ["TL","TM","TR","MR","BR","BM","BL","ML"];
+
+  // Build node list with stable ids: r{ring}_{POS}
+  var NODES = []; // {id, ring, pos, x, y, row, col}
+  var idToNode = {};
+  for (var ring = 0; ring < 3; ring++) {
+    var c = ringCoords(ring);
+    for (var p = 0; p < POSNAMES.length; p++) {
+      var name = POSNAMES[p];
+      var xy = c[name];
+      var id = "r" + ring + "_" + name;
+      var n = { id: id, ring: ring, pos: name, x: xy[0], y: xy[1] };
+      NODES.push(n);
+      idToNode[id] = n;
+    }
+  }
+
+  // 0-based logical grid coordinates (row, col) for __GAME_STATE__.
+  // Map each node to a 7x7 conceptual grid (standard NMM layout).
+  var GRID = {
+    "r0_TL":[0,0], "r0_TM":[0,3], "r0_TR":[0,6],
+    "r0_MR":[3,6], "r0_BR":[6,6], "r0_BM":[6,3],
+    "r0_BL":[6,0], "r0_ML":[3,0],
+    "r1_TL":[1,1], "r1_TM":[1,3], "r1_TR":[1,5],
+    "r1_MR":[3,5], "r1_BR":[5,5], "r1_BM":[5,3],
+    "r1_BL":[5,1], "r1_ML":[3,1],
+    "r2_TL":[2,2], "r2_TM":[2,3], "r2_TR":[2,4],
+    "r2_MR":[3,4], "r2_BR":[4,4], "r2_BM":[4,3],
+    "r2_BL":[4,2], "r2_ML":[3,2]
+  };
+
+  // ---- Adjacency (standard NMM) ----
+  // Within a ring: TL-TM-TR-MR-BR-BM-BL-ML-TL (cycle of the 8 nodes).
+  // Spokes connect edge-midpoints across rings: outer.TM-mid.TM-inner.TM, etc.
+  var ADJ = {};
+  NODES.forEach(function (n) { ADJ[n.id] = []; });
+  function link(a, b) { if (ADJ[a].indexOf(b) < 0) ADJ[a].push(b); if (ADJ[b].indexOf(a) < 0) ADJ[b].push(a); }
+  // ring cycles
+  for (var r = 0; r < 3; r++) {
+    for (var i = 0; i < 8; i++) {
+      var a = "r" + r + "_" + POSNAMES[i];
+      var b = "r" + r + "_" + POSNAMES[(i + 1) % 8];
+      link(a, b);
+    }
+  }
+  // spokes at the 4 edge midpoints (TM, MR, BM, ML)
+  ["TM", "MR", "BM", "ML"].forEach(function (mid) {
+    link("r0_" + mid, "r1_" + mid);
+    link("r1_" + mid, "r2_" + mid);
+  });
+
+  // ---- Mills (16 lines) ----
+  // Each ring: 4 edges of 3 points. Edge points: corner-mid-corner.
+  // top: TL,TM,TR ; right: TR,MR,BR ; bottom: BR,BM,BL ; left: BL,ML,TL
+  var MILLS = [];
+  for (var rr = 0; rr < 3; rr++) {
+    MILLS.push(["r"+rr+"_TL","r"+rr+"_TM","r"+rr+"_TR"]);
+    MILLS.push(["r"+rr+"_TR","r"+rr+"_MR","r"+rr+"_BR"]);
+    MILLS.push(["r"+rr+"_BR","r"+rr+"_BM","r"+rr+"_BL"]);
+    MILLS.push(["r"+rr+"_BL","r"+rr+"_ML","r"+rr+"_TL"]);
+  }
+  // 4 spoke mills across rings
+  ["TM","MR","BM","ML"].forEach(function (mid) {
+    MILLS.push(["r0_"+mid,"r1_"+mid,"r2_"+mid]);
+  });
+
+  // ---- Game state ----
+  var state;
+  function initState() {
+    state = {
+      occ: {},                 // id -> "black" | "blue" | null
+      current: "black",
+      phase: "placing",        // placing | moving | removing
+      prevPhase: "placing",    // phase to return to after a removal
+      toPlace: { black: 9, blue: 9 },
+      onBoard: { black: 0, blue: 0 },
+      selected: null,
+      message: "",
+      gameOver: false,
+      winner: null
+    };
+    NODES.forEach(function (n) { state.occ[n.id] = null; });
+  }
+
+  function otherPlayer(p) { return p === "black" ? "blue" : "black"; }
+
+  // Set of node ids that are part of a mill for player p
+  function millNodesFor(p) {
+    var set = {};
+    MILLS.forEach(function (line) {
+      if (line.every(function (id) { return state.occ[id] === p; })) {
+        line.forEach(function (id) { set[id] = true; });
+      }
+    });
+    return set;
+  }
+  function playerHasMill(p) {
+    return MILLS.some(function (line) {
+      return line.every(function (id) { return state.occ[id] === p; });
+    });
+  }
+
+  // pieces of a player
+  function piecesOf(p) {
+    return NODES.filter(function (n) { return state.occ[n.id] === p; }).map(function (n) { return n.id; });
+  }
+
+  // Whether player is in "flying" mode (exactly 3 on board and no more to place)
+  function isFlying(p) {
+    return state.toPlace[p] === 0 && state.onBoard[p] === 3;
+  }
+
+  // Legal move destinations for a selected piece id
+  function legalTargets(id) {
+    var owner = state.occ[id];
+    if (isFlying(owner)) {
+      return NODES.filter(function (n) { return state.occ[n.id] === null; }).map(function (n) { return n.id; });
+    }
+    return ADJ[id].filter(function (nb) { return state.occ[nb] === null; });
+  }
+
+  // Does the moving player have any legal move at all?
+  function hasAnyMove(p) {
+    if (isFlying(p)) {
+      // flying: can move if any empty node exists (there always is)
+      return NODES.some(function (n) { return state.occ[n.id] === null; });
+    }
+    return piecesOf(p).some(function (id) {
+      return ADJ[id].some(function (nb) { return state.occ[nb] === null; });
+    });
+  }
+
+  // Nodes of opponent that current player may remove.
+  // Standard rule: cannot remove from an opponent mill unless all opponent pieces are in mills.
+  function removableTargets(byPlayer) {
+    var opp = otherPlayer(byPlayer);
+    var oppPieces = piecesOf(opp);
+    var oppMillSet = millNodesFor(opp);
+    var nonMill = oppPieces.filter(function (id) { return !oppMillSet[id]; });
+    if (nonMill.length > 0) return nonMill;
+    return oppPieces; // all in mills -> any removable
+  }
+
+  // ---- Turn flow ----
+  function afterAction(actor) {
+    // Called after a placement or a move by `actor`.
+    // If actor currently owns any mill -> enter removing (actor removes one opp piece).
+    if (playerHasMill(actor)) {
+      state.prevPhase = (state.toPlace.black === 0 && state.toPlace.blue === 0) ? "moving" : "placing";
+      state.phase = "removing";
+      // current stays = actor (actor performs the removal)
+      state.current = actor;
+      state.message = capitalize(actor) + " made a mill. Remove one " + capitalize(otherPlayer(actor)) + " piece.";
+    } else {
+      endTurn(actor);
+    }
+  }
+
+  function endTurn(actor) {
+    var next = otherPlayer(actor);
+    state.current = next;
+    // determine phase
+    if (state.toPlace.black === 0 && state.toPlace.blue === 0) {
+      state.phase = "moving";
+      // win check: next player cannot move -> loses
+      checkWinConditions();
+    } else {
+      state.phase = "placing";
+    }
+    state.selected = null;
+  }
+
+  function checkWinConditions() {
+    // Only meaningful in moving phase.
+    ["black", "blue"].forEach(function (p) {
+      if (state.toPlace[p] === 0 && state.onBoard[p] < 3) {
+        state.gameOver = true;
+        state.winner = otherPlayer(p);
+      }
+    });
+    if (state.gameOver) return;
+    if (state.phase === "moving" && !state.gameOver) {
+      var mover = state.current;
+      if (!hasAnyMove(mover)) {
+        state.gameOver = true;
+        state.winner = otherPlayer(mover);
+      }
+    }
+  }
+
+  function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+  // ---- Click handling ----
+  function onNodeClick(id) {
+    if (state.gameOver) { return; }
+    state.message = "";
+
+    if (state.phase === "removing") {
+      handleRemove(id);
+    } else if (state.phase === "placing") {
+      handlePlace(id);
+    } else if (state.phase === "moving") {
+      handleMove(id);
+    }
+    render();
+  }
+
+  function handlePlace(id) {
+    if (state.occ[id] !== null) {
+      state.message = "Illegal placement";
+      return;
+    }
+    var p = state.current;
+    state.occ[id] = p;
+    state.toPlace[p] -= 1;
+    state.onBoard[p] += 1;
+    afterAction(p);
+  }
+
+  function handleMove(id) {
+    var p = state.current;
+    if (state.selected === null) {
+      // must select own piece
+      if (state.occ[id] === p) {
+        state.selected = id;
+      } else {
+        state.message = "Illegal move";
+      }
+      return;
+    }
+    // already have a selection
+    if (id === state.selected) {
+      // click same piece: keep selected (no-op)
+      return;
+    }
+    if (state.occ[id] === p) {
+      // reselect another own piece
+      state.selected = id;
+      return;
+    }
+    // attempt to move selected -> id
+    var targets = legalTargets(state.selected);
+    if (state.occ[id] === null && targets.indexOf(id) >= 0) {
+      state.occ[id] = p;
+      state.occ[state.selected] = null;
+      state.selected = null;
+      afterAction(p);
+    } else {
+      state.message = "Illegal move";
+    }
+  }
+
+  function handleRemove(id) {
+    var by = state.current;
+    var opp = otherPlayer(by);
+    var allowed = removableTargets(by);
+    if (state.occ[id] === opp && allowed.indexOf(id) >= 0) {
+      state.occ[id] = null;
+      state.onBoard[opp] -= 1;
+      // return to previous phase and hand turn to opponent
+      state.phase = state.prevPhase;
+      endTurnAfterRemoval(by);
+    } else {
+      state.message = "Illegal removal";
+    }
+  }
+
+  function endTurnAfterRemoval(actor) {
+    var next = otherPlayer(actor);
+    state.current = next;
+    state.selected = null;
+    if (state.toPlace.black === 0 && state.toPlace.blue === 0) {
+      state.phase = "moving";
+      checkWinConditions();
+    } else {
+      state.phase = "placing";
+    }
+  }
+
+  // ---- Rendering ----
+  var boardEl = document.getElementById("board");
+  var linesSvg = document.getElementById("lines");
+
+  function drawLines() {
+    var frag = "";
+    // edges of each ring (square outline) + spokes.
+    // Draw the 4 sides of each ring as continuous through 3 points.
+    for (var r = 0; r < 3; r++) {
+      var c = ringCoords(r);
+      var order = ["TL","TR","BR","BL"];
+      for (var i = 0; i < 4; i++) {
+        var a = c[order[i]], b = c[order[(i+1)%4]];
+        frag += '<line x1="'+a[0]+'" y1="'+a[1]+'" x2="'+b[0]+'" y2="'+b[1]+'"/>';
+      }
+    }
+    // spokes
+    ["TM","MR","BM","ML"].forEach(function (mid) {
+      var o = ringCoords(0)[mid], m = ringCoords(1)[mid], inr = ringCoords(2)[mid];
+      frag += '<line x1="'+o[0]+'" y1="'+o[1]+'" x2="'+m[0]+'" y2="'+m[1]+'"/>';
+      frag += '<line x1="'+m[0]+'" y1="'+m[1]+'" x2="'+inr[0]+'" y2="'+inr[1]+'"/>';
+    });
+    linesSvg.innerHTML = frag;
+  }
+
+  function buildNodes() {
+    NODES.forEach(function (n) {
+      var el = document.createElement("div");
+      el.className = "node";
+      el.id = "node-" + n.id;
+      el.style.left = n.x + "px";
+      el.style.top = n.y + "px";
+      el.setAttribute("data-node-id", n.id);
+      el.setAttribute("data-ring", n.ring);
+      el.setAttribute("data-pos", n.pos);
+      var g = GRID[n.id];
+      el.setAttribute("data-row", g[0]);
+      el.setAttribute("data-col", g[1]);
+      el.addEventListener("click", function () { onNodeClick(n.id); });
+      boardEl.appendChild(el);
+    });
+  }
+
+  function render() {
+    var blackMill = millNodesFor("black");
+    var blueMill = millNodesFor("blue");
+    var removable = {};
+    if (state.phase === "removing") {
+      removableTargets(state.current).forEach(function (id) { removable[id] = true; });
+    }
+    var targets = {};
+    if (state.phase === "moving" && state.selected) {
+      legalTargets(state.selected).forEach(function (id) { targets[id] = true; });
+    }
+
+    NODES.forEach(function (n) {
+      var el = document.getElementById("node-" + n.id);
+      var occ = state.occ[n.id];
+      if (occ) el.setAttribute("data-occupant", occ);
+      else el.removeAttribute("data-occupant");
+
+      if (blackMill[n.id] || blueMill[n.id]) el.setAttribute("data-mill", "1");
+      else el.removeAttribute("data-mill");
+
+      if (removable[n.id]) el.setAttribute("data-removable", "1");
+      else el.removeAttribute("data-removable");
+
+      if (state.selected === n.id) el.setAttribute("data-selected", "1");
+      else el.removeAttribute("data-selected");
+
+      if (targets[n.id]) el.setAttribute("data-target", "1");
+      else el.removeAttribute("data-target");
+    });
+
+    // panel
+    document.getElementById("v-current").textContent = capitalize(state.current);
+    document.getElementById("v-phase").textContent =
+      state.phase === "placing" ? "Placing" : state.phase === "moving" ? "Moving" : "Removing";
+    document.getElementById("v-btp").textContent = state.toPlace.black;
+    document.getElementById("v-utp").textContent = state.toPlace.blue;
+    document.getElementById("v-bp").textContent = state.onBoard.black;
+    document.getElementById("v-up").textContent = state.onBoard.blue;
+
+    var sw = document.getElementById("status-word");
+    if (state.gameOver) {
+      sw.textContent = capitalize(state.winner) + " wins!";
+    } else {
+      sw.textContent = "Playing";
+    }
+
+    var msg = document.getElementById("message");
+    if (state.gameOver) {
+      msg.textContent = capitalize(state.winner) + " wins!";
+    } else {
+      msg.textContent = state.message || "";
+    }
+
+    updateGlobalState();
+  }
+
+  function updateGlobalState() {
+    var pieces = NODES.map(function (n) {
+      var g = GRID[n.id];
+      return {
+        id: n.id, ring: n.ring, pos: n.pos,
+        row: g[0], col: g[1],
+        occupant: state.occ[n.id]
+      };
+    });
+    var blackMill = millNodesFor("black");
+    var blueMill = millNodesFor("blue");
+    window.__GAME_STATE__ = {
+      gridRows: 7, gridCols: 7,
+      nodes: pieces,
+      current: state.current,
+      phase: state.phase,
+      toPlace: { black: state.toPlace.black, blue: state.toPlace.blue },
+      onBoard: { black: state.onBoard.black, blue: state.onBoard.blue },
+      selected: state.selected,
+      millNodes: {
+        black: Object.keys(blackMill),
+        blue: Object.keys(blueMill)
+      },
+      removable: state.phase === "removing" ? removableTargets(state.current) : [],
+      flying: { black: isFlying("black"), blue: isFlying("blue") },
+      message: state.message,
+      gameOver: state.gameOver,
+      winner: state.winner
+    };
+  }
+
+  // ---- Init ----
+  document.getElementById("restart").addEventListener("click", function () {
+    initState();
+    render();
+  });
+
+  drawLines();
+  buildNodes();
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

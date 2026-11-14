@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280">
+<title>Light Up Puzzle</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1280px;
+    height: 720px;
+    background: #eef2f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+    color: #111827;
+  }
+  .page {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+    background: #eef2f6;
+  }
+
+  /* ===== Title (pixel-art text) ===== */
+  .title {
+    position: absolute;
+    left: 206px;
+    top: 125px;
+    width: 137px;
+    height: 20px;
+  }
+  .title canvas {
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+
+  /* ===== Grid ===== */
+  .grid-wrap {
+    position: absolute;
+    left: 204px;
+    top: 165px;
+    width: 442px;   /* 8 * 55 + 2 border */
+    height: 442px;
+    border: 2px solid #64748b;      /* slate-500 */
+    background: #f4f7fb;            /* slate-50 */
+    border-radius: 2px;
+  }
+  .grid {
+    position: absolute;
+    left: 1px; top: 1px;
+    width: 440px; height: 440px;
+    display: grid;
+    grid-template-columns: repeat(8, 55px);
+    grid-template-rows: repeat(8, 55px);
+  }
+  .cell {
+    position: relative;
+    width: 55px;
+    height: 55px;
+    border-right: 1px solid #64748b;
+    border-bottom: 1px solid #64748b;
+    background: #f4f7fb;
+    cursor: default;
+  }
+  .cell:nth-child(8n) { border-right: none; }
+  .cell:nth-last-child(-n+8) { border-bottom: none; }
+  .cell.clickable { cursor: pointer; }
+  .cell.clickable:hover { background: #e9eef6; }
+
+  /* Disc shapes: a centered circle */
+  .disc {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 3px solid #475569;   /* slate-600 */
+    background: #ffffff;
+    box-sizing: border-box;
+  }
+  .disc.dark { background: #0f172a; }   /* slate-900 */
+  .cell .amber-glow {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 50px;
+    height: 50px;
+    border-radius: 50%;
+    background: #d97706;  /* amber-600 */
+    z-index: 0;
+  }
+  .cell.has-amber .disc { z-index: 1; }
+
+  /* ===== Badge (top-right) ===== */
+  .badge {
+    position: absolute;
+    left: 926px;
+    top: 112px;
+    width: 149px;   /* 1075-926 */
+    height: 40px;   /* 152-112 */
+    background: #243353;   /* slate-800 (36,59,83) */
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    padding-left: 12px;
+    color: #ffffff;
+  }
+  .badge .badge-icon {
+    width: 14px;
+    height: 14px;
+    background: #f59e0b;
+    border-radius: 3px;
+    margin-right: 8px;
+  }
+  .badge .badge-text {
+    font-family: "Courier New", monospace;
+    font-size: 10px;
+    letter-spacing: 1px;
+    font-weight: 700;
+  }
+
+  /* ===== Legend panel (below badge) ===== */
+  .legend {
+    position: absolute;
+    left: 915px;
+    top: 196px;
+    width: 90px;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: "Courier New", monospace;
+    font-size: 8px;
+    color: #111827;
+  }
+  .legend .li {
+    width: 14px; height: 14px; border: 2px solid #475569; border-radius: 50%;
+    background: #fff;
+  }
+  .legend .li.dark { background: #0f172a; }
+
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- Title (pixel art) -->
+  <div class="title">
+    <canvas id="titleCanvas" width="137" height="20"></canvas>
+  </div>
+
+  <!-- Grid -->
+  <div class="grid-wrap">
+    <div class="grid" id="grid"></div>
+  </div>
+
+  <!-- Badge -->
+  <div class="badge">
+    <div class="badge-icon"></div>
+    <div class="badge-text">PUZZLE</div>
+  </div>
+
+  <!-- Legend -->
+  <div class="legend">
+    <div class="li"></div>
+    <div class="li dark"></div>
+  </div>
+
+</div>
+
+<script>
+// ===== Initial puzzle layout =====
+// Cell states: 0 = empty, 1 = bulb (white), 2 = wall (dark), 3 = amber(conflict)
+// Coordinates are (col, row), 0-based, top-left origin.
+const INITIAL = [
+  // row 0
+  [1,0,1,2,1,1,0,0],
+  // row 1
+  [0,1,0,2,2,0,0,0],
+  // row 2
+  [0,0,0,0,0,2,2,0],
+  // row 3
+  [0,2,0,0,0,0,0,0],
+  // row 4
+  [0,0,0,0,2,0,0,1],
+  // row 5
+  [0,2,1,0,0,1,0,0],
+  // row 6
+  [2,1,2,1,0,0,0,0],
+  // row 7
+  [1,0,0,0,0,2,0,0],
+];
+
+const ROWS = 8, COLS = 8;
+// grid[i] = state of cell at (col=i%8, row=i/8)? We'll use (row, col).
+let board = INITIAL.map(r => r.slice()); // deep copy of 8x8
+let placed = []; // list of {r,c} bulbs placed by player (state 1)
+
+const gridEl = document.getElementById('grid');
+
+function renderBoard() {
+  gridEl.innerHTML = '';
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.dataset.r = r;
+      cell.dataset.c = c;
+      const s = board[r][c];
+      if (s === 1) {
+        // white bulb
+        if (isAmber(r, c)) {
+          const glow = document.createElement('div');
+          glow.className = 'amber-glow';
+          cell.appendChild(glow);
+          cell.classList.add('has-amber');
+        }
+        const disc = document.createElement('div');
+        disc.className = 'disc';
+        cell.appendChild(disc);
+      } else if (s === 2) {
+        const disc = document.createElement('div');
+        disc.className = 'disc dark';
+        cell.appendChild(disc);
+      } else if (s === 3) {
+        // amber conflict (white bulb with amber glow)
+        const glow = document.createElement('div');
+        glow.className = 'amber-glow';
+        cell.appendChild(glow);
+        cell.classList.add('has-amber');
+        const disc = document.createElement('div');
+        disc.className = 'disc';
+        cell.appendChild(disc);
+      } else {
+        // empty - clickable
+        cell.classList.add('clickable');
+      }
+      if (s === 0) {
+        cell.addEventListener('click', onCellClick);
+      }
+      gridEl.appendChild(cell);
+    }
+  }
+}
+
+// Track which cells are in conflict (amber). Recomputed after each placement.
+let amberSet = new Set();
+function key(r,c){ return r*COLS+c; }
+function isAmber(r,c){ return amberSet.has(key(r,c)); }
+
+function recomputeConflict() {
+  amberSet = new Set();
+  // A conflict occurs when two bulbs (state 1) are visible to each other
+  // along a row or column with no wall (state 2) between them, AND there is
+  // an originally-placed bulb between them. (Inferred rule.)
+  // Implementation: for each pair of newly-placed bulbs that see each other
+  // with an existing bulb (from INITIAL state 1) between them, mark conflict.
+  // To keep it simple and playable, we use: two bulbs seeing each other with
+  // a wall-less gap that contains an original bulb -> conflict.
+  // Gather all bulbs (state 1)
+  const bulbs = [];
+  for (let r=0;r<ROWS;r++) for (let c=0;c<COLS;c++) if (board[r][c]===1) bulbs.push({r,c});
+  // For each bulb, look along 4 directions for another bulb, tracking if an
+  // original bulb (INITIAL==1) is encountered in between (excluding endpoints).
+  for (const b of bulbs) {
+    for (const [dr,dc] of [[0,1],[0,-1],[1,0],[-1,0]]) {
+      let r=b.r+dr, c=b.c+dc;
+      let betweenOriginal = false;
+      while (r>=0 && r<ROWS && c>=0 && c<COLS) {
+        if (board[r][c]===2) break; // wall blocks
+        if (board[r][c]===1) {
+          // found another bulb
+          if (betweenOriginal) {
+            amberSet.add(key(b.r,b.c));
+            amberSet.add(key(r,c));
+            // mark original bulbs in between as amber too
+            // walk again to mark between
+            let rr=b.r+dr, cc=b.c+dc;
+            while (rr!==r || cc!==c) {
+              if (board[rr][cc]===1 && INITIAL[rr][cc]===1) amberSet.add(key(rr,cc));
+              rr+=dr; cc+=dc;
+            }
+          }
+          break;
+        }
+        if (board[r][c]===0) {
+          // check if this empty cell was originally a bulb? No, empty means 0.
+        }
+        r+=dr; c+=dc;
+      }
+    }
+  }
+}
+
+function onCellClick(e) {
+  const cell = e.currentTarget;
+  const r = parseInt(cell.dataset.r);
+  const c = parseInt(cell.dataset.c);
+  if (board[r][c] !== 0) return;
+  board[r][c] = 1;
+  placed.push({r,c});
+  recomputeConflict();
+  renderBoard();
+  updateGameState();
+}
+
+// ===== Title pixel art =====
+function drawTitle() {
+  const cv = document.getElementById('titleCanvas');
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#0f172a'; // slate-900
+  // Hand-extracted dark pixel columns from the original title (8 letters).
+  // Each sub-array lists the y-rows (0..19) that are dark for that x-column.
+  // We reproduce the silhouette of the word.
+  const data = TITLE_PIXELS;
+  for (let x=0; x<data.length; x++) {
+    for (const y of data[x]) {
+      ctx.fillRect(x, y, 1, 1);
+    }
+  }
+}
+
+// ===== window.__GAME_STATE__ =====
+function updateGameState() {
+  const cells = [];
+  for (let r=0;r<ROWS;r++) for (let c=0;c<COLS;c++) {
+    const s = board[r][c];
+    let kind = 'empty';
+    if (s===1) kind = isAmber(r,c) ? 'conflict' : 'bulb';
+    else if (s===2) kind = 'wall';
+    cells.push({row:r, col:c, state: kind});
+  }
+  window.__GAME_STATE__ = {
+    rows: ROWS,
+    cols: COLS,
+    cells: cells,
+    placedCount: placed.length,
+    conflictCount: Array.from(amberSet).length,
+  };
+}
+
+renderBoard();
+updateGameState();
+drawTitle();
+</script>
+</body>
+</html>

@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game3-1</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: #eef1f6;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #2c3a4d;
+    height: 100%;
+  }
+  .wrap { padding: 40px 64px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; }
+  .title { font-size: 34px; font-weight: 400; color: #2c3a4d; letter-spacing: 1px; }
+  .restart {
+    background: #253649; color: #fff; border: none; cursor: pointer;
+    font-size: 16px; padding: 12px 22px; border-radius: 8px;
+  }
+  .restart:hover { background: #2e4258; }
+
+  .layout { display: flex; }
+  .board-area { margin-top: 60px; margin-left: 24px; }
+
+  /* status panel on the right */
+  .status-panel {
+    position: absolute; top: 168px; left: 1037px;
+    padding-left: 20px; border-left: 1px solid #cdd6e0;
+    width: 220px;
+  }
+  .status-label { font-size: 12px; letter-spacing: 1.5px; color: #6b7d92; font-weight: 600; }
+  .status-value { font-size: 26px; margin-top: 8px; color: #1f2b3a; }
+  .fill-btn {
+    margin-top: 18px; width: 100%; padding: 14px 0; border-radius: 8px;
+    background: #0f1b2e; color: #fff; font-size: 16px; border: 2px solid transparent;
+    cursor: pointer;
+  }
+  .fill-btn.selected { border-color: #4aa3f0; box-shadow: 0 0 0 4px rgba(74,163,240,0.35); }
+
+  /* nonogram grid layout: corner + col clues on top, row clues on left */
+  .nono {
+    display: grid;
+    grid-template-columns: 100px repeat(7, 46px);
+    grid-template-rows: 46px repeat(7, 46px);
+    gap: 2px;
+  }
+  .corner { grid-column: 1; grid-row: 1; }
+
+  .col-clue, .row-clue {
+    background: #2b3f56; color: #aeb9c7; border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; line-height: 1.15;
+  }
+  .col-clue { flex-direction: column; }
+  .row-clue { justify-content: flex-end; padding-right: 12px; gap: 8px; }
+
+  .cell {
+    background: #f4f8fc; border: 1px solid #b9cbe0; cursor: pointer;
+  }
+  .cell.filled { background: #111c30; border-color: #111c30; }
+
+  .solved .cell { cursor: default; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div class="title">Game3-1</div>
+      <button class="restart" id="restart">Restart</button>
+    </div>
+
+    <div class="board-area">
+      <div class="nono" id="nono"></div>
+    </div>
+
+    <div class="status-panel">
+      <div class="status-label">STATUS</div>
+      <div class="status-value" id="status">Playing</div>
+      <button class="fill-btn selected" id="fillBtn">Fill</button>
+    </div>
+  </div>
+
+<script>
+  // Observed level solution (target pattern). row-major, 0-based.
+  const SOLUTION = [
+    [1,0,0,0,0,0,1],
+    [1,1,0,0,0,1,1],
+    [0,1,1,1,1,1,0],
+    [0,0,1,1,1,0,0],
+    [0,1,1,1,1,1,0],
+    [1,1,0,0,0,1,1],
+    [1,0,0,0,0,0,1],
+  ];
+  const ROWS = 7, COLS = 7;
+
+  // Derive clues from solution so they stay self-consistent.
+  function lineClue(arr) {
+    const out = []; let run = 0;
+    for (const v of arr) { if (v) run++; else { if (run) out.push(run); run = 0; } }
+    if (run) out.push(run);
+    return out.length ? out : [0];
+  }
+  const rowClues = SOLUTION.map(r => lineClue(r));
+  const colClues = [];
+  for (let c = 0; c < COLS; c++) {
+    colClues.push(lineClue(SOLUTION.map(r => r[c])));
+  }
+
+  // grid state
+  let grid = Array.from({length: ROWS}, () => Array(COLS).fill(0));
+  let solved = false;
+
+  const nono = document.getElementById('nono');
+  const statusEl = document.getElementById('status');
+  const cellEls = [];
+
+  function build() {
+    nono.innerHTML = '';
+    // corner
+    const corner = document.createElement('div');
+    corner.className = 'corner';
+    nono.appendChild(corner);
+    // top column clues
+    for (let c = 0; c < COLS; c++) {
+      const cc = document.createElement('div');
+      cc.className = 'col-clue';
+      cc.dataset.col = c;
+      colClues[c].forEach(n => { const s = document.createElement('span'); s.textContent = n; cc.appendChild(s); });
+      nono.appendChild(cc);
+    }
+    // rows: left row-clue + 7 cells
+    for (let r = 0; r < ROWS; r++) {
+      const rc = document.createElement('div');
+      rc.className = 'row-clue';
+      rc.dataset.row = r;
+      rowClues[r].forEach(n => { const s = document.createElement('span'); s.textContent = n; rc.appendChild(s); });
+      nono.appendChild(rc);
+      cellEls[r] = [];
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        cell.addEventListener('click', () => onCellClick(r, c));
+        nono.appendChild(cell);
+        cellEls[r][c] = cell;
+      }
+    }
+  }
+
+  function onCellClick(r, c) {
+    if (solved) return;
+    grid[r][c] = grid[r][c] ? 0 : 1;
+    render();
+    checkWin();
+  }
+
+  function checkWin() {
+    let ok = true;
+    for (let r = 0; r < ROWS && ok; r++)
+      for (let c = 0; c < COLS; c++)
+        if (grid[r][c] !== SOLUTION[r][c]) { ok = false; break; }
+    if (ok) { solved = true; }
+    render();
+  }
+
+  function render() {
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        cellEls[r][c].classList.toggle('filled', !!grid[r][c]);
+    statusEl.textContent = solved ? 'Solved' : 'Playing';
+    document.body.classList.toggle('solved', solved);
+    updateState();
+  }
+
+  function restart() {
+    grid = Array.from({length: ROWS}, () => Array(COLS).fill(0));
+    solved = false;
+    render();
+  }
+
+  function updateState() {
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      grid: grid.map(r => r.slice()),
+      solution: SOLUTION.map(r => r.slice()),
+      rowClues: rowClues.map(a => a.slice()),
+      colClues: colClues.map(a => a.slice()),
+      filledCount: grid.flat().filter(Boolean).length,
+      status: solved ? 'Solved' : 'Playing',
+      solved: solved
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click', restart);
+  document.getElementById('fillBtn').addEventListener('click', () => {
+    // single fill mode; keep selected appearance
+    document.getElementById('fillBtn').classList.add('selected');
+  });
+
+  build();
+  render();
+</script>
+</body>
+</html>

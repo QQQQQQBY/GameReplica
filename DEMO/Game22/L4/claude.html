@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game22-4</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    background:#eef1f5;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+    color:#1e2a3a;
+  }
+  #title{
+    position:absolute; left:205px; top:116px;
+    font-size:30px; font-weight:700; color:#26313f; letter-spacing:.2px;
+  }
+  #restart{
+    position:absolute; left:1000px; top:112px;
+    background:#2f3e52; color:#fff; border:none; border-radius:8px;
+    font-size:16px; font-weight:600; padding:11px 22px; cursor:pointer;
+  }
+  #restart:hover{ background:#3a4b61; }
+  #statusLabel{
+    position:absolute; left:920px; top:166px;
+    font-size:12px; font-weight:700; letter-spacing:1.5px; color:#8a94a6;
+  }
+  #statusWrap{
+    position:absolute; left:920px; top:190px;
+    padding-left:16px; border-left:3px solid #c2cad6;
+  }
+  #statusText{ font-size:26px; font-weight:700; color:#26313f; }
+  #board{
+    position:absolute; left:205px; top:166px;
+    display:grid;
+    grid-template-columns:repeat(8,55px);
+    grid-template-rows:repeat(8,55px);
+    background:#aab4c4;                 /* grid line color */
+    border:1px solid #aab4c4;
+    gap:1px;
+  }
+  .cell{
+    position:relative;
+    width:55px; height:55px;
+    background:#f2f5f9;                 /* editable empty cell */
+    box-sizing:border-box;
+    cursor:pointer;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .cell.clue{ background:#dbe2ec; cursor:default; }
+  .cell.violation{ outline:3px solid #d98014; outline-offset:-3px; z-index:2; }
+  .stone{ width:42px; height:42px; border-radius:50%; box-sizing:border-box; }
+  .cell[data-value="white"] .stone{ background:#ffffff; border:3px solid #26313f; }
+  .cell[data-value="black"] .stone{ background:#1e2a3a; border:3px solid #1e2a3a; }
+  .locked .cell{ cursor:default; }
+</style>
+</head>
+<body>
+  <div id="title">Game22-4</div>
+  <button id="restart">Restart</button>
+  <div id="statusLabel">STATUS</div>
+  <div id="statusWrap"><span id="statusText">Playing</span></div>
+  <div id="board"></div>
+
+<script>
+(function(){
+  const N = 8;
+  // Initial locked clues, 0-based [row][col]
+  const CLUES = {
+    "0,0":"white","0,2":"white","0,3":"black","0,4":"white","0,5":"white",
+    "1,1":"white","1,3":"black","1,4":"black",
+    "2,5":"black","2,6":"black",
+    "3,1":"black",
+    "4,4":"black","4,7":"white",
+    "5,1":"black","5,2":"white","5,5":"white",
+    "6,0":"black","6,1":"white","6,2":"black","6,3":"white",
+    "7,0":"white","7,5":"black"
+  };
+
+  const boardEl = document.getElementById('board');
+  const statusText = document.getElementById('statusText');
+  const restartBtn = document.getElementById('restart');
+
+  let grid;      // 2D array: 'empty' | 'white' | 'black'
+  let cellEls = [];
+  let solved = false;
+
+  function isClue(r,c){ return CLUES.hasOwnProperty(r+","+c); }
+
+  function initState(){
+    grid = [];
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){
+        row.push(isClue(r,c) ? CLUES[r+","+c] : 'empty');
+      }
+      grid.push(row);
+    }
+    solved=false;
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cellEls=[];
+    for(let r=0;r<N;r++){
+      const rowEls=[];
+      for(let c=0;c<N;c++){
+        const cell=document.createElement('div');
+        cell.className='cell'+(isClue(r,c)?' clue':'');
+        cell.dataset.row=r; cell.dataset.col=c;
+        cell.dataset.value=grid[r][c];
+        cell.dataset.clue=isClue(r,c)?'true':'false';
+        const stone=document.createElement('div');
+        stone.className='stone';
+        cell.appendChild(stone);
+        cell.addEventListener('click',()=>onCellClick(r,c));
+        boardEl.appendChild(cell);
+        rowEls.push(cell);
+      }
+      cellEls.push(rowEls);
+    }
+  }
+
+  function onCellClick(r,c){
+    if(solved) return;
+    if(isClue(r,c)) return;
+    const cur=grid[r][c];
+    grid[r][c] = cur==='empty' ? 'white' : cur==='white' ? 'black' : 'empty';
+    render();
+  }
+
+  // ---- rule checks ----
+  function computeViolations(){
+    // returns Set of "r,c" cells that violate any constraint
+    const bad=new Set();
+    const add=(r,c)=>bad.add(r+","+c);
+
+    // 3+ consecutive same color, rows
+    for(let r=0;r<N;r++){
+      let run=1;
+      for(let c=1;c<N;c++){
+        if(grid[r][c]!=='empty' && grid[r][c]===grid[r][c-1]) run++; else run=1;
+        if(run>=3){ for(let k=0;k<run;k++) add(r,c-k); }
+      }
+    }
+    // 3+ consecutive same color, columns
+    for(let c=0;c<N;c++){
+      let run=1;
+      for(let r=1;r<N;r++){
+        if(grid[r][c]!=='empty' && grid[r][c]===grid[r-1][c]) run++; else run=1;
+        if(run>=3){ for(let k=0;k<run;k++) add(r-k,c); }
+      }
+    }
+    // count of a color > 4 in a row -> mark all of that color in row
+    for(let r=0;r<N;r++){
+      let w=0,b=0;
+      for(let c=0;c<N;c++){ if(grid[r][c]==='white')w++; else if(grid[r][c]==='black')b++; }
+      if(w>4){ for(let c=0;c<N;c++) if(grid[r][c]==='white') add(r,c); }
+      if(b>4){ for(let c=0;c<N;c++) if(grid[r][c]==='black') add(r,c); }
+    }
+    // count > 4 in a column
+    for(let c=0;c<N;c++){
+      let w=0,b=0;
+      for(let r=0;r<N;r++){ if(grid[r][c]==='white')w++; else if(grid[r][c]==='black')b++; }
+      if(w>4){ for(let r=0;r<N;r++) if(grid[r][c]==='white') add(r,c); }
+      if(b>4){ for(let r=0;r<N;r++) if(grid[r][c]==='black') add(r,c); }
+    }
+    // duplicate fully-filled rows
+    const rowStr=[];
+    for(let r=0;r<N;r++){
+      rowStr.push(grid[r].includes('empty') ? null : grid[r].join(''));
+    }
+    for(let r1=0;r1<N;r1++) for(let r2=r1+1;r2<N;r2++){
+      if(rowStr[r1]!==null && rowStr[r1]===rowStr[r2]){
+        for(let c=0;c<N;c++){ add(r1,c); add(r2,c); }
+      }
+    }
+    // duplicate fully-filled columns
+    const colStr=[];
+    for(let c=0;c<N;c++){
+      let s='',full=true;
+      for(let r=0;r<N;r++){ if(grid[r][c]==='empty'){full=false;break;} s+=grid[r][c]; }
+      colStr.push(full?s:null);
+    }
+    for(let c1=0;c1<N;c1++) for(let c2=c1+1;c2<N;c2++){
+      if(colStr[c1]!==null && colStr[c1]===colStr[c2]){
+        for(let r=0;r<N;r++){ add(r,c1); add(r,c2); }
+      }
+    }
+    return bad;
+  }
+
+  function isSolved(violations){
+    // all filled
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++) if(grid[r][c]==='empty') return false;
+    // no violations
+    return violations.size===0;
+  }
+
+  function render(){
+    const violations=computeViolations();
+    solved = isSolved(violations);
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const cell=cellEls[r][c];
+        cell.dataset.value=grid[r][c];
+        if(!solved && violations.has(r+","+c)) cell.classList.add('violation');
+        else cell.classList.remove('violation');
+      }
+    }
+    statusText.textContent = solved ? 'Solved' : 'Playing';
+    boardEl.classList.toggle('locked', solved);
+    updateGameState(violations);
+  }
+
+  function updateGameState(violations){
+    const cells=[];
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      cells.push({row:r,col:c,value:grid[r][c],clue:isClue(r,c)});
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      grid: grid.map(row=>row.slice()),
+      cells: cells,
+      status: solved ? 'solved' : 'playing',
+      solved: solved,
+      violations: Array.from(violations||[]).map(s=>{const [r,c]=s.split(',').map(Number);return{row:r,col:c};})
+    };
+  }
+
+  function restart(){
+    initState();
+    // rebuild data-values without full rebuild
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      cellEls[r][c].dataset.value=grid[r][c];
+      cellEls[r][c].classList.remove('violation');
+    }
+    render();
+  }
+
+  restartBtn.addEventListener('click', restart);
+
+  // init
+  initState();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

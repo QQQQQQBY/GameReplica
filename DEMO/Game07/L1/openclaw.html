@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game7_1</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    background:#eef1f4;
+    font-family:-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+    color:#333;
+    -webkit-font-smoothing:antialiased;
+  }
+  #title{
+    text-align:center;
+    color:#3b6fb0;
+    font-weight:700;
+    font-size:22px;
+    margin:22px 0 10px;
+  }
+  #topbar{display:flex;flex-direction:column;align-items:center;gap:10px;}
+  #resetBtn{
+    background:#ffffff;
+    border:1px solid #d3d8de;
+    border-radius:7px;
+    padding:6px 14px;
+    font-size:15px;
+    color:#333;
+    cursor:pointer;
+    line-height:1.2;
+  }
+  #resetBtn:active{background:#f3f5f7;}
+  #opsBox{
+    background:#ffffff;
+    border:1px solid #d8dde3;
+    border-radius:14px;
+    padding:5px 16px;
+    font-size:15px;
+    color:#333;
+  }
+  #boardWrap{display:flex;justify-content:center;margin-top:14px;}
+  #board{
+    position:relative;
+    width:560px;
+    height:560px;
+    background:#dfe4ea;
+    border:12px solid #ffffff;
+    border-radius:22px;
+    box-sizing:content-box;
+  }
+  .bridge{
+    position:absolute;
+    background:#33383f;
+    z-index:1;
+  }
+  .node{
+    position:absolute;
+    width:86px;height:86px;
+    margin-left:-43px;margin-top:-43px;
+    border-radius:50%;
+    background:#ffffff;
+    border:3px solid #2b2f36;
+    box-sizing:border-box;
+    display:flex;align-items:center;justify-content:center;
+    font-size:24px;font-weight:700;
+    color:#2b2f36;
+    cursor:pointer;
+    z-index:2;
+    user-select:none;
+  }
+  .node.selected{border-color:#2b6cb0;}
+  .node.satisfied{border-color:#1f9d55;color:#1f9d55;}
+</style>
+</head>
+<body>
+  <div id="title">Game7_1</div>
+  <div id="topbar">
+    <button id="resetBtn">重置</button>
+    <div id="opsBox">操作：<span id="opsVal">0</span></div>
+  </div>
+  <div id="boardWrap">
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  // ---- Puzzle definition (observed layout) ----
+  // Grid: row 0..3 top->bottom, col 0..3 left->right, 0-based.
+  // Node id -> {row,col,num}
+  var NODES = {
+    A:{row:0,col:0,num:2},
+    B:{row:0,col:3,num:2},
+    C:{row:1,col:1,num:1},
+    D:{row:2,col:0,num:1},
+    E:{row:3,col:1,num:2},
+    F:{row:3,col:3,num:2}
+  };
+  // Legal edges (Hashi-style nearest same row/col neighbor).
+  var EDGES = [
+    ["A","B"], ["A","D"], ["B","F"], ["E","F"], ["C","E"]
+  ];
+
+  var board = document.getElementById('board');
+  var opsValEl = document.getElementById('opsVal');
+
+  // geometry: 4x4 grid inside board interior (560x560)
+  var BOARD = 560;
+  var STEP = BOARD/4;              // 140
+  function cx(col){ return STEP*(col+0.5); }
+  function cy(row){ return STEP*(row+0.5); }
+
+  // ---- runtime state ----
+  var state, selected, ops, won, nodeEls, edgeKeyToActive;
+
+  function edgeKey(a,b){ return [a,b].sort().join("-"); }
+
+  function isLegalEdge(a,b){
+    if(a===b) return false;
+    for(var i=0;i<EDGES.length;i++){
+      var e=EDGES[i];
+      if((e[0]===a&&e[1]===b)||(e[0]===b&&e[1]===a)) return true;
+    }
+    return false;
+  }
+
+  function degree(id){
+    var d=0;
+    for(var k in edgeKeyToActive){
+      if(edgeKeyToActive[k]){
+        var parts=k.split("-");
+        if(parts[0]===id||parts[1]===id) d++;
+      }
+    }
+    return d;
+  }
+
+  function isSatisfied(id){ return degree(id)===NODES[id].num; }
+
+  function checkWin(){
+    for(var id in NODES){ if(!isSatisfied(id)) return false; }
+    return true;
+  }
+
+  function buildStaticNodes(){
+    nodeEls={};
+    for(var id in NODES){
+      var n=NODES[id];
+      var el=document.createElement('div');
+      el.className='node';
+      el.setAttribute('data-node',id);
+      el.style.left=cx(n.col)+'px';
+      el.style.top=cy(n.row)+'px';
+      el.textContent=String(n.num);
+      board.appendChild(el);
+      nodeEls[id]=el;
+    }
+  }
+
+  // Delegated interaction: robust to click/pointerup/mouseup from automation.
+  var lastGestureTs=0;
+  function gestureFromEvent(ev){
+    var now=(ev&&typeof ev.timeStamp==='number')?ev.timeStamp:Date.now();
+    if(now-lastGestureTs<60) return false;
+    lastGestureTs=now;
+    return true;
+  }
+  function resolveNode(ev){
+    var t=ev.target;
+    while(t&&t!==document){
+      if(t.classList&&t.classList.contains('node')) return t.getAttribute('data-node');
+      t=t.parentNode;
+    }
+    return null;
+  }
+  function docHandler(ev){
+    var nid=resolveNode(ev);
+    if(nid===null) return;              // clicks on empty/board -> E2 no change
+    if(!gestureFromEvent(ev)) return;   // avoid duplicate event types in one gesture
+    onNodeClick(nid);
+  }
+  document.addEventListener('click',docHandler,true);
+  document.addEventListener('pointerup',docHandler,true);
+  document.addEventListener('mouseup',docHandler,true);
+
+  function reset(){
+    selected=null;
+    ops=0;
+    won=false;
+    edgeKeyToActive={};
+    for(var i=0;i<EDGES.length;i++){ edgeKeyToActive[edgeKey(EDGES[i][0],EDGES[i][1])]=false; }
+    // remove bridge elements
+    var bs=board.querySelectorAll('.bridge');
+    for(var j=0;j<bs.length;j++){ bs[j].parentNode.removeChild(bs[j]); }
+    render();
+  }
+
+  function onBridgeToggle(a,b){
+    var k=edgeKey(a,b);
+    edgeKeyToActive[k]=!edgeKeyToActive[k];
+    ops++;
+  }
+
+  function onNodeClick(id){
+    if(won) return;                       // locked after win (E3/F3)
+    if(selected===null){
+      selected=id;                        // C1 select
+      render();
+      return;
+    }
+    if(selected===id){                    // C5 click same -> deselect
+      selected=null;
+      render();
+      return;
+    }
+    if(isLegalEdge(selected,id)){         // C2/C3 toggle bridge
+      onBridgeToggle(selected,id);
+      selected=null;
+      if(checkWin()) won=true;            // F1
+      render();
+      return;
+    }
+    // E1 invalid target -> deselect, no bridge, no count
+    selected=null;
+    render();
+  }
+
+  function renderBridges(){
+    var bs=board.querySelectorAll('.bridge');
+    for(var j=0;j<bs.length;j++){ bs[j].parentNode.removeChild(bs[j]); }
+    for(var k in edgeKeyToActive){
+      if(!edgeKeyToActive[k]) continue;
+      var parts=k.split("-");
+      var na=NODES[parts[0]], nb=NODES[parts[1]];
+      var x1=cx(na.col), y1=cy(na.row), x2=cx(nb.col), y2=cy(nb.row);
+      var el=document.createElement('div');
+      el.className='bridge';
+      el.setAttribute('data-edge',k);
+      var R=40; // stop near circle edge
+      if(y1===y2){ // horizontal
+        var xa=Math.min(x1,x2)+R, xb=Math.max(x1,x2)-R;
+        el.style.left=xa+'px';
+        el.style.top=(y1-1.5)+'px';
+        el.style.width=(xb-xa)+'px';
+        el.style.height='3px';
+      }else{ // vertical
+        var ya=Math.min(y1,y2)+R, yb=Math.max(y1,y2)-R;
+        el.style.left=(x1-1.5)+'px';
+        el.style.top=ya+'px';
+        el.style.width='3px';
+        el.style.height=(yb-ya)+'px';
+      }
+      board.appendChild(el);
+    }
+  }
+
+  function render(){
+    renderBridges();
+    for(var id in nodeEls){
+      var el=nodeEls[id];
+      el.classList.remove('selected','satisfied');
+      if(selected===id) el.classList.add('selected');
+      else if(isSatisfied(id)) el.classList.add('satisfied');
+    }
+    opsValEl.textContent=String(ops);
+    updateGameState();
+  }
+
+  function updateGameState(){
+    var nodesArr=[];
+    for(var id in NODES){
+      var n=NODES[id];
+      nodesArr.push({
+        id:id, row:n.row, col:n.col, required:n.num,
+        connections:degree(id),
+        selected:(selected===id),
+        satisfied:isSatisfied(id)
+      });
+    }
+    var bridges=[];
+    for(var k in edgeKeyToActive){
+      if(edgeKeyToActive[k]){
+        var p=k.split("-");
+        bridges.push({a:p[0],b:p[1]});
+      }
+    }
+    var legal=[];
+    for(var i=0;i<EDGES.length;i++){ legal.push({a:EDGES[i][0],b:EDGES[i][1]}); }
+    window.__GAME_STATE__={
+      rows:4, cols:4,
+      nodes:nodesArr,
+      bridges:bridges,
+      legalEdges:legal,
+      selected:selected,
+      ops:ops,
+      won:won
+    };
+  }
+
+  document.getElementById('resetBtn').addEventListener('click', reset);
+  // clicking empty board area: no change (E2) -> do nothing (node clicks stopPropagation not needed)
+
+  buildStaticNodes();
+  reset();
+})();
+</script>
+</body>
+</html>

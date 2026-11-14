@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FreeCell Solitaire</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#000;display:flex;justify-content:center;align-items:flex-start;min-height:100vh;overflow:hidden}
+#game{position:relative;width:1280px;height:720px;background:#000;font-family:Arial,Helvetica,sans-serif;color:#fff}
+#header{position:absolute;top:0;left:0;width:100%;height:30px;background:#eef2f6;display:flex;align-items:center;padding:0 12px;font-size:13px;color:#444;font-weight:500}
+#right-area{position:absolute;top:270px;left:885px;width:395px;height:200px}
+.right-slot{position:absolute;width:50px;height:70px;border:1px solid #3a3a3a;border-radius:3px;background:#111;cursor:pointer}
+.right-slot .card{position:absolute;top:0;left:0;width:50px;height:70px}
+#tableau{position:absolute;top:220px;left:185px;display:flex;gap:0}
+.t-col{width:55px;position:relative}
+.t-col .card{position:absolute;left:0;width:55px;height:78px;border-radius:4px;cursor:pointer;user-select:none}
+.card:hover{box-shadow:0 0 8px 3px rgba(255,255,80,0.6)}
+.card.sel{box-shadow:0 0 0 3px #ff0!important;z-index:10!important}
+.card.down{background:linear-gradient(135deg,#1a2240,#0d1528);border:1px solid #2a3050;cursor:default}
+.card.down:hover{box-shadow:none}
+.card.down::after{content:'';position:absolute;top:5px;left:5px;right:5px;bottom:5px;border:1px solid #3a4a6a;border-radius:2px;background:repeating-linear-gradient(45deg,transparent,transparent 2px,rgba(60,80,120,.12) 2px,rgba(60,80,120,.12) 4px)}
+.card.up{background:#fafafa;border:1px solid #bbb;padding:4px 6px;font-size:13px;font-weight:700;line-height:1.15;font-family:Arial,sans-serif}
+.card.up .rnk{font-size:14px}
+.card.up .sui{font-size:11px;margin-top:-1px}
+.card.red .rnk,.card.red .sui{color:#c00}
+.card.black .rnk,.card.black .sui{color:#111}
+.card.up .csu{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:22px;pointer-events:none}
+#status{position:absolute;bottom:5px;left:15px;color:#999;font-size:13px;font-family:Arial,sans-serif}
+#status span{margin-right:25px}
+#win{display:none;position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.75);justify-content:center;align-items:center;z-index:200}
+#win.show{display:flex}
+#win>div{background:#1a1a1a;color:#fff;padding:35px 60px;border-radius:12px;text-align:center;font-size:28px;border:2px solid #444}
+#win button{margin-top:18px;padding:10px 30px;font-size:16px;cursor:pointer;background:#3a3a3a;color:#fff;border:1px solid #555;border-radius:5px}
+#win button:hover{background:#4a4a4a}
+</style>
+</head>
+<body>
+<div id="game">
+<div id="header">FreeCell</div>
+<div id="right-area"></div>
+<div id="tableau"></div>
+<div id="status"><span class="moves">Moves: 0</span><span class="time">Time: 0:00</span></div>
+<div id="win"><div><div>You Win!</div><button onclick="ng()">New Game</button></div></div>
+</div>
+<script>
+var S=['hearts','diamonds','clubs','spades'];
+var Y={hearts:'♥',diamonds:'♦',clubs:'♣',spades:'♠'};
+var C={hearts:'red',diamonds:'red',clubs:'black',spades:'black'};
+var R=['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
+var V={A:1,'2':2,'3':3,'4':4,'5':5,'6':6,'7':7,'8':8,'9':9,'10':10,J:11,Q:12,K:13};
+
+function mkdeck(){var d=[];for(var i=0;i<S.length;i++)for(var j=0;j<R.length;j++)d.push({suit:S[i],rank:R[j],up:false});return d}
+function shuf(a){for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t}}
+
+var st={fc:[null,null,null,null],fd:[[],[],[],[]],tab:[[],[],[],[],[],[],[],[]],moves:0,won:false,sel:null,stm:null,tid:null};
+
+function ftop(i){var f=st.fd[i];return(f&&f.length)?f[f.length-1]:null}
+function canfd(card){for(var i=0;i<4;i++){var t=ftop(i);if(!t){if(card.rank==='A')return i}else if(t.suit===card.suit&&V[card.rank]===V[t.rank]+1)return i}return -1}
+function cantab(card,ci){var col=st.tab[ci];if(!col.length)return true;var t=col[col.length-1];if(!t.up)return false;return C[card.suit]!==C[t.suit]&&V[card.rank]===V[t.rank]-1}
+
+function mvfd(card,src,sci,cidx){
+  var fi=canfd(card);if(fi<0)return false;
+  st.fd[fi].push(card);card.up=true;
+  if(src==='tab'){st.tab[sci].splice(cidx,1);var c=st.tab[sci];if(c.length&&!c[c.length-1].up)c[c.length-1].up=true}
+  else if(src==='fc')st.fc[sci]=null;
+  st.moves++;st.sel=null;return true;
+}
+
+function mv(src,sci,cidx,tgt,tci){
+  var card=src==='tab'?st.tab[sci][cidx]:st.fc[sci];
+  if(!card||!card.up)return false;
+  if(mvfd(card,src,sci,cidx)){rf();ugs();ckw();return true}
+  if(tgt==='tab'&&cantab(card,tci)){
+    st.tab[tci].push(card);
+    if(src==='tab'){st.tab[sci].splice(cidx,1);var c=st.tab[sci];if(c.length&&!c[c.length-1].up)c[c.length-1].up=true}
+    else st.fc[sci]=null;
+    st.moves++;st.sel=null;rf();ugs();return true;
+  }
+  if(tgt==='fc'&&st.fc[tci]===null){
+    st.fc[tci]=card;
+    if(src==='tab'){st.tab[sci].splice(cidx,1);var c=st.tab[sci];if(c.length&&!c[c.length-1].up)c[c.length-1].up=true}
+    else st.fc[sci]=null;
+    st.moves++;st.sel=null;rf();ugs();return true;
+  }
+  return false;
+}
+
+function ap(){var m=false;for(var i=0;i<4;i++){if(st.fc[i]&&st.fc[i].up&&mvfd(st.fc[i],'fc',i,0))m=true}
+  for(var ci=0;ci<8;ci++){var c=st.tab[ci];if(c.length){var t=c[c.length-1];if(t.up&&mvfd(t,'tab',ci,c.length-1))m=true}}
+  rf();ugs();if(m)ckw();return m;
+}
+
+function ckw(){for(var i=0;i<4;i++){if(st.fd[i].length!==13)return}
+  st.won=true;if(st.tid){clearInterval(st.tid);st.tid=null}
+  document.getElementById('win').classList.add('show');ugs();}
+
+function mkel(card){var e=document.createElement('div');e.className='card';
+  if(card.up){e.classList.add('up');e.classList.add(C[card.suit]);
+    e.innerHTML='<div><span class="rnk">'+card.rank+'</span><br><span class="sui">'+Y[card.suit]+'</span></div><div class="csu">'+Y[card.suit]+'</div>'}
+  else e.classList.add('down');return e}
+
+function rf(){
+  var ra=document.getElementById('right-area');ra.innerHTML='';
+  // Free cells: row 1 at y=0
+  for(var i=0;i<4;i++){
+    var s=document.createElement('div');s.className='right-slot';
+    s.style.top='0px';s.style.left=(i*58)+'px';
+    if(st.fc[i]){var ce=mkel(st.fc[i]);if(st.sel&&st.sel.source==='fc'&&st.sel.colIndex===i)ce.classList.add('sel');s.appendChild(ce)}
+    s.addEventListener('click',(function(idx){return function(){ofc(idx)}})(i));ra.appendChild(s);
+  }
+  // Foundations: row 2 at y=80
+  for(var i=0;i<4;i++){
+    var s=document.createElement('div');s.className='right-slot';
+    s.style.top='80px';s.style.left=(i*58)+'px';
+    var t=ftop(i);if(t)s.appendChild(mkel(t));
+    s.addEventListener('click',(function(idx){return function(){ofd(idx)}})(i));ra.appendChild(s);
+  }
+
+  var tc=document.getElementById('tableau');tc.innerHTML='';
+  for(var ci=0;ci<8;ci++){
+    var col=document.createElement('div');col.className='t-col';
+    col.style.minHeight=(st.tab[ci].length*20+78)+'px';
+    var cards=st.tab[ci];
+    for(var ci2=0;ci2<cards.length;ci2++){
+      var card=cards[ci2];var ce=mkel(card);
+      ce.style.top=(ci2*20)+'px';
+      if(st.sel&&st.sel.source==='tab'&&st.sel.colIndex===ci&&st.sel.cardIndex===ci2)ce.classList.add('sel');
+      ce.addEventListener('click',(function(c,idx){return function(e){e.stopPropagation();otc(c,idx)}})(ci,ci2));
+      col.appendChild(ce);
+    }
+    col.addEventListener('click',(function(c){return function(e){if(e.target===col)ote(c)}})(ci));
+    tc.appendChild(col);
+  }
+
+  document.querySelector('#status .moves').textContent='Moves: '+st.moves;
+  if(st.stm){var el=Math.floor((Date.now()-st.stm)/1000);document.querySelector('#status .time').textContent='Time: '+Math.floor(el/60)+':'+((el%60<10)?'0':'')+(el%60)}
+}
+
+function ofc(i){if(st.won)return;var card=st.fc[i];
+  if(st.sel){if(card===null)mv(st.sel.source,st.sel.colIndex,st.sel.cardIndex,'fc',i);
+    else if(st.sel.source==='fc'&&st.sel.colIndex===i){st.sel=null;rf();ugs()}return}
+  if(card&&card.up){if(mvfd(card,'fc',i,0)){rf();ugs();ckw()}else{st.sel={source:'fc',colIndex:i,cardIndex:0};rf();ugs()}}}
+
+function ofd(i){if(st.sel){st.sel=null;rf();ugs()}}
+
+function otc(ci,ci2){if(st.won)return;var col=st.tab[ci];var card=col[ci2];if(!card.up)return;
+  if(st.sel){if(st.sel.source==='tab'&&st.sel.colIndex===ci&&st.sel.cardIndex===ci2){st.sel=null;rf();ugs();return}
+    mv(st.sel.source,st.sel.colIndex,st.sel.cardIndex,'tab',ci);return}
+  if(ci2===col.length-1&&mvfd(card,'tab',ci,ci2)){rf();ugs();ckw();return}
+  st.sel={source:'tab',colIndex:ci,cardIndex:ci2};rf();ugs();}
+
+function ote(ci){if(st.won)return;if(st.sel)mv(st.sel.source,st.sel.colIndex,st.sel.cardIndex,'tab',ci)}
+
+function ugs(){window.__GAME_STATE__={
+  freeCells:st.fc.map(function(c){return c?{suit:c.suit,rank:c.rank,faceUp:c.up}:null}),
+  foundations:st.fd.map(function(f){if(!f||!f.length)return null;var t=f[f.length-1];return{suit:t.suit,rank:t.rank,count:f.length}}),
+  tableau:st.tab.map(function(c){return c.map(function(x){return{suit:x.suit,rank:x.rank,faceUp:x.up}})}),
+  moves:st.moves,won:st.won,selected:st.sel}}
+
+function ng(){if(st.tid){clearInterval(st.tid);st.tid=null}
+  var d=mkdeck();shuf(d);
+  st.fc=[null,null,null,null];st.fd=[[],[],[],[]];st.tab=[[],[],[],[],[],[],[],[]];
+  st.moves=0;st.won=false;st.sel=null;st.stm=Date.now();
+  var di=0;for(var ci=0;ci<8;ci++){var cnt=ci<4?7:6;for(var i=0;i<cnt;i++){var c=d[di++];c.up=(i===cnt-1);st.tab[ci].push(c)}}
+  document.getElementById('win').classList.remove('show');rf();ugs();
+  st.tid=setInterval(function(){if(!st.won){var el=Math.floor((Date.now()-st.stm)/1000);
+    document.querySelector('#status .time').textContent='Time: '+Math.floor(el/60)+':'+((el%60<10)?'0':'')+(el%60)}},1000)}
+
+document.addEventListener('keydown',function(e){if(e.key===' '||e.code==='Space'){e.preventDefault();if(!st.won)ap()}});
+ng();
+</script>
+</body>
+</html>

@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mastermind</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #000;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  overflow: hidden;
+}
+#game {
+  width: 1280px;
+  height: 720px;
+  background: #000;
+  position: relative;
+}
+#header {
+  position: absolute;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 700px;
+  text-align: center;
+  color: #ddd;
+  font-size: 28px;
+  font-weight: bold;
+  letter-spacing: 2px;
+}
+#board {
+  position: absolute;
+  top: 98px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 508px;
+}
+.guess-row {
+  display: flex;
+  align-items: center;
+  height: 56px;
+  position: relative;
+  justify-content: center;
+}
+.guess-slots {
+  display: flex;
+  gap: 28px;
+  margin-right: 40px;
+}
+.slot {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid #555;
+  background: #333;
+  position: relative;
+}
+.slot.cursor {
+  border-color: #fff;
+  box-shadow: 0 0 8px rgba(255,255,255,0.6);
+}
+.slot.red { background: #ff0000; border-color: #cc0000; }
+.slot.green { background: #00ff00; border-color: #00cc00; }
+.slot.blue { background: #0000ff; border-color: #0000cc; }
+.slot.yellow { background: #ffff00; border-color: #cccc00; }
+.slot.magenta { background: #ff00ff; border-color: #cc00cc; }
+.slot.cyan { background: #00ffff; border-color: #00cccc; }
+.slot.empty { background: #333; border-color: #555; }
+
+.feedback-pegs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 3px;
+  width: 28px;
+  height: 28px;
+}
+.feedback-peg {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1px solid #444;
+  background: #222;
+}
+.feedback-peg.black { background: #111; border-color: #333; }
+.feedback-peg.white { background: #fff; border-color: #ccc; }
+
+#palette {
+  position: absolute;
+  top: 574px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 30px;
+  height: 36px;
+}
+.palette-colors {
+  display: flex;
+  gap: 16px;
+}
+.palette-color {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid #555;
+  position: relative;
+}
+.palette-color.cursor {
+  border-color: #fff;
+  box-shadow: 0 0 8px rgba(255,255,255,0.6);
+}
+.palette-color.red { background: #ff0000; }
+.palette-color.green { background: #00ff00; }
+.palette-color.blue { background: #0000ff; }
+.palette-color.yellow { background: #ffff00; }
+.palette-color.magenta { background: #ff00ff; }
+.palette-color.cyan { background: #00ffff; }
+
+#submit-btn {
+  width: 50px;
+  height: 30px;
+  background: #444;
+  border: 2px solid #555;
+  border-radius: 6px;
+  color: #ccc;
+  font-size: 11px;
+  text-align: center;
+  line-height: 26px;
+  font-weight: bold;
+}
+#submit-btn.cursor {
+  border-color: #fff;
+  box-shadow: 0 0 8px rgba(255,255,255,0.6);
+  background: #555;
+}
+
+#message {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  color: #fff;
+  font-size: 28px;
+  font-weight: bold;
+  display: none;
+  z-index: 10;
+  background: rgba(0,0,0,0.85);
+  padding: 20px 40px;
+  border-radius: 12px;
+  border: 2px solid #555;
+}
+</style>
+</head>
+<body>
+<div id="game">
+  <div id="header">MASTERMIND</div>
+  <div id="board"></div>
+  <div id="palette">
+    <div class="palette-colors">
+      <div class="palette-color red" data-color="red"></div>
+      <div class="palette-color yellow" data-color="yellow"></div>
+      <div class="palette-color green" data-color="green"></div>
+      <div class="palette-color blue" data-color="blue"></div>
+      <div class="palette-color magenta" data-color="magenta"></div>
+      <div class="palette-color cyan" data-color="cyan"></div>
+    </div>
+    <div id="submit-btn">SUBMIT</div>
+  </div>
+  <div id="message"></div>
+</div>
+
+<script>
+const TOTAL_ROWS = 8;
+const SLOTS = 4;
+const COLORS = ['red', 'yellow', 'green', 'blue', 'magenta', 'cyan'];
+const COLOR_CYCLE = ['empty', 'red', 'yellow', 'green', 'blue', 'magenta', 'cyan'];
+
+let secretCode = [];
+let guesses = [];
+let activeRow = 7; // 0-7, bottom-up: activeRow is the row being filled, decrements after submit
+let cursorRow = 7; // Current cursor row (0-7 for guess rows, 8 for palette, 9 for submit)
+let cursorCol = 0;
+let gameOver = false;
+let won = false;
+
+function generateSecret() {
+  const code = [];
+  for (let i = 0; i < SLOTS; i++) {
+    code.push(COLORS[Math.floor(Math.random() * COLORS.length)]);
+  }
+  return code;
+}
+
+function initGame() {
+  secretCode = generateSecret();
+  guesses = [];
+  for (let i = 0; i < TOTAL_ROWS; i++) {
+    guesses.push({
+      slots: Array(SLOTS).fill('empty'),
+      feedback: []
+    });
+  }
+  activeRow = TOTAL_ROWS - 1;
+  cursorRow = TOTAL_ROWS - 1;
+  cursorCol = 0;
+  gameOver = false;
+  won = false;
+  document.getElementById('message').style.display = 'none';
+  render();
+  updateGameState();
+}
+
+function getRowTop(rowIdx) {
+  // Row 0 (top) = 98, Row 7 (bottom) = 511
+  // Each row is 56px high
+  return 98 + rowIdx * 58;
+}
+
+function render() {
+  const board = document.getElementById('board');
+  board.innerHTML = '';
+  // Adjust board height based on rows
+  board.style.height = (TOTAL_ROWS * 58) + 'px';
+
+  for (let r = 0; r < TOTAL_ROWS; r++) {
+    const row = document.createElement('div');
+    row.className = 'guess-row';
+    row.dataset.row = r;
+    row.style.height = '56px';
+    row.style.position = 'absolute';
+    row.style.top = (r * 58) + 'px';
+    row.style.left = '0';
+    row.style.right = '0';
+
+    const slotsDiv = document.createElement('div');
+    slotsDiv.className = 'guess-slots';
+
+    for (let c = 0; c < SLOTS; c++) {
+      const slot = document.createElement('div');
+      slot.className = 'slot ' + guesses[r].slots[c];
+      slot.dataset.row = r;
+      slot.dataset.col = c;
+      if (!gameOver && cursorRow === r && cursorCol === c) {
+        slot.classList.add('cursor');
+      }
+      slotsDiv.appendChild(slot);
+    }
+
+    const pegsDiv = document.createElement('div');
+    pegsDiv.className = 'feedback-pegs';
+
+    for (let p = 0; p < SLOTS; p++) {
+      const peg = document.createElement('div');
+      peg.className = 'feedback-peg';
+      if (guesses[r].feedback && p < guesses[r].feedback.length) {
+        peg.classList.add(guesses[r].feedback[p]);
+      }
+      pegsDiv.appendChild(peg);
+    }
+
+    row.appendChild(slotsDiv);
+    row.appendChild(pegsDiv);
+    board.appendChild(row);
+  }
+
+  // Update palette cursors
+  document.querySelectorAll('.palette-color').forEach(pc => {
+    pc.classList.remove('cursor');
+    const idx = COLORS.indexOf(pc.dataset.color);
+    if (cursorRow === TOTAL_ROWS && idx === cursorCol) {
+      pc.classList.add('cursor');
+    }
+  });
+
+  // Update submit button cursor
+  const sb = document.getElementById('submit-btn');
+  sb.classList.remove('cursor');
+  if (cursorRow === TOTAL_ROWS + 1) {
+    sb.classList.add('cursor');
+  }
+}
+
+function cycleColorAtSlot(row, col) {
+  if (gameOver) return;
+  if (row !== activeRow) return;
+  if (guesses[row].feedback.length > 0) return;
+
+  const cur = guesses[row].slots[col];
+  const idx = COLOR_CYCLE.indexOf(cur);
+  const next = (idx + 1) % COLOR_CYCLE.length;
+  guesses[row].slots[col] = COLOR_CYCLE[next];
+  render();
+  updateGameState();
+}
+
+function calculateFeedback(guessSlots) {
+  const fb = [];
+  const code = [...secretCode];
+  const guess = [...guessSlots];
+
+  for (let i = 0; i < SLOTS; i++) {
+    if (guess[i] === code[i]) {
+      fb.push('black');
+      code[i] = null;
+      guess[i] = null;
+    }
+  }
+  for (let i = 0; i < SLOTS; i++) {
+    if (guess[i] !== null) {
+      const idx = code.indexOf(guess[i]);
+      if (idx !== -1) {
+        fb.push('white');
+        code[idx] = null;
+      }
+    }
+  }
+  return fb;
+}
+
+function submitGuess() {
+  if (gameOver) return;
+
+  const guess = guesses[activeRow];
+  if (guess.slots.includes('empty')) return;
+
+  const fb = calculateFeedback(guess.slots);
+  guess.feedback = fb;
+
+  if (fb.filter(p => p === 'black').length === SLOTS) {
+    won = true;
+    gameOver = true;
+    document.getElementById('message').style.display = 'block';
+    document.getElementById('message').textContent = 'You Win!';
+  } else if (activeRow === 0) {
+    gameOver = true;
+    document.getElementById('message').style.display = 'block';
+    // Reveal secret in the last row
+    for (let i = 0; i < SLOTS; i++) {
+      guesses[0].slots[i] = secretCode[i];
+    }
+    document.getElementById('message').textContent = 'Game Over!';
+  } else {
+    activeRow--;
+    cursorRow = activeRow;
+    cursorCol = 0;
+  }
+
+  render();
+  updateGameState();
+}
+
+function moveCursor(dir) {
+  if (gameOver) return;
+
+  switch (dir) {
+    case 'ArrowUp':
+      if (cursorRow === TOTAL_ROWS + 1) {
+        cursorRow = TOTAL_ROWS;
+        cursorCol = 0;
+      } else if (cursorRow === TOTAL_ROWS) {
+        cursorRow = activeRow;
+        cursorCol = 0;
+      } else if (cursorRow > 0) {
+        cursorRow--;
+        cursorCol = Math.min(cursorCol, SLOTS - 1);
+      }
+      break;
+    case 'ArrowDown':
+      if (cursorRow < activeRow) {
+        cursorRow++;
+        cursorCol = Math.min(cursorCol, SLOTS - 1);
+      } else if (cursorRow === activeRow) {
+        cursorRow = TOTAL_ROWS;
+        cursorCol = 0;
+      } else if (cursorRow === TOTAL_ROWS) {
+        cursorRow = TOTAL_ROWS + 1;
+        cursorCol = 0;
+      }
+      break;
+    case 'ArrowLeft':
+      if (cursorRow < TOTAL_ROWS) {
+        cursorCol = Math.max(0, cursorCol - 1);
+      } else if (cursorRow === TOTAL_ROWS) {
+        cursorCol = Math.max(0, cursorCol - 1);
+      }
+      break;
+    case 'ArrowRight':
+      if (cursorRow < TOTAL_ROWS) {
+        cursorCol = Math.min(SLOTS - 1, cursorCol + 1);
+      } else if (cursorRow === TOTAL_ROWS) {
+        cursorCol = Math.min(COLORS.length - 1, cursorCol + 1);
+      }
+      break;
+  }
+  render();
+  updateGameState();
+}
+
+function handleEnter() {
+  if (gameOver) return;
+
+  if (cursorRow === TOTAL_ROWS + 1) {
+    submitGuess();
+  } else if (cursorRow === TOTAL_ROWS) {
+    // Palette - select color and auto-place in current slot
+    const color = COLORS[cursorCol];
+    if (guesses[activeRow].feedback.length === 0) {
+      guesses[activeRow].slots[cursorCol] = color;
+    }
+    render();
+    updateGameState();
+  } else if (cursorRow === activeRow && guesses[activeRow].feedback.length === 0) {
+    cycleColorAtSlot(cursorRow, cursorCol);
+  }
+}
+
+function handleSpace() {
+  if (gameOver) return;
+  if (cursorRow < TOTAL_ROWS && cursorRow === activeRow && guesses[activeRow].feedback.length === 0) {
+    cycleColorAtSlot(cursorRow, cursorCol);
+  }
+}
+
+function updateGameState() {
+  window.__GAME_STATE__ = {
+    rows: TOTAL_ROWS,
+    cols: SLOTS,
+    activeRow: activeRow,
+    cursor: { row: cursorRow, col: cursorCol },
+    guesses: guesses.map((g, i) => ({
+      row: i,
+      slots: g.slots,
+      feedback: g.feedback,
+      submitted: g.feedback.length > 0
+    })),
+    colors: COLORS,
+    secretCode: gameOver ? secretCode : null,
+    won: won,
+    gameOver: gameOver
+  };
+}
+
+document.addEventListener('keydown', function(e) {
+  if (e.key.startsWith('Arrow')) {
+    e.preventDefault();
+    moveCursor(e.key);
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    handleEnter();
+  } else if (e.key === ' ') {
+    e.preventDefault();
+    handleSpace();
+  }
+});
+
+initGame();
+</script>
+</body>
+</html>

@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game18-2</title>
+<style>
+  :root{
+    --bg:#eef2f6; --cell:#ffffff; --given:#d7e0ec; --border:#0f172a;
+    --btn:#243b53; --btnText:#e5e7eb; --del:#7f1d1d; --dot:#0369a1;
+    --text:#1f2937; --muted:#9aa3ac; --sel:#f59e0b;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);}
+  #app{position:relative;padding:40px 48px;}
+  .header-row{display:flex;align-items:flex-start;justify-content:space-between;max-width:900px;}
+  #title{font-size:30px;font-weight:600;color:#243447;margin:0;}
+  #restart{background:var(--btn);color:#fff;border:none;border-radius:8px;
+    padding:14px 20px;font-size:16px;cursor:pointer;font-weight:500;}
+  #restart:hover{filter:brightness(1.08);}
+  #main{display:flex;gap:40px;align-items:flex-start;margin-top:12px;}
+  /* board */
+  #board{position:relative;display:grid;grid-template-columns:repeat(5,55.8px);
+    grid-template-rows:repeat(5,55.8px);
+    border:3px solid var(--border);background:#c9d2dc;}
+  .cell{position:relative;background:var(--cell);display:flex;align-items:center;justify-content:center;
+    font-size:26px;color:var(--text);cursor:pointer;user-select:none;
+    border-right:1px solid #dbe2ea;border-bottom:1px solid #dbe2ea;}
+  .cell.given{background:var(--given);font-weight:700;cursor:default;}
+  .cell.selected{outline:3px solid var(--sel);outline-offset:-3px;z-index:5;}
+  /* thick region borders */
+  .cell.tb-top{border-top:3px solid var(--border);}
+  .cell.tb-left{border-left:3px solid var(--border);}
+  .cell.tb-right{border-right:3px solid var(--border);}
+  .cell.tb-bottom{border-bottom:3px solid var(--border);}
+  .dot{position:absolute;right:4px;bottom:4px;width:9px;height:9px;border-radius:50%;background:var(--dot);}
+  /* side panel */
+  #panel{width:260px;border-left:1px solid #cfd6de;padding-left:24px;}
+  .label{color:var(--muted);font-size:12px;letter-spacing:.08em;font-weight:700;margin-top:4px;}
+  #status{font-size:26px;font-weight:600;margin:6px 0 20px 0;}
+  #invalid{color:#dc2626;font-size:15px;margin-top:14px;min-height:18px;}
+  #keypad{display:grid;grid-template-columns:repeat(4,44px);gap:12px;margin-top:8px;}
+  .key{background:var(--btn);color:var(--btnText);border:none;border-radius:8px;height:44px;
+    font-size:18px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+  .key:hover{filter:brightness(1.1);}
+  .key.del{background:var(--del);color:#fff;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="header-row">
+    <h1 id="title">Game18-2</h1>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="main">
+    <div id="board"></div>
+    <div id="panel">
+      <div class="label">STATUS</div>
+      <div id="status">Playing</div>
+      <div class="label">KEYPAD</div>
+      <div id="keypad"></div>
+      <div id="invalid"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const ROWS=5, COLS=5;
+  // Region labels A..G
+  const REGIONS=[
+    "AABBB".split(""),
+    "CAABD".split(""),
+    "CCEBD".split(""),
+    "FCEEG".split(""),
+    "FFFFF".split("")  // placeholder, fixed below
+  ];
+  REGIONS[4]="FFFFG".split("");
+  const REGION_SIZE={A:4,B:5,C:4,D:2,E:3,F:5,G:2};
+  // givens
+  const GIVENS={"0,3":4,"4,0":1};
+  // dots drawn at bottom-right corner of these cells
+  const DOTS=[[0,4],[1,1],[1,2],[2,4]];
+  const DOTSET=new Set(DOTS.map(d=>d[0]+","+d[1]));
+  // The unique accepted full solution (observed to yield "Solved")
+  const SOLUTION=[
+    [1,3,1,4,2],
+    [2,4,2,3,1],
+    [1,3,1,5,2],
+    [2,4,2,3,1],
+    [1,3,5,4,2],
+  ];
+
+  // thick internal borders (observed): store as sets keyed for quick lookup
+  // vertical thick edge between (r,c) and (r,c+1)
+  const V=new Set(["0,1","1,0","1,2","1,3","2,1","2,2","2,3","3,0","3,1","3,3","4,3"]);
+  // horizontal thick edge between (r,c) and (r+1,c)
+  const H=new Set(["0,0","0,2","0,4","1,1","1,2","2,0","2,3","2,4","3,1","3,2","3,3"]);
+
+  const board=document.getElementById("board");
+  const statusEl=document.getElementById("status");
+  const invalidEl=document.getElementById("invalid");
+  const keypadEl=document.getElementById("keypad");
+
+  let state={
+    rows:ROWS, cols:COLS,
+    cells:[],           // 2D values (0 = empty)
+    given:[],           // 2D booleans
+    regions:REGIONS,
+    selected:null,      // {row,col} or null
+    solved:false,
+    invalidMove:false
+  };
+
+  function initState(){
+    state.cells=[]; state.given=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[], grow=[];
+      for(let c=0;c<COLS;c++){
+        const key=r+","+c;
+        if(key in GIVENS){row.push(GIVENS[key]); grow.push(true);}
+        else{row.push(0); grow.push(false);}
+      }
+      state.cells.push(row); state.given.push(grow);
+    }
+    state.selected=null; state.solved=false; state.invalidMove=false;
+  }
+
+  const cellEls=[];
+  function buildBoard(){
+    board.innerHTML="";
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        const el=document.createElement("div");
+        el.className="cell";
+        el.dataset.row=r; el.dataset.col=c;
+        el.dataset.region=REGIONS[r][c];
+        // thick borders on outer edges + region borders
+        if(r===0) el.classList.add("tb-top");
+        if(c===0) el.classList.add("tb-left");
+        if(r===ROWS-1) el.classList.add("tb-bottom");
+        if(c===COLS-1) el.classList.add("tb-right");
+        if(V.has(r+","+c)) el.classList.add("tb-right");
+        if(c>0 && V.has(r+","+(c-1))) el.classList.add("tb-left");
+        if(H.has(r+","+c)) el.classList.add("tb-bottom");
+        if(r>0 && H.has((r-1)+","+c)) el.classList.add("tb-top");
+        if(DOTSET.has(r+","+c)){
+          const d=document.createElement("div"); d.className="dot"; el.appendChild(d);
+        }
+        el.addEventListener("click",()=>onCellClick(r,c));
+        board.appendChild(el);
+        row.push(el);
+      }
+      cellEls.push(row);
+    }
+  }
+
+  function buildKeypad(){
+    keypadEl.innerHTML="";
+    const layout=[1,2,3,4,5,'X'];
+    layout.forEach(v=>{
+      const b=document.createElement("button");
+      b.className="key"+(v==='X'?" del":"");
+      b.textContent=(v==='X')?"×":String(v);
+      b.dataset.key=v;
+      b.addEventListener("click",()=>onKey(v));
+      keypadEl.appendChild(b);
+    });
+  }
+
+  function onCellClick(r,c){
+    if(state.solved){ render(); return; }
+    if(state.given[r][c]){
+      state.invalidMove=true;
+      render();
+      return;
+    }
+    state.selected={row:r,col:c};
+    state.invalidMove=false;
+    render();
+  }
+
+  function onKey(v){
+    if(state.solved){ render(); return; }
+    if(!state.selected) return; // no-op with nothing selected
+    const {row,col}=state.selected;
+    if(state.given[row][col]) return;
+    if(v==='X'){ state.cells[row][col]=0; }
+    else{ state.cells[row][col]=v; }
+    state.invalidMove=false;
+    checkSolved();
+    render();
+  }
+
+  function checkSolved(){
+    for(let r=0;r<ROWS;r++)
+      for(let c=0;c<COLS;c++)
+        if(state.cells[r][c]!==SOLUTION[r][c]) { state.solved=false; return; }
+    state.solved=true;
+    state.selected=null;
+  }
+
+  function render(){
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const el=cellEls[r][c];
+        const val=state.cells[r][c];
+        // preserve dot child
+        const dot=el.querySelector(".dot");
+        el.textContent = val? String(val):"";
+        if(dot) el.appendChild(dot);
+        el.classList.toggle("given",state.given[r][c]);
+        const sel=state.selected && state.selected.row===r && state.selected.col===c;
+        el.classList.toggle("selected",!!sel);
+      }
+    }
+    statusEl.textContent=state.solved?"Solved":"Playing";
+    invalidEl.textContent=state.invalidMove?"Invalid move":"";
+    exposeState();
+  }
+
+  function exposeState(){
+    const cellsCopy=state.cells.map(row=>row.slice());
+    const givenCopy=state.given.map(row=>row.slice());
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      cells:cellsCopy,
+      given:givenCopy,
+      regions:REGIONS.map(r=>r.slice()),
+      regionSize:Object.assign({},REGION_SIZE),
+      dots:DOTS.map(d=>({row:d[0],col:d[1]})),
+      selected: state.selected?{row:state.selected.row,col:state.selected.col}:null,
+      status: state.solved?"Solved":"Playing",
+      solved: state.solved,
+      invalidMove: state.invalidMove
+    };
+  }
+
+  document.getElementById("restart").addEventListener("click",()=>{
+    initState(); render();
+  });
+
+  // init
+  initState();
+  buildBoard();
+  buildKeypad();
+  render();
+})();
+</script>
+</body>
+</html>

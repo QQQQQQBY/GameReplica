@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280, initial-scale=1.0">
+<title>Jewel Match</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #000;
+  color: #fff;
+  font-family: 'Courier New', 'Consolas', monospace;
+  font-size: 16px;
+  line-height: 1;
+  width: 1280px;
+  height: 720px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+#game-container {
+  width: 1280px;
+  height: 720px;
+  position: relative;
+  background: #000;
+}
+#title-area {
+  text-align: center;
+  padding: 8px 0;
+  height: 80px;
+  line-height: 1.2;
+}
+#title-area .title-line {
+  display: block;
+  white-space: pre;
+  font-family: 'Courier New', monospace;
+  font-size: 16px;
+  font-weight: bold;
+}
+#game-board {
+  position: relative;
+  width: 560px;
+  height: 304px;
+  margin: 0 auto;
+  background: #000;
+}
+#game-board .cell {
+  position: absolute;
+  width: 8px;
+  height: 16px;
+  font-family: 'Courier New', monospace;
+  font-size: 16px;
+  line-height: 16px;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  transition: top 0.15s ease-out;
+}
+#game-board .cell.selected {
+  outline: 2px solid #fff;
+  outline-offset: -1px;
+  z-index: 10;
+}
+#game-board .cell.highlight {
+  animation: pulse 0.3s ease-in-out;
+}
+@keyframes pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.3); }
+}
+#game-board .cell.matched {
+  animation: vanish 0.3s ease-in-out forwards;
+}
+@keyframes vanish {
+  0% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0); }
+}
+#status-bar {
+  text-align: center;
+  margin: 8px 0;
+  height: 32px;
+  font-family: 'Courier New', monospace;
+  font-size: 16px;
+  color: #fff;
+}
+#bottom-area {
+  text-align: center;
+  margin-top: 8px;
+  font-family: 'Courier New', monospace;
+  font-size: 16px;
+  color: #fff;
+  white-space: pre;
+  line-height: 1.2;
+}
+#menu-area {
+  text-align: center;
+  margin-top: 16px;
+  font-family: 'Courier New', monospace;
+  font-size: 16px;
+  white-space: pre;
+  line-height: 1.2;
+}
+.menu-item { color: #fff; }
+.menu-item.selected { color: #ff0; background: #333; }
+.game-over-msg {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(0,0,0,0.9);
+  color: #fff;
+  padding: 20px 40px;
+  font-size: 24px;
+  font-family: 'Courier New', monospace;
+  text-align: center;
+  z-index: 100;
+  display: none;
+}
+</style>
+</head>
+<body>
+<div id="game-container">
+  <div id="title-area"></div>
+  <div id="game-board"></div>
+  <div id="status-bar"></div>
+  <div id="bottom-area"></div>
+  <div id="menu-area"></div>
+  <div class="game-over-msg" id="game-over"></div>
+</div>
+
+<script>
+// === Game State ===
+const COLS = 70;
+const ROWS = 19;
+const COLORS = ['R', 'G', 'B', 'Y', 'M', 'C', 'W'];
+const COLOR_HEX = {
+  'R': '#ff0000',
+  'G': '#00ff00',
+  'B': '#0000ff',
+  'Y': '#ffff00',
+  'M': '#ff00ff',
+  'C': '#00ffff',
+  'W': '#ffffff'
+};
+const COLOR_CHARS = {
+  'R': 'R',
+  'G': 'G',
+  'B': 'B',
+  'Y': 'Y',
+  'M': 'M',
+  'C': 'C',
+  'W': 'W'
+};
+
+let gameState = {
+  board: [],        // ROWS x COLS, null = empty
+  selected: null,   // {row, col} or null
+  score: 0,
+  moves: 0,
+  gameOver: false,
+  gameStarted: false,
+  animating: false,
+  menuIndex: 0,
+  screen: 'title'   // 'title', 'game'
+};
+
+// === Initialize ===
+function createBoard() {
+  gameState.board = [];
+  for (let r = 0; r < ROWS; r++) {
+    gameState.board[r] = [];
+    for (let c = 0; c < COLS; c++) {
+      gameState.board[r][c] = COLORS[Math.floor(Math.random() * COLORS.length)];
+    }
+  }
+}
+
+function initGame() {
+  createBoard();
+  gameState.selected = null;
+  gameState.score = 0;
+  gameState.moves = 0;
+  gameState.gameOver = false;
+  gameState.gameStarted = true;
+  gameState.screen = 'game';
+  gameState.animating = false;
+  render();
+  updateGameState();
+}
+
+// === Rendering ===
+function renderTitle() {
+  const titleEl = document.getElementById('title-area');
+  const title = [
+    '<span style="color:#ff0">J</span><span style="color:#f00">E</span><span style="color:#0ff">W</span><span style="color:#0f0">E</span><span style="color:#f0f">L</span>',
+    '<span style="color:#fff">MATCH</span>'
+  ];
+  titleEl.innerHTML = title.map(t => `<span class="title-line">${t}</span>`).join('');
+}
+
+function renderBoard() {
+  const boardEl = document.getElementById('game-board');
+  boardEl.innerHTML = '';
+
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const color = gameState.board[r][c];
+      if (!color) continue;
+
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.style.left = (c * 8) + 'px';
+      cell.style.top = (r * 16) + 'px';
+      cell.style.color = COLOR_HEX[color];
+      cell.textContent = COLOR_CHARS[color];
+      cell.dataset.row = r;
+      cell.dataset.col = c;
+
+      if (gameState.selected && gameState.selected.row === r && gameState.selected.col === c) {
+        cell.classList.add('selected');
+      }
+
+      cell.addEventListener('mousedown', (e) => handleCellMouseDown(e, r, c));
+      cell.addEventListener('mouseup', (e) => handleCellMouseUp(e, r, c));
+      cell.addEventListener('touchstart', (e) => handleCellTouchStart(e, r, c));
+      cell.addEventListener('touchend', (e) => handleCellTouchEnd(e, r, c));
+
+      boardEl.appendChild(cell);
+    }
+  }
+}
+
+function renderStatus() {
+  const statusEl = document.getElementById('status-bar');
+  statusEl.textContent = gameState.gameStarted ?
+    `Score: ${gameState.score}  |  Moves: ${gameState.moves}` : '';
+}
+
+function renderBottom() {
+  const bottomEl = document.getElementById('bottom-area');
+  if (gameState.gameOver) {
+    bottomEl.innerHTML = '<span style="color:#ff0">GAME OVER!</span>  Press R to restart';
+  } else if (gameState.screen === 'game') {
+    bottomEl.innerHTML = '<span style="color:#888">Arrow keys to move cursor  |  Space to select/swap  |  R to restart</span>';
+  } else {
+    bottomEl.innerHTML = '';
+  }
+}
+
+function renderMenu() {
+  const menuEl = document.getElementById('menu-area');
+  if (gameState.screen === 'title') {
+    const items = ['New Game', 'High Scores', 'Quit'];
+    menuEl.innerHTML = items.map((item, i) =>
+      `<span class="menu-item${i === gameState.menuIndex ? ' selected' : ''}">${i === gameState.menuIndex ? '> ' : '  '}${item}</span><br>`
+    ).join('');
+  } else {
+    menuEl.innerHTML = '';
+  }
+}
+
+function renderGameOver() {
+  const overlay = document.getElementById('game-over');
+  if (gameState.gameOver) {
+    overlay.style.display = 'block';
+    overlay.innerHTML = `<div>GAME OVER!</div><div>Score: ${gameState.score}</div><div style="font-size:16px">Press R to restart</div>`;
+  } else {
+    overlay.style.display = 'none';
+  }
+}
+
+function render() {
+  if (gameState.screen === 'title') {
+    renderTitle();
+    renderMenu();
+    document.getElementById('game-board').innerHTML = '';
+    document.getElementById('status-bar').textContent = '';
+    document.getElementById('bottom-area').innerHTML = '';
+  } else {
+    renderTitle();
+    renderBoard();
+    renderStatus();
+    renderBottom();
+    renderMenu();
+  }
+  renderGameOver();
+  updateGameState();
+}
+
+// === Game Logic ===
+function findMatches() {
+  const matches = new Set();
+
+  // Horizontal matches
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS - 2; c++) {
+      const color = gameState.board[r][c];
+      if (!color) continue;
+      let len = 1;
+      while (c + len < COLS && gameState.board[r][c + len] === color) len++;
+      if (len >= 3) {
+        for (let i = 0; i < len; i++) {
+          matches.add(`${r},${c + i}`);
+        }
+      }
+      c += len - 1;
+    }
+  }
+
+  // Vertical matches
+  for (let c = 0; c < COLS; c++) {
+    for (let r = 0; r < ROWS - 2; r++) {
+      const color = gameState.board[r][c];
+      if (!color) continue;
+      let len = 1;
+      while (r + len < ROWS && gameState.board[r + len][c] === color) len++;
+      if (len >= 3) {
+        for (let i = 0; i < len; i++) {
+          matches.add(`${r + i},${c}`);
+        }
+      }
+      r += len - 1;
+    }
+  }
+
+  return matches;
+}
+
+function removeMatches(matches) {
+  if (matches.size === 0) return 0;
+
+  for (const key of matches) {
+    const [r, c] = key.split(',').map(Number);
+    gameState.board[r][c] = null;
+  }
+
+  gameState.score += matches.size * 10;
+  return matches.size;
+}
+
+function applyGravity() {
+  let moved = false;
+  for (let c = 0; c < COLS; c++) {
+    let writeRow = ROWS - 1;
+    for (let r = ROWS - 1; r >= 0; r--) {
+      if (gameState.board[r][c] !== null) {
+        if (writeRow !== r) {
+          gameState.board[writeRow][c] = gameState.board[r][c];
+          gameState.board[r][c] = null;
+          moved = true;
+        }
+        writeRow--;
+      }
+    }
+    // Fill empty spaces at top with new random pieces
+    for (let r = writeRow; r >= 0; r--) {
+      gameState.board[r][c] = COLORS[Math.floor(Math.random() * COLORS.length)];
+      moved = true;
+    }
+  }
+  return moved;
+}
+
+function processMatches() {
+  let totalRemoved = 0;
+  let matches = findMatches();
+
+  while (matches.size > 0) {
+    totalRemoved += removeMatches(matches);
+    applyGravity();
+    matches = findMatches();
+  }
+
+  return totalRemoved;
+}
+
+function swapCells(r1, c1, r2, c2) {
+  const temp = gameState.board[r1][c1];
+  gameState.board[r1][c1] = gameState.board[r2][c2];
+  gameState.board[r2][c2] = temp;
+}
+
+function areAdjacent(r1, c1, r2, c2) {
+  return (Math.abs(r1 - r2) + Math.abs(c1 - c2)) === 1;
+}
+
+// === Input Handling ===
+let dragStart = null;
+
+function handleCellMouseDown(e, r, c) {
+  e.preventDefault();
+  if (gameState.animating || gameState.gameOver) return;
+  dragStart = { row: r, col: c, x: e.clientX, y: e.clientY };
+}
+
+function handleCellMouseUp(e, r, c) {
+  e.preventDefault();
+  if (gameState.animating || gameState.gameOver) return;
+
+  if (!dragStart) {
+    // Simple click - select/deselect
+    if (gameState.selected && gameState.selected.row === r && gameState.selected.col === c) {
+      gameState.selected = null;
+    } else {
+      gameState.selected = { row: r, col: c };
+    }
+    render();
+    return;
+  }
+
+  const dx = e.clientX - dragStart.x;
+  const dy = e.clientY - dragStart.y;
+
+  if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
+    // Was a drag
+    let dr = 0, dc = 0;
+    if (Math.abs(dy) > Math.abs(dx)) {
+      dr = dy > 0 ? 1 : -1;
+    } else {
+      dc = dx > 0 ? 1 : -1;
+    }
+
+    const r2 = dragStart.row + dr;
+    const c2 = dragStart.col + dc;
+
+    if (r2 >= 0 && r2 < ROWS && c2 >= 0 && c2 < COLS) {
+      performSwap(dragStart.row, dragStart.col, r2, c2);
+    }
+  } else {
+    // Simple click
+    if (gameState.selected) {
+      if (areAdjacent(gameState.selected.row, gameState.selected.col, r, c)) {
+        performSwap(gameState.selected.row, gameState.selected.col, r, c);
+      } else {
+        gameState.selected = { row: r, col: c };
+      }
+    } else {
+      gameState.selected = { row: r, col: c };
+    }
+  }
+
+  dragStart = null;
+  render();
+}
+
+function handleCellTouchStart(e, r, c) {
+  e.preventDefault();
+  if (gameState.animating || gameState.gameOver) return;
+  const touch = e.touches[0];
+  dragStart = { row: r, col: c, x: touch.clientX, y: touch.clientY };
+}
+
+function handleCellTouchEnd(e, r, c) {
+  e.preventDefault();
+  if (gameState.animating || gameState.gameOver) return;
+
+  if (!dragStart) {
+    if (gameState.selected && gameState.selected.row === r && gameState.selected.col === c) {
+      gameState.selected = null;
+    } else {
+      gameState.selected = { row: r, col: c };
+    }
+    render();
+    return;
+  }
+
+  const touch = e.changedTouches[0];
+  const dx = touch.clientX - dragStart.x;
+  const dy = touch.clientY - dragStart.y;
+
+  if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+    let dr = 0, dc = 0;
+    if (Math.abs(dy) > Math.abs(dx)) {
+      dr = dy > 0 ? 1 : -1;
+    } else {
+      dc = dx > 0 ? 1 : -1;
+    }
+
+    const r2 = dragStart.row + dr;
+    const c2 = dragStart.col + dc;
+
+    if (r2 >= 0 && r2 < ROWS && c2 >= 0 && c2 < COLS) {
+      performSwap(dragStart.row, dragStart.col, r2, c2);
+    }
+  } else {
+    if (gameState.selected) {
+      if (areAdjacent(gameState.selected.row, gameState.selected.col, r, c)) {
+        performSwap(gameState.selected.row, gameState.selected.col, r, c);
+      } else {
+        gameState.selected = { row: r, col: c };
+      }
+    } else {
+      gameState.selected = { row: r, col: c };
+    }
+  }
+
+  dragStart = null;
+  render();
+}
+
+function performSwap(r1, c1, r2, c2) {
+  if (gameState.animating || gameState.gameOver) return;
+
+  // Swap
+  swapCells(r1, c1, r2, c2);
+  gameState.moves++;
+
+  // Check for matches
+  const matches = findMatches();
+  if (matches.size === 0) {
+    // No match - swap back
+    swapCells(r1, c1, r2, c2);
+    gameState.moves--;
+  } else {
+    // Process matches
+    gameState.animating = true;
+    gameState.selected = null;
+    render();
+
+    setTimeout(() => {
+      processMatches();
+      gameState.animating = false;
+      render();
+    }, 300);
+  }
+
+  render();
+}
+
+// === Keyboard Handling ===
+document.addEventListener('keydown', (e) => {
+  if (gameState.screen === 'title') {
+    handleTitleKeys(e);
+    return;
+  }
+
+  if (!gameState.gameStarted) return;
+
+  switch (e.key) {
+    case 'ArrowUp':
+      e.preventDefault();
+      if (gameState.selected && gameState.selected.row > 0) {
+        gameState.selected.row--;
+        render();
+      }
+      break;
+    case 'ArrowDown':
+      e.preventDefault();
+      if (gameState.selected && gameState.selected.row < ROWS - 1) {
+        gameState.selected.row++;
+        render();
+      }
+      break;
+    case 'ArrowLeft':
+      e.preventDefault();
+      if (gameState.selected && gameState.selected.col > 0) {
+        gameState.selected.col--;
+        render();
+      }
+      break;
+    case 'ArrowRight':
+      e.preventDefault();
+      if (gameState.selected && gameState.selected.col < COLS - 1) {
+        gameState.selected.col++;
+        render();
+      }
+      break;
+    case ' ':
+    case 'Space':
+      e.preventDefault();
+      if (gameState.animating) return;
+      // Drop new pieces (advance game state)
+      applyGravity();
+      const removed = processMatches();
+      if (removed === 0) {
+        // Check if game is over (no valid moves)
+        if (!hasValidMoves()) {
+          gameState.gameOver = true;
+        }
+      }
+      render();
+      break;
+    case 'r':
+    case 'R':
+      e.preventDefault();
+      initGame();
+      break;
+    case 'Enter':
+      e.preventDefault();
+      if (gameState.selected && gameState.animating === false) {
+        // Select adjacent cell for swap
+        const sel = gameState.selected;
+        // Try to find an adjacent cell
+        for (const [dr, dc] of [[0,1],[0,-1],[1,0],[-1,0]]) {
+          const nr = sel.row + dr;
+          const nc = sel.col + dc;
+          if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS) {
+            performSwap(sel.row, sel.col, nr, nc);
+            break;
+          }
+        }
+      }
+      break;
+  }
+});
+
+function handleTitleKeys(e) {
+  switch (e.key) {
+    case 'ArrowDown':
+    case 'Tab':
+      e.preventDefault();
+      gameState.menuIndex = (gameState.menuIndex + 1) % 3;
+      render();
+      break;
+    case 'ArrowUp':
+      e.preventDefault();
+      gameState.menuIndex = (gameState.menuIndex - 1 + 3) % 3;
+      render();
+      break;
+    case 'Enter':
+    case ' ':
+    case 'Space':
+      e.preventDefault();
+      if (gameState.menuIndex === 0) {
+        initGame();
+      } else if (gameState.menuIndex === 2) {
+        // Quit - reset to title
+        gameState.screen = 'title';
+        gameState.gameStarted = false;
+        render();
+      }
+      break;
+  }
+}
+
+function hasValidMoves() {
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const color = gameState.board[r][c];
+      if (!color) continue;
+
+      // Try swapping with right neighbor
+      if (c + 1 < COLS) {
+        swapCells(r, c, r, c + 1);
+        if (findMatches().size > 0) {
+          swapCells(r, c, r, c + 1);
+          return true;
+        }
+        swapCells(r, c, r, c + 1);
+      }
+
+      // Try swapping with bottom neighbor
+      if (r + 1 < ROWS) {
+        swapCells(r, c, r + 1, c);
+        if (findMatches().size > 0) {
+          swapCells(r, c, r + 1, c);
+          return true;
+        }
+        swapCells(r, c, r + 1, c);
+      }
+    }
+  }
+  return false;
+}
+
+// === Game State Object ===
+window.__GAME_STATE__ = {};
+
+function updateGameState() {
+  window.__GAME_STATE__ = {
+    cols: COLS,
+    rows: ROWS,
+    board: gameState.board.map(row => row.map(cell => cell || null)),
+    selected: gameState.selected ? { ...gameState.selected } : null,
+    score: gameState.score,
+    moves: gameState.moves,
+    gameOver: gameState.gameOver,
+    gameStarted: gameState.gameStarted,
+    screen: gameState.screen
+  };
+}
+
+// === Initialize ===
+renderTitle();
+renderMenu();
+updateGameState();
+</script>
+</body>
+</html>

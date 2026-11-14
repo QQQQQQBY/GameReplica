@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pipe Puzzle</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b26;
+    --panel-border: #1c2433;
+    --pipe: #64748b;
+    --pipe-dark: #475569;
+    --water: #22d3ee;
+    --source: #3b82f6;
+    --source-core: #2563eb;
+    --text: #94a3b8;
+    --text-dim: #64748b;
+    --logo: #1f2f4f;
+    --hover: rgba(148, 163, 184, 0.12);
+    --cell: 74px;
+    --pipe-w: 16px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #game-root {
+    width: 554px;
+    max-width: 96vw;
+    background: var(--panel);
+    border-radius: 16px;
+    border: 1px solid var(--panel-border);
+    padding: 28px 28px 32px;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.45);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+  #logo {
+    width: 76px;
+    height: 18px;
+    background: var(--logo);
+    border-radius: 4px;
+    opacity: 0.95;
+  }
+  #status {
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: var(--text);
+    min-height: 1.2em;
+    text-align: center;
+  }
+  #status .label { color: var(--text-dim); }
+  #status .value { color: #cbd5e1; font-variant-numeric: tabular-nums; }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(7, var(--cell));
+    grid-template-rows: repeat(7, var(--cell));
+    gap: 0;
+    background: transparent;
+    position: relative;
+  }
+  .cell {
+    width: var(--cell);
+    height: var(--cell);
+    position: relative;
+    cursor: pointer;
+    background: transparent;
+  }
+  .cell:hover {
+    background: var(--hover);
+  }
+  .cell .pipe-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  /* pipe arms as absolute bars from center */
+  .arm {
+    position: absolute;
+    background: var(--pipe);
+    left: 50%;
+    top: 50%;
+  }
+  .arm.N {
+    width: var(--pipe-w);
+    height: calc(50% + var(--pipe-w) / 2);
+    transform: translate(-50%, -100%);
+    top: 50%;
+    border-radius: 2px 2px 0 0;
+  }
+  .arm.S {
+    width: var(--pipe-w);
+    height: calc(50% + var(--pipe-w) / 2);
+    transform: translate(-50%, 0);
+    top: 50%;
+    margin-top: calc(var(--pipe-w) / -2);
+    border-radius: 0 0 2px 2px;
+  }
+  .arm.W {
+    height: var(--pipe-w);
+    width: calc(50% + var(--pipe-w) / 2);
+    transform: translate(-100%, -50%);
+    left: 50%;
+    border-radius: 2px 0 0 2px;
+  }
+  .arm.E {
+    height: var(--pipe-w);
+    width: calc(50% + var(--pipe-w) / 2);
+    transform: translate(0, -50%);
+    left: 50%;
+    margin-left: calc(var(--pipe-w) / -2);
+    border-radius: 0 2px 2px 0;
+  }
+  .hub {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: var(--pipe-w);
+    height: var(--pipe-w);
+    transform: translate(-50%, -50%);
+    background: var(--pipe);
+    border-radius: 2px;
+  }
+  .cell.filled .arm,
+  .cell.filled .hub {
+    background: var(--water);
+  }
+  .cell.source .hub {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--source);
+    box-shadow: inset 0 0 0 3px rgba(37, 99, 235, 0.55);
+  }
+  .cell.source.filled .hub {
+    background: var(--source);
+  }
+  .cell.source .arm {
+    background: var(--pipe);
+  }
+  .cell.source.filled .arm {
+    background: var(--water);
+  }
+  /* end-cap nub for single-open ends */
+  .cell.source .arm.W {
+    /* source end points W initially — arms still drawn normally */
+  }
+</style>
+</head>
+<body>
+  <div id="game-root">
+    <div id="logo" aria-hidden="true"></div>
+    <div id="status"><span class="label">Moves:</span> <span class="value" id="moves-value">0</span></div>
+    <div id="board" role="grid" aria-label="Pipe board"></div>
+  </div>
+<script>
+(function () {
+  const N = 0, E = 1, S = 2, W = 3;
+  const DIR = ['N', 'E', 'S', 'W'];
+  const DELTA = [[-1, 0], [0, 1], [1, 0], [0, -1]];
+  const OPP = [S, W, N, E];
+
+  // Initial openings as bitmasks: bit0=N, bit1=E, bit2=S, bit3=W
+  function maskFrom(str) {
+    let m = 0;
+    if (str.includes('N')) m |= 1 << N;
+    if (str.includes('E')) m |= 1 << E;
+    if (str.includes('S')) m |= 1 << S;
+    if (str.includes('W')) m |= 1 << W;
+    return m;
+  }
+
+  const INITIAL = [
+    ['ES', 'N', 'NE', 'EW', 'NE', 'S', 'NW'],
+    ['NES', 'ES', 'NE', 'SW', 'SW', 'NS', 'NEW'],
+    ['S', 'ES', 'SW', 'NS', 'NW', 'W', 'NS'],
+    ['NW', 'NS', 'NE', 'W', 'NES', 'NS', 'NE'],
+    ['EW', 'ES', 'ESW', 'S', 'NW', 'NW', 'W'],
+    ['EW', 'NS', 'EW', 'NW', 'SW', 'EW', 'EW'],
+    ['NW', 'NW', 'SW', 'SW', 'NW', 'NEW', 'NE'],
+  ].map(row => row.map(maskFrom));
+
+  const SOURCE = { r: 3, c: 3 };
+  const ROWS = 7, COLS = 7;
+
+  /** Rotate mask 90° clockwise */
+  function rotCW(mask) {
+    // N->E, E->S, S->W, W->N
+    let out = 0;
+    if (mask & (1 << N)) out |= 1 << E;
+    if (mask & (1 << E)) out |= 1 << S;
+    if (mask & (1 << S)) out |= 1 << W;
+    if (mask & (1 << W)) out |= 1 << N;
+    return out;
+  }
+
+  function isStraight(mask) {
+    return mask === ((1 << N) | (1 << S)) || mask === ((1 << E) | (1 << W));
+  }
+
+  const state = {
+    rows: ROWS,
+    cols: COLS,
+    moves: 0,
+    source: { row: SOURCE.r, col: SOURCE.c },
+    cells: [], // {mask, filled, isSource}
+    won: false,
+  };
+
+  const boardEl = document.getElementById('board');
+  const movesEl = document.getElementById('moves-value');
+  const cellEls = [];
+
+  function init() {
+    state.moves = 0;
+    state.won = false;
+    state.cells = [];
+    boardEl.innerHTML = '';
+    cellEls.length = 0;
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      const rowEls = [];
+      for (let c = 0; c < COLS; c++) {
+        const isSource = r === SOURCE.r && c === SOURCE.c;
+        const cell = {
+          mask: INITIAL[r][c],
+          filled: false,
+          isSource,
+          row: r,
+          col: c,
+        };
+        row.push(cell);
+        const el = document.createElement('div');
+        el.className = 'cell' + (isSource ? ' source' : '');
+        el.setAttribute('role', 'gridcell');
+        el.dataset.row = r;
+        el.dataset.col = c;
+        el.addEventListener('click', () => onCellClick(r, c));
+        const layer = document.createElement('div');
+        layer.className = 'pipe-layer';
+        el.appendChild(layer);
+        boardEl.appendChild(el);
+        rowEls.push(el);
+      }
+      state.cells.push(row);
+      cellEls.push(rowEls);
+    }
+    recomputeFill();
+    renderAll();
+    syncGlobalState();
+  }
+
+  function onCellClick(r, c) {
+    const cell = state.cells[r][c];
+    cell.mask = rotCW(cell.mask);
+    state.moves += 1;
+    recomputeFill();
+    renderAll();
+    syncGlobalState();
+  }
+
+  function recomputeFill() {
+    // BFS from source
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        state.cells[r][c].filled = false;
+
+    const q = [[SOURCE.r, SOURCE.c]];
+    const seen = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+    seen[SOURCE.r][SOURCE.c] = true;
+    state.cells[SOURCE.r][SOURCE.c].filled = true;
+
+    while (q.length) {
+      const [r, c] = q.shift();
+      const mask = state.cells[r][c].mask;
+      for (let d = 0; d < 4; d++) {
+        if (!(mask & (1 << d))) continue;
+        const nr = r + DELTA[d][0];
+        const nc = c + DELTA[d][1];
+        if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
+        if (seen[nr][nc]) continue;
+        const nmask = state.cells[nr][nc].mask;
+        if (nmask & (1 << OPP[d])) {
+          seen[nr][nc] = true;
+          state.cells[nr][nc].filled = true;
+          q.push([nr, nc]);
+        }
+      }
+    }
+
+    let filledCount = 0;
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (state.cells[r][c].filled) filledCount++;
+    state.won = filledCount === ROWS * COLS;
+  }
+
+  function renderCell(r, c) {
+    const cell = state.cells[r][c];
+    const el = cellEls[r][c];
+    el.classList.toggle('filled', cell.filled);
+    el.classList.toggle('source', cell.isSource);
+    el.dataset.mask = String(cell.mask);
+    el.dataset.filled = cell.filled ? '1' : '0';
+    el.dataset.dirs = DIR.filter((_, d) => cell.mask & (1 << d)).join('');
+
+    const layer = el.querySelector('.pipe-layer');
+    layer.innerHTML = '';
+    const hub = document.createElement('div');
+    hub.className = 'hub';
+    layer.appendChild(hub);
+    for (let d = 0; d < 4; d++) {
+      if (cell.mask & (1 << d)) {
+        const arm = document.createElement('div');
+        arm.className = 'arm ' + DIR[d];
+        layer.appendChild(arm);
+      }
+    }
+  }
+
+  function renderAll() {
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        renderCell(r, c);
+    movesEl.textContent = String(state.moves);
+    document.body.dataset.won = state.won ? '1' : '0';
+  }
+
+  function syncGlobalState() {
+    const cells = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = state.cells[r][c];
+        cells.push({
+          row: r,
+          col: c,
+          dirs: DIR.filter((_, d) => cell.mask & (1 << d)),
+          mask: cell.mask,
+          filled: cell.filled,
+          isSource: cell.isSource,
+          type: pipeType(cell.mask),
+        });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      moves: state.moves,
+      won: state.won,
+      source: { row: SOURCE.r, col: SOURCE.c },
+      cells,
+      board: state.cells.map(row =>
+        row.map(cell => ({
+          dirs: DIR.filter((_, d) => cell.mask & (1 << d)),
+          filled: cell.filled,
+          isSource: cell.isSource,
+        }))
+      ),
+    };
+  }
+
+  function pipeType(mask) {
+    const n = DIR.reduce((a, _, d) => a + ((mask & (1 << d)) ? 1 : 0), 0);
+    if (n === 1) return 'end';
+    if (n === 2) return isStraight(mask) ? 'straight' : 'corner';
+    if (n === 3) return 'tee';
+    if (n === 4) return 'cross';
+    return 'empty';
+  }
+
+  // Expose reset for convenience
+  window.__RESET_GAME__ = init;
+
+  init();
+})();
+</script>
+</body>
+</html>

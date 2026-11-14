@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game9_2</title>
+<style>
+  :root{
+    --page:#0d1117; --card:#161b26; --board:#080b11;
+    --pipe:#64748b; --lit:#22d3ee; --src:#3b82f6; --text:#9aa6b8;
+  }
+  html,body{margin:0;height:100%;}
+  body{background:var(--page);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding-top:26px;color:var(--text);}
+  .title{background:#26324a;color:#9db3d8;font-size:13px;font-weight:600;padding:3px 12px;border-radius:7px;margin-bottom:10px;}
+  .card{background:var(--card);border:1px solid #232a38;border-radius:14px;padding:18px;width:548px;box-shadow:0 8px 30px rgba(0,0,0,.4);}
+  .bar{display:flex;align-items:center;gap:18px;justify-content:center;height:44px;margin-bottom:8px;}
+  #reset{background:#1d2536;color:#c7d1e0;border:1px solid #313c52;border-radius:9px;padding:8px 18px;font-size:14px;cursor:pointer;}
+  #reset:hover{background:#26324a;}
+  #status{font-size:14px;color:var(--text);}
+  #status .done{color:#f5b942;font-weight:600;}
+  .board{position:relative;background:var(--board);border-radius:10px;width:512px;height:512px;margin:0 auto;
+    display:grid;grid-template-columns:repeat(6,1fr);grid-template-rows:repeat(6,1fr);}
+  .cell{position:relative;cursor:pointer;}
+  .hl{position:absolute;inset:6px;border-radius:12px;background:rgba(148,163,184,.10);opacity:0;pointer-events:none;transition:opacity .08s;}
+  .cell:hover .hl{opacity:1;}
+  .dot{position:absolute;left:50%;top:50%;width:20px;height:20px;border-radius:50%;background:var(--pipe);
+    transform:translate(-50%,-50%);}
+  .arm{position:absolute;background:var(--pipe);border-radius:6px;}
+  .arm.N{left:50%;top:0;width:12px;height:50%;transform:translateX(-50%);}
+  .arm.S{left:50%;top:50%;width:12px;height:50%;transform:translateX(-50%);}
+  .arm.E{top:50%;left:50%;height:12px;width:50%;transform:translateY(-50%);}
+  .arm.W{top:50%;left:0;height:12px;width:50%;transform:translateY(-50%);}
+  .cell.lit .dot,.cell.lit .arm{background:var(--lit);}
+  .cell.source .dot{background:var(--src);width:30px;height:30px;border-radius:7px;}
+  .rot{position:absolute;inset:0;transition:transform .12s ease;}
+</style>
+</head>
+<body>
+  <div class="title">Game9_2</div>
+  <div class="card">
+    <div class="bar">
+      <button id="reset">重置</button>
+      <div id="status"></div>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+<script>
+(function(){
+  const N=6, TOTAL=N*N;
+  const SRC={row:3,col:3};
+  // initial orientations, bits: N=1,E=2,S=4,W=8
+  const B={N:1,E:2,S:4,W:8};
+  function m(s){let v=0;for(const c of s)v|=B[c];return v;}
+  const INIT=[
+    ["SW","NW","E","NS","ESW","SW"],
+    ["EW","NW","EW","ES","E","NS"],
+    ["NES","ES","S","NES","NW","NS"],
+    ["NS","EW","SW","S","ES","ES"],
+    ["NS","NS","NW","EW","EW","ES"],
+    ["S","ES","EW","EW","NS","SW"]
+  ].map(r=>r.map(m));
+
+  const DIRS=[{b:1,dr:-1,dc:0,opp:4},{b:2,dr:0,dc:1,opp:8},{b:4,dr:1,dc:0,opp:1},{b:8,dr:0,dc:-1,opp:2}];
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+
+  let masks, moves, cells, litSet;
+
+  function rotCW(mask){
+    let nm=0;
+    if(mask&1)nm|=2; if(mask&2)nm|=4; if(mask&4)nm|=8; if(mask&8)nm|=1;
+    return nm;
+  }
+  function armAngle(mask){
+    // angle relative to INIT (multiple of 90). We store mask directly; render arms from mask.
+    return 0;
+  }
+  function armsOf(mask){
+    const a=[];
+    if(mask&1)a.push('N'); if(mask&2)a.push('E'); if(mask&4)a.push('S'); if(mask&8)a.push('W');
+    return a;
+  }
+
+  function build(){
+    board.innerHTML='';
+    cells=[];
+    for(let r=0;r<N;r++){
+      cells[r]=[];
+      for(let c=0;c<N;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.dataset.row=r; cell.dataset.col=c;
+        const hl=document.createElement('div'); hl.className='hl'; cell.appendChild(hl);
+        const rot=document.createElement('div'); rot.className='rot';
+        cell.appendChild(rot);
+        const dot=document.createElement('div'); dot.className='dot'; rot.appendChild(dot);
+        cell.__rot=rot; cell.__dot=dot;
+        if(r===SRC.row&&c===SRC.col)cell.classList.add('source');
+        cell.addEventListener('click',()=>onClick(r,c));
+        board.appendChild(cell);
+        cells[r][c]=cell;
+      }
+    }
+  }
+
+  function renderTile(r,c){
+    const cell=cells[r][c];
+    const rot=cell.__rot;
+    // clear arms
+    rot.querySelectorAll('.arm').forEach(e=>e.remove());
+    for(const d of armsOf(masks[r][c])){
+      const arm=document.createElement('div');
+      arm.className='arm '+d;
+      rot.appendChild(arm);
+    }
+  }
+
+  function computeConnectivity(){
+    litSet=new Set();
+    const q=[[SRC.row,SRC.col]];
+    litSet.add(SRC.row+','+SRC.col);
+    while(q.length){
+      const [r,c]=q.shift();
+      const mk=masks[r][c];
+      for(const D of DIRS){
+        if(mk&D.b){
+          const nr=r+D.dr, nc=c+D.dc;
+          if(nr<0||nr>=N||nc<0||nc>=N)continue;
+          if(masks[nr][nc]&D.opp){
+            const key=nr+','+nc;
+            if(!litSet.has(key)){litSet.add(key);q.push([nr,nc]);}
+          }
+        }
+      }
+    }
+  }
+
+  function render(){
+    computeConnectivity();
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=cells[r][c];
+      const lit=litSet.has(r+','+c);
+      cell.classList.toggle('lit',lit);
+      cell.dataset.dirs=armsOf(masks[r][c]).join('');
+      cell.dataset.lit=lit?'1':'0';
+    }
+    const connected=litSet.size;
+    const won=connected===TOTAL;
+    if(won){
+      statusEl.innerHTML='<span class="done">🎉 完成!</span>';
+    }else{
+      statusEl.textContent=connected+'/'+TOTAL+' · 步数: '+moves+' · Playing';
+    }
+    updateState(connected,won);
+  }
+
+  function updateState(connected,won){
+    const tiles=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      tiles.push({row:r,col:c,dirs:armsOf(masks[r][c]),
+        lit:litSet.has(r+','+c),
+        source:(r===SRC.row&&c===SRC.col)});
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N, total:TOTAL,
+      source:{row:SRC.row,col:SRC.col},
+      moves:moves,
+      connected:connected,
+      won:won,
+      tiles:tiles
+    };
+  }
+
+  function onClick(r,c){
+    masks[r][c]=rotCW(masks[r][c]);
+    moves++;
+    // animate rotation visually
+    const rot=cells[r][c].__rot;
+    const cur=parseInt(rot.dataset.deg||'0',10)+90;
+    rot.dataset.deg=cur;
+    renderTile(r,c);
+    render();
+  }
+
+  function reset(){
+    masks=INIT.map(row=>row.slice());
+    moves=0;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      cells[r][c].__rot.dataset.deg='0';
+      renderTile(r,c);
+    }
+    render();
+  }
+
+  document.getElementById('reset').addEventListener('click',reset);
+  build();
+  reset();
+})();
+</script>
+</body>
+</html>

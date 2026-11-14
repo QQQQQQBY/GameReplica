@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game6_5</title>
+<style>
+  html,body{margin:0;padding:0;background:#12141c;color:#e5e7eb;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;}
+  #wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;}
+  #card{position:relative;background:#1c1f2b;border:1px solid #262a39;border-radius:14px;
+    padding:22px 26px 26px;box-shadow:0 10px 40px rgba(0,0,0,.4);}
+  #title{position:absolute;top:-12px;left:50%;transform:translateX(-50%);
+    background:#242a44;color:#8ab0e0;font-size:12px;font-weight:600;
+    padding:3px 12px;border-radius:8px;letter-spacing:.5px;}
+  #header{display:flex;align-items:center;gap:26px;margin:6px 4px 16px;}
+  #resetBtn{background:#262a39;color:#e5e7eb;border:1px solid #333a4d;border-radius:8px;
+    padding:9px 20px;font-size:14px;cursor:pointer;}
+  #resetBtn:hover{background:#2f3446;}
+  #playing{color:#c7cad3;font-size:15px;min-width:70px;}
+  #status{color:#8b90a0;font-size:13px;white-space:nowrap;}
+  #status .grp2{margin-left:20px;}
+  #board{display:grid;grid-template-columns:repeat(8,60px);grid-template-rows:repeat(8,60px);
+    gap:3px;background:#242838;padding:3px;border-radius:6px;position:relative;}
+  .cell{position:relative;background:#0d0f16;box-sizing:border-box;}
+  .cell.wall{background:#3a3f52;}
+  .cell.lock{background:#431407;overflow:hidden;}
+  .cell.lock.unlocked{background:#163b2c;}
+  .cell.lock .stripes{position:absolute;inset:0;
+    background:repeating-linear-gradient(90deg,#5a1c08 0 6px,#7a2a0c 6px 12px);opacity:.85;}
+  .cell.lock.unlocked .stripes{background:repeating-linear-gradient(90deg,#123a2a 0 6px,#1c5038 6px 12px);}
+  .lockicon{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    font-size:20px;z-index:3;}
+  /* path segment layer */
+  .seg{position:absolute;z-index:2;background:var(--pc);}
+  .node{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:20px;height:20px;border-radius:50%;background:var(--pc);z-index:2;}
+  .arm-up{left:50%;top:0;transform:translateX(-50%);width:20px;height:52%;border-radius:6px;}
+  .arm-down{left:50%;bottom:0;transform:translateX(-50%);width:20px;height:52%;border-radius:6px;}
+  .arm-left{top:50%;left:0;transform:translateY(-50%);height:20px;width:52%;border-radius:6px;}
+  .arm-right{top:50%;right:0;transform:translateY(-50%);height:20px;width:52%;border-radius:6px;}
+  /* endpoint dot */
+  .dot{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:38px;height:38px;border-radius:50%;background:var(--dc);z-index:4;}
+  /* key diamond */
+  .key{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(45deg);
+    width:22px;height:22px;background:#fbbf24;border-radius:3px;z-index:4;}
+  .keydone{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    color:#22c55e;font-size:22px;font-weight:bold;z-index:5;}
+  #banner{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+    background:rgba(10,12,18,.55);border-radius:6px;z-index:20;}
+  #banner div{background:#1c1f2b;border:1px solid #22c55e;color:#22c55e;
+    padding:16px 30px;border-radius:12px;font-size:22px;font-weight:700;}
+  #board.won #banner{display:flex;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="card">
+    <div id="title">Game6_5</div>
+    <div id="header">
+      <button id="resetBtn">重置</button>
+      <div id="playing">Playing</div>
+      <div id="status"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  const ROWS=8, COLS=8, COVER_TOTAL=58;
+  const COLORS={
+    cyan:'#06b6d4', purple:'#a855f7', yellow:'#eab308', blue:'#3b82f6',
+    orange:'#f97316', green:'#22c55e', red:'#ef4444'
+  };
+  // layout (0-based row,col)
+  const DOTS=[
+    {color:'cyan',cells:[[0,4],[3,1]]},
+    {color:'purple',cells:[[0,5],[1,4]]},
+    {color:'yellow',cells:[[2,4],[1,7]]},
+    {color:'blue',cells:[[2,7],[4,6]]},
+    {color:'orange',cells:[[3,2],[4,3]]},
+    {color:'green',cells:[[4,5],[7,0]]},
+    {color:'red',cells:[[6,0],[6,2]]},
+  ];
+  const WALLS=[[3,4],[4,4],[5,3],[5,4],[6,3],[6,4]];
+  const KEYS=[[4,0],[7,7]];
+  const LOCKS=[[3,5],[7,4]]; // order: lock i unlocks when keysCollected>=i+1
+
+  const key=(r,c)=>r+','+c;
+  const wallSet=new Set(WALLS.map(w=>key(w[0],w[1])));
+  const keySet=new Set(KEYS.map(k=>key(k[0],k[1])));
+  const dotMap={}; // "r,c" -> color
+  DOTS.forEach(d=>d.cells.forEach(c=>dotMap[key(c[0],c[1])]=d.color));
+  const lockIndex={}; LOCKS.forEach((l,i)=>lockIndex[key(l[0],l[1])]=i);
+
+  // dynamic state
+  let paths={};            // color -> [[r,c],...]
+  let connected={};        // color -> bool
+  let active=null;         // color currently being drawn (incomplete)
+
+  function reset(){
+    paths={}; connected={}; active=null;
+    DOTS.forEach(d=>{paths[d.color]=null;connected[d.color]=false;});
+    render();
+  }
+
+  function cellType(r,c){
+    const k=key(r,c);
+    if(wallSet.has(k))return 'wall';
+    if(dotMap[k])return 'dot';
+    if(keySet.has(k))return 'key';
+    if(lockIndex[k]!==undefined)return 'lock';
+    return 'empty';
+  }
+  function pathColorAt(r,c){
+    for(const col in paths){const p=paths[col];if(!p)continue;
+      for(const cell of p)if(cell[0]===r&&cell[1]===c)return col;}
+    return null;
+  }
+  function keysCollected(){
+    let n=0;
+    KEYS.forEach(k=>{ if(pathColorAt(k[0],k[1])) n++; });
+    return n;
+  }
+  function isUnlocked(r,c){
+    const idx=lockIndex[key(r,c)];
+    if(idx===undefined)return true; // not a lock
+    return keysCollected()>=idx+1;
+  }
+  function coveredSet(){
+    const s=new Set();
+    for(const k in dotMap)s.add(k);            // all endpoints always covered
+    for(const col in paths){const p=paths[col];if(!p)continue;
+      p.forEach(c=>s.add(key(c[0],c[1])));}
+    return s;
+  }
+  function connectedCount(){let n=0;for(const c in connected)if(connected[c])n++;return n;}
+
+  function adjacent(a,b){return Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])===1;}
+
+  function handleClick(r,c){
+    if(document.getElementById('board').classList.contains('won'))return;
+    const t=cellType(r,c);
+    if(active===null){
+      if(t==='dot'){
+        const col=dotMap[key(r,c)];
+        // (re)start this color's path from this endpoint
+        paths[col]=[[r,c]];
+        connected[col]=false;
+        active=col;
+      }
+      render();return;
+    }
+    // active path exists
+    const p=paths[active];
+    const head=p[p.length-1];
+    const startDot=p[0];
+    // click same cell as head
+    if(head[0]===r&&head[1]===c){
+      if(p.length===1){ // click start dot again with empty path -> deselect
+        active=null;
+      }
+      render();return;
+    }
+    if(adjacent(head,[r,c])){
+      // retract if it's previous cell
+      if(p.length>=2 && p[p.length-2][0]===r && p[p.length-2][1]===c){
+        p.pop();
+        render();return;
+      }
+      // try to extend
+      if(t==='wall'){render();return;}
+      if(t==='lock' && !isUnlocked(r,c)){render();return;}
+      // occupied by another path?
+      const pc=pathColorAt(r,c);
+      if(pc && pc!==active){render();return;}
+      // already in this path (self-cross other than retract)?
+      if(p.some(cell=>cell[0]===r&&cell[1]===c)){render();return;}
+      // dot rules
+      if(t==='dot'){
+        const dc=dotMap[key(r,c)];
+        if(dc!==active){render();return;} // different color dot blocks
+        // same color: this is the other endpoint -> complete
+        p.push([r,c]);
+        connected[active]=true;
+        active=null;
+        checkWin();
+        render();return;
+      }
+      // empty / key / unlocked lock -> extend
+      p.push([r,c]);
+      render();return;
+    }
+    // non-adjacent click while active: ignored (E4/E5)
+    render();
+  }
+
+  let won=false;
+  function checkWin(){
+    if(connectedCount()===7 && coveredSet().size===COVER_TOTAL){won=true;}
+  }
+
+  // ---- rendering ----
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const playingEl=document.getElementById('playing');
+
+  function render(){
+    won = (connectedCount()===7 && coveredSet().size===COVER_TOTAL);
+    boardEl.innerHTML='';
+    const covered=coveredSet();
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const t=cellType(r,c);
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.dataset.row=r;cell.dataset.col=c;
+        cell.dataset.type=t;
+        const k=key(r,c);
+        if(covered.has(k))cell.dataset.covered='1';
+        if(t==='wall')cell.classList.add('wall');
+        if(t==='lock'){
+          cell.classList.add('lock');
+          const unlocked=isUnlocked(r,c);
+          if(unlocked)cell.classList.add('unlocked');
+          cell.dataset.unlocked=unlocked?'1':'0';
+          const st=document.createElement('div');st.className='stripes';cell.appendChild(st);
+          const ic=document.createElement('div');ic.className='lockicon';
+          ic.textContent='🔒';ic.style.filter=unlocked?'hue-rotate(90deg) saturate(1.4)':'none';
+          cell.appendChild(ic);
+        }
+        // path segments for this cell
+        const pcol=pathColorAt(r,c);
+        if(pcol){
+          cell.dataset.pathColor=pcol;
+          const cssc=COLORS[pcol];
+          const p=paths[pcol];
+          // find index/neighbors in path
+          let idx=-1;for(let i=0;i<p.length;i++)if(p[i][0]===r&&p[i][1]===c){idx=i;break;}
+          const nbrs=[];
+          if(idx>0)nbrs.push(p[idx-1]);
+          if(idx<p.length-1)nbrs.push(p[idx+1]);
+          const node=document.createElement('div');node.className='node';node.style.setProperty('--pc',cssc);
+          cell.appendChild(node);
+          nbrs.forEach(nb=>{
+            const arm=document.createElement('div');arm.className='seg';arm.style.setProperty('--pc',cssc);
+            if(nb[0]<r)arm.classList.add('arm-up');
+            else if(nb[0]>r)arm.classList.add('arm-down');
+            else if(nb[1]<c)arm.classList.add('arm-left');
+            else arm.classList.add('arm-right');
+            cell.appendChild(arm);
+          });
+        }
+        // key diamond
+        if(t==='key'){
+          if(pcol){
+            const ck=document.createElement('div');ck.className='keydone';ck.textContent='✓';
+            cell.appendChild(ck);cell.dataset.keyCollected='1';
+          }else{
+            const kd=document.createElement('div');kd.className='key';cell.appendChild(kd);
+            cell.dataset.keyCollected='0';
+          }
+        }
+        // endpoint dot on top
+        if(t==='dot'){
+          const dc=dotMap[k];
+          cell.dataset.dotColor=dc;
+          const d=document.createElement('div');d.className='dot';d.style.setProperty('--dc',COLORS[dc]);
+          cell.appendChild(d);
+        }
+        if(active && dotMap[k]===active && p_isStart(r,c)){
+          cell.dataset.active='1';
+        }
+        cell.addEventListener('click',()=>handleClick(r,c));
+        boardEl.appendChild(cell);
+      }
+    }
+    // banner
+    let banner=document.getElementById('banner');
+    if(!banner){banner=document.createElement('div');banner.id='banner';
+      banner.innerHTML='<div>过关！</div>';boardEl.appendChild(banner);}
+    else boardEl.appendChild(banner);
+    boardEl.classList.toggle('won',won);
+    playingEl.textContent = won ? '过关！' : 'Playing';
+
+    // status text
+    const conn=connectedCount(), cov=coveredSet().size, kc=keysCollected();
+    statusEl.innerHTML='连通 '+conn+'/7 · 覆盖 '+cov+'/'+COVER_TOTAL+
+      '<span class="grp2">生命 3/3 · 钥匙 '+kc+'/2 · 护盾 未充能</span>';
+
+    updateGameState();
+  }
+  function p_isStart(r,c){if(!active)return false;const p=paths[active];return p&&p[0][0]===r&&p[0][1]===c;}
+
+  function updateGameState(){
+    const pathsOut={};
+    for(const col in paths){if(paths[col])pathsOut[col]=paths[col].map(x=>[x[0],x[1]]);}
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      dots:DOTS.map(d=>({color:d.color,cells:d.cells.map(x=>[x[0],x[1]])})),
+      walls:WALLS.map(x=>[x[0],x[1]]),
+      keys:KEYS.map(k=>({row:k[0],col:k[1],collected:!!pathColorAt(k[0],k[1])})),
+      locks:LOCKS.map((l,i)=>({row:l[0],col:l[1],unlocked:keysCollected()>=i+1,
+        pathColor:pathColorAt(l[0],l[1])})),
+      paths:pathsOut,
+      connectedColors:Object.keys(connected).filter(c=>connected[c]),
+      connected:connectedCount(), connectedTotal:7,
+      coverage:coveredSet().size, coverageTotal:COVER_TOTAL,
+      keysCollected:keysCollected(), keysTotal:2,
+      lives:3, livesTotal:3, shieldCharged:false,
+      activeColor:active, won:won
+    };
+  }
+
+  document.getElementById('resetBtn').addEventListener('click',reset);
+  reset();
+})();
+</script>
+</body>
+</html>
+</content>

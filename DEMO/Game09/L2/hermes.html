@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_2 - 管道连接</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: #0d1117;
+    color: #cbd5e1;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    width: 100%; height: 100%;
+  }
+  #app {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  #panel {
+    background: #161b26;
+    border-radius: 16px;
+    padding: 18px 18px 22px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+  }
+  #header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 8px 6px 16px;
+    font-size: 16px;
+  }
+  #resetBtn {
+    background: #161b26;
+    color: #cbd5e1;
+    border: 1px solid #2d3748;
+    border-radius: 8px;
+    padding: 7px 16px;
+    font-size: 15px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  #resetBtn:hover { background: #1f2733; }
+  #status { color: #94a3b8; font-size: 15px; letter-spacing: 0.3px; }
+  #status.won { color: #22d3ee; }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(6, 86px);
+    grid-template-rows: repeat(6, 86px);
+    gap: 2px;
+    background: #0d1117;
+    border-radius: 8px;
+    padding: 2px;
+  }
+  .cell {
+    position: relative;
+    width: 86px;
+    height: 86px;
+    background: #18202f;
+    cursor: pointer;
+  }
+  .cell:hover { background: #24304a; }
+  /* pipe arms: absolutely positioned bars from center to an edge */
+  .arm {
+    position: absolute;
+    background: #64748b;
+    border-radius: 3px;
+    transition: none;
+  }
+  .cell.lit .arm { background: #22d3ee; box-shadow: 0 0 6px rgba(34,211,238,0.5); }
+  /* arm geometry (center at 43,43); bar thickness 8 */
+  .arm.u { left: 39px; top: 0;    width: 8px; height: 47px; }
+  .arm.d { left: 39px; top: 43px; width: 8px; height: 43px; }
+  .arm.l { left: 0;    top: 39px; width: 47px; height: 8px; }
+  .arm.r { left: 43px; top: 39px; width: 43px; height: 8px; }
+  /* center endpoint dot for END tiles */
+  .dot {
+    position: absolute;
+    left: 34px; top: 34px;
+    width: 18px; height: 18px;
+    border-radius: 50%;
+    background: #64748b;
+  }
+  .cell.lit .dot { background: #22d3ee; box-shadow: 0 0 6px rgba(34,211,238,0.5); }
+  /* source node block */
+  .source {
+    position: absolute;
+    left: 25px; top: 25px;
+    width: 36px; height: 36px;
+    border-radius: 8px;
+    background: #3b82f6;
+    z-index: 2;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="panel">
+    <div id="header">
+      <button id="resetBtn">重置</button>
+      <span id="status"></span>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  const N = 6;
+  const SOURCE = { row: 3, col: 3 };
+  // Direction bitmask: U=1, R=2, D=4, L=8
+  const U=1, R=2, D=4, L=8;
+  // Initial scrambled orientations (observed from original game), as bitmask per cell.
+  // Row-major, 0-based.
+  const INITIAL = [
+    [D|L, U|L, R,   U|D, R|D|L, D|L],
+    [R|L, U|L, R|L, R|D, R,     U|D],
+    [U|R|D, R|D, D, U|R|D, U|L, U|D],
+    [U|D, R|L, D|L, D,   R|D, R|D],
+    [U|D, U|D, U|L, R|L, R|L, R|D],
+    [D,   R|D, R|L, R|L, U|D, D|L]
+  ];
+
+  // rotate a bitmask 90 degrees clockwise: U->R->D->L->U
+  function rotCW(mask){
+    let out = 0;
+    if (mask & U) out |= R;
+    if (mask & R) out |= D;
+    if (mask & D) out |= L;
+    if (mask & L) out |= U;
+    return out;
+  }
+
+  let cells = [];   // current bitmask per [row][col]
+  let steps = 0;
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+
+  function resetState(){
+    cells = INITIAL.map(row => row.slice());
+    steps = 0;
+  }
+
+  // compute set of cells connected to source via mutual arms
+  function computeConnected(){
+    const connected = Array.from({length:N}, ()=>Array(N).fill(false));
+    const stack = [[SOURCE.row, SOURCE.col]];
+    connected[SOURCE.row][SOURCE.col] = true;
+    while(stack.length){
+      const [r,c] = stack.pop();
+      const m = cells[r][c];
+      // up
+      if ((m & U) && r>0 && (cells[r-1][c] & D) && !connected[r-1][c]){ connected[r-1][c]=true; stack.push([r-1,c]); }
+      if ((m & D) && r<N-1 && (cells[r+1][c] & U) && !connected[r+1][c]){ connected[r+1][c]=true; stack.push([r+1,c]); }
+      if ((m & L) && c>0 && (cells[r][c-1] & R) && !connected[r][c-1]){ connected[r][c-1]=true; stack.push([r,c-1]); }
+      if ((m & R) && c<N-1 && (cells[r][c+1] & L) && !connected[r][c+1]){ connected[r][c+1]=true; stack.push([r,c+1]); }
+    }
+    return connected;
+  }
+
+  function armDirs(mask){
+    const d=[];
+    if(mask&U)d.push('u'); if(mask&R)d.push('r'); if(mask&D)d.push('d'); if(mask&L)d.push('l');
+    return d;
+  }
+
+  function render(){
+    const connected = computeConnected();
+    let count = 0;
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++) if(connected[r][c]) count++;
+    const won = count === N*N;
+
+    boardEl.innerHTML = '';
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const mask = cells[r][c];
+        const cell = document.createElement('div');
+        cell.className = 'cell' + (connected[r][c] ? ' lit' : '');
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        cell.dataset.mask = mask;
+        cell.dataset.dirs = armDirs(mask).join('');
+        cell.dataset.connected = connected[r][c] ? '1':'0';
+        const dirs = armDirs(mask);
+        // endpoint dot when single arm
+        if(dirs.length === 1){
+          const dot = document.createElement('span');
+          dot.className = 'dot';
+          cell.appendChild(dot);
+        }
+        dirs.forEach(dd=>{
+          const arm = document.createElement('span');
+          arm.className = 'arm ' + dd;
+          cell.appendChild(arm);
+        });
+        if(r===SOURCE.row && c===SOURCE.col){
+          cell.dataset.source = '1';
+          const src = document.createElement('span');
+          src.className = 'source';
+          cell.appendChild(src);
+        }
+        cell.addEventListener('click', onCellClick);
+        boardEl.appendChild(cell);
+      }
+    }
+
+    if(won){
+      statusEl.textContent = '🎉 完成!';
+      statusEl.classList.add('won');
+    } else {
+      statusEl.textContent = count + '/36 · 步数: ' + steps + ' · Playing';
+      statusEl.classList.remove('won');
+    }
+    updateGameState(connected, count, won);
+  }
+
+  function onCellClick(e){
+    const r = +this.dataset.row, c = +this.dataset.col;
+    cells[r][c] = rotCW(cells[r][c]);
+    steps++;
+    render();
+  }
+
+  function updateGameState(connected, count, won){
+    const tiles=[];
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      tiles.push({
+        row:r, col:c,
+        dirs: armDirs(cells[r][c]),
+        arms: cells[r][c],
+        connected: !!connected[r][c],
+        isSource: (r===SOURCE.row && c===SOURCE.col)
+      });
+    }
+    window.__GAME_STATE__ = {
+      rows: N, cols: N,
+      source: { row: SOURCE.row, col: SOURCE.col },
+      tiles: tiles,
+      connectedCount: count,
+      total: N*N,
+      steps: steps,
+      won: won,
+      status: won ? 'won' : 'playing'
+    };
+  }
+
+  document.getElementById('resetBtn').addEventListener('click', function(){
+    resetState();
+    render();
+  });
+
+  resetState();
+  render();
+})();
+</script>
+</body>
+</html>

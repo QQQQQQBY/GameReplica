@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game 10?</title>
+<style>
+  :root {
+    --bg: #f5f5f5;
+    --blue: #1a6fd0;
+    --dark: #111;
+    --red: #cc0000;
+    --grid-step: 46px;
+    --dot-offset: 45px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 720px;
+    background: var(--bg);
+    color: #222;
+    font-family: Arial, Helvetica, sans-serif;
+    user-select: none;
+    overflow: hidden;
+  }
+  .game {
+    width: 100vw;
+    min-height: 720px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .title {
+    margin-top: 18px;
+    height: 34px;
+    line-height: 34px;
+    font-size: 32px;
+    font-weight: 800;
+    letter-spacing: 0.2px;
+    color: #222;
+    text-rendering: geometricPrecision;
+  }
+  .board {
+    position: relative;
+    width: 368px;
+    height: 368px;
+    margin-top: 0;
+    background: #fff;
+  }
+  .fixed-line,
+  .player-line,
+  .short-mark {
+    position: absolute;
+    border-radius: 4px;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .fixed-line, .short-mark { background: var(--blue); }
+  .player-line { background: var(--dark); display: none; z-index: 3; }
+  .edge.marked .red-x { display: block; }
+  .edge.drawn .player-line { display: block; }
+  .red-x {
+    display: none;
+    position: absolute;
+    width: 16px;
+    height: 16px;
+    margin-left: -8px;
+    margin-top: -8px;
+    pointer-events: none;
+    z-index: 4;
+  }
+  .red-x::before,
+  .red-x::after {
+    content: "";
+    position: absolute;
+    left: 7px;
+    top: 1px;
+    width: 3px;
+    height: 14px;
+    background: var(--red);
+    border-radius: 2px;
+  }
+  .red-x::before { transform: rotate(45deg); }
+  .red-x::after { transform: rotate(-45deg); }
+  .edge {
+    position: absolute;
+    z-index: 5;
+    cursor: default;
+  }
+  .edge.horizontal { height: 22px; }
+  .edge.vertical { width: 22px; }
+  .dot {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    margin-left: -4px;
+    margin-top: -4px;
+    border-radius: 50%;
+    background: radial-gradient(circle, #111 0 48%, #444 58%, #a5a5a5 70%, transparent 72%);
+    z-index: 6;
+    pointer-events: none;
+  }
+  .status {
+    margin-top: 6px;
+    height: 40px;
+    line-height: 40px;
+    font-size: 33px;
+    font-weight: 500;
+    color: #1a6fd0;
+  }
+  .reset-panel {
+    width: 58px;
+    height: 31px;
+    margin-top: 10px;
+    border: 1px solid #d7d7d7;
+    border-radius: 8px;
+    background: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #222;
+    font-size: 20px;
+    line-height: 1;
+    cursor: default;
+  }
+  .reset-panel:hover, .reset-panel:active {
+    background: #f9f9f9;
+    box-shadow: inset 0 0 0 1px #eeeeee;
+  }
+  .reset-icon {
+    display: inline-block;
+    color: #222;
+    transform: translateY(-1px);
+  }
+</style>
+</head>
+<body>
+  <main class="game" aria-label="Game 10 replica">
+    <div class="title">Game 10?</div>
+    <section class="board" id="board" aria-label="7 by 7 dot board"></section>
+    <div class="status" id="status">Playing</div>
+    <button class="reset-panel" id="resetButton" type="button" aria-label="Reset marks"><span class="reset-icon">↻</span></button>
+  </main>
+<script>
+(() => {
+  const rows = 7;
+  const cols = 7;
+  const step = 46;
+  const offset = 45;
+  const dotSize = 8;
+  const board = document.getElementById('board');
+  const status = document.getElementById('status');
+
+  const fixedSegments = [
+    {type:'v', row:0, col:2, r1:0, c1:2, r2:1, c2:2},
+    {type:'h', row:3, col:0, r1:3, c1:0, r2:3, c2:1},
+    {type:'v', row:4, col:1, r1:4, c1:1, r2:5, c2:1}
+  ];
+
+  const shortMarks = [
+    {x:116, y:63}, {x:254, y:63},
+    {x:70, y:109}, {x:162, y:109}, {x:254, y:109},
+    {x:70, y:155}, {x:254, y:155},
+    {x:116, y:201}, {x:208, y:201},
+    {x:70, y:247}, {x:116, y:293}
+  ];
+
+  const fixedKeys = new Set();
+  const edgeStates = {};
+
+  function keyFor(type, row, col) {
+    return `${type}:${row}:${col}`;
+  }
+
+  function pos(row, col) {
+    return { x: offset + col * step, y: offset + row * step };
+  }
+
+  function syncState() {
+    const edges = Object.entries(edgeStates).map(([key, value]) => {
+      const [type, row, col] = key.split(':');
+      const r = Number(row), c = Number(col);
+      return {
+        type,
+        row: r,
+        col: c,
+        from: type === 'h' ? {row:r, col:c} : {row:r, col:c},
+        to: type === 'h' ? {row:r, col:c+1} : {row:r+1, col:c},
+        state: value
+      };
+    }).filter(e => e.state !== 'empty');
+
+    window.__GAME_STATE__ = {
+      title: 'Game 10?',
+      status: status.textContent,
+      rows,
+      cols,
+      nodes: Array.from({length: rows * cols}, (_, i) => ({row: Math.floor(i / cols), col: i % cols})),
+      fixedSegments: fixedSegments.map(s => ({type:s.type, from:{row:s.r1, col:s.c1}, to:{row:s.r2, col:s.c2}})),
+      decorativeShortBlueMarks: shortMarks.map(m => ({x:m.x, y:m.y})),
+      edges,
+      counts: {
+        blackLines: edges.filter(e => e.state === 'line').length,
+        redMarks: edges.filter(e => e.state === 'mark').length
+      },
+      ended: false,
+      won: false
+    };
+  }
+
+  function makeFixedLines() {
+    fixedSegments.forEach(seg => {
+      fixedKeys.add(keyFor(seg.type, seg.row, seg.col));
+      const line = document.createElement('div');
+      line.className = 'fixed-line';
+      line.dataset.type = seg.type;
+      line.dataset.row = String(seg.row);
+      line.dataset.col = String(seg.col);
+      if (seg.type === 'h') {
+        const p = pos(seg.row, seg.col);
+        line.style.left = `${p.x - 1}px`;
+        line.style.top = `${p.y - 3}px`;
+        line.style.width = `${step + 5}px`;
+        line.style.height = '6px';
+      } else {
+        const p = pos(seg.row, seg.col);
+        line.style.left = `${p.x - 3}px`;
+        line.style.top = `${p.y - 1}px`;
+        line.style.width = '6px';
+        line.style.height = `${step + 5}px`;
+      }
+      board.appendChild(line);
+    });
+    shortMarks.forEach((mark, index) => {
+      const sm = document.createElement('div');
+      sm.className = 'short-mark';
+      sm.dataset.index = String(index);
+      sm.style.left = `${mark.x - 1}px`;
+      sm.style.top = `${mark.y}px`;
+      sm.style.width = '1px';
+      sm.style.height = '10px';
+      board.appendChild(sm);
+    });
+  }
+
+  function makeEdges() {
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols - 1; c++) {
+        if (!fixedKeys.has(keyFor('h', r, c))) createEdge('h', r, c);
+      }
+    }
+    for (let r = 0; r < rows - 1; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (!fixedKeys.has(keyFor('v', r, c))) createEdge('v', r, c);
+      }
+    }
+  }
+
+  function createEdge(type, row, col) {
+    const key = keyFor(type, row, col);
+    edgeStates[key] = 'empty';
+    const edge = document.createElement('div');
+    edge.className = `edge ${type === 'h' ? 'horizontal' : 'vertical'}`;
+    edge.dataset.type = type;
+    edge.dataset.row = String(row);
+    edge.dataset.col = String(col);
+    edge.dataset.state = 'empty';
+    edge.dataset.fromRow = String(row);
+    edge.dataset.fromCol = String(col);
+    edge.dataset.toRow = String(type === 'h' ? row : row + 1);
+    edge.dataset.toCol = String(type === 'h' ? col + 1 : col);
+
+    const line = document.createElement('div');
+    line.className = 'player-line';
+    const red = document.createElement('div');
+    red.className = 'red-x';
+
+    if (type === 'h') {
+      const p = pos(row, col);
+      edge.style.left = `${p.x - 1}px`;
+      edge.style.top = `${p.y - 11}px`;
+      edge.style.width = `${step + 2}px`;
+      edge.style.height = '22px';
+      line.style.left = '0px';
+      line.style.top = '9px';
+      line.style.width = `${step + 2}px`;
+      line.style.height = '4px';
+      red.style.left = `${step / 2 + 1}px`;
+      red.style.top = '11px';
+    } else {
+      const p = pos(row, col);
+      edge.style.left = `${p.x - 11}px`;
+      edge.style.top = `${p.y - 1}px`;
+      edge.style.width = '22px';
+      edge.style.height = `${step + 2}px`;
+      line.style.left = '9px';
+      line.style.top = '0px';
+      line.style.width = '4px';
+      line.style.height = `${step + 2}px`;
+      red.style.left = '11px';
+      red.style.top = `${step / 2 + 1}px`;
+    }
+
+    edge.appendChild(line);
+    edge.appendChild(red);
+    edge.addEventListener('click', ev => {
+      ev.preventDefault();
+      setEdgeState(edge, key, edgeStates[key] === 'line' ? 'empty' : 'line');
+    });
+    edge.addEventListener('contextmenu', ev => {
+      ev.preventDefault();
+      setEdgeState(edge, key, edgeStates[key] === 'mark' ? 'empty' : 'mark');
+    });
+    board.appendChild(edge);
+  }
+
+  function setEdgeState(edge, key, state) {
+    edgeStates[key] = state;
+    edge.dataset.state = state;
+    edge.classList.toggle('drawn', state === 'line');
+    edge.classList.toggle('marked', state === 'mark');
+    syncState();
+  }
+
+  function makeDots() {
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const p = pos(r, c);
+        const dot = document.createElement('div');
+        dot.className = 'dot';
+        dot.dataset.row = String(r);
+        dot.dataset.col = String(c);
+        dot.style.left = `${p.x}px`;
+        dot.style.top = `${p.y}px`;
+        dot.style.width = `${dotSize}px`;
+        dot.style.height = `${dotSize}px`;
+        board.appendChild(dot);
+      }
+    }
+  }
+
+  function clearPlayerMarks() {
+    Object.keys(edgeStates).forEach(key => { edgeStates[key] = 'empty'; });
+    board.querySelectorAll('.edge').forEach(edge => {
+      edge.dataset.state = 'empty';
+      edge.classList.remove('drawn', 'marked');
+    });
+    status.textContent = 'Playing';
+    syncState();
+  }
+
+  document.addEventListener('contextmenu', ev => ev.preventDefault());
+  document.getElementById('resetButton').addEventListener('click', clearPlayerMarks);
+
+  makeFixedLines();
+  makeEdges();
+  makeDots();
+  syncState();
+})();
+</script>
+</body>
+</html>

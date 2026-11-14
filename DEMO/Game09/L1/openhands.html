@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Net Puzzle</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#0d1117;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;}
+  #app{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;}
+  #panel{background:#080b11;border-radius:18px;padding:18px 22px 26px;
+    width:512px;box-sizing:border-box;box-shadow:0 0 0 1px rgba(255,255,255,0.02);}
+  #header{display:flex;justify-content:center;align-items:center;height:26px;margin-top:6px;}
+  #badge{background:#3b82f6;color:#fff;font-size:13px;font-weight:700;
+    padding:3px 12px;border-radius:9px;letter-spacing:.5px;}
+  #subtitle{text-align:center;color:#9aa4b2;font-size:13px;margin:10px 0 14px;height:16px;font-weight:600;}
+  #subtitle.solved{color:#22d3ee;}
+  #board{position:relative;margin:0 auto;background:transparent;}
+  .cell{position:absolute;box-sizing:border-box;border-radius:12px;cursor:pointer;}
+  .cell .hl{position:absolute;inset:6px;border-radius:10px;background:transparent;transition:background .12s;}
+  .cell:hover .hl{background:#242c46;}
+  .cell svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;}
+  .pipe{stroke:#64748b;stroke-width:13;stroke-linecap:round;fill:none;
+    transition:stroke .15s;}
+  .hub{fill:#64748b;transition:fill .15s;}
+  .cell.on .pipe{stroke:#22d3ee;}
+  .cell.on .hub{fill:#22d3ee;}
+  .rot{transition:transform .18s ease;transform-origin:50% 50%;}
+  .source-sq{fill:#3b82f6;}
+  .source-stub{stroke:#22d3ee;stroke-width:13;stroke-linecap:round;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="panel">
+    <div id="header"><span id="badge">5×5</span></div>
+    <div id="subtitle">连接所有节点</div>
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  const N=5;
+  const CELL=96;           // cell pixel size in replica
+  const board=document.getElementById('board');
+  const subtitle=document.getElementById('subtitle');
+  board.style.width=(N*CELL)+'px';
+  board.style.height=(N*CELL)+'px';
+
+  // Directions: U,D,L,R as bit flags
+  const U=1,D=2,L=4,R=8;
+  const DIRS=[U,D,L,R];
+  const DELTA={[U]:[0,-1],[D]:[0,1],[L]:[-1,0],[R]:[1,0]};
+  const OPP={[U]:D,[D]:U,[L]:R,[R]:L};
+
+  // rotate a mask 90 deg clockwise: U->R,R->D,D->L,L->U
+  function rotCW(m){
+    let r=0;
+    if(m&U)r|=R; if(m&R)r|=D; if(m&D)r|=L; if(m&L)r|=U;
+    return r;
+  }
+
+  // state
+  let solution=[];   // target mask per cell (solved connections)
+  let cells=[];      // current mask per cell
+  let cellEls=[];    // DOM refs
+  const idx=(c,r)=>r*N+c;
+
+  // ---- Random solvable generator (spanning tree from center) ----
+  function generate(){
+    // connections[i] = mask of edges that exist in the solved network
+    const conn=new Array(N*N).fill(0);
+    const cx=2,cy=2;
+    const inTree=new Array(N*N).fill(false);
+    inTree[idx(cx,cy)]=true;
+    // random spanning tree via randomized Prim over grid graph
+    let frontier=[];
+    function addFrontier(c,r){
+      for(const d of DIRS){
+        const dx=DELTA[d][0],dy=DELTA[d][1];
+        const nc=c+dx,nr=r+dy;
+        if(nc>=0&&nc<N&&nr>=0&&nr<N&&!inTree[idx(nc,nr)]){
+          frontier.push({c,r,d,nc,nr});
+        }
+      }
+    }
+    addFrontier(cx,cy);
+    while(frontier.length){
+      const k=Math.floor(Math.random()*frontier.length);
+      const e=frontier.splice(k,1)[0];
+      if(inTree[idx(e.nc,e.nr)]) continue;
+      inTree[idx(e.nc,e.nr)]=true;
+      conn[idx(e.c,e.r)]|=e.d;
+      conn[idx(e.nc,e.nr)]|=OPP[e.d];
+      addFrontier(e.nc,e.nr);
+    }
+    // randomly add a few extra edges to create junctions (optional, keep tree-ish but add some)
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      for(const d of [R,D]){ // avoid dup
+        const dx=DELTA[d][0],dy=DELTA[d][1];
+        const nc=c+dx,nr=r+dy;
+        if(nc>=0&&nc<N&&nr>=0&&nr<N){
+          if(!(conn[idx(c,r)]&d) && Math.random()<0.12){
+            conn[idx(c,r)]|=d; conn[idx(nc,nr)]|=OPP[d];
+          }
+        }
+      }
+    }
+    solution=conn.slice();
+    // scramble: pick, over several tries, the arrangement with fewest powered
+    // tiles so the start looks unsolved (matching original: only source lit).
+    function scrambleOnce(){
+      return conn.map(m=>{
+        let mm=m, times=Math.floor(Math.random()*4);
+        for(let k=0;k<times;k++) mm=rotCW(mm);
+        return mm;
+      });
+    }
+    let best=null, bestScore=1e9;
+    for(let attempt=0; attempt<60; attempt++){
+      cells=scrambleOnce();
+      const p=computePower();
+      let cnt=0; for(let i=0;i<N*N;i++){ if(i!==idx(2,2)&&p[i]) cnt++; }
+      const solved=(cnt===N*N-1);
+      const score = solved ? 1e6 : cnt;
+      if(score<bestScore){ bestScore=score; best=cells.slice(); if(cnt===0) break; }
+    }
+    cells=best;
+  }
+
+  // ---- power propagation ----
+  function computePower(){
+    const powered=new Array(N*N).fill(false);
+    const start=idx(2,2);
+    const stack=[start]; powered[start]=true;
+    while(stack.length){
+      const i=stack.pop();
+      const c=i%N, r=(i-c)/N;
+      for(const d of DIRS){
+        if(cells[i]&d){
+          const dx=DELTA[d][0],dy=DELTA[d][1];
+          const nc=c+dx,nr=r+dy;
+          if(nc>=0&&nc<N&&nr>=0&&nr<N){
+            const j=idx(nc,nr);
+            if((cells[j]&OPP[d]) && !powered[j]){
+              powered[j]=true; stack.push(j);
+            }
+          }
+        }
+      }
+    }
+    return powered;
+  }
+
+  // ---- SVG geometry for a mask ----
+  function pipePath(mask){
+    // center coordinate in 100x100 viewbox
+    const cxc=50,cyc=50;
+    const ends={[U]:[50,4],[D]:[50,96],[L]:[4,50],[R]:[96,50]};
+    let d='';
+    for(const dir of DIRS){
+      if(mask&dir){
+        d+=`M ${cxc} ${cyc} L ${ends[dir][0]} ${ends[dir][1]} `;
+      }
+    }
+    return d;
+  }
+
+  function buildBoard(){
+    board.innerHTML='';
+    cellEls=[];
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const i=idx(c,r);
+        const el=document.createElement('div');
+        el.className='cell';
+        el.style.left=(c*CELL)+'px';
+        el.style.top=(r*CELL)+'px';
+        el.style.width=CELL+'px';
+        el.style.height=CELL+'px';
+        el.dataset.col=c; el.dataset.row=r;
+        const hl=document.createElement('div'); hl.className='hl'; el.appendChild(hl);
+
+        const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+        svg.setAttribute('viewBox','0 0 100 100');
+        const g=document.createElementNS('http://www.w3.org/2000/svg','g');
+        g.setAttribute('class','rot');
+
+        if(c===2&&r===2){
+          // source: pipe stub + square + hub square
+          const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+          path.setAttribute('class','pipe source-stub'); path.dataset.role='pipe';
+          g.appendChild(path);
+          const sq=document.createElementNS('http://www.w3.org/2000/svg','rect');
+          sq.setAttribute('x','32');sq.setAttribute('y','32');
+          sq.setAttribute('width','36');sq.setAttribute('height','36');
+          sq.setAttribute('rx','7'); sq.setAttribute('class','source-sq');
+          g.appendChild(sq);
+          el.dataset.source='1';
+        }else{
+          const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+          path.setAttribute('class','pipe'); path.dataset.role='pipe';
+          g.appendChild(path);
+          const hub=document.createElementNS('http://www.w3.org/2000/svg','circle');
+          hub.setAttribute('cx','50');hub.setAttribute('cy','50');hub.setAttribute('r','13');
+          hub.setAttribute('class','hub');
+          g.appendChild(hub);
+        }
+        svg.appendChild(g);
+        el.appendChild(svg);
+        el._pipe=g.querySelector('[data-role=pipe]');
+        el._g=g;
+        el.addEventListener('click',()=>{
+          cells[i]=rotCW(cells[i]);
+          render();
+        });
+        board.appendChild(el);
+        cellEls[i]=el;
+      }
+    }
+  }
+
+  function render(){
+    const powered=computePower();
+    for(let i=0;i<N*N;i++){
+      const el=cellEls[i];
+      el._pipe.setAttribute('d',pipePath(cells[i]));
+      const isSrc=el.dataset.source==='1';
+      const on = isSrc ? true : powered[i];
+      el.classList.toggle('on',on);
+      el.dataset.powered = on ? '1':'0';
+      el.dataset.conn = maskToStr(cells[i]);
+    }
+    // solved when every non-source cell is powered
+    let solved=true;
+    for(let i=0;i<N*N;i++){ if(i!==idx(2,2) && !powered[i]) solved=false; }
+    subtitle.classList.toggle('solved',solved);
+    subtitle.textContent = solved ? '全部连接完成！' : '连接所有节点';
+    board.dataset.solved = solved ? '1':'0';
+    updateState(powered,solved);
+  }
+
+  function maskToStr(m){
+    return (m&U?'U':'')+(m&D?'D':'')+(m&L?'L':'')+(m&R?'R':'');
+  }
+
+  function maskToDirs(m){
+    return {up:!!(m&U),down:!!(m&D),left:!!(m&L),right:!!(m&R)};
+  }
+
+  function updateState(powered,solved){
+    const tiles=[];
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const i=idx(c,r);
+        tiles.push({
+          col:c,row:r,
+          isSource:(c===2&&r===2),
+          connections:maskToDirs(cells[i]),
+          powered: (c===2&&r===2)?true:powered[i]
+        });
+      }
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      source:{col:2,row:2},
+      tiles:tiles,
+      solved:solved
+    };
+  }
+
+  function reset(){
+    generate();
+    buildBoard();
+    render();
+  }
+
+  window.__resetGame=reset;
+  reset();
+})();
+</script>
+</body>
+</html>

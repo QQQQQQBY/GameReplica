@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sudoku</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background: #eef2f6;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: #1f2937;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+    .app {
+      display: flex;
+      gap: 48px;
+      align-items: flex-start;
+      padding: 24px;
+    }
+    .left-col { display: flex; flex-direction: column; gap: 16px; }
+    .title {
+      font-size: 40px;
+      font-weight: 700;
+      color: #1f2937;
+      letter-spacing: -0.5px;
+      line-height: 1.1;
+    }
+    .board {
+      display: grid;
+      grid-template-columns: repeat(4, 52px);
+      grid-template-rows: repeat(4, 52px);
+      gap: 30px;
+      position: relative;
+    }
+    /* 2x2 block separators as subtle thicker gaps via background strips */
+    .board::before {
+      content: "";
+      position: absolute;
+      pointer-events: none;
+      inset: -4px;
+    }
+    .cell {
+      width: 52px;
+      height: 52px;
+      border-radius: 6px;
+      border: 2px solid #cbd5e1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 28px;
+      font-weight: 700;
+      cursor: pointer;
+      background: #ffffff;
+      color: #1f2937;
+      transition: none;
+    }
+    .cell.given {
+      background: #d7e0ec;
+      color: #0f172a;
+      border-color: #94a3b8;
+      cursor: default;
+    }
+    .cell.filled:not(.given) {
+      background: #ffffff;
+      color: #1f2937;
+    }
+    .cell.selected {
+      background: #fdf3e3 !important;
+      border-color: #b45309 !important;
+      box-shadow: 0 0 0 1px #b45309;
+    }
+    .right-col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      width: 200px;
+      padding-top: 4px;
+    }
+    .btn-new {
+      background: #243b53;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      height: 40px;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      width: 100%;
+      letter-spacing: 0.2px;
+    }
+    .btn-new:hover { filter: brightness(1.08); }
+    .stat-label {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      color: #66748a;
+      margin-top: 4px;
+    }
+    .stat-value {
+      font-size: 28px;
+      font-weight: 700;
+      color: #1f2937;
+      line-height: 1.2;
+    }
+    .digit-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .digit-btn {
+      height: 44px;
+      background: #243b53;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      font-size: 20px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .digit-btn:hover { filter: brightness(1.1); }
+    .btn-undo {
+      width: 44px;
+      height: 44px;
+      background: #7f1d1d;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 4px;
+    }
+    .btn-undo:hover { filter: brightness(1.1); }
+    .btn-undo svg { width: 22px; height: 22px; fill: #fff; }
+    .msg {
+      min-height: 20px;
+      font-size: 14px;
+      font-weight: 600;
+      color: #b91c1c;
+      margin-top: 2px;
+    }
+    .msg:empty { visibility: hidden; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="left-col">
+      <div class="title">Sudoku</div>
+      <div class="board" id="board" aria-label="Sudoku board"></div>
+    </div>
+    <div class="right-col">
+      <button class="btn-new" id="btnNew" type="button">New Game</button>
+      <div>
+        <div class="stat-label">SCORE</div>
+        <div class="stat-value" id="score">2048</div>
+      </div>
+      <div>
+        <div class="stat-label">BEST</div>
+        <div class="digit-row" id="digits"></div>
+      </div>
+      <button class="btn-undo" id="btnUndo" type="button" title="Undo" aria-label="Undo">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z"/>
+        </svg>
+      </button>
+      <div class="msg" id="msg"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const ROWS = 4, COLS = 4;
+      // 0-based given clues from observation
+      const GIVENS = {
+        "1,0": 3,
+        "2,0": 2,
+        "2,3": 4,
+        "3,0": 1,
+      };
+
+      /** @type {{board:number[][], given:boolean[][], selected:{r:number,c:number}|null, history:number[][][], message:string, score:number}} */
+      let state;
+
+      const boardEl = document.getElementById("board");
+      const digitsEl = document.getElementById("digits");
+      const msgEl = document.getElementById("msg");
+      const scoreEl = document.getElementById("score");
+
+      function emptyBoard() {
+        return Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+      }
+
+      function cloneBoard(b) {
+        return b.map((row) => row.slice());
+      }
+
+      function initialBoard() {
+        const b = emptyBoard();
+        const g = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+        for (const [k, v] of Object.entries(GIVENS)) {
+          const [r, c] = k.split(",").map(Number);
+          b[r][c] = v;
+          g[r][c] = true;
+        }
+        return { board: b, given: g };
+      }
+
+      function resetGame() {
+        const { board, given } = initialBoard();
+        state = {
+          board,
+          given,
+          selected: null,
+          history: [],
+          message: "",
+          score: 2048,
+        };
+        render();
+        syncGameState();
+      }
+
+      function setMessage(text) {
+        state.message = text || "";
+        msgEl.textContent = state.message;
+      }
+
+      function selectCell(r, c) {
+        if (state.given[r][c]) {
+          setMessage("Invalid move");
+          // keep current selection; invalid click on given
+          render();
+          syncGameState();
+          return;
+        }
+        setMessage("");
+        if (state.selected && state.selected.r === r && state.selected.c === c) {
+          // keep selected (re-click same empty keeps selection)
+          state.selected = { r, c };
+        } else {
+          state.selected = { r, c };
+        }
+        render();
+        syncGameState();
+      }
+
+      function placeDigit(d) {
+        if (!state.selected) return;
+        const { r, c } = state.selected;
+        if (state.given[r][c]) {
+          setMessage("Invalid move");
+          render();
+          syncGameState();
+          return;
+        }
+        // push history snapshot of board only
+        state.history.push(cloneBoard(state.board));
+        state.board[r][c] = d;
+        setMessage("");
+        // keep selection on the filled cell
+        render();
+        syncGameState();
+      }
+
+      function undo() {
+        if (!state.history.length) {
+          setMessage("");
+          render();
+          syncGameState();
+          return;
+        }
+        state.board = state.history.pop();
+        setMessage("");
+        // keep selection if still valid
+        if (state.selected && state.given[state.selected.r][state.selected.c]) {
+          state.selected = null;
+        }
+        render();
+        syncGameState();
+      }
+
+      function render() {
+        boardEl.innerHTML = "";
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            const cell = document.createElement("div");
+            cell.className = "cell";
+            cell.dataset.row = String(r);
+            cell.dataset.col = String(c);
+            const val = state.board[r][c];
+            const isGiven = state.given[r][c];
+            if (isGiven) cell.classList.add("given");
+            else if (val) cell.classList.add("filled");
+            if (state.selected && state.selected.r === r && state.selected.c === c) {
+              cell.classList.add("selected");
+            }
+            cell.textContent = val ? String(val) : "";
+            cell.setAttribute("role", "button");
+            cell.setAttribute("aria-label", `cell ${r},${c}` + (val ? ` value ${val}` : " empty"));
+            cell.addEventListener("click", (e) => {
+              e.stopPropagation();
+              selectCell(r, c);
+            });
+            boardEl.appendChild(cell);
+          }
+        }
+        msgEl.textContent = state.message || "";
+        scoreEl.textContent = String(state.score);
+      }
+
+      function syncGameState() {
+        const cells = [];
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            cells.push({
+              row: r,
+              col: c,
+              value: state.board[r][c] || null,
+              given: state.given[r][c],
+              selected: !!(state.selected && state.selected.r === r && state.selected.c === c),
+            });
+          }
+        }
+        const board2d = state.board.map((row) => row.slice());
+        const given2d = state.given.map((row) => row.slice());
+        window.__GAME_STATE__ = {
+          rows: ROWS,
+          cols: COLS,
+          board: board2d,
+          given: given2d,
+          cells,
+          selected: state.selected ? { row: state.selected.r, col: state.selected.c } : null,
+          score: state.score,
+          message: state.message || "",
+          historyLength: state.history.length,
+          won: isWon(),
+        };
+      }
+
+      function isWon() {
+        // optional check: full latin/sudoku — not required for UI lock
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            if (!state.board[r][c]) return false;
+          }
+        }
+        // validate rows/cols/blocks
+        const okSet = (arr) => {
+          const s = new Set(arr);
+          return s.size === 4 && ![1, 2, 3, 4].some((n) => !s.has(n));
+        };
+        for (let r = 0; r < 4; r++) if (!okSet(state.board[r])) return false;
+        for (let c = 0; c < 4; c++) if (!okSet(state.board.map((row) => row[c]))) return false;
+        for (let br = 0; br < 2; br++) {
+          for (let bc = 0; bc < 2; bc++) {
+            const block = [];
+            for (let dr = 0; dr < 2; dr++)
+              for (let dc = 0; dc < 2; dc++)
+                block.push(state.board[br * 2 + dr][bc * 2 + dc]);
+            if (!okSet(block)) return false;
+          }
+        }
+        return true;
+      }
+
+      // digits 1-4
+      for (let d = 1; d <= 4; d++) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "digit-btn";
+        btn.textContent = String(d);
+        btn.dataset.digit = String(d);
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          placeDigit(d);
+        });
+        digitsEl.appendChild(btn);
+      }
+
+      document.getElementById("btnNew").addEventListener("click", (e) => {
+        e.stopPropagation();
+        resetGame();
+      });
+      document.getElementById("btnUndo").addEventListener("click", (e) => {
+        e.stopPropagation();
+        undo();
+      });
+
+      // keyboard digits when focused
+      document.addEventListener("keydown", (e) => {
+        if (e.key >= "1" && e.key <= "4") {
+          placeDigit(Number(e.key));
+        } else if (e.key === "Escape") {
+          state.selected = null;
+          setMessage("");
+          render();
+          syncGameState();
+        }
+      });
+
+      // click outside interactive controls clears selection
+      document.addEventListener("click", (e) => {
+        const t = e.target;
+        if (!(t instanceof Element)) return;
+        if (t.closest(".cell") || t.closest(".digit-btn") || t.closest(".btn-undo") || t.closest(".btn-new")) {
+          return;
+        }
+        if (state.selected || state.message) {
+          state.selected = null;
+          setMessage("");
+          render();
+          syncGameState();
+        }
+      });
+
+      resetGame();
+    })();
+  </script>
+</body>
+</html>

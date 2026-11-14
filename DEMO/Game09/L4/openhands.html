@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Circuit Connect</title>
+<style>
+  :root{
+    --bg:#0d1117;
+    --cell-bg:#111825;
+    --cell-hover:#202a3e;
+    --wire:#64748b;
+    --lit:#22d3ee;
+    --src1:#3b82f6;
+    --src2:#22d3ee;
+    --wall:#39415a;
+    --text:#94a3b8;
+    --text-strong:#e2e8f0;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);height:100%;}
+  body{
+    font-family:'Segoe UI',system-ui,-apple-system,Arial,sans-serif;
+    color:var(--text);
+    display:flex;flex-direction:column;align-items:center;
+    user-select:none;-webkit-user-select:none;
+  }
+  #header{
+    display:flex;align-items:center;gap:14px;
+    margin-top:36px;margin-bottom:36px;
+  }
+  #logo{
+    width:26px;height:26px;border-radius:7px;
+    background:linear-gradient(135deg,var(--src1),var(--src2));
+    box-shadow:0 0 10px rgba(34,211,238,.35);
+  }
+  #title{font-size:20px;font-weight:700;color:var(--text-strong);letter-spacing:.5px;}
+  #status{
+    font-size:15px;font-weight:600;color:var(--text);
+    padding-left:6px;
+  }
+  #status.win{color:var(--lit);}
+  #board{
+    position:relative;
+    display:grid;
+    background:transparent;
+    gap:0;
+  }
+  .cell{
+    position:relative;
+    display:flex;align-items:center;justify-content:center;
+    border-radius:12px;
+  }
+  .cell.tile{cursor:pointer;background:var(--cell-bg);}
+  .cell.tile:hover{background:var(--cell-hover);}
+  .cell.wall{cursor:default;}
+  .cell.wall .wallbox{
+    width:64px;height:64px;border-radius:14px;background:var(--wall);
+  }
+  .cell svg{display:block;}
+  /* wire and node colors driven by data-lit on the cell */
+  .cell .wire{stroke:var(--wire);}
+  .cell .node{fill:var(--wire);}
+  .cell[data-lit="1"] .wire{stroke:var(--lit);}
+  .cell[data-lit="1"] .node{fill:var(--lit);}
+  /* source */
+  .cell.source .srcbox{
+    width:26px;height:26px;border-radius:8px;
+    background:linear-gradient(135deg,var(--src1),var(--src2));
+    box-shadow:0 0 12px rgba(34,211,238,.5);
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    z-index:2;
+  }
+  .cell.source .wire{stroke:var(--lit);}
+  .cell.source .node{fill:var(--lit);}
+</style>
+</head>
+<body>
+  <div id="header">
+    <div id="logo"></div>
+    <div id="title">Circuit Connect</div>
+    <div id="status">1 / 44 connected</div>
+  </div>
+  <div id="board"></div>
+
+<script>
+"use strict";
+const CFG = {
+  rows:7, cols:7, cell:74,
+  source:[3,3],
+  walls:[[0,1],[1,1],[3,4],[6,3],[6,5]],
+  tiles:{"0,0":{"conns":["L"]},"0,2":{"conns":["D","L"]},"0,3":{"conns":["D","U"]},"0,4":{"conns":["L","R","U"]},"0,5":{"conns":["D","U"]},"0,6":{"conns":["R","U"]},"1,0":{"conns":["L","R"]},"1,2":{"conns":["U"]},"1,3":{"conns":["D","R"]},"1,4":{"conns":["R","U"]},"1,5":{"conns":["D","L"]},"1,6":{"conns":["L","U"]},"2,0":{"conns":["D","R","U"]},"2,1":{"conns":["D","L","U"]},"2,2":{"conns":["D","U"]},"2,3":{"conns":["R","U"]},"2,4":{"conns":["R"]},"2,5":{"conns":["L","R","U"]},"2,6":{"conns":["R"]},"3,0":{"conns":["L"]},"3,1":{"conns":["L","R"]},"3,2":{"conns":["D","R"]},"3,3":{"conns":["D"],"src":true},"3,5":{"conns":["D","R"]},"3,6":{"conns":["D","R"]},"4,0":{"conns":["R","U"]},"4,1":{"conns":["D","R"]},"4,2":{"conns":["D","R"]},"4,3":{"conns":["L","R"]},"4,4":{"conns":["D","U"]},"4,5":{"conns":["L","U"]},"4,6":{"conns":["L","R"]},"5,0":{"conns":["D","R","U"]},"5,1":{"conns":["D","U"]},"5,2":{"conns":["D","U"]},"5,3":{"conns":["L","R"]},"5,4":{"conns":["D","L","R"]},"5,5":{"conns":["D","U"]},"5,6":{"conns":["L","R","U"]},"6,0":{"conns":["D","L"]},"6,1":{"conns":["D","U"]},"6,2":{"conns":["R"]},"6,4":{"conns":["D"]},"6,6":{"conns":["D"]}}
+};
+
+const OPP={U:"D",D:"U",L:"R",R:"L"};
+const CW={U:"R",R:"D",D:"L",L:"U"};
+function rotateCW(dirs){return dirs.map(d=>CW[d]);}
+function key(r,c){return r+","+c;}
+
+// build state
+const state = {
+  rows:CFG.rows, cols:CFG.cols,
+  source:{row:CFG.source[0],col:CFG.source[1]},
+  walls:CFG.walls.map(w=>({row:w[0],col:w[1]})),
+  tiles:[],           // list of {row,col,type,dirs,src,connected}
+  connectedCount:0,
+  total:0,
+  won:false
+};
+
+const wallSet=new Set(CFG.walls.map(w=>key(w[0],w[1])));
+
+function tileType(dirs){
+  if(dirs.length===1) return "terminal";
+  if(dirs.length===3) return "tee";
+  if(dirs.length===2){
+    const s=dirs.slice().sort().join("");
+    if(s==="DU"||s==="LR") return "straight";
+    return "corner";
+  }
+  return "unknown";
+}
+
+// grid lookup
+const grid={}; // key -> tile obj (only non-wall)
+for(const k in CFG.tiles){
+  const [r,c]=k.split(",").map(Number);
+  const t=CFG.tiles[k];
+  const obj={row:r,col:c,dirs:t.conns.slice(),src:!!t.src,type:tileType(t.conns),connected:false};
+  obj.type = obj.src ? "source" : obj.type;
+  state.tiles.push(obj);
+  grid[k]=obj;
+}
+state.total=state.tiles.length; // 44
+
+// ---- rendering ----
+const board=document.getElementById("board");
+const CS=CFG.cell;
+board.style.gridTemplateColumns=`repeat(${CFG.cols},${CS}px)`;
+board.style.gridTemplateRows=`repeat(${CFG.rows},${CS}px)`;
+
+const cellEls={}; // key -> DOM element
+
+const W=CS, C=CS/2;          // cell size, center
+const WIRE=9;                // wire stroke width
+function svgFor(tile){
+  // returns svg innerHTML with wire paths + center node for given dirs
+  const parts=[];
+  const endMap={U:[C,0],D:[C,W],L:[0,C],R:[W,C]};
+  for(const d of tile.dirs){
+    const [ex,ey]=endMap[d];
+    parts.push(`<line class="wire" x1="${C}" y1="${C}" x2="${ex}" y2="${ey}" stroke-width="${WIRE}" stroke-linecap="round"/>`);
+  }
+  if(tile.type==="terminal"){
+    parts.push(`<circle class="node" cx="${C}" cy="${C}" r="11"/>`);
+  }else if(!tile.src){
+    parts.push(`<circle class="node" cx="${C}" cy="${C}" r="6"/>`);
+  }
+  return `<svg width="${W}" height="${W}" viewBox="0 0 ${W} ${W}">${parts.join("")}</svg>`;
+}
+
+function buildBoard(){
+  board.innerHTML="";
+  for(let r=0;r<CFG.rows;r++){
+    for(let c=0;c<CFG.cols;c++){
+      const k=key(r,c);
+      const el=document.createElement("div");
+      el.className="cell";
+      el.dataset.row=r; el.dataset.col=c;
+      if(wallSet.has(k)){
+        el.classList.add("wall");
+        el.dataset.type="wall";
+        el.innerHTML='<div class="wallbox"></div>';
+      }else{
+        const tile=grid[k];
+        el.classList.add("tile");
+        if(tile.src){el.classList.add("source");}
+        el.dataset.type=tile.type;
+        renderTile(el,tile);
+        el.addEventListener("click",()=>onTileClick(tile,el));
+      }
+      cellEls[k]=el;
+      board.appendChild(el);
+    }
+  }
+}
+
+function renderTile(el,tile){
+  let inner=svgFor(tile);
+  if(tile.src){ inner+='<div class="srcbox"></div>'; }
+  el.innerHTML=inner;
+  el.dataset.dirs=tile.dirs.slice().sort().join("");
+  el.dataset.lit=tile.connected?"1":"0";
+}
+
+function onTileClick(tile,el){
+  tile.dirs=rotateCW(tile.dirs);
+  computeConnectivity();
+  renderTile(el,tile);
+  // re-render lit state of all cells (connectivity may change many)
+  refreshLit();
+  updateStatus();
+}
+
+// BFS from source over matching connections
+function computeConnectivity(){
+  for(const t of state.tiles) t.connected=false;
+  const src=grid[key(state.source.row,state.source.col)];
+  if(!src) return;
+  const stack=[src]; src.connected=true;
+  const DIRS={U:[-1,0],D:[1,0],L:[0,-1],R:[0,1]};
+  while(stack.length){
+    const cur=stack.pop();
+    for(const d of cur.dirs){
+      const [dr,dc]=DIRS[d];
+      const nr=cur.row+dr, nc=cur.col+dc;
+      const nk=key(nr,nc);
+      const nb=grid[nk];
+      if(!nb) continue;                 // border or wall
+      if(nb.connected) continue;
+      if(nb.dirs.includes(OPP[d])){     // mutual connection
+        nb.connected=true; stack.push(nb);
+      }
+    }
+  }
+  state.connectedCount=state.tiles.filter(t=>t.connected).length;
+  state.won = state.connectedCount===state.total;
+}
+
+function refreshLit(){
+  for(const t of state.tiles){
+    const el=cellEls[key(t.row,t.col)];
+    el.dataset.lit=t.connected?"1":"0";
+    el.dataset.dirs=t.dirs.slice().sort().join("");
+  }
+}
+
+function updateStatus(){
+  const s=document.getElementById("status");
+  if(state.won){
+    s.textContent="\uD83C\uDF89 Solved!";
+    s.classList.add("win");
+  }else{
+    s.textContent=state.connectedCount+" / "+state.total+" connected";
+    s.classList.remove("win");
+  }
+  exposeState();
+}
+
+function exposeState(){
+  window.__GAME_STATE__={
+    rows:state.rows, cols:state.cols,
+    cellSize:CS,
+    source:{row:state.source.row,col:state.source.col},
+    walls:state.walls.map(w=>({row:w.row,col:w.col})),
+    total:state.total,
+    connectedCount:state.connectedCount,
+    won:state.won,
+    tiles:state.tiles.map(t=>({
+      row:t.row, col:t.col, type:t.type,
+      dirs:t.dirs.slice().sort(),
+      source:!!t.src,
+      connected:!!t.connected
+    }))
+  };
+}
+
+buildBoard();
+computeConnectivity();
+refreshLit();
+updateStatus();
+</script>
+</body>
+</html>

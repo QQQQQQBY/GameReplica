@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game18-3</title>
+<style>
+  :root{
+    --navy:#0f172a;
+    --btn:#243b53;
+    --given-bg:#cbd5e1;
+    --grid-line:#c8d0dc;
+    --sel:#b45309;
+    --dot:#0369a1;
+    --red:#7f1d1d;
+    --page:#eef2f6;
+  }
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--navy);
+  }
+  #app{position:relative;padding:180px 40px 40px 180px;}
+  #restart{top:180px;right:auto;left:1010px;}
+  #title{font-size:34px;font-weight:600;margin:0 0 22px 0;color:var(--navy);}
+  #main{display:flex;align-items:flex-start;gap:0;}
+  /* ---- board ---- */
+  #board{
+    --cell:55px;
+    display:grid;
+    grid-template-columns:repeat(6,var(--cell));
+    grid-template-rows:repeat(6,var(--cell));
+    border:3px solid var(--navy);
+    background:var(--grid-line);
+    gap:0;
+  }
+  .cell{
+    position:relative;
+    box-sizing:border-box;
+    background:#ffffff;
+    border:1px solid var(--grid-line);
+    display:flex;align-items:center;justify-content:center;
+    font-size:26px;font-weight:700;color:var(--navy);
+    cursor:pointer;user-select:none;
+  }
+  .cell.given{background:var(--given-bg);cursor:default;}
+  .cell.selected{
+    outline:3px solid var(--sel);
+    outline-offset:-3px;
+    background:#fef3e2;
+    z-index:2;
+  }
+  .cell.given.selected{background:var(--given-bg);}
+  /* bold region walls */
+  .cell.wall-top{border-top:3px solid var(--navy);}
+  .cell.wall-right{border-right:3px solid var(--navy);}
+  .cell.wall-bottom{border-bottom:3px solid var(--navy);}
+  .cell.wall-left{border-left:3px solid var(--navy);}
+  .neq{
+    position:absolute;top:1px;left:3px;
+    font-size:11px;font-weight:700;color:#b91c1c;
+    line-height:1;pointer-events:none;
+  }
+  .dot{
+    position:absolute;right:5px;bottom:5px;
+    width:9px;height:9px;border-radius:50%;
+    background:var(--dot);pointer-events:none;
+  }
+  /* ---- side panel ---- */
+  #side{margin-left:38px;padding-left:16px;border-left:1px solid #c8d0dc;min-width:230px;}
+  .label{font-size:12px;font-weight:700;letter-spacing:.06em;color:#94a3b8;margin-top:4px;}
+  #status{font-size:30px;font-weight:600;margin:6px 0 22px 0;color:var(--navy);}
+  #keypad{display:grid;grid-template-columns:repeat(4,52px);gap:14px;margin-top:8px;}
+  .key{
+    height:52px;border:none;border-radius:8px;
+    background:var(--btn);color:#fff;font-size:22px;font-weight:700;
+    cursor:pointer;display:flex;align-items:center;justify-content:center;
+  }
+  .key.clear{background:var(--red);}
+  #restart{
+    position:absolute;
+    background:var(--btn);color:#fff;border:none;border-radius:8px;
+    padding:14px 20px;font-size:17px;font-weight:600;cursor:pointer;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <h1 id="title">Game18-3</h1>
+  <button id="restart">Restart</button>
+  <div id="main">
+    <div id="board"></div>
+    <div id="side">
+      <div class="label">STATUS</div>
+      <div id="status">Playing</div>
+      <div class="label">KEYPAD</div>
+      <div id="keypad"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const ROWS=6, COLS=6;
+  const REGION=[[0,0,0,1,1,1],[0,0,2,1,1,3],[4,4,2,5,3,3],[4,4,2,5,5,3],[4,6,2,5,7,3],[6,6,6,5,7,7]];
+  const GIVENS={"0,1":5,"1,1":2,"5,3":5,"5,4":1};
+  const NEQ={"0,0":1,"0,4":3};                 // cell must NOT equal value
+  const DOTS=["0,2","0,5","1,4","2,0"];         // value must be even
+  const DOTSET=new Set(DOTS);
+
+  // region sizes
+  const sizes={};
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){const k=REGION[r][c];sizes[k]=(sizes[k]||0)+1;}
+
+  // state
+  const values=[];        // 0 = empty
+  const given=[];
+  for(let r=0;r<ROWS;r++){values.push(new Array(COLS).fill(0));given.push(new Array(COLS).fill(false));}
+  for(const k in GIVENS){const [r,c]=k.split(",").map(Number);values[r][c]=GIVENS[k];given[r][c]=true;}
+  let selected=null;      // {r,c}
+  let solved=false;
+
+  const board=document.getElementById("board");
+  const statusEl=document.getElementById("status");
+  const cellEls=[];
+
+  function wall(r,c,dr,dc){
+    const nr=r+dr, nc=c+dc;
+    if(nr<0||nr>=ROWS||nc<0||nc>=COLS) return false; // outer handled by board border
+    return REGION[nr][nc]!==REGION[r][c];
+  }
+
+  // build cells
+  for(let r=0;r<ROWS;r++){
+    cellEls.push([]);
+    for(let c=0;c<COLS;c++){
+      const el=document.createElement("div");
+      el.className="cell";
+      el.dataset.row=r; el.dataset.col=c;
+      el.dataset.region=REGION[r][c];
+      if(given[r][c]){el.classList.add("given");el.dataset.given="true";}
+      if(wall(r,c,-1,0)) el.classList.add("wall-top");
+      if(wall(r,c,1,0))  el.classList.add("wall-bottom");
+      if(wall(r,c,0,-1)) el.classList.add("wall-left");
+      if(wall(r,c,0,1))  el.classList.add("wall-right");
+      const nk=r+","+c;
+      if(NEQ[nk]!==undefined){
+        const n=document.createElement("span");
+        n.className="neq"; n.textContent="\u2260"+NEQ[nk];
+        el.appendChild(n);
+        el.dataset.neq=NEQ[nk];
+      }
+      if(DOTSET.has(nk)){
+        const d=document.createElement("span");
+        d.className="dot"; el.appendChild(d);
+        el.dataset.dot="true";
+      }
+      el.addEventListener("click",()=>onCellClick(r,c));
+      board.appendChild(el);
+      cellEls[r].push(el);
+    }
+  }
+
+  // keypad
+  const keypad=document.getElementById("keypad");
+  const keyDefs=[["1",1],["2",2],["3",3],["4",4],["5",5],["\u00d7","clear"]];
+  for(const [label,val] of keyDefs){
+    const b=document.createElement("button");
+    b.className="key"+(val==="clear"?" clear":"");
+    b.textContent=label;
+    b.dataset.key=val;
+    b.addEventListener("click",()=>onKey(val));
+    keypad.appendChild(b);
+  }
+
+  document.getElementById("restart").addEventListener("click",restart);
+
+  function onCellClick(r,c){
+    if(solved) return;
+    if(given[r][c]) return;           // given cells are not selectable (keeps prior selection)
+    selected={r,c};
+    render();
+  }
+
+  function onKey(val){
+    if(solved) return;
+    if(!selected) return;
+    const {r,c}=selected;
+    if(given[r][c]) return;
+    if(val==="clear"){ values[r][c]=0; }
+    else { values[r][c]=val; }
+    checkSolved();
+    render();
+  }
+
+  function restart(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){ if(!given[r][c]) values[r][c]=0; }
+    selected=null; solved=false;
+    render();
+  }
+
+  function checkSolved(){
+    // all filled
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){ if(!values[r][c]) return; }
+    // regions contain 1..N
+    const regvals={};
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const k=REGION[r][c]; (regvals[k]=regvals[k]||[]).push(values[r][c]);
+    }
+    for(const k in regvals){
+      const n=sizes[k];
+      const set=new Set(regvals[k]);
+      if(set.size!==n) return;
+      for(let v=1;v<=n;v++){ if(!set.has(v)) return; }
+    }
+    // adjacency (8-neighbour) distinct
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++){
+        if(dr===0&&dc===0) continue;
+        const nr=r+dr,nc=c+dc;
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS) continue;
+        if(values[nr][nc]===values[r][c]) return;
+      }
+    }
+    // neq constraints
+    for(const k in NEQ){const [r,c]=k.split(",").map(Number); if(values[r][c]===NEQ[k]) return;}
+    // dot (even) constraints
+    for(const k of DOTS){const [r,c]=k.split(",").map(Number); if(values[r][c]%2!==0) return;}
+    solved=true;
+  }
+
+  function render(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const el=cellEls[r][c];
+      const v=values[r][c];
+      // text node (keep neq/dot children)
+      let txt=el.querySelector(".val");
+      if(!txt){ txt=document.createElement("span"); txt.className="val"; el.insertBefore(txt,el.firstChild); }
+      txt.textContent=v?String(v):"";
+      el.dataset.value=v;
+      if(selected&&selected.r===r&&selected.c===c) el.classList.add("selected");
+      else el.classList.remove("selected");
+    }
+    statusEl.textContent=solved?"Solved":"Playing";
+    updateState();
+  }
+
+  function updateState(){
+    const vals=values.map(row=>row.slice());
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      regions:REGION.map(r=>r.slice()),
+      regionSizes:Object.assign({},sizes),
+      given:given.map(r=>r.slice()),
+      values:vals,
+      givens:Object.keys(GIVENS).map(k=>{const [row,col]=k.split(",").map(Number);return{row,col,value:GIVENS[k]};}),
+      neq:Object.keys(NEQ).map(k=>{const [row,col]=k.split(",").map(Number);return{row,col,value:NEQ[k]};}),
+      dots:DOTS.map(k=>{const [row,col]=k.split(",").map(Number);return{row,col,parity:"even"};}),
+      selected:selected?{row:selected.r,col:selected.c}:null,
+      solved:solved,
+      status:solved?"Solved":"Playing"
+    };
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

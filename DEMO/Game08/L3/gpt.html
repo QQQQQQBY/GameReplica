@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pipe Circuit Replica</title>
+<style>
+  :root{
+    --bg0:#020718;
+    --bg1:#061627;
+    --panel:#031323;
+    --pipe:#37bcf7;
+    --pipe-soft:#2ea7dd;
+    --power:#36d28c;
+    --hover:#a384f5;
+    --mark:#91a2b5;
+    --cell:83px;
+  }
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg0);font-family:Arial, Helvetica, sans-serif;color:#9db5c8;}
+  #game{position:relative;width:1280px;height:720px;margin:0 auto;background:
+    radial-gradient(circle at 50% 53%, rgba(8,30,48,.95) 0 32%, rgba(2,9,24,.96) 59%, #01030d 100%);
+    user-select:none;}
+  #game::before{content:"";position:absolute;left:352px;top:84px;width:576px;height:572px;border-radius:5px;background:rgba(5,21,34,.68);box-shadow:0 0 0 1px rgba(22,42,54,.25), inset 0 0 70px rgba(0,0,0,.18);}
+  .title{position:absolute;left:0;right:0;top:32px;height:62px;text-align:center;letter-spacing:5px;font-weight:900;font-size:22px;line-height:22px;color:#7f94ac;text-shadow:0 0 2px #1e4d73;}
+  .title .mini{display:block;margin-top:8px;font-size:13px;letter-spacing:3px;color:#7890a8;}
+  .title .icon{display:inline-block;width:30px;height:30px;vertical-align:middle;margin:0 13px -6px 0;background:
+    linear-gradient(90deg, transparent 0 10px, #9b80ed 10px 20px, transparent 20px),
+    linear-gradient(transparent 0 10px, #9b80ed 10px 20px, transparent 20px);border-radius:8px;box-shadow:0 0 0 4px rgba(155,128,237,.12);}
+  #board{position:absolute;left:390px;top:118px;width:498px;height:498px;overflow:visible;}
+  .tile{position:absolute;width:83px;height:83px;background:transparent;border:0;padding:0;margin:0;cursor:pointer;overflow:visible;}
+  .tile:focus{outline:none;}
+  .tile .hoverbox{position:absolute;left:1px;top:1px;width:79px;height:79px;border:2px solid transparent;border-radius:13px;box-sizing:border-box;pointer-events:none;}
+  .tile.hovered .hoverbox{border-color:var(--hover);box-shadow:0 0 0 1px rgba(163,132,245,.22), inset 0 0 0 1px rgba(163,132,245,.18);}
+  .pipe{position:absolute;left:0;top:0;width:83px;height:83px;overflow:visible;pointer-events:none;}
+  .hub{position:absolute;left:29px;top:29px;width:25px;height:25px;background:var(--pipe);border-radius:50%;box-shadow:0 0 2px rgba(64,203,255,.4);}
+  .arm{position:absolute;background:var(--pipe);border-radius:12px;box-shadow:0 0 2px rgba(64,203,255,.35);}
+  .arm.T{left:31px;top:0;width:21px;height:42px;}
+  .arm.B{left:31px;top:41px;width:21px;height:42px;}
+  .arm.L{left:0;top:31px;width:42px;height:21px;}
+  .arm.R{left:41px;top:31px;width:42px;height:21px;}
+  .tile.edge-top .arm.T{top:-41px;height:83px;}
+  .tile.edge-bottom .arm.B{top:41px;height:83px;}
+  .tile.edge-left .arm.L{left:-41px;width:83px;}
+  .tile.edge-right .arm.R{left:41px;width:83px;}
+  .tile.energized .hub,.tile.energized .arm{background:var(--power);box-shadow:0 0 3px rgba(63,232,158,.5);}
+  .tile .shine{position:absolute;left:37px;top:37px;width:9px;height:9px;background:rgba(255,255,255,.12);border-radius:50%;pointer-events:none;}
+  #status{position:absolute;right:406px;bottom:74px;font-size:11px;letter-spacing:2px;color:#173247;opacity:.55;}
+  #status.won{color:#40d994;opacity:.9;}
+</style>
+</head>
+<body>
+<div id="game" aria-label="Pipe rotation game replica">
+  <div class="title"><span class="icon"></span>PIPE CIRCUIT<span class="mini">rotate the neon links</span></div>
+  <div id="board" aria-label="6 by 6 pipe board"></div>
+  <div id="status"></div>
+</div>
+<script>
+(function(){
+  const ROWS=6, COLS=6;
+  const DIRS=['T','R','B','L'];
+  const base = [
+    ['B','B','R','T','TLR','TR'],
+    ['L','L','BL','TLR','TBLR','TLR'],
+    ['T','B','B','B','TB','R'],
+    ['TBL','BLR','TBL','T','L','T'],
+    ['BR','TBR','BLR','BR','TBR','TLR'],
+    ['L','LR','BR','TL','TL','L']
+  ];
+  const targetRotation = [
+    [0,0,1,1,2,2],
+    [1,1,2,2,0,3],
+    [2,0,0,2,0,3],
+    [2,1,2,3,1,2],
+    [3,3,1,0,1,3],
+    [2,0,2,1,0,1]
+  ];
+  const state = {
+    rows: ROWS,
+    cols: COLS,
+    moves: 0,
+    won: false,
+    hovered: null,
+    tiles: []
+  };
+  window.__GAME_STATE__ = state;
+  const board = document.getElementById('board');
+  const status = document.getElementById('status');
+  const domTiles = [];
+
+  function sortDirs(s){ return [...s].sort((a,b)=>DIRS.indexOf(a)-DIRS.indexOf(b)).join(''); }
+  function rotateSet(s, n){
+    let arr=[...s];
+    for(let i=0;i<n;i++) arr=arr.map(d=>DIRS[(DIRS.indexOf(d)+1)%4]);
+    return sortDirs(arr.join(''));
+  }
+  function makeTile(r,c){
+    const el=document.createElement('button');
+    el.className='tile';
+    if(r===0) el.classList.add('edge-top');
+    if(r===ROWS-1) el.classList.add('edge-bottom');
+    if(c===0) el.classList.add('edge-left');
+    if(c===COLS-1) el.classList.add('edge-right');
+    el.type='button';
+    el.style.left=(c*83)+'px';
+    el.style.top=(r*83)+'px';
+    el.dataset.row=r; el.dataset.col=c; el.dataset.rotation='0'; el.dataset.base=base[r][c];
+    el.setAttribute('aria-label',`pipe ${r},${c}`);
+    const pipe=document.createElement('div'); pipe.className='pipe';
+    const hover=document.createElement('div'); hover.className='hoverbox';
+    el.appendChild(pipe); el.appendChild(hover);
+    el.addEventListener('mouseenter',()=>{ setHover(r,c); });
+    el.addEventListener('click',(ev)=>{
+      const rect=el.getBoundingClientRect();
+      const lx=ev.clientX-rect.left, ly=ev.clientY-rect.top;
+      if(lx<7 || ly<7 || lx>76 || ly>76) return;
+      const t=state.tiles[r*COLS+c];
+      t.rotation=(t.rotation+1)%4;
+      state.moves++;
+      render();
+    });
+    board.appendChild(el);
+    domTiles[r*COLS+c]=el;
+    return {row:r,col:c,baseConnections:base[r][c].split(''),rotation:0,connections:base[r][c].split(''),energized:false};
+  }
+  function setHover(r,c){
+    state.hovered={row:r,col:c};
+    for(const t of state.tiles) domTiles[t.row*COLS+t.col].classList.toggle('hovered',t.row===r&&t.col===c);
+  }
+  function updateDerived(){
+    let won=true;
+    for(const t of state.tiles){
+      const s=base[t.row][t.col];
+      const conn=rotateSet(s,t.rotation);
+      t.connections=conn.split('');
+      const right=t.rotation===targetRotation[t.row][t.col];
+      if(!right) won=false;
+      t.energized=state.moves>0 && right;
+      domTiles[t.row*COLS+t.col].dataset.rotation=String(t.rotation);
+      domTiles[t.row*COLS+t.col].dataset.connections=conn;
+      domTiles[t.row*COLS+t.col].dataset.energized=String(t.energized);
+    }
+    state.won=won;
+    if(won){
+      for(const t of state.tiles) t.energized=true;
+    }
+  }
+  function renderTile(t){
+    const el=domTiles[t.row*COLS+t.col];
+    const pipe=el.querySelector('.pipe');
+    pipe.textContent='';
+    for(const d of t.connections){
+      const a=document.createElement('div');
+      a.className='arm '+d;
+      pipe.appendChild(a);
+    }
+    const hub=document.createElement('div'); hub.className='hub'; pipe.appendChild(hub);
+    const shine=document.createElement('div'); shine.className='shine'; pipe.appendChild(shine);
+    el.classList.toggle('energized',!!t.energized);
+  }
+  function render(){
+    updateDerived();
+    for(const t of state.tiles) renderTile(t);
+    status.textContent=state.won?'COMPLETE':'';
+    status.classList.toggle('won',state.won);
+  }
+  for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) state.tiles.push(makeTile(r,c));
+  render();
+})();
+</script>
+</body>
+</html>

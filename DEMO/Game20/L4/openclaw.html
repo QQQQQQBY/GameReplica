@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game20-4</title>
+<style>
+  :root{
+    --page-bg:#eef2f6;
+    --cell-bg:#f4f7fb;
+    --given-bg:#cbd3dd;
+    --grid-line:#9aa7b5;
+    --ink:#33445a;
+    --muted:#7a8899;
+    --btn-dark:#33445a;
+    --accent:#3b6ef0;
+    --err-bg:#f8d3d2;
+    --err-ink:#d23b3b;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--ink);
+    width:1280px;
+    height:720px;
+    overflow:hidden;
+  }
+  #wrap{position:relative;width:1280px;height:720px;}
+  #title{position:absolute;left:200px;top:120px;font-size:32px;font-weight:500;color:var(--ink);letter-spacing:0.5px;}
+
+  /* board */
+  #boardArea{position:absolute;left:200px;top:200px;}
+  #boardGrid{
+    display:grid;
+    grid-template-columns:repeat(6,55.7px);
+    grid-template-rows:repeat(6,55.7px);
+    border:1px solid var(--grid-line);
+    background:var(--grid-line);
+    gap:1px;
+    width:335px;height:335px;
+  }
+  .cell{
+    background:var(--cell-bg);
+    display:flex;align-items:center;justify-content:center;
+    font-size:24px;color:var(--ink);
+    position:relative;
+    cursor:pointer;
+    user-select:none;
+    outline:0 solid transparent;
+    z-index:1;
+  }
+  .cell.given{background:var(--given-bg);font-weight:700;cursor:default;}
+  .cell.selected{outline:3px solid var(--accent);outline-offset:-3px;z-index:3;}
+  .cell.error{background:var(--err-bg);color:var(--err-ink);}
+  .cell .notes{
+    position:absolute;inset:3px;
+    display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,1fr);
+    font-size:11px;color:var(--muted);font-weight:400;pointer-events:none;
+  }
+  .cell .notes span{display:flex;align-items:center;justify-content:center;}
+
+  /* clues */
+  .clue{position:absolute;font-size:16px;color:var(--muted);display:flex;align-items:center;justify-content:center;width:34px;height:34px;}
+
+  /* right panel */
+  #panel{position:absolute;left:895px;top:118px;width:260px;}
+  #divider{position:absolute;left:872px;top:190px;width:1px;height:400px;background:#c9d2dc;}
+  #restart{
+    position:absolute;left:129px;top:0px;
+    background:var(--btn-dark);color:#fff;border:none;border-radius:8px;
+    padding:12px 20px;font-size:16px;cursor:pointer;
+  }
+  .sectionLabel{font-size:12px;letter-spacing:1px;color:var(--muted);text-transform:uppercase;margin-top:22px;}
+  #statusVal{font-size:26px;font-weight:700;color:var(--ink);margin-top:6px;}
+  #statusSub{font-size:14px;color:var(--muted);margin-top:2px;min-height:16px;}
+  #notesBtn{
+    margin-top:8px;background:var(--btn-dark);color:#fff;border:2px solid transparent;border-radius:8px;
+    padding:8px 18px;font-size:15px;cursor:pointer;
+  }
+  #notesBtn.active{background:var(--accent);border-color:#2b57c8;}
+  #keypad{margin-top:10px;display:grid;grid-template-columns:repeat(3,52px);grid-gap:9px;}
+  .keybtn{
+    width:52px;height:47px;background:var(--btn-dark);color:#fff;border:none;border-radius:8px;
+    font-size:20px;cursor:pointer;display:flex;align-items:center;justify-content:center;
+  }
+  .keybtn:active{filter:brightness(1.2);}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="title">Game20-4</div>
+
+  <div id="boardArea">
+    <div id="boardGrid"></div>
+  </div>
+
+  <div id="panel">
+    <button id="restart">Restart</button>
+    <div class="sectionLabel">Status</div>
+    <div id="statusVal">Playing</div>
+    <div id="statusSub"></div>
+    <div class="sectionLabel">Mode</div>
+    <button id="notesBtn">Notes</button>
+    <div class="sectionLabel">Keyboard</div>
+    <div id="keypad">
+      <button class="keybtn" data-k="1">1</button>
+      <button class="keybtn" data-k="2">2</button>
+      <button class="keybtn" data-k="3">3</button>
+      <button class="keybtn" data-k="4">4</button>
+      <button class="keybtn" data-k="5">5</button>
+      <button class="keybtn" data-k="6">6</button>
+      <button class="keybtn" data-k="X">&#10005;</button>
+    </div>
+  </div>
+  <div id="divider"></div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var N = 6;
+
+  // ---- puzzle definition (derived from observed clues & givens) ----
+  // givens: map "r,c" -> value ; these are fixed, non-editable, shaded.
+  var GIVENS = {"0,3":1,"1,3":3,"1,5":1,"3,0":1,"5,4":3};
+
+  // Edge clues (visible-building counts). null = no clue shown.
+  var CLUE_LEFT   = [4,2,3,null,3,null];   // per row, view from left
+  var CLUE_RIGHT  = [2,5,2,4,null,null];   // per row, view from right
+  var CLUE_TOP    = [null,null,null,null,null,null]; // per col, view from top
+  var CLUE_BOTTOM = [null,null,2,null,null,null];    // per col, view from bottom
+
+  // Unique solution (derived from the clues via the puzzle logic; each row/col
+  // is a permutation of 1..6 satisfying the visibility clues and givens).
+  var SOLUTION = [
+    [3,4,5,1,6,2],
+    [5,6,4,3,2,1],
+    [2,5,3,6,1,4],
+    [1,2,6,5,4,3],
+    [4,3,1,2,5,6],
+    [6,1,2,4,3,5]
+  ];
+
+  // ---- runtime state ----
+  var grid = [];        // current player values, null if empty (givens included)
+  var notes = [];       // per cell array of candidate numbers (notes mode)
+  var errorFlag = [];   // per cell boolean (currently marked wrong)
+  var selected = null;  // {row,col} or null
+  var notesMode = false;
+  var solved = false;
+
+  var boardGrid = document.getElementById("boardGrid");
+  var cellEls = [];
+
+  function initState(){
+    grid = []; notes = []; errorFlag = [];
+    for(var r=0;r<N;r++){
+      grid.push([]); notes.push([]); errorFlag.push([]);
+      for(var c=0;c<N;c++){
+        var g = GIVENS[r+","+c];
+        grid[r].push(g !== undefined ? g : null);
+        notes[r].push([]);
+        errorFlag[r].push(false);
+      }
+    }
+    selected = null;
+    notesMode = false;
+    solved = false;
+  }
+
+  function isGiven(r,c){ return GIVENS[r+","+c] !== undefined; }
+
+  function buildBoard(){
+    boardGrid.innerHTML = "";
+    cellEls = [];
+    for(var r=0;r<N;r++){
+      var row=[];
+      for(var c=0;c<N;c++){
+        var el=document.createElement("div");
+        el.className="cell"+(isGiven(r,c)?" given":"");
+        el.setAttribute("data-row",r);
+        el.setAttribute("data-col",c);
+        (function(rr,cc){
+          el.addEventListener("click",function(){ onCellClick(rr,cc); });
+        })(r,c);
+        boardGrid.appendChild(el);
+        row.push(el);
+      }
+      cellEls.push(row);
+    }
+    buildClues();
+  }
+
+  function buildClues(){
+    // remove old clue nodes
+    var area=document.getElementById("boardArea");
+    var olds=area.querySelectorAll(".clue");
+    for(var i=0;i<olds.length;i++) olds[i].remove();
+    var cell=56.7; // 55.7 + gap
+    function add(txt,x,y){
+      if(txt===null||txt===undefined) return;
+      var d=document.createElement("div");
+      d.className="clue";
+      d.textContent=txt;
+      d.style.left=x+"px";
+      d.style.top=y+"px";
+      area.appendChild(d);
+    }
+    for(var r=0;r<N;r++){
+      var cy = r*cell + (55.7/2) - 17;
+      add(CLUE_LEFT[r], -34-6, cy);
+      add(CLUE_RIGHT[r], 335+6, cy);
+    }
+    for(var c=0;c<N;c++){
+      var cx = c*cell + (55.7/2) - 17;
+      add(CLUE_TOP[c], cx, -34-6);
+      add(CLUE_BOTTOM[c], cx, 335+6);
+    }
+  }
+
+  function render(){
+    for(var r=0;r<N;r++){
+      for(var c=0;c<N;c++){
+        var el=cellEls[r][c];
+        var cls="cell"+(isGiven(r,c)?" given":"");
+        if(selected && selected.row===r && selected.col===c && !solved) cls+=" selected";
+        if(errorFlag[r][c]) cls+=" error";
+        el.className=cls;
+        var v=grid[r][c];
+        el.innerHTML="";
+        if(v!==null && v!==undefined){
+          el.textContent=String(v);
+        } else if(notes[r][c].length>0){
+          var nd=document.createElement("div");
+          nd.className="notes";
+          for(var k=1;k<=6;k++){
+            var s=document.createElement("span");
+            s.textContent = notes[r][c].indexOf(k)>=0 ? String(k) : "";
+            nd.appendChild(s);
+          }
+          el.appendChild(nd);
+        }
+      }
+    }
+    document.getElementById("notesBtn").classList.toggle("active",notesMode);
+    document.getElementById("statusVal").textContent = solved ? "Solved" : "Playing";
+    document.getElementById("statusSub").textContent = solved ? "Well done!" : "";
+    updateGameState();
+  }
+
+  function onCellClick(r,c){
+    if(solved) return;
+    if(isGiven(r,c)) return;      // givens not selectable
+    selected={row:r,col:c};
+    render();
+  }
+
+  function enterValue(k){
+    if(solved) return;
+    if(!selected) return;
+    var r=selected.row, c=selected.col;
+    if(isGiven(r,c)) return;
+
+    if(k==="X"){
+      grid[r][c]=null;
+      notes[r][c]=[];
+      errorFlag[r][c]=false;
+      // clicking a keypad button clears selection (as in original)
+      selected=null;
+      render();
+      return;
+    }
+
+    var num=parseInt(k,10);
+    if(!(num>=1 && num<=6)) return;
+
+    if(notesMode){
+      // toggle candidate note; notes only when cell has no committed value
+      if(grid[r][c]===null){
+        var idx=notes[r][c].indexOf(num);
+        if(idx>=0) notes[r][c].splice(idx,1);
+        else notes[r][c].push(num);
+      }
+    } else {
+      grid[r][c]=num;
+      notes[r][c]=[];
+      // validate against solution (matches original: wrong -> red)
+      errorFlag[r][c] = (num !== SOLUTION[r][c]);
+      checkWin();
+    }
+    // pressing a keypad number deselects current cell (matches original)
+    selected=null;
+    render();
+  }
+
+  function checkWin(){
+    for(var r=0;r<N;r++){
+      for(var c=0;c<N;c++){
+        if(grid[r][c]!==SOLUTION[r][c]) return;
+      }
+    }
+    solved=true;
+    selected=null;
+  }
+
+  function updateGameState(){
+    var cells=[];
+    for(var r=0;r<N;r++){
+      for(var c=0;c<N;c++){
+        cells.push({
+          row:r, col:c,
+          value: (grid[r][c]===undefined?null:grid[r][c]),
+          given: isGiven(r,c),
+          error: errorFlag[r][c],
+          notes: notes[r][c].slice().sort(function(a,b){return a-b;})
+        });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows:N, cols:N,
+      valueRange:[1,6],
+      cells:cells,
+      grid: grid.map(function(row){return row.slice();}),
+      givens: (function(){var o=[];for(var key in GIVENS){var p=key.split(",");o.push({row:+p[0],col:+p[1],value:GIVENS[key]});}return o;})(),
+      clues:{left:CLUE_LEFT.slice(),right:CLUE_RIGHT.slice(),top:CLUE_TOP.slice(),bottom:CLUE_BOTTOM.slice()},
+      selected: selected ? {row:selected.row,col:selected.col} : null,
+      notesMode: notesMode,
+      status: solved ? "Solved" : "Playing",
+      solved: solved
+    };
+  }
+
+  // ---- controls ----
+  var keybtns=document.querySelectorAll(".keybtn");
+  for(var i=0;i<keybtns.length;i++){
+    (function(btn){
+      btn.addEventListener("click",function(){ enterValue(btn.getAttribute("data-k")); });
+    })(keybtns[i]);
+  }
+
+  document.getElementById("notesBtn").addEventListener("click",function(){
+    if(solved) return;
+    notesMode=!notesMode;
+    render();
+  });
+
+  document.getElementById("restart").addEventListener("click",function(){
+    initState();
+    buildBoard();
+    render();
+  });
+
+  document.addEventListener("keydown",function(e){
+    if(solved) return;
+    if(e.key>="1" && e.key<="6"){ enterValue(e.key); e.preventDefault(); }
+    else if(e.key==="Backspace" || e.key==="Delete" || e.key==="0"){ enterValue("X"); e.preventDefault(); }
+  });
+
+  // ---- boot ----
+  initState();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

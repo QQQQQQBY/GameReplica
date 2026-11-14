@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 5-5</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: linear-gradient(135deg, #eef1f6 0%, #e8edf5 100%);
+    min-height: 100vh;
+    color: #1f2937;
+  }
+  #app { max-width: 980px; margin: 0 auto; padding: 24px 28px; position: relative; }
+  #title { font-size: 40px; font-weight: 800; margin: 8px 0 2px; color: #263043; letter-spacing: -0.5px; }
+  #status { font-size: 15px; color: #6b7280; font-weight: 600; margin: 0 0 14px; }
+  #restart {
+    position: absolute; top: 40px; right: 28px;
+    background: #1f2937; color: #fff; border: none;
+    padding: 12px 22px; border-radius: 10px; font-size: 15px; font-weight: 700;
+    cursor: pointer;
+  }
+  #restart:hover { background: #111827; }
+  #panel {
+    background: #ffffff; border-radius: 16px; padding: 22px;
+    max-width: 620px; margin: 0 auto; box-shadow: 0 6px 24px rgba(0,0,0,0.06);
+  }
+  #board {
+    position: relative;
+    border: 3px solid #334155; border-radius: 10px;
+    background: #f1f3f6;
+    /* size set by JS */
+  }
+  .cellbg {
+    position: absolute; border-radius: 8px;
+    background: #f7f8fa; border: 1px solid #eceef2;
+  }
+  .floor {
+    position: absolute; border-radius: 8px; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.3px;
+  }
+  .floor .lbl { position: relative; z-index: 2; }
+  .block {
+    position: absolute; border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 800; font-size: 34px;
+    box-shadow: 0 3px 0 rgba(0,0,0,0.12) inset, 0 2px 4px rgba(0,0,0,0.15);
+    cursor: pointer; user-select: none;
+    transition: none;
+  }
+  .block.selected { outline: 4px solid #111827; outline-offset: -4px; z-index: 5; }
+  .block.frozen { background: #64748b !important; outline: 4px solid #f59e0b; outline-offset: -4px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game 5-5</div>
+  <div id="status">Locked</div>
+  <button id="restart">Restart</button>
+  <div id="panel">
+    <div id="board"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var ROWS = 6, COLS = 6;
+  var CELL = 90, GAP = 4, PAD = 6;
+
+  // ---- Initial level definition (from black-box observation) ----
+  // Blocks: id, letter, color, cells occupied, movable flag, selectable flag.
+  function initialBlocks() {
+    return [
+      { id: "C", letter: "C", color: "#12b6c9", cells: [[0,0],[1,0]], movable: false, selectable: false },
+      { id: "T", letter: "T", color: "#e23b3b", cells: [[1,1],[1,2],[2,1],[2,2]], movable: true, selectable: true },
+      { id: "D", letter: "D", color: "#7c3aed", cells: [[0,3],[0,4]], movable: false, selectable: false },
+      { id: "E", letter: "E", color: "#12b6c9", cells: [[1,5],[2,5]], movable: false, selectable: false },
+      { id: "A", letter: "A", color: "#64748b", cells: [[3,2]], movable: false, selectable: true },
+      { id: "B", letter: "B", color: "#64748b", cells: [[3,3]], movable: false, selectable: true },
+      { id: "F", letter: "F", color: "#2563eb", cells: [[3,5]], movable: false, selectable: false },
+      { id: "S", letter: "S", color: "#16a34a", cells: [[4,0]], movable: true, selectable: true },
+      { id: "P", letter: "P", color: "#ea7a17", cells: [[4,4]], movable: false, selectable: false },
+      { id: "K", letter: "K", color: "#16a34a", cells: [[5,1]], movable: false, selectable: false }
+    ];
+  }
+
+  // Floor tiles: row,col,type,label,color (for striped tint)
+  function initialFloors() {
+    return [
+      { row: 3, col: 0, type: "trap",  label: "TRAP",  tint: "#f6a94a" },
+      { row: 4, col: 0, type: "false", label: "FALSE", tint: "#ef5350" },
+      { row: 4, col: 1, type: "false", label: "FALSE", tint: "#ef5350" },
+      { row: 4, col: 2, type: "exit",  label: "EXIT",  tint: "#eab308" },
+      { row: 4, col: 3, type: "exit",  label: "EXIT",  tint: "#eab308" },
+      { row: 5, col: 2, type: "exit",  label: "EXIT",  tint: "#eab308" },
+      { row: 4, col: 5, type: "target", label: "P",    tint: "#ea7a17" },
+      { row: 5, col: 0, type: "target", label: "S",    tint: "#3b82f6" },
+      { row: 5, col: 3, type: "arrow",  label: ">",    tint: "#a78bfa" },
+      { row: 5, col: 5, type: "key",    label: "KEY",  tint: "#22c55e" }
+    ];
+  }
+
+  var state, boardEl, statusEl, selectedId, floors;
+
+  function cellPos(row, col) {
+    return { x: PAD + col * (CELL + GAP), y: PAD + row * (CELL + GAP) };
+  }
+
+  function blockBounds(cells) {
+    var minR = Infinity, minC = Infinity, maxR = -Infinity, maxC = -Infinity;
+    cells.forEach(function (c) {
+      minR = Math.min(minR, c[0]); maxR = Math.max(maxR, c[0]);
+      minC = Math.min(minC, c[1]); maxC = Math.max(maxC, c[1]);
+    });
+    return { minR: minR, minC: minC, rows: maxR - minR + 1, cols: maxC - minC + 1 };
+  }
+
+  function stripedBg(tint) {
+    // diagonal stripes: tint over white
+    var light = tint;
+    return "repeating-linear-gradient(45deg, " + light + "55 0px, " + light + "55 9px, #ffffff 9px, #ffffff 18px)";
+  }
+
+  function occupancy(exceptId) {
+    // returns map "r,c" -> blockId for all blocks (except one)
+    var map = {};
+    state.blocks.forEach(function (b) {
+      if (b.id === exceptId) return;
+      b.cells.forEach(function (c) { map[c[0] + "," + c[1]] = b.id; });
+    });
+    return map;
+  }
+
+  function canMove(block, dr, dc) {
+    if (!block.movable || block.frozen) return false;
+    var occ = occupancy(block.id);
+    for (var i = 0; i < block.cells.length; i++) {
+      var nr = block.cells[i][0] + dr;
+      var nc = block.cells[i][1] + dc;
+      if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) return false;
+      if (occ[nr + "," + nc]) return false;
+    }
+    return true;
+  }
+
+  function moveBlock(block, dr, dc) {
+    block.cells = block.cells.map(function (c) { return [c[0] + dr, c[1] + dc]; });
+  }
+
+  function floorAt(row, col) {
+    for (var i = 0; i < floors.length; i++) {
+      if (floors[i].row === row && floors[i].col === col) return floors[i];
+    }
+    return null;
+  }
+
+  function checkTrap(block) {
+    // If any cell of the block is on a TRAP tile -> freeze
+    for (var i = 0; i < block.cells.length; i++) {
+      var f = floorAt(block.cells[i][0], block.cells[i][1]);
+      if (f && f.type === "trap") {
+        block.frozen = true;
+        state.status = "Frozen: " + block.letter;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function handleArrow(dir) {
+    var block = state.blocks.filter(function (b) { return b.id === selectedId; })[0];
+    if (!block) return;
+    var map = { up: [-1, 0], down: [1, 0], left: [0, -1], right: [0, 1] };
+    var d = map[dir];
+    if (!canMove(block, d[0], d[1])) return;
+    moveBlock(block, d[0], d[1]);
+    checkTrap(block);
+    render();
+  }
+
+  function selectBlock(id) {
+    var block = state.blocks.filter(function (b) { return b.id === id; })[0];
+    if (!block || !block.selectable || block.frozen) return;
+    selectedId = id;
+    render();
+  }
+
+  function reset() {
+    state = { blocks: initialBlocks(), status: "Locked" };
+    floors = initialFloors();
+    selectedId = "T";
+    render();
+  }
+
+  function render() {
+    boardEl.innerHTML = "";
+    var w = PAD * 2 + COLS * CELL + (COLS - 1) * GAP;
+    var h = PAD * 2 + ROWS * CELL + (ROWS - 1) * GAP;
+    boardEl.style.width = w + "px";
+    boardEl.style.height = h + "px";
+
+    // background cells
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var p = cellPos(r, c);
+        var bg = document.createElement("div");
+        bg.className = "cellbg";
+        bg.style.left = p.x + "px"; bg.style.top = p.y + "px";
+        bg.style.width = CELL + "px"; bg.style.height = CELL + "px";
+        boardEl.appendChild(bg);
+      }
+    }
+
+    // occupied set to know which floors are hidden under blocks
+    var occ = occupancy(null);
+
+    // floor tiles (only visible when not covered by a block)
+    floors.forEach(function (f) {
+      if (occ[f.row + "," + f.col]) return; // covered
+      var p = cellPos(f.row, f.col);
+      var el = document.createElement("div");
+      el.className = "floor floor-" + f.type;
+      el.setAttribute("data-type", f.type);
+      el.setAttribute("data-label", f.label);
+      el.setAttribute("data-row", f.row);
+      el.setAttribute("data-col", f.col);
+      el.style.left = p.x + "px"; el.style.top = p.y + "px";
+      el.style.width = CELL + "px"; el.style.height = CELL + "px";
+      el.style.background = stripedBg(f.tint);
+      el.style.color = f.tint;
+      var lbl = document.createElement("span");
+      lbl.className = "lbl";
+      lbl.textContent = f.label;
+      if (f.label.length === 1) lbl.style.fontSize = "13px";
+      el.appendChild(lbl);
+      boardEl.appendChild(el);
+    });
+
+    // blocks
+    state.blocks.forEach(function (b) {
+      var bnd = blockBounds(b.cells);
+      var p = cellPos(bnd.minR, bnd.minC);
+      var bw = bnd.cols * CELL + (bnd.cols - 1) * GAP;
+      var bh = bnd.rows * CELL + (bnd.rows - 1) * GAP;
+      var el = document.createElement("div");
+      el.className = "block";
+      if (b.id === selectedId) el.className += " selected";
+      if (b.frozen) el.className += " frozen";
+      el.setAttribute("data-id", b.id);
+      el.setAttribute("data-letter", b.letter);
+      el.setAttribute("data-row", bnd.minR);
+      el.setAttribute("data-col", bnd.minC);
+      el.setAttribute("data-rows", bnd.rows);
+      el.setAttribute("data-cols", bnd.cols);
+      el.setAttribute("data-movable", b.movable ? "1" : "0");
+      el.setAttribute("data-frozen", b.frozen ? "1" : "0");
+      el.style.left = p.x + "px"; el.style.top = p.y + "px";
+      el.style.width = bw + "px"; el.style.height = bh + "px";
+      el.style.background = b.color;
+      el.textContent = b.letter;
+      el.addEventListener("click", function () { selectBlock(b.id); });
+      boardEl.appendChild(el);
+    });
+
+    statusEl.textContent = state.status;
+    updateGameState();
+  }
+
+  function updateGameState() {
+    var blocks = state.blocks.map(function (b) {
+      var bnd = blockBounds(b.cells);
+      return {
+        id: b.id, letter: b.letter, color: b.color,
+        row: bnd.minR, col: bnd.minC, rows: bnd.rows, cols: bnd.cols,
+        cells: b.cells.map(function (c) { return { row: c[0], col: c[1] }; }),
+        movable: !!b.movable, selectable: !!b.selectable, frozen: !!b.frozen
+      };
+    });
+    var flr = floors.map(function (f) {
+      return { row: f.row, col: f.col, type: f.type, label: f.label };
+    });
+    window.__GAME_STATE__ = {
+      rows: ROWS, cols: COLS,
+      status: state.status,
+      locked: state.status === "Locked",
+      selected: selectedId,
+      blocks: blocks,
+      floors: flr,
+      won: false
+    };
+  }
+
+  // ---- Input wiring ----
+  document.getElementById("restart").addEventListener("click", reset);
+
+  document.addEventListener("keydown", function (e) {
+    var k = e.key;
+    var dir = null;
+    if (k === "ArrowUp") dir = "up";
+    else if (k === "ArrowDown") dir = "down";
+    else if (k === "ArrowLeft") dir = "left";
+    else if (k === "ArrowRight") dir = "right";
+    if (dir) { e.preventDefault(); handleArrow(dir); }
+  });
+
+  boardEl = document.getElementById("board");
+  statusEl = document.getElementById("status");
+  reset();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Card Matching Game</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #000;
+  font-family: 'Segoe UI', Arial, sans-serif;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 100vh;
+}
+.header {
+  width: 100%;
+  max-width: 900px;
+  padding: 14px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #c0c4c8;
+  font-size: 14px;
+  letter-spacing: 0.5px;
+}
+.header .title {
+  color: #e0e3e8;
+  font-size: 16px;
+  font-weight: 600;
+}
+.header .stats {
+  display: flex;
+  gap: 24px;
+}
+.header .stats span {
+  color: #b0b5bc;
+}
+.game-container {
+  background: #000;
+  padding: 10px;
+  border-radius: 4px;
+}
+.game-board {
+  display: grid;
+  grid-template-columns: repeat(14, 1fr);
+  grid-template-rows: repeat(12, 1fr);
+  gap: 3px;
+  width: 620px;
+  height: 520px;
+}
+.card {
+  background: #1a1a1a;
+  border: 1px solid #2a2a2a;
+  border-radius: 3px;
+  cursor: pointer;
+  position: relative;
+  transition: background 0.15s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.card:hover {
+  background: #252525;
+  border-color: #3a3a3a;
+}
+.card.revealed {
+  background: #fff;
+  border-color: #999;
+}
+.card.revealed .icon {
+  display: flex;
+}
+.card .icon {
+  display: none;
+  font-size: 20px;
+  line-height: 1;
+}
+.card.matched {
+  background: #1a2a1a;
+  border-color: #2a4a2a;
+  cursor: default;
+  opacity: 0.7;
+}
+.card.matched:hover {
+  background: #1a2a1a;
+}
+</style>
+</head>
+<body>
+<div class="header">
+  <div class="title">Card Match</div>
+  <div class="stats">
+    <span>Pairs: <span id="pairs-found">0</span>/<span id="total-pairs">15</span></span>
+    <span>Clicks: <span id="clicks">0</span></span>
+  </div>
+</div>
+<div class="game-container">
+  <div class="game-board" id="board"></div>
+</div>
+
+<script>
+// Game state
+const GAME_STATE = {
+  rows: 12,
+  cols: 14,
+  cards: [],        // {row, col, pairId, revealed, matched}
+  pairsFound: 0,
+  totalPairs: 15,
+  clicks: 0,
+  won: false
+};
+
+// Card pair definitions (15 pairs = 30 cards)
+// Each pair has a unique icon/symbol
+const PAIR_ICONS = [
+  { icon: '🔴', name: 'red-circle' },
+  { icon: '🟢', name: 'green-circle' },
+  { icon: '🔵', name: 'blue-circle' },
+  { icon: '🟡', name: 'yellow-circle' },
+  { icon: '🟣', name: 'purple-circle' },
+  { icon: '🟠', name: 'orange-circle' },
+  { icon: '⭐', name: 'star' },
+  { icon: '💎', name: 'diamond' },
+  { icon: '🔥', name: 'fire' },
+  { icon: '💧', name: 'water' },
+  { icon: '🌿', name: 'leaf' },
+  { icon: '⚡', name: 'lightning' },
+  { icon: '❄️', name: 'snowflake' },
+  { icon: '🌙', name: 'moon' },
+  { icon: '☀️', name: 'sun' }
+];
+
+// Card positions on the grid (row, col) - 0-based
+// Arranged in a pattern matching the original game layout
+const CARD_POSITIONS = [
+  // Row 0: y=182-199 area
+  {row:0, col:1}, {row:0, col:2}, {row:0, col:3},
+  {row:0, col:7}, {row:0, col:8}, {row:0, col:9},
+  {row:0, col:11}, {row:0, col:12},
+  // Row 1: y=240-260 area
+  {row:1, col:1}, {row:1, col:2},
+  {row:1, col:7}, {row:1, col:8},
+  {row:1, col:11},
+  // Row 2: y=310-340 area
+  {row:2, col:1}, {row:2, col:2},
+  {row:2, col:7}, {row:2, col:8},
+  {row:2, col:11},
+  // Row 3: y=380-400 area
+  {row:3, col:1},
+  {row:3, col:7}, {row:3, col:8},
+  {row:3, col:11},
+  // Row 4: y=440-470 area
+  {row:4, col:1},
+  {row:4, col:7}, {row:4, col:8},
+  {row:4, col:11},
+  // Row 5: y=510-540 area
+  {row:5, col:1},
+  {row:5, col:7}, {row:5, col:8},
+  {row:5, col:11},
+  // Row 6: y=580-610 area
+  {row:6, col:7}, {row:6, col:8},
+];
+
+// Rebuild card positions to have exactly 30 cards (15 pairs)
+// Each pair gets 2 cards
+const CARD_DATA = [];
+for (let i = 0; i < 15; i++) {
+  CARD_DATA.push({ pairId: i, icon: PAIR_ICONS[i].icon, name: PAIR_ICONS[i].name });
+  CARD_DATA.push({ pairId: i, icon: PAIR_ICONS[i].icon, name: PAIR_ICONS[i].name });
+}
+
+// Shuffle the card data
+function shuffle(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// Initialize the game board
+function initGame() {
+  const board = document.getElementById('board');
+  board.innerHTML = '';
+  GAME_STATE.cards = [];
+  GAME_STATE.pairsFound = 0;
+  GAME_STATE.clicks = 0;
+  GAME_STATE.won = false;
+
+  document.getElementById('pairs-found').textContent = '0';
+  document.getElementById('clicks').textContent = '0';
+
+  // Create all grid cells
+  const shuffledCards = shuffle(CARD_DATA);
+  let cardIdx = 0;
+
+  for (let row = 0; row < 12; row++) {
+    for (let col = 0; col < 14; col++) {
+      const cell = document.createElement('div');
+      cell.className = 'card';
+      cell.dataset.row = row;
+      cell.dataset.col = col;
+
+      if (cardIdx < 30) {
+        const cardData = shuffledCards[cardIdx];
+        cell.dataset.pairId = cardData.pairId;
+        cell.dataset.hasCard = 'true';
+
+        const iconSpan = document.createElement('span');
+        iconSpan.className = 'icon';
+        iconSpan.textContent = cardData.icon;
+        cell.appendChild(iconSpan);
+
+        cell.addEventListener('click', () => handleCardClick(cell, row, col));
+
+        GAME_STATE.cards.push({
+          row, col,
+          pairId: cardData.pairId,
+          icon: cardData.icon,
+          name: cardData.name,
+          revealed: false,
+          matched: false
+        });
+
+        cardIdx++;
+      }
+
+      board.appendChild(cell);
+    }
+  }
+
+  // Update global state
+  updateGlobalState();
+}
+
+// Handle card click
+function handleCardClick(cell, row, col) {
+  if (GAME_STATE.won) return;
+
+  const card = GAME_STATE.cards.find(c => c.row === row && c.col === col);
+  if (!card || card.matched) return;
+
+  GAME_STATE.clicks++;
+  document.getElementById('clicks').textContent = GAME_STATE.clicks;
+
+  // Toggle card reveal
+  card.revealed = !card.revealed;
+
+  if (card.revealed) {
+    cell.classList.add('revealed');
+  } else {
+    cell.classList.remove('revealed');
+  }
+
+  // Check for matches
+  checkMatches();
+
+  updateGlobalState();
+}
+
+// Check if any pairs are matched (both cards revealed)
+function checkMatches() {
+  const revealedCards = GAME_STATE.cards.filter(c => c.revealed && !c.matched);
+
+  // Group by pairId
+  const pairGroups = {};
+  for (const card of revealedCards) {
+    if (!pairGroups[card.pairId]) pairGroups[card.pairId] = [];
+    pairGroups[card.pairId].push(card);
+  }
+
+  // Check each pair
+  for (const [pairId, cards] of Object.entries(pairGroups)) {
+    if (cards.length >= 2) {
+      // Both cards of this pair are revealed - mark as matched
+      cards[0].matched = true;
+      cards[1].matched = true;
+      GAME_STATE.pairsFound++;
+
+      // Update DOM
+      const cell1 = document.querySelector(`.card[data-row="${cards[0].row}"][data-col="${cards[0].col}"]`);
+      const cell2 = document.querySelector(`.card[data-row="${cards[1].row}"][data-col="${cards[1].col}"]`);
+      if (cell1) cell1.classList.add('matched');
+      if (cell2) cell2.classList.add('matched');
+
+      document.getElementById('pairs-found').textContent = GAME_STATE.pairsFound;
+    }
+  }
+
+  // Check win condition
+  if (GAME_STATE.pairsFound >= GAME_STATE.totalPairs) {
+    GAME_STATE.won = true;
+    setTimeout(() => {
+      alert('You Win! All pairs found!');
+    }, 300);
+  }
+}
+
+// Update the global state object
+function updateGlobalState() {
+  window.__GAME_STATE__ = {
+    rows: GAME_STATE.rows,
+    cols: GAME_STATE.cols,
+    pairsFound: GAME_STATE.pairsFound,
+    totalPairs: GAME_STATE.totalPairs,
+    clicks: GAME_STATE.clicks,
+    won: GAME_STATE.won,
+    cards: GAME_STATE.cards.map(c => ({
+      row: c.row,
+      col: c.col,
+      pairId: c.pairId,
+      name: c.name,
+      revealed: c.revealed,
+      matched: c.matched
+    }))
+  };
+}
+
+// Initialize on load
+window.addEventListener('DOMContentLoaded', initGame);
+window.__GAME_STATE__ = {};
+</script>
+</body>
+</html>

@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game6_3</title>
+<style>
+  html, body {
+    margin: 0; padding: 0;
+    background: #0d1117;
+    color: #c9d1d9;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  #app {
+    min-height: 100vh;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 24px 0 40px;
+    box-sizing: border-box;
+  }
+  #card {
+    position: relative;
+    width: 560px;
+    background: #1c2128;
+    border: 1px solid #30363d;
+    border-radius: 14px;
+    padding: 22px 24px 26px;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.45);
+  }
+  #title-pill {
+    position: absolute;
+    top: -13px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #2b3540;
+    color: #b9c5d1;
+    border: 1px solid #3a4653;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 12px;
+    letter-spacing: 0.5px;
+  }
+  #toolbar {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    padding: 8px 6px 18px;
+    font-size: 14px;
+  }
+  #reset-btn {
+    background: #2b3138;
+    color: #d6dde5;
+    border: 1px solid #3a424b;
+    border-radius: 8px;
+    padding: 8px 18px;
+    font-size: 14px;
+    cursor: pointer;
+    font-weight: 500;
+  }
+  #reset-btn:hover { background: #333b44; }
+  #playing-label { color: #9aa4af; }
+  .stat { color: #8b949e; font-size: 13px; }
+  .stat b { color: #e6edf3; font-weight: 600; }
+  .stat-sep { color: #4a5560; }
+  #board-wrap {
+    display: flex;
+    justify-content: center;
+  }
+  #board {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(7, 68px);
+    grid-template-rows: repeat(7, 68px);
+    background: #0d1117;
+    border: 1px solid #3a424b;
+    touch-action: none;
+    user-select: none;
+  }
+  .cell {
+    position: relative;
+    box-sizing: border-box;
+    border: 1px solid #21262d;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  /* path fill layer sits behind dots/diamonds */
+  .cell .pathfill {
+    position: absolute;
+    inset: 22%;
+    border-radius: 6px;
+    background: transparent;
+    z-index: 1;
+    pointer-events: none;
+  }
+  .cell.path .pathfill { inset: 26%; }
+  .dot {
+    position: relative;
+    z-index: 3;
+    width: 68%;
+    height: 68%;
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .diamond {
+    position: relative;
+    z-index: 2;
+    width: 40%;
+    height: 40%;
+    border: 2.5px solid #f5b70a;
+    transform: rotate(45deg);
+    background: transparent;
+    box-sizing: border-box;
+    pointer-events: none;
+  }
+  .diamond.passed {
+    background: rgba(245,183,10,0.20);
+  }
+  #win-banner {
+    display: none;
+    margin-top: 16px;
+    text-align: center;
+    color: #2ea043;
+    font-size: 18px;
+    font-weight: 700;
+  }
+  #win-banner.show { display: block; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="card">
+    <div id="title-pill">Game6_3</div>
+    <div id="toolbar">
+      <button id="reset-btn">重置</button>
+      <span id="playing-label">Playing</span>
+      <span class="stat">连通 <b id="stat-connected">0</b>/<span id="stat-connected-total">5</span></span>
+      <span class="stat-sep">·</span>
+      <span class="stat">覆盖 <b id="stat-cover">10</b>/<span id="stat-cover-total">49</span></span>
+      <span class="stat">必经点 <b id="stat-must">0</b>/<span id="stat-must-total">5</span></span>
+    </div>
+    <div id="board-wrap">
+      <div id="board"></div>
+    </div>
+    <div id="win-banner">You Win!</div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var ROWS = 7, COLS = 7;
+
+  // Level definition (0-based row,col). Observed from original.
+  // Endpoints per color: two cells each.
+  var COLORS = {
+    red:    { hex: "#e5484d", cells: [[0,6],[1,4]] },
+    purple: { hex: "#a457e0", cells: [[1,2],[2,0]] },
+    yellow: { hex: "#f5b70a", cells: [[2,2],[3,2]] },
+    green:  { hex: "#2ea043", cells: [[2,4],[5,6]] },
+    blue:   { hex: "#3b82f6", cells: [[3,1],[6,6]] }
+  };
+  var COLOR_ORDER = ["red","purple","yellow","green","blue"];
+  var MUST_POINTS = [[0,1],[0,5],[2,3],[4,2],[5,5]];
+
+  // endpoint lookup: "r,c" -> color
+  var endpointMap = {};
+  COLOR_ORDER.forEach(function (c) {
+    COLORS[c].cells.forEach(function (rc) {
+      endpointMap[rc[0] + "," + rc[1]] = c;
+    });
+  });
+  var mustSet = {};
+  MUST_POINTS.forEach(function (rc) { mustSet[rc[0] + "," + rc[1]] = true; });
+
+  var board = document.getElementById("board");
+  var cellEls = []; // [r][c] -> {el, fill, dot, diamond}
+
+  // paths[color] = array of [r,c] in draw order (endpoint to endpoint)
+  var paths = {};
+  COLOR_ORDER.forEach(function (c) { paths[c] = []; });
+
+  function keyOf(r, c) { return r + "," + c; }
+
+  function buildBoard() {
+    board.innerHTML = "";
+    cellEls = [];
+    for (var r = 0; r < ROWS; r++) {
+      var rowArr = [];
+      for (var c = 0; c < COLS; c++) {
+        var cell = document.createElement("div");
+        cell.className = "cell";
+        cell.setAttribute("data-row", r);
+        cell.setAttribute("data-col", c);
+
+        var fill = document.createElement("div");
+        fill.className = "pathfill";
+        cell.appendChild(fill);
+
+        var dot = null, diamond = null;
+        var ek = keyOf(r, c);
+        if (endpointMap[ek]) {
+          dot = document.createElement("div");
+          dot.className = "dot";
+          dot.setAttribute("data-color", endpointMap[ek]);
+          dot.style.background = COLORS[endpointMap[ek]].hex;
+          cell.appendChild(dot);
+        }
+        if (mustSet[ek]) {
+          diamond = document.createElement("div");
+          diamond.className = "diamond";
+          diamond.setAttribute("data-must", "1");
+          cell.appendChild(diamond);
+        }
+        board.appendChild(cell);
+        rowArr.push({ el: cell, fill: fill, dot: dot, diamond: diamond });
+      }
+      cellEls.push(rowArr);
+    }
+  }
+
+  // ----- Drawing / interaction -----
+  var drawing = false;
+  var activeColor = null;
+
+  function cellFromPoint(clientX, clientY) {
+    var rect = board.getBoundingClientRect();
+    var x = clientX - rect.left;
+    var y = clientY - rect.top;
+    if (x < 0 || y < 0 || x >= rect.width || y >= rect.height) return null;
+    var cw = rect.width / COLS;
+    var ch = rect.height / ROWS;
+    var c = Math.floor(x / cw);
+    var r = Math.floor(y / ch);
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return null;
+    return [r, c];
+  }
+
+  function isEndpointOf(color, r, c) {
+    var cells = COLORS[color].cells;
+    return (cells[0][0] === r && cells[0][1] === c) ||
+           (cells[1][0] === r && cells[1][1] === c);
+  }
+
+  // Is cell occupied by another color's path or endpoint?
+  function ownerOfCell(r, c) {
+    var k = keyOf(r, c);
+    // endpoint owner
+    if (endpointMap[k]) return endpointMap[k];
+    // path owner
+    for (var i = 0; i < COLOR_ORDER.length; i++) {
+      var col = COLOR_ORDER[i];
+      var p = paths[col];
+      for (var j = 0; j < p.length; j++) {
+        if (p[j][0] === r && p[j][1] === c) return col;
+      }
+    }
+    return null;
+  }
+
+  function adjacent(a, b) {
+    var dr = Math.abs(a[0] - b[0]);
+    var dc = Math.abs(a[1] - b[1]);
+    return (dr + dc) === 1;
+  }
+
+  function startDraw(r, c) {
+    var k = keyOf(r, c);
+    var col = endpointMap[k];
+    if (col) {
+      // start a fresh path from this endpoint
+      activeColor = col;
+      paths[col] = [[r, c]];
+      drawing = true;
+      render();
+      return;
+    }
+    // If clicking on an existing path cell, resume drawing that color from that point
+    var owner = ownerOfCell(r, c);
+    if (owner) {
+      var p = paths[owner];
+      var idx = -1;
+      for (var i = 0; i < p.length; i++) {
+        if (p[i][0] === r && p[i][1] === c) { idx = i; break; }
+      }
+      if (idx >= 0) {
+        activeColor = owner;
+        paths[owner] = p.slice(0, idx + 1); // truncate to here
+        drawing = true;
+        render();
+      }
+    }
+  }
+
+  function extendDraw(r, c) {
+    if (!drawing || !activeColor) return;
+    var p = paths[activeColor];
+    if (p.length === 0) return;
+    var last = p[p.length - 1];
+    if (last[0] === r && last[1] === c) return;
+
+    // If the pointer jumped more than one cell, walk step-by-step
+    // along an orthogonal route (rows first then cols) so fast drags work.
+    if (!adjacent(last, [r, c])) {
+      var cur = [last[0], last[1]];
+      // move vertically toward r
+      while (cur[0] !== r) {
+        var nr = cur[0] + (r > cur[0] ? 1 : -1);
+        if (!stepDraw(nr, cur[1])) return;
+        cur = [nr, cur[1]];
+        var pp = paths[activeColor];
+        if (pp.length) { cur = pp[pp.length - 1]; }
+      }
+      while (cur[1] !== c) {
+        var nc = cur[1] + (c > cur[1] ? 1 : -1);
+        if (!stepDraw(cur[0], nc)) return;
+        var pp2 = paths[activeColor];
+        if (pp2.length) { cur = pp2[pp2.length - 1]; }
+      }
+      render();
+      return;
+    }
+    stepDraw(r, c);
+    render();
+  }
+
+  // attempt to add/backtrack a single adjacent cell; returns true if handled
+  function stepDraw(r, c) {
+    var p = paths[activeColor];
+    if (p.length === 0) return false;
+    var last = p[p.length - 1];
+    if (last[0] === r && last[1] === c) return true;
+
+    // backtrack
+    if (p.length >= 2) {
+      var prev = p[p.length - 2];
+      if (prev[0] === r && prev[1] === c) { p.pop(); return true; }
+    }
+    if (!adjacent(last, [r, c])) return false;
+
+    // already in own path?
+    for (var i = 0; i < p.length; i++) {
+      if (p[i][0] === r && p[i][1] === c) return false;
+    }
+
+    var k = keyOf(r, c);
+    var ep = endpointMap[k];
+    var owner = ownerOfCell(r, c);
+    if (ep && ep !== activeColor) return false;
+    if (owner && owner !== activeColor) return false;
+
+    p.push([r, c]);
+
+    if (ep === activeColor) {
+      // reached opposite endpoint -> complete
+      drawing = false;
+    }
+    return true;
+  }
+
+  function endDraw() {
+    drawing = false;
+    activeColor = null;
+    render();
+  }
+
+  function onDown(clientX, clientY, e) {
+    var rc = cellFromPoint(clientX, clientY);
+    if (!rc) return;
+    if (state.won) return;
+    startDraw(rc[0], rc[1]);
+    if (e) e.preventDefault();
+  }
+  function onMove(clientX, clientY, e) {
+    if (!drawing) return;
+    var rc = cellFromPoint(clientX, clientY);
+    if (!rc) return;
+    extendDraw(rc[0], rc[1]);
+    if (e) e.preventDefault();
+  }
+
+  // Bind on document (capture) so gestures are caught reliably regardless
+  // of which child element is under the pointer. Prefer pointer events; only
+  // fall back to mouse events if pointer events are unavailable.
+  var hasPointer = (typeof window.PointerEvent !== "undefined");
+  document.addEventListener("pointerdown", function (e) { onDown(e.clientX, e.clientY, e); }, true);
+  document.addEventListener("pointermove", function (e) { if (drawing) onMove(e.clientX, e.clientY, e); }, true);
+  window.addEventListener("pointerup", function () { if (drawing) endDraw(); });
+  if (!hasPointer) {
+    document.addEventListener("mousedown", function (e) { onDown(e.clientX, e.clientY, e); }, true);
+    document.addEventListener("mousemove", function (e) { if (drawing) onMove(e.clientX, e.clientY, e); }, true);
+    window.addEventListener("mouseup", function () { if (drawing) endDraw(); });
+  }
+
+  // ----- Rendering + state -----
+  var state = {};
+
+  function pathContains(color, r, c) {
+    var p = paths[color];
+    for (var i = 0; i < p.length; i++) {
+      if (p[i][0] === r && p[i][1] === c) return true;
+    }
+    return false;
+  }
+
+  function isPairConnected(color) {
+    var p = paths[color];
+    if (p.length < 2) return false;
+    var a = p[0], b = p[p.length - 1];
+    var e0 = COLORS[color].cells[0], e1 = COLORS[color].cells[1];
+    var startOk = (a[0] === e0[0] && a[1] === e0[1]) || (a[0] === e1[0] && a[1] === e1[1]);
+    var endOk = (b[0] === e0[0] && b[1] === e0[1]) || (b[0] === e1[0] && b[1] === e1[1]);
+    var diff = !(a[0] === b[0] && a[1] === b[1]);
+    return startOk && endOk && diff;
+  }
+
+  function render() {
+    // clear fills / classes / state attributes
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var ce = cellEls[r][c];
+        ce.fill.style.background = "transparent";
+        ce.el.classList.remove("path");
+        ce.el.removeAttribute("data-path-color");
+        if (ce.diamond) { ce.diamond.classList.remove("passed"); ce.diamond.removeAttribute("data-passed"); }
+      }
+    }
+    // draw path fills + reflect color on the cell element
+    COLOR_ORDER.forEach(function (col) {
+      var p = paths[col];
+      for (var i = 0; i < p.length; i++) {
+        var r = p[i][0], c = p[i][1];
+        var ce = cellEls[r][c];
+        ce.fill.style.background = COLORS[col].hex;
+        ce.el.classList.add("path");
+        ce.el.setAttribute("data-path-color", col);
+      }
+    });
+    updateState();
+  }
+
+  function updateState() {
+    // coverage: union of all path cells + endpoints
+    var covered = {};
+    COLOR_ORDER.forEach(function (col) {
+      COLORS[col].cells.forEach(function (rc) { covered[keyOf(rc[0], rc[1])] = true; });
+      paths[col].forEach(function (rc) { covered[keyOf(rc[0], rc[1])] = true; });
+    });
+    var coverCount = Object.keys(covered).length;
+
+    // connected pairs
+    var connectedCount = 0;
+    var connectedMap = {};
+    COLOR_ORDER.forEach(function (col) {
+      var ok = isPairConnected(col);
+      connectedMap[col] = ok;
+      if (ok) connectedCount++;
+    });
+
+    // must points passed
+    var mustCount = 0;
+    MUST_POINTS.forEach(function (rc) {
+      if (covered[keyOf(rc[0], rc[1])]) {
+        mustCount++;
+        var ce = cellEls[rc[0]][rc[1]];
+        if (ce.diamond) { ce.diamond.classList.add("passed"); ce.diamond.setAttribute("data-passed", "1"); }
+      }
+    });
+
+    var won = (connectedCount === COLOR_ORDER.length) &&
+              (coverCount === ROWS * COLS) &&
+              (mustCount === MUST_POINTS.length);
+
+    // update DOM stats
+    document.getElementById("stat-connected").textContent = connectedCount;
+    document.getElementById("stat-cover").textContent = coverCount;
+    document.getElementById("stat-must").textContent = mustCount;
+    var banner = document.getElementById("win-banner");
+    if (won) banner.classList.add("show"); else banner.classList.remove("show");
+
+    // build state object
+    var stPaths = {};
+    COLOR_ORDER.forEach(function (col) {
+      stPaths[col] = paths[col].map(function (rc) { return { row: rc[0], col: rc[1] }; });
+    });
+    var stEndpoints = {};
+    COLOR_ORDER.forEach(function (col) {
+      stEndpoints[col] = COLORS[col].cells.map(function (rc) { return { row: rc[0], col: rc[1] }; });
+    });
+
+    state = {
+      rows: ROWS,
+      cols: COLS,
+      endpoints: stEndpoints,
+      mustPoints: MUST_POINTS.map(function (rc) {
+        return { row: rc[0], col: rc[1], passed: !!covered[keyOf(rc[0], rc[1])] };
+      }),
+      paths: stPaths,
+      connected: connectedMap,
+      connectedCount: connectedCount,
+      connectedTotal: COLOR_ORDER.length,
+      coverCount: coverCount,
+      coverTotal: ROWS * COLS,
+      mustCount: mustCount,
+      mustTotal: MUST_POINTS.length,
+      won: won
+    };
+    window.__GAME_STATE__ = state;
+  }
+
+  function resetGame() {
+    COLOR_ORDER.forEach(function (c) { paths[c] = []; });
+    drawing = false;
+    activeColor = null;
+    render();
+  }
+
+  document.getElementById("reset-btn").addEventListener("click", resetGame);
+
+  // init
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game21-2</title>
+<style>
+  :root{
+    --page-bg:#eef2f6;
+    --cell-empty:#f4f7fb;
+    --cell-given:#d7e0ec;
+    --line:#334155;
+    --clue:#949cab;
+    --text:#1f2937;
+    --keypad:#d8e0ec;
+    --btn:#243b53;
+    --sel:#3b82f6;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--text);}
+  #app{position:relative;max-width:1280px;margin:0 auto;padding:190px 0 0 200px;}
+  #title{font-size:30px;font-weight:400;color:var(--text);margin:0 0 18px 0;}
+  #restart{position:absolute;top:180px;left:996px;background:var(--btn);color:#fff;
+    border:none;border-radius:8px;padding:12px 20px;font-size:16px;cursor:pointer;}
+  #board{position:relative;width:298px;height:298px;
+    display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,1fr);
+    border:3px solid var(--line);background:var(--line);gap:0;}
+  #board.solved{border-width:5px;border-color:#1e293b;}
+  .cell{position:relative;background:var(--cell-empty);
+    display:flex;align-items:center;justify-content:center;
+    font-size:26px;color:var(--text);cursor:pointer;user-select:none;
+    border:0.5px solid #e5e9f0;}
+  .cell.given{background:var(--cell-given);font-weight:700;cursor:default;}
+  .cell.selected{outline:3px solid var(--sel);outline-offset:-3px;z-index:2;}
+  /* thick cage borders drawn per-cell */
+  .cell.bt{border-top:2px solid var(--line);}
+  .cell.bl{border-left:2px solid var(--line);}
+  .cell.br{border-right:2px solid var(--line);}
+  .cell.bb{border-bottom:2px solid var(--line);}
+  .clue{position:absolute;top:2px;left:4px;font-size:11px;color:var(--clue);
+    line-height:1;font-weight:400;pointer-events:none;}
+  .val{pointer-events:none;}
+  #side{position:absolute;top:238px;left:884px;width:220px;
+    border-left:2px solid #cbd5e1;padding-left:16px;}
+  .lbl{font-size:12px;letter-spacing:1px;color:var(--clue);font-weight:600;}
+  #status{font-size:26px;margin:4px 0 22px 0;color:var(--text);}
+  #keypad{display:grid;grid-template-columns:repeat(3,56px);gap:12px;}
+  .key{background:var(--keypad);border:none;border-radius:10px;height:52px;
+    font-size:20px;color:var(--text);cursor:pointer;}
+</style>
+</head>
+<body>
+<div id="app">
+  <h1 id="title">Game21-2</h1>
+  <button id="restart">Restart</button>
+  <div id="board"></div>
+  <div id="side">
+    <div class="lbl">STATUS</div>
+    <div id="status">Playing</div>
+    <div class="lbl">KEYPAD</div>
+    <div id="keypad">
+      <button class="key" data-k="1">1</button>
+      <button class="key" data-k="2">2</button>
+      <button class="key" data-k="3">3</button>
+      <button class="key" data-k="4">4</button>
+      <button class="key" data-k="x">&#10005;</button>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const ROWS=4, COLS=4;
+  // givens: {r,c,val}
+  const givens={"0,0":1, "1,2":4};
+  // cages: id -> {cells:[[r,c]...], clue, op, target}
+  const cages=[
+    {cells:[[0,0]], clue:"1", op:"fixed", target:1},
+    {cells:[[0,1],[0,2]], clue:"5+", op:"add", target:5},
+    {cells:[[0,3],[1,3]], clue:"5+", op:"add", target:5},
+    {cells:[[1,0],[1,1]], clue:"1-", op:"sub", target:1},
+    {cells:[[1,2]], clue:"4", op:"fixed", target:4},
+    {cells:[[2,0],[2,1]], clue:"3-", op:"sub", target:3},
+    {cells:[[2,2],[2,3]], clue:"5+", op:"add", target:5},
+    {cells:[[3,0],[3,1]], clue:"6+", op:"add", target:6},
+    {cells:[[3,2],[3,3]], clue:"2-", op:"sub", target:2},
+  ];
+  // map each cell to its cage index and whether it's the clue (top-left) cell
+  const cageOf={}; const clueCell={};
+  cages.forEach((cg,i)=>{
+    // top-left = min row then min col
+    let tl=cg.cells.slice().sort((a,b)=> a[0]-b[0] || a[1]-b[1])[0];
+    clueCell[tl[0]+","+tl[1]]=cg.clue;
+    cg.cells.forEach(([r,c])=>{ cageOf[r+","+c]=i; });
+  });
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const cellEls={};
+  let selected=null; // "r,c"
+  const state={
+    rows:ROWS, cols:COLS,
+    grid:[], // values 0=empty
+    given:{},
+    selected:null,
+    status:"Playing",
+    solved:false
+  };
+  for(let r=0;r<ROWS;r++){ state.grid.push([0,0,0,0]); }
+  // set givens
+  Object.keys(givens).forEach(k=>{ const [r,c]=k.split(',').map(Number); state.grid[r][c]=givens[k]; state.given[k]=givens[k]; });
+
+  function borderClasses(r,c){
+    // thick border between cell and neighbor if different cage or edge
+    const my=cageOf[r+","+c];
+    const cls=[];
+    const diff=(rr,cc)=> rr<0||cc<0||rr>=ROWS||cc>=COLS || cageOf[rr+","+cc]!==my;
+    if(diff(r-1,c)) cls.push('bt');
+    if(diff(r+1,c)) cls.push('bb');
+    if(diff(r,c-1)) cls.push('bl');
+    if(diff(r,c+1)) cls.push('br');
+    return cls;
+  }
+
+  function build(){
+    board.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const key=r+","+c;
+        const el=document.createElement('div');
+        el.className='cell '+borderClasses(r,c).join(' ');
+        el.dataset.row=r; el.dataset.col=c;
+        if(state.given[key]!==undefined) el.classList.add('given');
+        const clue=clueCell[key];
+        if(clue){ const cl=document.createElement('span'); cl.className='clue'; cl.textContent=clue; el.appendChild(cl); }
+        const v=document.createElement('span'); v.className='val'; el.appendChild(v);
+        el.addEventListener('click',()=>onCellClick(r,c));
+        board.appendChild(el);
+        cellEls[key]=el;
+      }
+    }
+    render();
+  }
+
+  function onCellClick(r,c){
+    if(state.solved) return;
+    const key=r+","+c;
+    if(state.given[key]!==undefined) return; // given not selectable
+    if(selected===key){ selected=null; } // toggle off
+    else { selected=key; }
+    render();
+  }
+
+  function inputNum(n){
+    if(state.solved) return;
+    if(!selected) return;
+    const [r,c]=selected.split(',').map(Number);
+    if(state.given[selected]!==undefined) return;
+    state.grid[r][c]= n;
+    checkWin();
+    render();
+  }
+  function clearCell(){
+    if(state.solved) return;
+    if(!selected) return;
+    const [r,c]=selected.split(',').map(Number);
+    if(state.given[selected]!==undefined) return;
+    state.grid[r][c]=0;
+    render();
+  }
+
+  function checkWin(){
+    // all filled
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++) if(state.grid[r][c]===0) return;
+    // latin square
+    for(let r=0;r<ROWS;r++){ const s=new Set(state.grid[r]); if(s.size!==COLS) return; }
+    for(let c=0;c<COLS;c++){ const s=new Set(); for(let r=0;r<ROWS;r++) s.add(state.grid[r][c]); if(s.size!==ROWS) return; }
+    // cages
+    for(const cg of cages){
+      const vals=cg.cells.map(([r,c])=>state.grid[r][c]);
+      if(cg.op==="fixed"){ if(vals[0]!==cg.target) return; }
+      else if(cg.op==="add"){ if(vals.reduce((a,b)=>a+b,0)!==cg.target) return; }
+      else if(cg.op==="sub"){ if(Math.abs(vals[0]-vals[1])!==cg.target) return; }
+    }
+    state.solved=true; state.status="Solved"; selected=null;
+  }
+
+  function restart(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const key=r+","+c;
+      state.grid[r][c]= state.given[key]!==undefined ? state.given[key] : 0;
+    }
+    state.solved=false; state.status="Playing"; selected=null;
+    render();
+  }
+
+  function render(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const key=r+","+c; const el=cellEls[key];
+      el.querySelector('.val').textContent = state.grid[r][c]? state.grid[r][c] : "";
+      el.classList.toggle('selected', selected===key);
+    }
+    statusEl.textContent=state.status;
+    board.classList.toggle('solved', state.solved);
+    state.selected=selected;
+    window.__GAME_STATE__=JSON.parse(JSON.stringify({
+      rows:state.rows, cols:state.cols,
+      grid:state.grid, given:state.given,
+      selected:state.selected, status:state.status, solved:state.solved,
+      cages:cages.map(cg=>({cells:cg.cells,clue:cg.clue,op:cg.op,target:cg.target}))
+    }));
+  }
+
+  document.querySelectorAll('.key').forEach(b=>{
+    b.addEventListener('click',()=>{ const k=b.dataset.k; if(k==='x') clearCell(); else inputNum(Number(k)); });
+  });
+  document.getElementById('restart').addEventListener('click',restart);
+
+  build();
+})();
+</script>
+</body>
+</html>

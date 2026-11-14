@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game15-5</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: #eef1f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #2b3040;
+    -webkit-font-smoothing: antialiased;
+  }
+  #app { position: relative; width: 1280px; height: 720px; margin: 0 auto; }
+  #title { position: absolute; left: 214px; top: 198px; font-size: 34px; font-weight: 700; color: #333947; }
+  #restart {
+    position: absolute; left: 988px; top: 195px;
+    background: #2b3350; color: #fff; border: none;
+    padding: 11px 24px; font-size: 17px; border-radius: 10px;
+    cursor: pointer; font-weight: 600;
+  }
+  #restart:hover { background: #333c5e; }
+
+  #divider { position: absolute; left: 896px; top: 245px; width: 1px; height: 150px; background: #d3d8e2; }
+
+  #status-panel { position: absolute; left: 916px; top: 250px; width: 200px; }
+  .panel-label { font-size: 13px; letter-spacing: 1.5px; color: #9aa1b0; font-weight: 600; margin-top: 18px; }
+  #status-value { font-size: 30px; font-weight: 700; color: #2b3040; margin-top: 4px; }
+  #moves-value { font-size: 30px; font-weight: 700; color: #2b3040; margin-top: 4px; }
+  #invalid-msg { color: #d93b3b; font-size: 16px; font-weight: 600; margin-top: 10px; height: 20px; visibility: hidden; }
+
+  #board { position: absolute; left: 262px; top: 283px; display: flex; gap: 17px; }
+  .tube-wrap { display: flex; flex-direction: column; align-items: center; }
+  .tag {
+    position: relative; margin-bottom: -12px; z-index: 3;
+    color: #fff; font-size: 12px; font-weight: 700; letter-spacing: .5px;
+    padding: 3px 10px; border-radius: 10px; visibility: hidden;
+  }
+  .tag.red  { background: #d5453f; visibility: visible; }
+  .tag.blue { background: #3f6fd5; visibility: visible; }
+
+  .tube {
+    width: 55px; height: 216px;
+    border: 2px solid #cfd5df;
+    border-top: none;
+    border-radius: 6px 6px 27px 27px;
+    background: #ffffff;
+    display: flex; flex-direction: column; justify-content: flex-end;
+    align-items: center; padding: 6px 0 8px;
+    cursor: pointer;
+    transition: border-color .05s, background .05s;
+  }
+  .tube.selected { border-color: #eaa32c; background: #fbf4dd; }
+
+  .ball {
+    width: 44px; height: 44px; border-radius: 50%;
+    margin: 3px 0;
+  }
+  /* glossy sphere via radial gradient highlight */
+  .ball.gold   { background: radial-gradient(circle at 35% 30%, #ffe27a, #e0a51e 70%); }
+  .ball.green  { background: radial-gradient(circle at 35% 30%, #7fe08a, #2f9e46 70%); }
+  .ball.teal   { background: radial-gradient(circle at 35% 30%, #7fe0d6, #1f9aa0 70%); }
+  .ball.blue   { background: radial-gradient(circle at 35% 30%, #7fa8f0, #2f57c2 70%); }
+  .ball.red    { background: radial-gradient(circle at 35% 30%, #ff8a80, #cf3128 70%); }
+  .ball.purple { background: radial-gradient(circle at 35% 30%, #c79bef, #7b45b8 70%); }
+
+  .tube-label { margin-top: 8px; font-size: 14px; color: #8a90a0; font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game15-5</div>
+  <button id="restart">Restart</button>
+  <div id="divider"></div>
+  <div id="status-panel">
+    <div class="panel-label">STATUS</div>
+    <div id="status-value">Playing</div>
+    <div class="panel-label">MOVES</div>
+    <div id="moves-value">0 / 40</div>
+    <div id="invalid-msg">Invalid move</div>
+  </div>
+  <div id="board"></div>
+</div>
+
+<script>
+(function(){
+  var CAP = 4;
+  var MOVE_LIMIT = 40;
+  // colors: gold, green, teal, blue, red, purple
+  // Initial layout (top -> bottom). We store bottom-first internally for stacking clarity? 
+  // We'll store top-first arrays to match spec; index 0 = top ball.
+  var INITIAL = [
+    ['gold','gold','green','blue'],      // T1
+    ['teal','green','teal','blue'],      // T2
+    ['teal','teal','red','gold'],        // T3
+    ['red','purple','blue','purple'],    // T4
+    ['red','green','green','purple'],    // T5
+    ['red','purple','blue','gold'],      // T6
+    [],                                   // T7 (RED only)
+    []                                    // T8 (BLUE only)
+  ];
+  // tag constraint per tube index (0-based). null = no constraint
+  var TAGS = [null,null,null,null,null,null,'red','blue'];
+
+  var state = {
+    rows: CAP,
+    cols: 8,
+    moveLimit: MOVE_LIMIT,
+    tubes: [],        // array of arrays, index0 = TOP ball
+    tags: TAGS.slice(),
+    selected: null,   // selected tube index or null
+    moves: 0,
+    status: 'playing',// 'playing' | 'won'
+    won: false,
+    lastInvalid: false
+  };
+
+  function deepInit(){
+    state.tubes = INITIAL.map(function(t){ return t.slice(); });
+    state.selected = null;
+    state.moves = 0;
+    state.status = 'playing';
+    state.won = false;
+    state.lastInvalid = false;
+  }
+
+  var board = document.getElementById('board');
+  var movesEl = document.getElementById('moves-value');
+  var statusEl = document.getElementById('status-value');
+  var invalidEl = document.getElementById('invalid-msg');
+
+  function buildDOM(){
+    board.innerHTML = '';
+    for (var i=0;i<8;i++){
+      var wrap = document.createElement('div');
+      wrap.className = 'tube-wrap';
+
+      var tag = document.createElement('div');
+      tag.className = 'tag';
+      if (state.tags[i]==='red'){ tag.classList.add('red'); tag.textContent='RED'; }
+      else if (state.tags[i]==='blue'){ tag.classList.add('blue'); tag.textContent='BLUE'; }
+      wrap.appendChild(tag);
+
+      var tube = document.createElement('div');
+      tube.className = 'tube';
+      tube.setAttribute('data-tube', i);
+      (function(idx){
+        tube.addEventListener('click', function(e){ e.stopPropagation(); onTubeClick(idx); });
+      })(i);
+      wrap.appendChild(tube);
+
+      var label = document.createElement('div');
+      label.className = 'tube-label';
+      label.textContent = 'T' + (i+1);
+      wrap.appendChild(label);
+
+      board.appendChild(wrap);
+    }
+  }
+
+  function render(){
+    var tubeEls = board.querySelectorAll('.tube');
+    for (var i=0;i<8;i++){
+      var tubeEl = tubeEls[i];
+      tubeEl.innerHTML = '';
+      tubeEl.classList.toggle('selected', state.selected===i);
+      tubeEl.setAttribute('data-selected', state.selected===i ? 'true':'false');
+      tubeEl.setAttribute('data-count', state.tubes[i].length);
+      // render bottom-first visually: our array is top-first, tube is flex column-reverse-ish (justify flex-end).
+      // Put balls so that array index0 (top) appears highest. Column normal order with justify flex-end:
+      // we append from top to bottom -> first appended is highest. Good.
+      for (var j=0;j<state.tubes[i].length;j++){
+        var color = state.tubes[i][j];
+        var ball = document.createElement('div');
+        ball.className = 'ball ' + color;
+        ball.setAttribute('data-color', color);
+        ball.setAttribute('data-pos', j); // 0 = top
+        tubeEl.appendChild(ball);
+      }
+    }
+    movesEl.textContent = state.moves + ' / ' + MOVE_LIMIT;
+    statusEl.textContent = state.status==='won' ? 'Solved!' : 'Playing';
+    invalidEl.style.visibility = state.lastInvalid ? 'visible' : 'hidden';
+    syncGameState();
+  }
+
+  function topColor(i){ return state.tubes[i].length ? state.tubes[i][0] : null; }
+
+  function canMove(src, dst){
+    if (src===dst) return false;
+    if (state.tubes[src].length===0) return false;
+    if (state.tubes[dst].length>=CAP) return false;
+    var color = state.tubes[src][0];
+    if (state.tags[dst] && state.tags[dst]!==color) return false;
+    if (state.tubes[dst].length>0 && state.tubes[dst][0]!==color) return false;
+    return true;
+  }
+
+  function checkWin(){
+    for (var i=0;i<8;i++){
+      var t = state.tubes[i];
+      if (t.length===0) continue;
+      if (t.length!==CAP) return false;
+      for (var j=1;j<t.length;j++){ if (t[j]!==t[0]) return false; }
+    }
+    return true;
+  }
+
+  function onTubeClick(i){
+    if (state.status==='won'){ return; }
+    state.lastInvalid = false;
+    if (state.selected===null){
+      // select if has balls
+      if (state.tubes[i].length>0){
+        state.selected = i;
+      }
+      render();
+      return;
+    }
+    // something selected
+    if (state.selected===i){
+      // deselect
+      state.selected = null;
+      render();
+      return;
+    }
+    // attempt move selected -> i
+    if (canMove(state.selected, i)){
+      var ball = state.tubes[state.selected].shift(); // remove top
+      state.tubes[i].unshift(ball);                   // add to top
+      state.moves += 1;
+      state.selected = null;
+      if (checkWin()){
+        state.won = true;
+        state.status = 'won';
+      }
+      render();
+    } else {
+      // invalid
+      state.lastInvalid = true;
+      state.selected = null;
+      render();
+    }
+  }
+
+  function restart(){
+    deepInit();
+    render();
+  }
+
+  document.getElementById('restart').addEventListener('click', function(e){
+    e.stopPropagation();
+    restart();
+  });
+  // clicking empty background clears nothing / no-op (matches original: no effect)
+  document.body.addEventListener('click', function(){ /* no-op on blank */ });
+
+  function syncGameState(){
+    window.__GAME_STATE__ = {
+      rows: CAP,
+      cols: 8,
+      moveLimit: MOVE_LIMIT,
+      moves: state.moves,
+      status: state.status,
+      won: state.won,
+      selected: state.selected,           // tube index (0-based) or null
+      invalid: state.lastInvalid,
+      tubes: state.tubes.map(function(t, idx){
+        return {
+          index: idx,                      // 0-based tube index (T{index+1})
+          tag: state.tags[idx],            // 'red' | 'blue' | null
+          balls: t.slice(),                // top-first color list; balls[0] is the top ball
+          count: t.length
+        };
+      })
+    };
+  }
+
+  // init
+  deepInit();
+  buildDOM();
+  render();
+})();
+</script>
+</body>
+</html>

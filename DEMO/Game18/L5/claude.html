@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game18-5</title>
+<style>
+  :root{
+    --page-bg:#eef2f6;
+    --cell-bg:#ffffff;
+    --given-bg:#d7e0ec;
+    --thin:#cbd5e1;
+    --bold:#0f172a;
+    --num:#0f172a;
+    --neq:#843b21;
+    --dot:#0369a1;
+    --sel-bg:#fdf3e3;
+    --sel-border:#b45309;
+    --err-bg:#fee2e2;
+    --err-num:#dc2626;
+    --keypad-bg:#243b53;
+    --clear-bg:#7f1d1d;
+    --restart-bg:#243b53;
+    --label:#94a3b8;
+    --status:#1f2937;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #wrap{position:relative;padding:209px 40px 40px 183px;}
+  #title{position:absolute;left:183px;top:150px;font-size:30px;font-weight:600;color:var(--status);margin:0;}
+  #restart{position:absolute;left:1015px;top:145px;background:var(--restart-bg);color:#fff;border:none;border-radius:8px;padding:12px 20px;font-size:16px;font-weight:600;cursor:pointer;}
+
+  #layout{display:flex;align-items:flex-start;gap:0;}
+
+  /* Board */
+  #board{
+    position:relative;
+    width:362px;height:362px;
+    display:grid;
+    grid-template-columns:repeat(7,1fr);
+    grid-template-rows:repeat(7,1fr);
+    background:var(--bold);
+    border:3px solid var(--bold);
+  }
+  .cell{
+    position:relative;
+    background:var(--cell-bg);
+    display:flex;align-items:center;justify-content:center;
+    font-size:26px;font-weight:600;color:var(--num);
+    cursor:pointer;
+    /* thin inner separators via default gaps; we use box-shadow borders */
+    border-right:1px solid var(--thin);
+    border-bottom:1px solid var(--thin);
+    user-select:none;
+  }
+  .cell.col6{border-right:none;}
+  .cell.row6{border-bottom:none;}
+  /* bold region borders */
+  .cell.bt{border-top:3px solid var(--bold);}
+  .cell.bb{border-bottom:3px solid var(--bold);}
+  .cell.bl{border-left:3px solid var(--bold);}
+  .cell.br{border-right:3px solid var(--bold);}
+  .cell.given{background:var(--given-bg);cursor:default;}
+  .cell.selected{background:var(--sel-bg);box-shadow:inset 0 0 0 3px var(--sel-border);z-index:5;}
+  .cell.error{background:var(--err-bg);color:var(--err-num);}
+  .cell .neq{position:absolute;top:2px;left:3px;font-size:11px;font-weight:700;color:var(--neq);}
+  .cell .dot{position:absolute;right:6px;bottom:6px;width:11px;height:11px;border-radius:50%;background:var(--dot);}
+  .cell .val{line-height:1;}
+
+  /* Right panel */
+  #panel{margin-left:300px;padding-left:40px;border-left:1px solid var(--thin);min-width:220px;align-self:stretch;}
+  .plabel{font-size:12px;letter-spacing:1px;color:var(--label);font-weight:600;margin-top:4px;}
+  #status{font-size:26px;font-weight:700;color:var(--status);margin:6px 0 22px;}
+  #errors{font-size:20px;color:var(--status);margin:6px 0 22px;}
+  #keypad{display:grid;grid-template-columns:repeat(4,44px);gap:12px;margin-top:8px;}
+  .kbtn{width:44px;height:44px;border:none;border-radius:8px;background:var(--keypad-bg);color:#fff;font-size:18px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+  .kbtn.clear{background:var(--clear-bg);}
+  #gameover{color:#dc2626;font-weight:600;margin-top:16px;display:none;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <h1 id="title">Game18-5</h1>
+  <button id="restart">Restart</button>
+  <div id="layout">
+    <div id="board"></div>
+    <div id="panel">
+      <div class="plabel">STATUS</div>
+      <div id="status">Playing</div>
+      <div class="plabel">ERRORS</div>
+      <div id="errors">0 / 5</div>
+      <div class="plabel">KEYPAD</div>
+      <div id="keypad">
+        <button class="kbtn" data-n="1">1</button>
+        <button class="kbtn" data-n="2">2</button>
+        <button class="kbtn" data-n="3">3</button>
+        <button class="kbtn" data-n="4">4</button>
+        <button class="kbtn" data-n="5">5</button>
+        <button class="kbtn clear" data-n="0">&times;</button>
+      </div>
+      <div id="gameover">Game Over</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  // --- Puzzle definition (all observed via game-server, 0-based (row,col)) ---
+  const REGION = [
+    "ABBBBCC",
+    "ABDDCCC",
+    "AEDDFFG",
+    "EEHHFFG",
+    "IEEHFGG",
+    "IIJHKKG",
+    "IJJJKKK"
+  ].map(s=>s.split(''));
+  const SOLUTION = [
+    [1,4,3,1,2,1,3],
+    [2,5,2,4,5,4,2],
+    [3,1,3,1,3,1,5],
+    [4,2,4,2,4,2,4],
+    [1,3,5,3,5,3,1],
+    [2,4,2,1,2,4,2],
+    [3,1,3,4,3,5,1]
+  ];
+  const GIVENS = {"0,3":1,"0,4":2,"0,6":3,"1,2":2,"2,6":5,"3,4":4,"4,6":1,"5,6":2};
+  const NEQ = {"0,0":2,"0,2":1,"0,5":2,"1,1":1,"1,4":1};
+  const DOTS = {"0,1":1,"1,0":1,"1,3":1,"1,5":1,"1,6":1};
+  const MAX_ERRORS = 5;
+
+  const board = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const errorsEl = document.getElementById('errors');
+  const gameoverEl = document.getElementById('gameover');
+
+  // state: filled values (null if empty), given cells fixed
+  let filled = {};      // "r,c" -> value (user or given)
+  let errCells = {};    // "r,c" -> true if currently wrong
+  let selected = null;  // "r,c" or null
+  let errorCount = 0;
+  let status = "Playing"; // Playing | Solved | Game Over
+
+  const cellEls = {};
+
+  function key(r,c){return r+","+c;}
+  function isGiven(r,c){return GIVENS.hasOwnProperty(key(r,c));}
+
+  // Determine bold borders by comparing region of neighbor
+  function buildBoard(){
+    board.innerHTML='';
+    for(let r=0;r<7;r++){
+      for(let c=0;c<7;c++){
+        const el=document.createElement('div');
+        el.className='cell';
+        if(c===6) el.classList.add('col6');
+        if(r===6) el.classList.add('row6');
+        // bold region borders
+        if(r===0 || REGION[r-1][c]!==REGION[r][c]) el.classList.add('bt');
+        if(r===6 || REGION[r+1][c]!==REGION[r][c]) el.classList.add('bb');
+        if(c===0 || REGION[r][c-1]!==REGION[r][c]) el.classList.add('bl');
+        if(c===6 || REGION[r][c+1]!==REGION[r][c]) el.classList.add('br');
+        el.dataset.row=r; el.dataset.col=c;
+        el.dataset.region=REGION[r][c];
+        // neq marker
+        if(NEQ.hasOwnProperty(key(r,c))){
+          const n=document.createElement('span');
+          n.className='neq'; n.textContent='≠'+NEQ[key(r,c)];
+          el.appendChild(n);
+        }
+        // value span
+        const v=document.createElement('span'); v.className='val'; el.appendChild(v);
+        // dot
+        if(DOTS.hasOwnProperty(key(r,c))){
+          const d=document.createElement('span'); d.className='dot'; el.appendChild(d);
+        }
+        if(isGiven(r,c)){
+          el.classList.add('given');
+          filled[key(r,c)]=GIVENS[key(r,c)];
+          v.textContent=GIVENS[key(r,c)];
+        }
+        el.addEventListener('click',onCellClick);
+        board.appendChild(el);
+        cellEls[key(r,c)]=el;
+      }
+    }
+  }
+
+  function onCellClick(e){
+    if(status!=="Playing") return;
+    const r=+this.dataset.row, c=+this.dataset.col;
+    if(isGiven(r,c)) return; // given cells not selectable
+    // clear old selection
+    if(selected) cellEls[selected].classList.remove('selected');
+    selected=key(r,c);
+    this.classList.add('selected');
+    updateState();
+  }
+
+  function onKeypad(n){
+    if(status!=="Playing") return;
+    if(!selected) return;
+    const [r,c]=selected.split(',').map(Number);
+    if(isGiven(r,c)) return;
+    const el=cellEls[selected];
+    const valSpan=el.querySelector('.val');
+    if(n===0){
+      // clear
+      delete filled[selected];
+      delete errCells[selected];
+      valSpan.textContent='';
+      el.classList.remove('error');
+    }else{
+      filled[selected]=n;
+      valSpan.textContent=n;
+      if(n===SOLUTION[r][c]){
+        el.classList.remove('error');
+        delete errCells[selected];
+      }else{
+        el.classList.add('error');
+        errCells[selected]=true;
+        errorCount++;
+        if(errorCount>=MAX_ERRORS){
+          triggerGameOver();
+        }
+      }
+    }
+    checkWin();
+    updateState();
+  }
+
+  function triggerGameOver(){
+    status="Game Over";
+    statusEl.textContent="Game Over";
+    gameoverEl.style.display="block";
+    if(selected){cellEls[selected].classList.remove('selected'); selected=null;}
+  }
+
+  function checkWin(){
+    for(let r=0;r<7;r++)for(let c=0;c<7;c++){
+      if(filled[key(r,c)]!==SOLUTION[r][c]) return;
+    }
+    status="Solved";
+    statusEl.textContent="Solved";
+    if(selected){cellEls[selected].classList.remove('selected'); selected=null;}
+  }
+
+  function restart(){
+    filled={}; errCells={}; selected=null; errorCount=0; status="Playing";
+    statusEl.textContent="Playing";
+    gameoverEl.style.display="none";
+    for(let r=0;r<7;r++)for(let c=0;c<7;c++){
+      const el=cellEls[key(r,c)];
+      el.classList.remove('selected','error');
+      const v=el.querySelector('.val');
+      if(isGiven(r,c)){ filled[key(r,c)]=GIVENS[key(r,c)]; v.textContent=GIVENS[key(r,c)]; }
+      else v.textContent='';
+    }
+    updateState();
+  }
+
+  function updateState(){
+    errorsEl.textContent=errorCount+" / "+MAX_ERRORS;
+    const cells=[];
+    for(let r=0;r<7;r++)for(let c=0;c<7;c++){
+      const k=key(r,c);
+      cells.push({
+        row:r, col:c,
+        region:REGION[r][c],
+        value: filled.hasOwnProperty(k)?filled[k]:null,
+        given: isGiven(r,c),
+        neq: NEQ.hasOwnProperty(k)?NEQ[k]:null,
+        dot: DOTS.hasOwnProperty(k),
+        error: !!errCells[k],
+        selected: selected===k
+      });
+    }
+    window.__GAME_STATE__={
+      rows:7, cols:7,
+      status:status,
+      errors:errorCount,
+      maxErrors:MAX_ERRORS,
+      selected: selected?{row:+selected.split(',')[0],col:+selected.split(',')[1]}:null,
+      cells:cells
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click',restart);
+  document.querySelectorAll('.kbtn').forEach(b=>{
+    b.addEventListener('click',()=>onKeypad(+b.dataset.n));
+  });
+
+  buildBoard();
+  updateState();
+})();
+</script>
+</body>
+</html>

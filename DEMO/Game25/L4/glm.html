@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Pixel Fill</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 1280px; height: 720px;
+    background: #f3efe5;
+    font-family: "Courier New", monospace;
+    overflow: hidden;
+  }
+  #app {
+    position: relative;
+    width: 1280px; height: 720px;
+    background: #f3efe5;
+  }
+
+  /* Title text (top-left, pixel-art style) */
+  #title {
+    position: absolute;
+    left: 250px; top: 22px;
+    width: 240px; height: 36px;
+    display: flex;
+    align-items: center;
+    color: #2e1f0e;
+    font-family: "Courier New", monospace;
+    font-weight: bold;
+    font-size: 28px;
+    letter-spacing: 3px;
+    text-shadow: 2px 2px 0 #785324;
+  }
+
+  /* Decorative gold strip above the board */
+  #strip {
+    position: absolute;
+    left: 260px; top: 80px;
+    width: 560px; height: 3px;
+    background: #cab589;
+    border-radius: 2px;
+  }
+
+  /* Instruction / status text */
+  #status {
+    position: absolute;
+    left: 255px; top: 100px;
+    width: 320px; height: 14px;
+    color: #2e1f0e;
+    font-family: "Courier New", monospace;
+    font-size: 13px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    line-height: 14px;
+  }
+  #status .label { color: #2e1f0e; }
+  #status .dyn { color: #5a3d18; margin-left: 16px; }
+
+  /* Board (gold fill) */
+  #board {
+    position: absolute;
+    left: 250px; top: 150px;
+    width: 780px; height: 570px;
+    background: #e5ba64;
+    z-index: 0;
+  }
+
+  /* Grid lines overlay */
+  #gridlines {
+    position: absolute;
+    left: 250px; top: 150px;
+    width: 780px; height: 570px;
+    pointer-events: none;
+    z-index: 2;
+  }
+  #gridlines .vline {
+    position: absolute;
+    top: 0; width: 2px; height: 100%;
+    background: #785324;
+  }
+  #gridlines .hline {
+    position: absolute;
+    left: 0; height: 2px; width: 100%;
+    background: #785324;
+  }
+
+  /* Cell layer */
+  #cells {
+    position: absolute;
+    left: 250px; top: 150px;
+    width: 780px; height: 570px;
+    z-index: 1;
+  }
+  .cell {
+    position: absolute;
+    cursor: pointer;
+  }
+  /* Cube overlay layer */
+  #cubes {
+    position: absolute;
+    left: 250px; top: 150px;
+    width: 780px; height: 570px;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .cube {
+    position: absolute;
+    background: radial-gradient(circle at 38% 32%, #4a4a4a 0%, #1c1c1c 55%, #050505 100%);
+    border: 2px solid #000;
+    box-shadow: inset -3px -3px 6px rgba(0,0,0,0.7), inset 3px 3px 6px rgba(140,140,140,0.35), 0 0 0 1px rgba(120,83,36,0.5);
+  }
+  .cube.partial {
+    background: radial-gradient(circle at 38% 32%, #4a4a4a 0%, #1c1c1c 55%, #050505 100%);
+    opacity: 0.5;
+  }
+  .stem {
+    position: absolute;
+    width: 2px;
+    background: #000;
+    pointer-events: none;
+  }
+
+  #hint {
+    position: absolute;
+    left: 250px; top: 692px;
+    width: 780px; height: 20px;
+    color: #5a3d18;
+    font-size: 11px;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">PIXEL FILL</div>
+  <div id="strip"></div>
+  <div id="status">
+    <span class="label">FILL THE CELLS</span>
+    <span class="dyn" id="dyn">READY</span>
+  </div>
+  <div id="board"></div>
+  <div id="gridlines"></div>
+  <div id="cubes"></div>
+  <div id="cells"></div>
+  <div id="hint">Click a cell twice to fully fill it.</div>
+</div>
+
+<script>
+(function(){
+  // Exact grid line positions (relative to board top-left 250,150), measured from original
+  // vertical walls at x = 39,89,139,...,739 (step 50, 15 interior walls)
+  // board spans 0..780 relative; left cell (0-39) and right cell (739-780) are edge cells
+  var VLINE = [0,39,89,139,189,239,289,339,389,439,489,539,589,639,689,739,780]; // 17 -> 16 cols
+  // horizontal walls at y = 39,89,139,...,539 (step 50); board 0..570 relative
+  var HLINE = [0,39,89,139,189,239,289,339,389,439,489,539,570]; // 13 -> 12 rows
+  var COLS = VLINE.length - 1; // 16
+  var ROWS = HLINE.length - 1; // 12
+
+  var cellsEl = document.getElementById('cells');
+  var gridEl = document.getElementById('gridlines');
+  var cubesEl = document.getElementById('cubes');
+
+  // Build grid lines
+  for (var i = 1; i < VLINE.length - 1; i++) { // interior vertical walls
+    var vl = document.createElement('div');
+    vl.className = 'vline';
+    vl.style.left = (VLINE[i] - 1) + 'px';
+    gridEl.appendChild(vl);
+  }
+  for (var j = 1; j < HLINE.length - 1; j++) { // interior horizontal walls
+    var hl = document.createElement('div');
+    hl.className = 'hline';
+    hl.style.top = (HLINE[j] - 1) + 'px';
+    gridEl.appendChild(hl);
+  }
+
+  // Plus template cells (using VLINE/HLINE indices as R,C)
+  // top arm: R4-5, C7-8 ; left arm: R7-8, C4-5 ; right arm: R7-8, C10-11 ; bottom arm: R10-11, C7-8
+  var PLUS = {};
+  function addPlus(r0,r1,c0,c1){ for(var r=r0;r<=r1;r++) for(var c=c0;c<=c1;c++) PLUS[r+','+c]=true; }
+  addPlus(4,5,7,8);   // top
+  addPlus(7,8,4,5);   // left
+  addPlus(7,8,10,11); // right
+  addPlus(10,11,7,8); // bottom
+
+  var grid = [];
+  var cellEls = [];
+  var BOARD_W = VLINE[VLINE.length-1]; // 780
+  var BOARD_H = HLINE[HLINE.length-1]; // 570
+  for (var r = 0; r < ROWS; r++) {
+    grid[r] = [];
+    cellEls[r] = [];
+    for (var c = 0; c < COLS; c++) {
+      grid[r][c] = 0;
+      var d = document.createElement('div');
+      d.className = 'cell';
+      var left = VLINE[c];
+      var top = HLINE[r];
+      var w = VLINE[c+1] - VLINE[c];
+      var h = HLINE[r+1] - HLINE[r];
+      d.style.left = left + 'px';
+      d.style.top = top + 'px';
+      d.style.width = w + 'px';
+      d.style.height = h + 'px';
+      d.dataset.r = r; d.dataset.c = c; d.dataset.level = '0';
+      d.addEventListener('click', onCellClick);
+      cellsEl.appendChild(d);
+      cellEls[r][c] = d;
+    }
+  }
+
+  var plusAlive = true;
+  function setLevel(r,c,level){ grid[r][c] = level; cellEls[r][c].dataset.level = String(level); }
+  function applyPlus(){ for (var r=0;r<ROWS;r++) for(var c=0;c<COLS;c++) if(PLUS[r+','+c]) setLevel(r,c,2); }
+  function clearPlus(){ for (var r=0;r<ROWS;r++) for(var c=0;c<COLS;c++) if(PLUS[r+','+c]) setLevel(r,c,0); }
+  function syncStatus(){ document.getElementById('dyn').textContent = plusAlive ? 'READY' : 'DRAWING'; }
+
+  // Render cubes: a cube is drawn at the junction of any 2x2 group of filled cells.
+  // For a single filled cell with no filled 2x2 neighbor, draw a smaller cube in the cell.
+  function renderCubes(){
+    cubesEl.innerHTML = '';
+    var handled = {}; // key r*COLS+c cells already part of a 2x2 group cube
+    // Detect 2x2 filled groups (all four cells level>0); draw a cube at their junction.
+    for (var r = 0; r < ROWS-1; r++){
+      for (var c = 0; c < COLS-1; c++){
+        if (grid[r][c]>0 && grid[r][c+1]>0 && grid[r+1][c]>0 && grid[r+1][c+1]>0){
+          // junction at (VLINE[c+1], HLINE[r+1]); cube 32x32 centered there
+          var jx = VLINE[c+1];
+          var jy = HLINE[r+1];
+          var sz = 34;
+          var cb = document.createElement('div');
+          cb.className = 'cube';
+          cb.style.left = (jx - sz/2) + 'px';
+          cb.style.top = (jy - sz/2) + 'px';
+          cb.style.width = sz + 'px';
+          cb.style.height = sz + 'px';
+          cubesEl.appendChild(cb);
+          // stem: from cube bottom down to next filled cell or board bottom
+          var stemTop = jy + sz/2;
+          var stemBottom = BOARD_H;
+          // find next filled cell below in same column group
+          for (var rr = r+2; rr < ROWS; rr++){
+            if (grid[rr][c]>0 || grid[rr][c+1]>0){ stemBottom = HLINE[rr]; break; }
+          }
+          if (stemBottom > stemTop){
+            var st = document.createElement('div');
+            st.className = 'stem';
+            st.style.left = (jx - 1) + 'px';
+            st.style.top = stemTop + 'px';
+            st.style.height = (stemBottom - stemTop) + 'px';
+            cubesEl.appendChild(st);
+          }
+          handled[r*COLS+c]=1; handled[r*COLS+c+1]=1; handled[(r+1)*COLS+c]=1; handled[(r+1)*COLS+c+1]=1;
+        }
+      }
+    }
+    // Single filled cells not in a 2x2 group: draw a small cube in cell + stem
+    for (var r = 0; r < ROWS; r++){
+      for (var c = 0; c < COLS; c++){
+        if (grid[r][c]>0 && !handled[r*COLS+c]){
+          var cx = (VLINE[c]+VLINE[c+1])/2;
+          var cy = (HLINE[r]+HLINE[r+1])/2;
+          var sz = 24;
+          if (grid[r][c]===1){ sz=18; }
+          var cb = document.createElement('div');
+          cb.className = 'cube' + (grid[r][c]===1?' partial':'');
+          cb.style.left = (cx - sz/2) + 'px';
+          cb.style.top = (cy - sz/2) + 'px';
+          cb.style.width = sz + 'px';
+          cb.style.height = sz + 'px';
+          cubesEl.appendChild(cb);
+          if (grid[r][c]===2){
+            var stemTop = cy + sz/2;
+            var stemBottom = BOARD_H;
+            for (var rr = r+1; rr < ROWS; rr++){
+              if (grid[rr][c]>0){ stemBottom = HLINE[rr]; break; }
+            }
+            if (stemBottom > stemTop){
+              var st = document.createElement('div');
+              st.className = 'stem';
+              st.style.left = (cx - 1) + 'px';
+              st.style.top = stemTop + 'px';
+              st.style.height = (stemBottom - stemTop) + 'px';
+              cubesEl.appendChild(st);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  function onCellClick(e){
+    var r = parseInt(e.currentTarget.dataset.r,10);
+    var c = parseInt(e.currentTarget.dataset.c,10);
+    if (grid[r][c] >= 2) return;
+    var nl = grid[r][c] + 1;
+    setLevel(r,c,nl);
+    if (nl === 2 && plusAlive) { plusAlive = false; clearPlus(); syncStatus(); }
+    renderCubes();
+    updateGameState();
+  }
+
+  window.__GAME_STATE__ = { rows: ROWS, cols: COLS, cells: [], plusAlive: true, filledCount: 0, won: false };
+  function updateGameState(){
+    var arr = [], fc = 0;
+    for (var r=0;r<ROWS;r++) for(var c=0;c<COLS;c++){
+      if (grid[r][c] > 0){
+        arr.push({r:r, c:c, level: grid[r][c], isPlusTemplate: plusAlive && !!PLUS[r+','+c]});
+        if (grid[r][c] >= 2) fc++;
+      }
+    }
+    window.__GAME_STATE__.cells = arr;
+    window.__GAME_STATE__.plusAlive = plusAlive;
+    window.__GAME_STATE__.filledCount = fc;
+    window.__GAME_STATE__.won = false;
+  }
+
+  applyPlus(); syncStatus(); renderCubes(); updateGameState();
+})();
+</script>
+</body>
+</html>

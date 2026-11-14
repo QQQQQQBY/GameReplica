@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game3-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 1280px; height: 720px;
+    background: #eef2f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    overflow: hidden;
+  }
+  #app { position: relative; width: 1280px; height: 720px; }
+
+  #title {
+    position: absolute; left: 40px; top: 40px;
+    font-size: 34px; font-weight: 800; color: #1f2937;
+  }
+  #restart {
+    position: absolute; right: 72px; top: 42px;
+    background: #243b53; color: #fff; border: none;
+    border-radius: 8px; padding: 12px 26px;
+    font-size: 16px; font-weight: 600; cursor: pointer;
+  }
+
+  /* Board layout constants: cell 46.8 ~ use 47 */
+  #boardwrap {
+    position: absolute; left: 40px; top: 90px;
+  }
+  #boardgrid {
+    display: grid;
+    grid-template-columns: 138px repeat(10, 47px);
+    grid-template-rows: 116px repeat(10, 47px);
+  }
+  #corner { grid-column: 1; grid-row: 1; }
+
+  .col-clue {
+    background: #243b53; color: #64748b;
+    border-radius: 8px; margin: 2px;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: flex-end;
+    padding-bottom: 6px;
+    font-size: 15px; font-weight: 600; line-height: 1.15;
+  }
+  .row-clue {
+    background: #243b53; color: #64748b;
+    border-radius: 8px; margin: 2px;
+    display: flex; flex-direction: row;
+    align-items: center; justify-content: flex-end;
+    padding-right: 8px; gap: 7px;
+    font-size: 15px; font-weight: 600;
+  }
+
+  .cell {
+    width: 47px; height: 47px;
+    background: #f4f7fb;
+    border: 1px solid #64748b;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+    font-size: 22px; font-weight: 700;
+    user-select: none;
+    color: #94a3b8;
+  }
+  .cell.filled {
+    background: #0f172a; border-color: #0f172a;
+  }
+  .cell.marked {
+    background: #e2e8f0;
+  }
+  .cell.error {
+    background: #ef4444; border-color: #ef4444; color: #fff;
+  }
+  .locked { cursor: default; }
+
+  /* Right status panel */
+  #divider {
+    position: absolute; left: 995px; top: 150px;
+    width: 1px; height: 450px; background: #d8dee8;
+  }
+  #panel {
+    position: absolute; left: 1030px; top: 95px; width: 220px;
+  }
+  #status-label {
+    font-size: 12px; letter-spacing: 1px; color: #64748b; font-weight: 600;
+  }
+  #status-value {
+    font-size: 34px; font-weight: 800; color: #1f2937; margin: 4px 0 8px;
+  }
+  #errors {
+    font-size: 16px; color: #334155; margin-bottom: 22px;
+  }
+  .tool-btn {
+    display: block; width: 172px;
+    background: #243b53; color: #fff; border: 2px solid transparent;
+    border-radius: 8px; padding: 12px 0;
+    font-size: 16px; font-weight: 600; cursor: pointer;
+    margin-bottom: 14px; text-align: center;
+  }
+  .tool-btn.selected {
+    border-color: #93c5fd;
+    box-shadow: 0 0 0 3px rgba(147,197,253,0.55);
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game3-3</div>
+  <button id="restart">Restart</button>
+  <div id="boardwrap"><div id="boardgrid"></div></div>
+  <div id="divider"></div>
+  <div id="panel">
+    <div id="status-label">STATUS</div>
+    <div id="status-value">Playing</div>
+    <div id="errors">Errors: 0 / 8</div>
+    <button class="tool-btn selected" id="btn-fill">Fill</button>
+    <button class="tool-btn" id="btn-mark">Mark Empty</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  // ---- Puzzle definition (observed from original) ----
+  var ROWS = 10, COLS = 10, MAX_ERRORS = 8;
+  var SOLUTION = [
+    "..######..",
+    ".##....##.",
+    "##.###..##",
+    "#..#.##..#",
+    "####.#####",
+    "####.#####",
+    "#..##.#..#",
+    "##..###.##",
+    ".##....##.",
+    "..######.."
+  ];
+  var COL_CLUES = [[6],[2,2,2],[2,2,2],[1,5,1],[1,1,2,1],[1,4,1,1],[1,5,1],[2,2,2],[2,2,2],[6]];
+  var ROW_CLUES = [[6],[2,2],[2,3,2],[1,1,2,1],[4,5],[4,5],[1,2,1,1],[2,3,2],[2,2],[6]];
+  var HINTS = [[0,2],[4,0],[5,9],[9,7]]; // pre-filled hint cells
+
+  function solAt(r,c){ return SOLUTION[r].charAt(c) === '#'; }
+
+  // ---- State ----
+  // cell state values: 'empty' | 'filled' | 'marked' | 'error'
+  var state, tool, errors, status;
+  var cellEls = [];
+
+  function isHint(r,c){
+    for (var i=0;i<HINTS.length;i++){ if(HINTS[i][0]===r && HINTS[i][1]===c) return true; }
+    return false;
+  }
+
+  function buildBoard() {
+    var grid = document.getElementById('boardgrid');
+    grid.innerHTML = '';
+    // corner
+    var corner = document.createElement('div');
+    corner.id = 'corner';
+    corner.style.gridColumn = '1'; corner.style.gridRow = '1';
+    grid.appendChild(corner);
+    // column clues (row 1, columns 2..11)
+    for (var c=0;c<COLS;c++){
+      var cc = document.createElement('div');
+      cc.className = 'col-clue';
+      cc.style.gridColumn = (c+2); cc.style.gridRow = 1;
+      cc.setAttribute('data-col', c);
+      COL_CLUES[c].forEach(function(n){
+        var s = document.createElement('span'); s.textContent = n; cc.appendChild(s);
+      });
+      grid.appendChild(cc);
+    }
+    // for each row: row clue + cells
+    cellEls = [];
+    for (var r=0;r<ROWS;r++){
+      var rc = document.createElement('div');
+      rc.className = 'row-clue';
+      rc.style.gridColumn = 1; rc.style.gridRow = (r+2);
+      rc.setAttribute('data-row', r);
+      ROW_CLUES[r].forEach(function(n){
+        var s = document.createElement('span'); s.textContent = n; rc.appendChild(s);
+      });
+      grid.appendChild(rc);
+      var rowArr = [];
+      for (var c2=0;c2<COLS;c2++){
+        var cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.style.gridColumn = (c2+2); cell.style.gridRow = (r+2);
+        cell.setAttribute('data-row', r);
+        cell.setAttribute('data-col', c2);
+        (function(rr,cc2,el){
+          el.addEventListener('click', function(){ onCellClick(rr,cc2); });
+        })(r,c2,cell);
+        grid.appendChild(cell);
+        rowArr.push(cell);
+      }
+      cellEls.push(rowArr);
+    }
+  }
+
+  function initState() {
+    state = [];
+    for (var r=0;r<ROWS;r++){
+      var row = [];
+      for (var c=0;c<COLS;c++){
+        row.push(isHint(r,c) ? 'filled' : 'empty');
+      }
+      state.push(row);
+    }
+    tool = 'fill';
+    errors = 0;
+    status = 'Playing';
+  }
+
+  function checkWin() {
+    // all solution '#' cells are 'filled' (or 'error' never counts as filled)
+    for (var r=0;r<ROWS;r++){
+      for (var c=0;c<COLS;c++){
+        if (solAt(r,c) && state[r][c] !== 'filled') return false;
+      }
+    }
+    return true;
+  }
+
+  function onCellClick(r,c) {
+    if (status !== 'Playing') return;           // locked after end
+    var cur = state[r][c];
+    if (cur === 'filled' || cur === 'error') return; // locked cells
+
+    if (tool === 'fill') {
+      if (solAt(r,c)) {
+        state[r][c] = 'filled';
+      } else {
+        state[r][c] = 'error';
+        errors += 1;
+        if (errors >= MAX_ERRORS) { status = 'Game Over'; }
+      }
+    } else { // mark empty tool
+      if (cur === 'marked') state[r][c] = 'empty';
+      else state[r][c] = 'marked';
+    }
+    if (status === 'Playing' && checkWin()) status = 'Solved';
+    render();
+  }
+
+  function selectTool(t) {
+    if (status !== 'Playing') return;
+    tool = t;
+    render();
+  }
+
+  function restart() {
+    initState();
+    render();
+  }
+
+  function render() {
+    for (var r=0;r<ROWS;r++){
+      for (var c=0;c<COLS;c++){
+        var el = cellEls[r][c];
+        var st = state[r][c];
+        el.className = 'cell';
+        el.textContent = '';
+        if (st === 'filled') { el.classList.add('filled'); }
+        else if (st === 'marked') { el.classList.add('marked'); el.textContent = '\u00D7'; }
+        else if (st === 'error') { el.classList.add('error'); el.textContent = '!'; }
+        if (status !== 'Playing' || st === 'filled' || st === 'error') el.classList.add('locked');
+      }
+    }
+    document.getElementById('status-value').textContent = status;
+    document.getElementById('errors').textContent = 'Errors: ' + errors + ' / ' + MAX_ERRORS;
+    document.getElementById('btn-fill').classList.toggle('selected', tool === 'fill');
+    document.getElementById('btn-mark').classList.toggle('selected', tool === 'mark');
+    updateGameState();
+  }
+
+  function updateGameState() {
+    var cells = [];
+    for (var r=0;r<ROWS;r++){
+      for (var c=0;c<COLS;c++){
+        cells.push({ row:r, col:c, state: state[r][c] });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      tool: tool,
+      errors: errors,
+      maxErrors: MAX_ERRORS,
+      status: status,               // 'Playing' | 'Solved' | 'Game Over'
+      solved: status === 'Solved',
+      gameOver: status === 'Game Over',
+      rowClues: ROW_CLUES,
+      colClues: COL_CLUES,
+      hints: HINTS.map(function(h){ return {row:h[0], col:h[1]}; }),
+      cells: cells,
+      grid: state.map(function(row){ return row.slice(); })
+    };
+  }
+
+  document.getElementById('btn-fill').addEventListener('click', function(){ selectTool('fill'); });
+  document.getElementById('btn-mark').addEventListener('click', function(){ selectTool('mark'); });
+  document.getElementById('restart').addEventListener('click', restart);
+
+  buildBoard();
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

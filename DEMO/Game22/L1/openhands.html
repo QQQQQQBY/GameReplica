@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game22-1</title>
+<style>
+  :root{
+    --page-bg:#eef2f6;      /* page background rgb(238,242,246) */
+    --cell-empty:#f4f7fb;   /* editable/empty cell rgb(244,247,251) */
+    --cell-given:#d8e0eb;   /* given clue cell rgb(216,224,235) */
+    --line:#647388;         /* grid lines / ring stroke rgb(100,116,139) */
+    --disk:#111827;         /* filled disk rgb(17,24,39) */
+    --title:#111827;
+    --btn:#243b53;          /* reset button rgb(36,59,83) */
+    --label:#66708a;        /* STATUS label */
+    --value:#1f2a37;        /* status value */
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    font-family:"Segoe UI",Arial,Helvetica,sans-serif;
+    min-height:100vh;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+  /* centered container matching observed centered layout */
+  #app{
+    position:relative;
+    width:871px;
+    height:348px;
+  }
+  #title{
+    position:absolute;
+    left:0; top:0;
+    color:var(--title);
+    font-size:22px;
+    font-weight:700;
+    letter-spacing:0.3px;
+    line-height:40px;
+  }
+  #reset{
+    position:absolute;
+    right:0; top:0;
+    width:79px; height:40px;
+    background:var(--btn);
+    color:#fff;
+    border:none;
+    border-radius:8px;
+    font-size:15px;
+    font-weight:600;
+    cursor:pointer;
+    font-family:inherit;
+  }
+  #status{
+    position:absolute;
+    right:0; top:57px;
+    text-align:left;
+    width:150px;
+  }
+  #status .label{
+    color:var(--label);
+    font-size:12px;
+    font-weight:700;
+    letter-spacing:2px;
+  }
+  #status .value{
+    color:var(--value);
+    font-size:24px;
+    font-weight:700;
+    margin-top:6px;
+  }
+  #status.solved .value{ color:#111827; }
+
+  /* board: 4x4 grid, cells 74x73, top-left at (0,54) inside container */
+  #board{
+    position:absolute;
+    left:0; top:54px;
+    display:grid;
+    grid-template-columns:repeat(4,74px);
+    grid-template-rows:repeat(4,73px);
+    border:1px solid var(--line);
+    background:var(--line);          /* line color shows through gaps */
+    gap:1px;
+  }
+  .cell{
+    width:73px; height:72px;
+    background:var(--cell-empty);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    cursor:pointer;
+    position:relative;
+  }
+  .cell.given{ background:var(--cell-given); cursor:default; }
+  .cell .sym{
+    width:61px; height:61px;
+    border-radius:50%;
+  }
+  .cell[data-value="empty"] .sym{ background:transparent; border:none; }
+  .cell[data-value="ring"] .sym{ background:transparent; border:3px solid var(--line); }
+  .cell[data-value="disk"] .sym{ background:var(--disk); border:none; }
+
+  #board.locked .cell{ cursor:default; }
+</style>
+</head>
+<body>
+  <div id="app">
+    <div id="title">Game22-1</div>
+    <button id="reset">Reset</button>
+    <div id="status">
+      <div class="label">STATUS</div>
+      <div class="value">Playing</div>
+    </div>
+    <div id="board" aria-label="puzzle board"></div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=4, COLS=4;
+  // 0-based [row][col]; values: "empty" | "ring" | "disk"
+  // Given clues (locked). ring == symbol A, disk == symbol B.
+  // ring maps to logical 0, disk maps to logical 1 for rule checking.
+  const GIVEN = [
+    [null, "ring", null, "ring"],
+    [null, null,  "disk", null],
+    [null, null,  null,   null],
+    ["disk","disk","ring", null]
+  ];
+
+  const CYCLE = {empty:"ring", ring:"disk", disk:"empty"};
+
+  let grid;      // current 4x4 of "empty"/"ring"/"disk"
+  let solved=false;
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const valueEl = statusEl.querySelector('.value');
+
+  function initGrid(){
+    grid = [];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        row.push(GIVEN[r][c] ? GIVEN[r][c] : "empty");
+      }
+      grid.push(row);
+    }
+    solved=false;
+  }
+
+  function isGiven(r,c){ return GIVEN[r][c]!==null; }
+
+  function buildBoard(){
+    boardEl.innerHTML="";
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement('div');
+        cell.className='cell'+(isGiven(r,c)?' given':'');
+        cell.dataset.row=r;
+        cell.dataset.col=c;
+        cell.dataset.value=grid[r][c];
+        cell.dataset.given=isGiven(r,c)?'true':'false';
+        const sym=document.createElement('div');
+        sym.className='sym';
+        cell.appendChild(sym);
+        cell.addEventListener('click',onCellClick);
+        boardEl.appendChild(cell);
+      }
+    }
+  }
+
+  function renderBoard(){
+    const cells=boardEl.querySelectorAll('.cell');
+    cells.forEach(cell=>{
+      const r=+cell.dataset.row, c=+cell.dataset.col;
+      cell.dataset.value=grid[r][c];
+    });
+  }
+
+  function onCellClick(e){
+    const cell=e.currentTarget;
+    const r=+cell.dataset.row, c=+cell.dataset.col;
+    if(solved) return;            // locked after win
+    if(isGiven(r,c)) return;      // locked clue
+    grid[r][c]=CYCLE[grid[r][c]];
+    renderBoard();
+    checkWin();
+    updateState();
+  }
+
+  // Binairo/Takuzu rule validation on a fully-filled grid.
+  // ring -> 0, disk -> 1
+  function toBits(){
+    const b=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        const v=grid[r][c];
+        if(v==="empty") return null;   // not filled
+        row.push(v==="disk"?1:0);
+      }
+      b.push(row);
+    }
+    return b;
+  }
+  function lineOK(arr){
+    // equal count of 0 and 1
+    const ones=arr.reduce((s,x)=>s+x,0);
+    if(ones!==arr.length/2) return false;
+    // no three consecutive equal
+    for(let i=0;i+2<arr.length;i++){
+      if(arr[i]===arr[i+1] && arr[i+1]===arr[i+2]) return false;
+    }
+    return true;
+  }
+  function allUnique(lines){
+    const seen=new Set();
+    for(const l of lines){
+      const k=l.join('');
+      if(seen.has(k)) return false;
+      seen.add(k);
+    }
+    return true;
+  }
+  function checkWin(){
+    const b=toBits();
+    if(!b){ solved=false; return; }
+    const rows=b;
+    const cols=[];
+    for(let c=0;c<COLS;c++){ cols.push(b.map(row=>row[c])); }
+    for(const line of rows) if(!lineOK(line)){ solved=false; return; }
+    for(const line of cols) if(!lineOK(line)){ solved=false; return; }
+    if(!allUnique(rows)){ solved=false; return; }
+    if(!allUnique(cols)){ solved=false; return; }
+    solved=true;
+  }
+
+  function updateState(){
+    valueEl.textContent = solved ? "Solved!" : "Playing";
+    statusEl.classList.toggle('solved', solved);
+    boardEl.classList.toggle('locked', solved);
+
+    // machine-readable state
+    window.__GAME_STATE__ = {
+      rows:ROWS, cols:COLS,
+      cells: grid.map((row,r)=>row.map((v,c)=>({
+        row:r, col:c, value:v, given:isGiven(r,c)
+      }))),
+      given: (function(){
+        const g=[];
+        for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)
+          if(isGiven(r,c)) g.push({row:r,col:c,value:GIVEN[r][c]});
+        return g;
+      })(),
+      status: solved ? "Solved!" : "Playing",
+      solved: solved
+    };
+  }
+
+  function doReset(){
+    initGrid();
+    buildBoard();
+    renderBoard();
+    updateState();
+  }
+
+  document.getElementById('reset').addEventListener('click', doReset);
+
+  // init
+  initGrid();
+  buildBoard();
+  renderBoard();
+  updateState();
+})();
+</script>
+</body>
+</html>

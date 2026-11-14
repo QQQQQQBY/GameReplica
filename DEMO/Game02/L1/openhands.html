@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>方块华容道 · Sliding Block</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    width:1280px;height:720px;background:#f2f5f9;
+    font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    color:#1f2937;position:relative;overflow:hidden;
+  }
+  /* ---- Title top-left ---- */
+  #title{position:absolute;left:20px;top:135px;display:flex;align-items:center;gap:10px;font-size:22px;font-weight:700;color:#334155;}
+  #title .ico{width:26px;height:26px;border:2px solid #64748b;border-radius:5px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:2px;padding:2px;box-sizing:border-box;}
+  #title .ico i{background:#64748b;border-radius:1px;}
+
+  /* ---- top-right controls ---- */
+  #hud{position:absolute;right:173px;top:133px;display:flex;align-items:center;gap:16px;}
+  #steps{background:#eef2f7;border:1px solid #dbe2ea;color:#475569;border-radius:22px;
+         padding:12px 26px;font-size:18px;font-weight:600;min-width:70px;text-align:center;}
+  #restart{background:#1f2937;color:#fff;border:none;border-radius:12px;
+           padding:14px 26px;font-size:18px;font-weight:600;cursor:pointer;}
+  #restart:hover{background:#111827;}
+
+  /* ---- board ---- */
+  #board{position:absolute;left:163px;top:181px;background:#eef2f7;border-radius:14px;padding:6px;box-sizing:border-box;}
+  #grid{position:relative;}
+  .cell{position:absolute;box-sizing:border-box;}
+  .drop{border:2px dashed #94a3b8;border-radius:10px;background:rgba(148,163,184,0.10);}
+  .block{position:absolute;border-radius:12px;display:flex;align-items:center;justify-content:center;
+         color:#fff;font-weight:800;cursor:pointer;box-sizing:border-box;
+         transition:left .12s ease,top .12s ease;user-select:none;}
+  .block .lbl{font-size:40px;line-height:1;}
+  .block.sel{box-shadow:0 0 0 4px rgba(255,255,255,0.55), 0 0 0 7px rgba(30,41,59,0.25);}
+
+  /* ---- instruction panel ---- */
+  #info{position:absolute;left:636px;top:206px;width:250px;color:#475569;font-size:15px;line-height:1.9;}
+  #info h4{margin:0 0 6px 0;font-size:17px;color:#334155;}
+  #info p{margin:4px 0 14px 0;}
+</style>
+</head>
+<body>
+  <div id="title"><span class="ico"><i></i><i></i><i></i><i></i></span><span>方块滑动 · 华容道</span></div>
+
+  <div id="hud">
+    <div id="steps">步数：0</div>
+    <button id="restart">重新开始</button>
+  </div>
+
+  <div id="board">
+    <div id="grid"></div>
+  </div>
+
+  <div id="info">
+    <h4>玩法说明</h4>
+    <p>点击一个方块选中它,再点击它可滑到的空格,方块会沿直线滑动到该位置。</p>
+    <h4>规则</h4>
+    <p>横向方块只能左右滑动,纵向方块只能上下滑动;方块遇到其它方块或棋盘边界会停下。</p>
+    <p>再次点击已选中的方块可取消选中。点击“重新开始”可复位棋盘。</p>
+  </div>
+
+<script>
+(function(){
+  var ROWS=6, COLS=6, PITCH=67, SIZE=57, GAP=PITCH-SIZE; // ~10px gap
+  var grid=document.getElementById('grid');
+  var stepsEl=document.getElementById('steps');
+  // board inner size
+  grid.style.width=(COLS*PITCH)+'px';
+  grid.style.height=(ROWS*PITCH)+'px';
+
+  // Initial layout. r,c are 0-based top-left; w,h in cells; orient 'h' or 'v'.
+  var INITIAL=[
+    {id:'E',color:'#0891b2',letter:'E',r:0,c:0,w:3,h:1,orient:'h'}, // cyan 3x1
+    {id:'A',color:'#0f766e',letter:'A',r:1,c:2,w:1,h:2,orient:'v'}, // teal 1x2
+    {id:'B',color:'#ea580c',letter:'B',r:0,c:4,w:1,h:3,orient:'v'}, // orange 1x3
+    {id:'F',color:'#be1a5d',letter:'F',r:3,c:4,w:2,h:1,orient:'h'}, // magenta 2x1
+    {id:'D',color:'#475569',letter:'D',r:4,c:2,w:1,h:2,orient:'v'}  // blue 1x2
+  ];
+
+  var blocks=[], selected=null, steps=0, dropEls=[];
+
+  function deepCopy(a){return a.map(function(b){return {id:b.id,color:b.color,letter:b.letter,r:b.r,c:b.c,w:b.w,h:b.h,orient:b.orient};});}
+
+  function reset(){
+    grid.innerHTML='';
+    blocks=deepCopy(INITIAL);
+    selected=null; steps=0; dropEls=[];
+    render();
+    updateState();
+  }
+
+  function px(cell){return cell*PITCH;} // top-left offset of a cell (block drawn with GAP/2 margin)
+
+  function occupancy(exceptId){
+    var occ={};
+    blocks.forEach(function(b){
+      if(b.id===exceptId) return;
+      for(var dr=0;dr<b.h;dr++)for(var dc=0;dc<b.w;dc++){
+        occ[(b.r+dr)+','+(b.c+dc)]=b.id;
+      }
+    });
+    return occ;
+  }
+
+  // legal anchor destinations for a block (list of {r,c})
+  function legalTargets(b){
+    var occ=occupancy(b.id), res=[];
+    if(b.orient==='h'){
+      // slide left
+      var c=b.c;
+      while(c-1>=0 && !occupied(occ,b.r,c-1,b.h,1)){c--; res.push({r:b.r,c:c});}
+      // slide right
+      c=b.c;
+      while(c+b.w<=COLS-1 && !occupied(occ,b.r,c+b.w,b.h,1)){c++; res.push({r:b.r,c:c});}
+    } else {
+      // slide up
+      var r=b.r;
+      while(r-1>=0 && !occupied(occ,r-1,b.c,1,b.w)){r--; res.push({r:r,c:b.c});}
+      // slide down
+      r=b.r;
+      while(r+b.h<=ROWS-1 && !occupied(occ,r+b.h,b.c,1,b.w)){r++; res.push({r:r,c:b.c});}
+    }
+    return res;
+  }
+  function occupied(occ,r,c,h,w){
+    for(var dr=0;dr<h;dr++)for(var dc=0;dc<w;dc++){
+      var rr=r+dr, cc=c+dc;
+      if(rr<0||cc<0||rr>ROWS-1||cc>COLS-1) return true;
+      if(occ[rr+','+cc]) return true;
+    }
+    return false;
+  }
+
+  function clearDrops(){dropEls.forEach(function(e){if(e.parentNode)e.parentNode.removeChild(e);});dropEls=[];}
+
+  function showDrops(b){
+    clearDrops();
+    var targets=legalTargets(b);
+    targets.forEach(function(t){
+      var el=document.createElement('div');
+      el.className='cell drop';
+      el.style.left=(px(t.c)+GAP/2)+'px';
+      el.style.top=(px(t.r)+GAP/2)+'px';
+      el.style.width=(b.w*PITCH-GAP)+'px';
+      el.style.height=(b.h*PITCH-GAP)+'px';
+      el.dataset.tr=t.r; el.dataset.tc=t.c;
+      el.addEventListener('click',function(ev){
+        ev.stopPropagation();
+        moveBlock(b, parseInt(this.dataset.tr,10), parseInt(this.dataset.tc,10));
+      });
+      grid.appendChild(el);
+      dropEls.push(el);
+    });
+  }
+
+  function moveBlock(b,tr,tc){
+    if(b.r===tr && b.c===tc) return;
+    b.r=tr; b.c=tc;
+    steps++;
+    selected=null;
+    render();
+    updateState();
+  }
+
+  function selectBlock(b){
+    if(selected===b.id){ selected=null; }
+    else { selected=b.id; }
+    render();
+    updateState();
+  }
+
+  function render(){
+    // remove old block els & drops
+    Array.prototype.slice.call(grid.querySelectorAll('.block')).forEach(function(e){e.parentNode.removeChild(e);});
+    clearDrops();
+    stepsEl.textContent='步数：'+steps;
+    blocks.forEach(function(b){
+      var el=document.createElement('div');
+      el.className='block'+(selected===b.id?' sel':'');
+      el.style.background=b.color;
+      el.style.left=(px(b.c)+GAP/2)+'px';
+      el.style.top=(px(b.r)+GAP/2)+'px';
+      el.style.width=(b.w*PITCH-GAP)+'px';
+      el.style.height=(b.h*PITCH-GAP)+'px';
+      el.dataset.id=b.id;
+      var lbl=document.createElement('span');
+      lbl.className='lbl'; lbl.textContent=b.letter;
+      el.appendChild(lbl);
+      el.addEventListener('click',function(ev){
+        ev.stopPropagation();
+        selectBlock(b);
+      });
+      grid.appendChild(el);
+    });
+    if(selected){
+      var b=blocks.filter(function(x){return x.id===selected;})[0];
+      if(b) showDrops(b);
+    }
+  }
+
+  function updateState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      steps:steps,
+      selected:selected,
+      blocks:blocks.map(function(b){
+        return {id:b.id,letter:b.letter,color:b.color,orient:b.orient,
+                row:b.r,col:b.c,w:b.w,h:b.h};
+      }),
+      won:false
+    };
+  }
+
+  // click empty board => deselect
+  grid.addEventListener('click',function(){ if(selected){selected=null;render();updateState();} });
+  document.getElementById('restart').addEventListener('click',reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>2048</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #1e3a2a;
+    font-family: "Helvetica Neue", Arial, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+  body {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+  #board {
+    position: relative;
+    width: 440px;
+    height: 440px;
+    background: #2d5a3d;
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .cell {
+    position: absolute;
+    width: 98px;
+    height: 98px;
+    background: #3a6b4c;
+    border-radius: 6px;
+  }
+  .tile {
+    position: absolute;
+    width: 98px;
+    height: 98px;
+    border-radius: 6px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-weight: bold;
+    font-size: 42px;
+    transition: top 0.15s ease-in-out, left 0.15s ease-in-out;
+    z-index: 10;
+  }
+  .tile-new {
+    animation: tileAppear 0.2s ease 0.1s both;
+  }
+  .tile-merged {
+    animation: tilePop 0.2s ease 0.15s both;
+    z-index: 20;
+  }
+  @keyframes tileAppear {
+    0% { transform: scale(0); }
+    100% { transform: scale(1); }
+  }
+  @keyframes tilePop {
+    0% { transform: scale(1); }
+    50% { transform: scale(1.2); }
+    100% { transform: scale(1); }
+  }
+  .tile-2    { background: #eee4da; color: #776e65; }
+  .tile-4    { background: #ede0c8; color: #776e65; }
+  .tile-8    { background: #f2b179; color: #f9f6f2; }
+  .tile-16   { background: #f59563; color: #f9f6f2; }
+  .tile-32   { background: #f67c5f; color: #f9f6f2; }
+  .tile-64   { background: #f65e3b; color: #f9f6f2; }
+  .tile-128  { background: #edcf72; color: #f9f6f2; font-size: 36px; }
+  .tile-256  { background: #edcc61; color: #f9f6f2; font-size: 36px; }
+  .tile-512  { background: #edc850; color: #f9f6f2; font-size: 36px; }
+  .tile-1024 { background: #edc53f; color: #f9f6f2; font-size: 28px; }
+  .tile-2048 { background: #edc22e; color: #f9f6f2; font-size: 28px; }
+  .tile-super{ background: #3c3a32; color: #f9f6f2; font-size: 24px; }
+
+  #gameover {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    background: rgba(238, 228, 218, 0.73);
+    border-radius: 10px;
+    display: none;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    z-index: 100;
+  }
+  #gameover.show { display: flex; }
+  #gameover p {
+    font-size: 48px;
+    font-weight: bold;
+    color: #776e65;
+    margin-bottom: 20px;
+  }
+  #restart {
+    padding: 12px 24px;
+    background: #8f7a66;
+    color: #f9f6f2;
+    border: none;
+    border-radius: 6px;
+    font-size: 20px;
+    font-weight: bold;
+    cursor: pointer;
+  }
+  #restart:hover { background: #9f8b77; }
+</style>
+</head>
+<body>
+<div id="board">
+  <div id="gameover">
+    <p>Game Over!</p>
+    <button id="restart">Try Again</button>
+  </div>
+</div>
+
+<script>
+(function() {
+  const SIZE = 4;
+  const CELL = 98;
+  const PAD = 12;
+  const GAP = 10;
+  const board = document.getElementById('board');
+  const goEl = document.getElementById('gameover');
+  const restartBtn = document.getElementById('restart');
+
+  // Each cell: null or { value, el, row, col, mergedFrom: null|[tileA,tileB] }
+  let grid;
+  let busy = false;
+
+  function pos(i) { return PAD + i * (CELL + GAP); }
+  function tileClass(v) { return v <= 2048 ? 'tile-' + v : 'tile-super'; }
+
+  function init() {
+    board.querySelectorAll('.tile, .cell').forEach(e => e.remove());
+    grid = Array.from({length: SIZE}, () => Array(SIZE).fill(null));
+    for (let r = 0; r < SIZE; r++)
+      for (let c = 0; c < SIZE; c++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.style.left = pos(c) + 'px';
+        cell.style.top = pos(r) + 'px';
+        board.appendChild(cell);
+      }
+    goEl.classList.remove('show');
+    addRandomTile();
+    addRandomTile();
+    syncState();
+  }
+
+  function createTileElement(value, r, c, extraClass) {
+    const el = document.createElement('div');
+    el.className = 'tile ' + tileClass(value) + (extraClass ? ' ' + extraClass : '');
+    el.textContent = value;
+    el.style.left = pos(c) + 'px';
+    el.style.top = pos(r) + 'px';
+    board.appendChild(el);
+    return el;
+  }
+
+  function addRandomTile() {
+    const empty = [];
+    for (let r = 0; r < SIZE; r++)
+      for (let c = 0; c < SIZE; c++)
+        if (!grid[r][c]) empty.push([r, c]);
+    if (!empty.length) return;
+    const [r, c] = empty[Math.floor(Math.random() * empty.length)];
+    const value = Math.random() < 0.9 ? 2 : 4;
+    grid[r][c] = {
+      value,
+      el: createTileElement(value, r, c, 'tile-new'),
+      row: r, col: c
+    };
+  }
+
+  function vector(dir) {
+    switch(dir) {
+      case 'ArrowUp':    return {dr: -1, dc:  0};
+      case 'ArrowDown':  return {dr:  1, dc:  0};
+      case 'ArrowLeft':  return {dr:  0, dc: -1};
+      case 'ArrowRight': return {dr:  0, dc:  1};
+      default: return null;
+    }
+  }
+
+  function traversals(dr, dc) {
+    const rs = [], cs = [];
+    for (let i = 0; i < SIZE; i++) { rs.push(i); cs.push(i); }
+    if (dr === 1) rs.reverse();
+    if (dc === 1) cs.reverse();
+    return {rs, cs};
+  }
+
+  function findFarthest(r, c, dr, dc) {
+    let prev = {r, c};
+    let nr = r + dr, nc = c + dc;
+    while (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE && !grid[nr][nc]) {
+      prev = {r: nr, c: nc};
+      nr += dr; nc += dc;
+    }
+    const next = (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE) ? grid[nr][nc] : null;
+    return {farthest: prev, next, nextPos: {r: nr, c: nc}};
+  }
+
+  function move(dir) {
+    if (busy) return;
+    const v = vector(dir);
+    if (!v) return;
+    const {dr, dc} = v;
+
+    // Clear previous animation classes and merged state
+    for (let r = 0; r < SIZE; r++)
+      for (let c = 0; c < SIZE; c++) {
+        const t = grid[r][c];
+        if (t) {
+          t.mergedFrom = null;
+          t.el.classList.remove('tile-new', 'tile-merged');
+        }
+      }
+
+    const {rs, cs} = traversals(dr, dc);
+    let moved = false;
+
+    rs.forEach(r => {
+      cs.forEach(c => {
+        const tile = grid[r][c];
+        if (!tile) return;
+        const {farthest, next, nextPos} = findFarthest(r, c, dr, dc);
+        if (next && next.value === tile.value && !next.mergedFrom) {
+          // Merge: tile moves into next's cell, combined value is 2x
+          moved = true;
+          const merged = {
+            value: tile.value * 2,
+            el: null, // filled after slide anim
+            row: nextPos.r,
+            col: nextPos.c,
+            mergedFrom: [tile, next]
+          };
+          // Remove both tiles from their current positions in grid
+          grid[r][c] = null;
+          grid[nextPos.r][nextPos.c] = merged;
+          // Animate sliding tile to merge position
+          tile.row = nextPos.r;
+          tile.col = nextPos.c;
+          tile.el.style.left = pos(nextPos.c) + 'px';
+          tile.el.style.top = pos(nextPos.r) + 'px';
+        } else if (farthest.r !== r || farthest.c !== c) {
+          moved = true;
+          grid[r][c] = null;
+          tile.row = farthest.r;
+          tile.col = farthest.c;
+          grid[farthest.r][farthest.c] = tile;
+          tile.el.style.left = pos(farthest.c) + 'px';
+          tile.el.style.top = pos(farthest.r) + 'px';
+        }
+      });
+    });
+
+    if (moved) {
+      busy = true;
+      setTimeout(() => {
+        // Finalize merges: remove source elements, create merged element
+        for (let r = 0; r < SIZE; r++) {
+          for (let c = 0; c < SIZE; c++) {
+            const t = grid[r][c];
+            if (t && t.mergedFrom) {
+              const [a, b] = t.mergedFrom;
+              // Remove both source elements
+              a.el.remove();
+              b.el.remove();
+              // Create new merged element
+              t.el = createTileElement(t.value, r, c, 'tile-merged');
+            }
+          }
+        }
+        addRandomTile();
+        busy = false;
+        if (isGameOver()) goEl.classList.add('show');
+        syncState();
+      }, 160);
+    }
+    syncState();
+  }
+
+  function isGameOver() {
+    for (let r = 0; r < SIZE; r++)
+      for (let c = 0; c < SIZE; c++) {
+        if (!grid[r][c]) return false;
+        const v = grid[r][c].value;
+        if (r+1 < SIZE && grid[r+1][c] && grid[r+1][c].value === v) return false;
+        if (c+1 < SIZE && grid[r][c+1] && grid[r][c+1].value === v) return false;
+      }
+    return true;
+  }
+
+  function syncState() {
+    const tiles = [];
+    for (let r = 0; r < SIZE; r++)
+      for (let c = 0; c < SIZE; c++)
+        if (grid[r][c])
+          tiles.push({row: r, col: c, value: grid[r][c].value});
+    window.__GAME_STATE__ = {
+      rows: SIZE,
+      cols: SIZE,
+      tiles,
+      over: goEl.classList.contains('show')
+    };
+  }
+
+  document.addEventListener('keydown', e => {
+    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) {
+      e.preventDefault();
+      move(e.key);
+    }
+  });
+
+  let tsx = 0, tsy = 0;
+  board.addEventListener('touchstart', e => {
+    tsx = e.touches[0].clientX;
+    tsy = e.touches[0].clientY;
+  }, {passive: true});
+  board.addEventListener('touchend', e => {
+    const dx = e.changedTouches[0].clientX - tsx;
+    const dy = e.changedTouches[0].clientY - tsy;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 20) return;
+    if (Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? 'ArrowRight' : 'ArrowLeft');
+    else move(dy > 0 ? 'ArrowDown' : 'ArrowUp');
+  }, {passive: true});
+
+  restartBtn.addEventListener('click', init);
+
+  init();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Game7_2</title>
+<style>
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef1f5;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+  }
+  #app { display: flex; flex-direction: column; align-items: center; padding-top: 16px; }
+  #title { color: #3b6fb5; font-weight: 700; font-size: 26px; margin: 6px 0 8px; }
+  #reset-btn {
+    background: #fff; border: 1px solid #cfd6e0; color: #333;
+    border-radius: 6px; padding: 5px 14px; font-size: 14px; cursor: pointer;
+    margin-bottom: 14px;
+  }
+  #status { display: flex; gap: 12px; margin-bottom: 16px; }
+  .pill {
+    background: #fff; border: 1px solid #d5dbe4; color: #333;
+    border-radius: 8px; padding: 6px 12px; font-size: 14px;
+  }
+  #gold-pill.done { color: #1aa34a; }
+  #board {
+    position: relative;
+    width: 580px; height: 592px;
+    background: #dfe4ec;
+    border: 6px solid #ffffff;
+    border-radius: 22px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+  }
+  .bridge {
+    position: absolute;
+    background: #333;
+    z-index: 1;
+  }
+  .node {
+    position: absolute;
+    width: 66px; height: 66px;
+    margin-left: -33px; margin-top: -33px;
+    border-radius: 50%;
+    background: #fff;
+    border: 3px solid #333;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 22px; color: #222;
+    cursor: pointer;
+    box-sizing: border-box;
+    z-index: 2;
+  }
+  .node.special { border-color: #f4b400; }
+  .node.selected { box-shadow: 0 0 0 3px #2b7cd3; }
+  .node.satisfied { border-color: #1aa34a; color: #1aa34a; }
+  .node.special.satisfied { border-color: #f4b400; color: #1aa34a; box-shadow: 0 0 0 3px #1aa34a; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game7_2</div>
+  <button id="reset-btn">重置</button>
+  <div id="status">
+    <span class="pill" id="ops-pill">操作：0</span>
+    <span class="pill" id="illegal-pill">非法：0</span>
+    <span class="pill" id="gold-pill">金桥：未完成</span>
+  </div>
+  <div id="board"></div>
+</div>
+<script>
+(function () {
+  // ---- Level definition (0-based grid coordinates) ----
+  // Grid: 6 rows (0..5) x 5 cols (0..4)
+  var NODES = [
+    { id: 0, row: 0, col: 1, value: 1, special: true },
+    { id: 1, row: 0, col: 3, value: 2, special: true },
+    { id: 2, row: 1, col: 0, value: 2, special: false },
+    { id: 3, row: 1, col: 2, value: 1, special: false },
+    { id: 4, row: 1, col: 4, value: 1, special: false },
+    { id: 5, row: 3, col: 0, value: 3, special: false },
+    { id: 6, row: 3, col: 3, value: 2, special: false },
+    { id: 7, row: 5, col: 0, value: 2, special: false },
+    { id: 8, row: 5, col: 4, value: 2, special: false }
+  ];
+
+  // Pixel layout inside board
+  var COL_X = [46, 140, 233, 326, 419]; // node centers relative to board content
+  var ROW_Y = [47, 140, 233, 327, 420, 514];
+
+  var board = document.getElementById('board');
+  var opsPill = document.getElementById('ops-pill');
+  var illegalPill = document.getElementById('illegal-pill');
+  var goldPill = document.getElementById('gold-pill');
+  var resetBtn = document.getElementById('reset-btn');
+
+  var state, selected, nodeEls;
+
+  function keyOf(a, b) { return a < b ? a + '-' + b : b + '-' + a; }
+
+  function nodeById(id) { for (var i = 0; i < NODES.length; i++) if (NODES[i].id === id) return NODES[i]; return null; }
+
+  function initState() {
+    state = {
+      rows: 6,
+      cols: 5,
+      ops: 0,
+      illegal: 0,
+      goldenBridgeDone: false,
+      selected: null,
+      nodes: NODES.map(function (n) {
+        return { id: n.id, row: n.row, col: n.col, value: n.value, special: n.special, degree: 0, satisfied: false };
+      }),
+      bridges: [] // {a, b} node ids
+    };
+    selected = null;
+    window.__GAME_STATE__ = state;
+  }
+
+  // Determine if two nodes are directly connectable (same row/col, no node between)
+  function alignedClear(a, b) {
+    if (a.row === b.row) {
+      var c1 = Math.min(a.col, b.col), c2 = Math.max(a.col, b.col);
+      for (var i = 0; i < NODES.length; i++) {
+        var n = NODES[i];
+        if (n.row === a.row && n.col > c1 && n.col < c2) return false;
+      }
+      return true;
+    }
+    if (a.col === b.col) {
+      var r1 = Math.min(a.row, b.row), r2 = Math.max(a.row, b.row);
+      for (var j = 0; j < NODES.length; j++) {
+        var m = NODES[j];
+        if (m.col === a.col && m.row > r1 && m.row < r2) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  // Check if a proposed bridge (a,b) crosses any existing bridge
+  function crossesExisting(a, b) {
+    for (var i = 0; i < state.bridges.length; i++) {
+      var br = state.bridges[i];
+      var p = nodeById(br.a), q = nodeById(br.b);
+      if (segmentsCross(a, b, p, q)) return true;
+    }
+    return false;
+  }
+
+  // Both segments are axis-aligned. Check proper crossing (one horizontal, one vertical).
+  function segmentsCross(a, b, p, q) {
+    var abH = a.row === b.row;
+    var pqH = p.row === q.row;
+    if (abH === pqH) return false; // parallel: treat as non-crossing for this puzzle
+    var hSeg = abH ? { row: a.row, c1: Math.min(a.col, b.col), c2: Math.max(a.col, b.col) }
+                   : { row: p.row, c1: Math.min(p.col, q.col), c2: Math.max(p.col, q.col) };
+    var vSeg = abH ? { col: p.col, r1: Math.min(p.row, q.row), r2: Math.max(p.row, q.row) }
+                   : { col: a.col, r1: Math.min(a.row, b.row), r2: Math.max(a.row, b.row) };
+    return (vSeg.col > hSeg.c1 && vSeg.col < hSeg.c2 && hSeg.row > vSeg.r1 && hSeg.row < vSeg.r2);
+  }
+
+  function hasBridge(a, b) {
+    for (var i = 0; i < state.bridges.length; i++) {
+      var br = state.bridges[i];
+      if ((br.a === a.id && br.b === b.id) || (br.a === b.id && br.b === a.id)) return i;
+    }
+    return -1;
+  }
+
+  function recomputeDegrees() {
+    var deg = {};
+    NODES.forEach(function (n) { deg[n.id] = 0; });
+    state.bridges.forEach(function (br) { deg[br.a]++; deg[br.b]++; });
+    state.nodes.forEach(function (n) {
+      n.degree = deg[n.id];
+      n.satisfied = (n.degree === n.value);
+    });
+    var idx = hasBridge(nodeById(0), nodeById(1));
+    state.goldenBridgeDone = idx !== -1;
+  }
+
+  function attemptConnect(a, b) {
+    if (a.id === b.id) return;
+    var legal = alignedClear(a, b);
+    var existing = hasBridge(a, b);
+    if (existing !== -1) {
+      // toggle off (always legal, no crossing check)
+      state.bridges.splice(existing, 1);
+      state.ops++;
+      return;
+    }
+    if (!legal || crossesExisting(a, b)) {
+      state.illegal++;
+      return;
+    }
+    state.bridges.push({ a: a.id, b: b.id });
+    state.ops++;
+  }
+
+  function onNodeClick(node) {
+    if (selected === null) {
+      selected = node.id;
+    } else if (selected === node.id) {
+      selected = null;
+    } else {
+      var a = nodeById(selected), b = node;
+      attemptConnect(a, b);
+      selected = null;
+    }
+    state.selected = selected;
+    render();
+  }
+
+  function render() {
+    recomputeDegrees();
+    // status pills
+    opsPill.textContent = '操作：' + state.ops;
+    illegalPill.textContent = '非法：' + state.illegal;
+    if (state.goldenBridgeDone) {
+      goldPill.textContent = '金桥：已完成';
+      goldPill.classList.add('done');
+    } else {
+      goldPill.textContent = '金桥：未完成';
+      goldPill.classList.remove('done');
+    }
+
+    // bridges
+    var old = board.querySelectorAll('.bridge');
+    for (var k = 0; k < old.length; k++) old[k].parentNode.removeChild(old[k]);
+    state.bridges.forEach(function (br, i) {
+      var p = nodeById(br.a), q = nodeById(br.b);
+      var x1 = COL_X[p.col], y1 = ROW_Y[p.row];
+      var x2 = COL_X[q.col], y2 = ROW_Y[q.row];
+      var el = document.createElement('div');
+      el.className = 'bridge';
+      el.setAttribute('data-a', br.a);
+      el.setAttribute('data-b', br.b);
+      var R = 33; // node radius
+      if (y1 === y2) {
+        var lx = Math.min(x1, x2) + R, rx = Math.max(x1, x2) - R;
+        el.style.left = lx + 'px';
+        el.style.top = (y1 - 1) + 'px';
+        el.style.width = (rx - lx) + 'px';
+        el.style.height = '2px';
+      } else {
+        var ty = Math.min(y1, y2) + R, by = Math.max(y1, y2) - R;
+        el.style.top = ty + 'px';
+        el.style.left = (x1 - 1) + 'px';
+        el.style.height = (by - ty) + 'px';
+        el.style.width = '2px';
+      }
+      board.appendChild(el);
+    });
+
+    // nodes
+    state.nodes.forEach(function (n) {
+      var el = nodeEls[n.id];
+      el.className = 'node' + (n.special ? ' special' : '') +
+        (selected === n.id ? ' selected' : '') +
+        (n.satisfied ? ' satisfied' : '');
+    });
+  }
+
+  function buildNodes() {
+    board.innerHTML = '';
+    nodeEls = {};
+    NODES.forEach(function (n) {
+      var el = document.createElement('div');
+      el.className = 'node' + (n.special ? ' special' : '');
+      el.style.left = COL_X[n.col] + 'px';
+      el.style.top = ROW_Y[n.row] + 'px';
+      el.textContent = n.value;
+      el.setAttribute('data-id', n.id);
+      el.setAttribute('data-row', n.row);
+      el.setAttribute('data-col', n.col);
+      el.setAttribute('data-value', n.value);
+      el.addEventListener('click', (function (node) {
+        return function (ev) { ev.stopPropagation(); onNodeClick(node); };
+      })(n));
+      board.appendChild(el);
+      nodeEls[n.id] = el;
+    });
+  }
+
+  board.addEventListener('click', function () {
+    // clicking empty board area: keep selection, no counter change
+    render();
+  });
+
+  resetBtn.addEventListener('click', function () {
+    initState();
+    render();
+  });
+
+  initState();
+  buildNodes();
+  render();
+})();
+</script>
+</body>
+</html>

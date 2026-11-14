@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game2-3</title>
+<style>
+  html,body{margin:0;padding:0;background:#f2f5f9;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #stage{position:relative;width:1280px;height:720px;}
+  #title{position:absolute;left:172px;top:143px;font-size:24px;color:#243244;font-weight:400;}
+  .topbtn{position:absolute;top:135px;height:38px;border:none;border-radius:9px;font-size:15px;cursor:pointer;color:#fff;background:#1e293b;padding:0 16px;}
+  #undoBtn{left:957px;}
+  #restartBtn{left:1037px;}
+  #undoBtn.disabled{background:#d3d8de;color:#f0f2f5;cursor:default;}
+  /* board */
+  #board{position:absolute;left:172px;top:188px;width:397px;height:397px;}
+  .cell{position:absolute;width:62px;height:62px;border:1px solid #cfd5e0;border-radius:8px;background:#eef1f6;box-sizing:border-box;}
+  #targetCell{border:1px solid #93b7e6;background:
+     repeating-linear-gradient(45deg,#ffffff 0 6px,#dbe7f8 6px 12px);}
+  #targetCell.active{background:#cae5d9;border:1px solid #4fae7f;}
+  .ghost{position:absolute;width:62px;height:62px;border:2px dashed #6f95d6;border-radius:8px;background:#d1ddf5;box-sizing:border-box;pointer-events:none;z-index:6;}
+  .piece{position:absolute;border-radius:9px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;
+     color:#fff;font-size:20px;font-weight:600;cursor:pointer;z-index:10;
+     box-shadow:0 2px 4px rgba(0,0,0,.18);user-select:none;flex-direction:column;}
+  .piece.selected{outline:4px solid #eab308;outline-offset:-1px;z-index:20;}
+  .piece .lock{font-size:10px;font-weight:700;letter-spacing:1px;margin-top:14px;}
+  /* exit */
+  #exit{position:absolute;left:577px;top:322px;width:42px;height:62px;border:2px solid #4fae7f;border-radius:8px;
+     background:#e8f5ee;color:#3f9e6a;font-size:22px;font-weight:600;display:flex;align-items:center;justify-content:center;box-sizing:border-box;}
+  /* status panel */
+  #divider{position:absolute;left:636px;top:190px;width:1px;height:122px;background:#c9d2df;}
+  #status{position:absolute;left:656px;top:190px;width:400px;}
+  #status .label{font-size:12px;letter-spacing:1px;color:#8a94a6;font-weight:600;}
+  #status .play{font-size:23px;color:#20304a;margin-top:8px;}
+  #status .line{font-size:15px;color:#334155;margin-top:14px;}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="title">Game2-3</div>
+  <button id="undoBtn" class="topbtn disabled">Undo</button>
+  <button id="restartBtn" class="topbtn">Restart</button>
+  <div id="board"></div>
+  <div id="exit">&gt;</div>
+  <div id="divider"></div>
+  <div id="status">
+    <div class="label">STATUS</div>
+    <div class="play" id="statusText">Playing</div>
+    <div class="line" id="movesLine">Moves: 0</div>
+    <div class="line" id="lockLine">B:locked | History: 0</div>
+  </div>
+</div>
+<script>
+(function(){
+  var ROWS=6, COLS=6, PITCH=67, CELL=62, TARGET={row:5,col:5};
+  var COLORS={E:'#0891b2',R:'#dc2626',A:'#0f766e',T:'#2563eb',F:'#be185d',C:'#7c3aed',D:'#475569'};
+  var B_LOCKED='#c06130', B_UNLOCKED='#ea580c';
+
+  // initial piece definitions: id,row,col,w(cells wide),h(cells tall),orient
+  function initialPieces(){
+    return [
+      {id:'E',row:0,col:0,w:3,h:1,orient:'H'},
+      {id:'B',row:0,col:4,w:1,h:3,orient:'V'},
+      {id:'A',row:1,col:2,w:1,h:2,orient:'V'},
+      {id:'R',row:2,col:0,w:2,h:1,orient:'H'},
+      {id:'F',row:3,col:4,w:2,h:1,orient:'H'},
+      {id:'C',row:4,col:4,w:2,h:1,orient:'H'},
+      {id:'D',row:4,col:2,w:1,h:2,orient:'V'},
+      {id:'T',row:5,col:3,w:2,h:1,orient:'H'}
+    ];
+  }
+
+  var pieces, selected, moves, bUnlocked, targetActive, history;
+  var boardEl=document.getElementById('board');
+
+  function reset(){
+    pieces=initialPieces();
+    selected=null; moves=0; bUnlocked=false; targetActive=false; history=[];
+    render(); syncState();
+  }
+
+  // occupancy grid -> returns piece id or null for a cell
+  function occupantAt(r,c,exclude){
+    for(var i=0;i<pieces.length;i++){
+      var p=pieces[i];
+      if(exclude && p.id===exclude.id) continue;
+      if(r>=p.row && r<p.row+p.h && c>=p.col && c<p.col+p.w) return p;
+    }
+    return null;
+  }
+  function pieceById(id){ for(var i=0;i<pieces.length;i++) if(pieces[i].id===id) return pieces[i]; return null; }
+  function isLocked(p){ return p.id==='B' && !bUnlocked; }
+
+  // try to move piece p so its anchor lands at (tr,tc). all-or-nothing.
+  function tryMove(p, tr, tc){
+    if(isLocked(p)) return false;
+    if(p.orient==='H'){
+      if(tr!==p.row) return false;               // must stay same row
+      var L=p.w, a=p.col, c=tc;
+      if(c<0 || c+L-1>COLS-1) return false;      // off-board
+      if(c===a) return false;                    // no move
+      if(c<a){ for(var k=c;k<a;k++){ if(occupantAt(p.row,k,p)) return false; } }
+      else   { for(var k2=a+L;k2<=c+L-1;k2++){ if(occupantAt(p.row,k2,p)) return false; } }
+      p.col=c; return true;
+    } else {
+      if(tc!==p.col) return false;
+      var Lh=p.h, ar=p.row, r=tr;
+      if(r<0 || r+Lh-1>ROWS-1) return false;
+      if(r===ar) return false;
+      if(r<ar){ for(var m=r;m<ar;m++){ if(occupantAt(m,p.col,p)) return false; } }
+      else    { for(var m2=ar+Lh;m2<=r+Lh-1;m2++){ if(occupantAt(m2,p.col,p)) return false; } }
+      p.row=r; return true;
+    }
+  }
+
+  function snapshot(){
+    return {pieces:pieces.map(function(p){return {id:p.id,row:p.row,col:p.col,w:p.w,h:p.h,orient:p.orient};}),
+            bUnlocked:bUnlocked, targetActive:targetActive};
+  }
+  function restore(s){
+    pieces=s.pieces.map(function(p){return {id:p.id,row:p.row,col:p.col,w:p.w,h:p.h,orient:p.orient};});
+    bUnlocked=s.bUnlocked; targetActive=s.targetActive;
+  }
+
+  function afterMoveChecks(){
+    // if any piece covers target cell -> unlock B permanently
+    if(!bUnlocked){
+      if(occupantAt(TARGET.row,TARGET.col,null)){ bUnlocked=true; targetActive=true; }
+    }
+  }
+
+  function handleCellClick(r,c){
+    var occ=occupantAt(r,c,null);
+    if(selected){
+      var s=pieceById(selected);
+      // attempt move with clicked cell as anchor target
+      var before=snapshot();
+      if(tryMove(s, r, c)){
+        history.push(before);
+        moves++;
+        afterMoveChecks();
+        selected=null;
+        render(); syncState();
+        return;
+      }
+      // not a valid move: reselect another piece, or deselect
+      if(occ && occ.id!==s.id && !isLocked(occ)){ selected=occ.id; }
+      else if(occ && occ.id===s.id){ /* keep selected */ }
+      else { selected=null; }
+      render(); syncState();
+      return;
+    }
+    // nothing selected: select a (non-locked) piece
+    if(occ && !isLocked(occ)){ selected=occ.id; }
+    else { selected=null; }
+    render(); syncState();
+  }
+
+  // valid anchor destinations that are currently EMPTY (=> up/left ghosts)
+  function ghostCells(p){
+    var out=[];
+    if(isLocked(p)) return out;
+    if(p.orient==='H'){
+      // leftward anchors
+      for(var c=p.col-1;c>=0;c--){ if(occupantAt(p.row,c,p)) break; out.push({r:p.row,c:c}); }
+      // rightward anchors land on body cells (not empty) -> no ghost
+    } else {
+      for(var r=p.row-1;r>=0;r--){ if(occupantAt(r,p.col,p)) break; out.push({r:r,c:p.col}); }
+    }
+    return out;
+  }
+
+  function px(n){ return n+'px'; }
+
+  function render(){
+    boardEl.innerHTML='';
+    // background cells (including target)
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+      var cell=document.createElement('div');
+      cell.className='cell';
+      cell.style.left=px(c*PITCH); cell.style.top=px(r*PITCH);
+      cell.setAttribute('data-cell-row',r); cell.setAttribute('data-cell-col',c);
+      if(r===TARGET.row && c===TARGET.col){ cell.id='targetCell'; if(targetActive) cell.className='cell active'; }
+      (function(rr,cc){ cell.addEventListener('click',function(e){ e.stopPropagation(); handleCellClick(rr,cc); }); })(r,c);
+      boardEl.appendChild(cell);
+    }
+    // ghosts for selected
+    if(selected){
+      var sp=pieceById(selected);
+      ghostCells(sp).forEach(function(g){
+        var gh=document.createElement('div');
+        gh.className='ghost';
+        gh.style.left=px(g.c*PITCH); gh.style.top=px(g.r*PITCH);
+        gh.setAttribute('data-ghost-row',g.r); gh.setAttribute('data-ghost-col',g.c);
+        (function(rr,cc){ gh.addEventListener('click',function(e){ e.stopPropagation(); handleCellClick(rr,cc); }); })(g.r,g.c);
+        boardEl.appendChild(gh);
+      });
+    }
+    // pieces
+    pieces.forEach(function(p){
+      var el=document.createElement('div');
+      el.className='piece'+(selected===p.id?' selected':'');
+      el.style.left=px(p.col*PITCH); el.style.top=px(p.row*PITCH);
+      el.style.width=px(p.w*PITCH-5); el.style.height=px(p.h*PITCH-5);
+      var color = p.id==='B' ? (bUnlocked?B_UNLOCKED:B_LOCKED) : COLORS[p.id];
+      el.style.background=color;
+      el.setAttribute('data-id',p.id);
+      el.setAttribute('data-row',p.row); el.setAttribute('data-col',p.col);
+      el.setAttribute('data-w',p.w); el.setAttribute('data-h',p.h);
+      el.setAttribute('data-orient',p.orient);
+      el.setAttribute('data-selected', selected===p.id?'true':'false');
+      if(p.id==='B'){ el.setAttribute('data-locked', bUnlocked?'false':'true'); }
+      var lab=document.createElement('div'); lab.textContent=p.id; el.appendChild(lab);
+      if(p.id==='B' && !bUnlocked){ var lk=document.createElement('div'); lk.className='lock'; lk.textContent='LOCK'; el.appendChild(lk); }
+      // clicking a piece maps to clicking the specific cell under the pointer
+      el.addEventListener('click',function(e){
+        e.stopPropagation();
+        var rect=el.getBoundingClientRect();
+        var relx=e.clientX-rect.left, rely=e.clientY-rect.top;
+        var cc=p.col + Math.min(p.w-1, Math.floor(relx/PITCH));
+        var rr=p.row + Math.min(p.h-1, Math.floor(rely/PITCH));
+        handleCellClick(rr,cc);
+      });
+      boardEl.appendChild(el);
+    });
+    // status UI
+    document.getElementById('movesLine').textContent='Moves: '+moves;
+    document.getElementById('lockLine').textContent='B:'+(bUnlocked?'unlocked':'locked')+' | History: '+history.length;
+    var ub=document.getElementById('undoBtn');
+    if(history.length>0){ ub.classList.remove('disabled'); } else { ub.classList.add('disabled'); }
+  }
+
+  function syncState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      pieces:pieces.map(function(p){return {id:p.id,row:p.row,col:p.col,w:p.w,h:p.h,orient:p.orient,
+                 locked:(p.id==='B'&&!bUnlocked)};}),
+      target:{row:TARGET.row,col:TARGET.col,active:targetActive},
+      exit:{row:2,side:'right'},
+      moves:moves, history:history.length,
+      bUnlocked:bUnlocked, bLocked:!bUnlocked,
+      selected:selected, status:'Playing', won:false
+    };
+  }
+
+  document.getElementById('undoBtn').addEventListener('click',function(e){
+    e.stopPropagation();
+    if(history.length===0) return;
+    var s=history.pop(); restore(s); moves=Math.max(0,moves-1); selected=null;
+    render(); syncState();
+  });
+  document.getElementById('restartBtn').addEventListener('click',function(e){
+    e.stopPropagation(); reset();
+  });
+  document.getElementById('stage').addEventListener('click',function(){ selected=null; render(); syncState(); });
+
+  reset();
+})();
+</script>
+</body>
+</html>

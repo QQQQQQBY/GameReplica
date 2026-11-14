@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game2-3</title>
+<style>
+  :root {
+    --bg: #eef2f7;
+    --cell: 63px;
+    --gap: 6px;
+    --board-pad: 0px;
+    --dark-btn: #243b53;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: #243b53;
+  }
+  #app { padding: 140px 40px 40px 172px; }
+  .topbar {
+    position: absolute; top: 140px; left: 172px; right: 40px;
+    display: flex; align-items: center;
+  }
+  #title { font-size: 22px; color: #334; font-weight: 400; }
+  .btns { position: absolute; top: 138px; right: 212px; display: flex; gap: 12px; }
+  button.gbtn {
+    font-size: 15px; padding: 10px 18px; border: none; border-radius: 8px;
+    color: #fff; cursor: pointer;
+  }
+  #restart { background: var(--dark-btn); }
+  #undo { background: var(--dark-btn); }
+  #undo:disabled { background: #9aa5b1; cursor: default; }
+
+  .layout { position: absolute; top: 190px; left: 172px; display: flex; align-items: flex-start; }
+
+  #board {
+    position: relative;
+    width: calc(var(--cell) * 6 + var(--gap) * 5);
+    height: calc(var(--cell) * 6 + var(--gap) * 5);
+  }
+  .cell {
+    position: absolute;
+    width: var(--cell); height: var(--cell);
+    background: #eef2f7;
+    border: 1px solid #dbe3ec;
+    border-radius: 8px;
+  }
+  .ghost {
+    position: absolute;
+    width: var(--cell); height: var(--cell);
+    border: 2px dashed #6b9bd8;
+    border-radius: 8px;
+    background: rgba(120,160,220,0.10);
+    pointer-events: none;
+    display: none;
+    z-index: 5;
+  }
+  .special {
+    background-image: repeating-linear-gradient(
+      45deg, transparent, transparent 6px,
+      rgba(120,160,220,0.35) 6px, rgba(120,160,220,0.35) 8px);
+    border-color: #b9c9e6;
+  }
+  .block {
+    position: absolute;
+    border-radius: 10px;
+    color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px; font-weight: 500;
+    box-shadow: 0 3px 6px rgba(0,0,0,0.18);
+    cursor: pointer;
+    user-select: none;
+    z-index: 10;
+    text-align: center;
+  }
+  .block.selected { outline: 4px solid #f2c94c; outline-offset: -1px; z-index: 20; }
+  .lock-label {
+    position: absolute; bottom: 6px; left: 0; right: 0;
+    text-align: center; font-size: 10px; font-weight: 700; letter-spacing: 1px;
+  }
+
+  #exit {
+    margin-left: 8px;
+    width: 46px; height: var(--cell);
+    display: flex; align-items: center; justify-content: center;
+    color: #2f9e44; font-size: 22px; font-weight: 600;
+    background: #e9f7ee; border: 2px solid #2f9e44; border-radius: 8px;
+  }
+  .exit-wrap { position: absolute; }
+
+  #status { position: absolute; top: 190px; left: 660px; width: 320px;
+    border-left: 1px solid #d0d8e2; padding-left: 24px; }
+  #status .lbl { font-size: 12px; letter-spacing: 1px; color: #8894a5; }
+  #status h2 { font-size: 22px; margin: 8px 0 16px; font-weight: 600; color: #243b53; }
+  #status .row { font-size: 15px; margin: 10px 0; color: #33404f; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="topbar"><span id="title">Game2-3</span></div>
+  <div class="btns">
+    <button class="gbtn" id="undo" disabled>Undo</button>
+    <button class="gbtn" id="restart">Restart</button>
+  </div>
+
+  <div class="layout">
+    <div id="board"></div>
+    <div class="exit-wrap" id="exitWrap"><div id="exit">&gt;</div></div>
+  </div>
+
+  <div id="status">
+    <div class="lbl">STATUS</div>
+    <h2 id="statusTitle">Playing</h2>
+    <div class="row" id="movesRow">Moves: 0</div>
+    <div class="row" id="histRow">B:locked | History: 0</div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var ROWS = 6, COLS = 6, CELL = 63, GAP = 6;
+  function px(i) { return i * (CELL + GAP); }
+
+  // orient: 'h' horizontal blocks move LEFT only; 'v' vertical blocks move UP only.
+  var INITIAL = [
+    { id: 'E', color: '#0b8aa8', row: 0, col: 0, w: 3, h: 1, orient: 'h' },
+    { id: 'A', color: '#0f766e', row: 1, col: 2, w: 1, h: 2, orient: 'v' },
+    { id: 'R', color: '#d32029', row: 2, col: 0, w: 2, h: 1, orient: 'h' },
+    { id: 'B', color: '#b5561e', row: 0, col: 4, w: 1, h: 3, orient: 'v', locked: true },
+    { id: 'F', color: '#be1558', row: 3, col: 4, w: 2, h: 1, orient: 'h' },
+    { id: 'C', color: '#7c2ff0', row: 4, col: 4, w: 2, h: 1, orient: 'h' },
+    { id: 'D', color: '#48525c', row: 4, col: 2, w: 1, h: 2, orient: 'v' },
+    { id: 'T', color: '#2f55e0', row: 5, col: 3, w: 2, h: 1, orient: 'h' }
+  ];
+
+  var board = document.getElementById('board');
+  var undoBtn = document.getElementById('undo');
+  var restartBtn = document.getElementById('restart');
+  var statusTitle = document.getElementById('statusTitle');
+  var movesRow = document.getElementById('movesRow');
+  var histRow = document.getElementById('histRow');
+
+  var state, blockEls = {}, ghostEl, selectedId = null;
+
+  function deepCopyBlocks(src) {
+    return src.map(function (b) {
+      return { id: b.id, color: b.color, row: b.row, col: b.col, w: b.w, h: b.h,
+               orient: b.orient, locked: !!b.locked };
+    });
+  }
+
+  function buildBoardCells() {
+    board.innerHTML = '';
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var cell = document.createElement('div');
+        cell.className = 'cell';
+        if (r === 5 && c === 5) cell.className += ' special';
+        cell.style.left = px(c) + 'px';
+        cell.style.top = px(r) + 'px';
+        cell.setAttribute('data-cell', r + ',' + c);
+        board.appendChild(cell);
+      }
+    }
+    ghostEl = document.createElement('div');
+    ghostEl.className = 'ghost';
+    ghostEl.id = 'ghost';
+    board.appendChild(ghostEl);
+    // position exit gate aligned with row 2
+    var exitWrap = document.getElementById('exitWrap');
+    exitWrap.style.left = (px(COLS)) + 'px';
+    exitWrap.style.top = (px(2)) + 'px';
+  }
+
+  function occupies(b) {
+    var cells = [];
+    for (var dr = 0; dr < b.h; dr++)
+      for (var dc = 0; dc < b.w; dc++)
+        cells.push([b.row + dr, b.col + dc]);
+    return cells;
+  }
+
+  function cellOccupiedBy(row, col, exceptId) {
+    for (var i = 0; i < state.blocks.length; i++) {
+      var b = state.blocks[i];
+      if (b.id === exceptId) continue;
+      if (row >= b.row && row < b.row + b.h && col >= b.col && col < b.col + b.w) return b.id;
+    }
+    return null;
+  }
+
+  // Returns {dr,dc} for the block's single legal direction: h -> left, v -> up.
+  function dirOf(b) {
+    if (b.locked) return null;
+    if (b.orient === 'h') return { dr: 0, dc: -1 };
+    return { dr: -1, dc: 0 };
+  }
+
+  function canMove(b) {
+    var d = dirOf(b);
+    if (!d) return false;
+    var nr = b.row + d.dr, nc = b.col + d.dc;
+    if (nr < 0 || nc < 0) return false;
+    if (nr + b.h > ROWS || nc + b.w > COLS) return false;
+    // check the leading edge cell(s)
+    var leadCells = [];
+    if (d.dc === -1) { for (var i = 0; i < b.h; i++) leadCells.push([b.row + i, nc]); }
+    else if (d.dr === -1) { for (var j = 0; j < b.w; j++) leadCells.push([nr, b.col + j]); }
+    for (var k = 0; k < leadCells.length; k++) {
+      if (cellOccupiedBy(leadCells[k][0], leadCells[k][1], b.id)) return false;
+    }
+    return true;
+  }
+
+  function renderBlocks() {
+    // remove old
+    Object.keys(blockEls).forEach(function (id) {
+      if (blockEls[id] && blockEls[id].parentNode) blockEls[id].parentNode.removeChild(blockEls[id]);
+    });
+    blockEls = {};
+    state.blocks.forEach(function (b) {
+      var el = document.createElement('div');
+      el.className = 'block';
+      el.style.background = b.color;
+      el.style.left = px(b.col) + 'px';
+      el.style.top = px(b.row) + 'px';
+      el.style.width = (b.w * CELL + (b.w - 1) * GAP) + 'px';
+      el.style.height = (b.h * CELL + (b.h - 1) * GAP) + 'px';
+      el.setAttribute('data-id', b.id);
+      el.setAttribute('data-row', b.row);
+      el.setAttribute('data-col', b.col);
+      el.setAttribute('data-orient', b.orient);
+      if (b.locked) el.setAttribute('data-locked', 'true');
+      var label = document.createElement('span');
+      label.textContent = b.id;
+      el.appendChild(label);
+      if (b.locked) {
+        var lk = document.createElement('div');
+        lk.className = 'lock-label';
+        lk.textContent = 'LOCK';
+        el.appendChild(lk);
+      }
+      if (selectedId === b.id) el.className += ' selected';
+      el.addEventListener('click', function (ev) { ev.stopPropagation(); onBlockClick(b.id); });
+      el.addEventListener('contextmenu', function (ev) { ev.preventDefault(); clearSelection(); syncState(); });
+      board.appendChild(el);
+      blockEls[b.id] = el;
+    });
+  }
+
+  function showGhost() {
+    ghostEl.style.display = 'none';
+    if (!selectedId) return;
+    var b = getBlock(selectedId);
+    if (!b || b.locked) return;
+    var d = dirOf(b);
+    if (!d) return;
+    var nr = b.row + d.dr, nc = b.col + d.dc;
+    if (nr < 0 || nc < 0) return;
+    ghostEl.style.left = px(nc) + 'px';
+    ghostEl.style.top = px(nr) + 'px';
+    ghostEl.style.width = (b.w * CELL + (b.w - 1) * GAP) + 'px';
+    ghostEl.style.height = (b.h * CELL + (b.h - 1) * GAP) + 'px';
+    ghostEl.style.display = 'block';
+  }
+
+  function getBlock(id) {
+    for (var i = 0; i < state.blocks.length; i++) if (state.blocks[i].id === id) return state.blocks[i];
+    return null;
+  }
+
+  function clearSelection() { selectedId = null; }
+
+  function onBlockClick(id) {
+    var b = getBlock(id);
+    if (!b) return;
+    if (b.locked) {
+      selectedId = id;
+      statusTitle.textContent = b.id + ' locked';
+      renderBlocks(); showGhost(); syncState();
+      return;
+    }
+    if (selectedId === id) {
+      // try to move if clicking selected block again? keep selection.
+    }
+    selectedId = id;
+    statusTitle.textContent = 'Playing';
+    renderBlocks(); showGhost(); syncState();
+  }
+
+  function onCellClick(row, col) {
+    if (!selectedId) return;
+    var b = getBlock(selectedId);
+    if (!b || b.locked) return;
+    var d = dirOf(b);
+    if (!d) return;
+    var nr = b.row + d.dr, nc = b.col + d.dc;
+    if (row === nr && col === nc && canMove(b)) {
+      doMove(b, nr, nc);
+    }
+  }
+
+  function doMove(b, nr, nc) {
+    history.push(deepCopyBlocks(state.blocks));
+    b.row = nr; b.col = nc;
+    state.moves += 1;
+    state.history += 1;
+    statusTitle.textContent = 'Playing';
+    renderBlocks(); showGhost(); updateStatus(); syncState();
+  }
+
+  var history = [];
+
+  function undo() {
+    if (history.length === 0) return;
+    var prev = history.pop();
+    state.blocks = prev;
+    state.moves -= 1;
+    state.history -= 1;
+    selectedId = null;
+    statusTitle.textContent = 'Playing';
+    renderBlocks(); showGhost(); updateStatus(); syncState();
+  }
+
+  function restart() {
+    initState();
+  }
+
+  function updateStatus() {
+    movesRow.textContent = 'Moves: ' + state.moves;
+    histRow.textContent = 'B:locked | History: ' + state.history;
+    undoBtn.disabled = history.length === 0;
+  }
+
+  function syncState() {
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      moves: state.moves,
+      history: state.history,
+      selected: selectedId,
+      status: statusTitle.textContent,
+      bLocked: !!getBlock('B') && getBlock('B').locked,
+      won: state.won || false,
+      exit: { row: 2, side: 'right' },
+      special: { row: 5, col: 5 },
+      blocks: state.blocks.map(function (b) {
+        return {
+          id: b.id, row: b.row, col: b.col, w: b.w, h: b.h,
+          orient: b.orient, dir: b.locked ? null : (b.orient === 'h' ? 'left' : 'up'),
+          locked: !!b.locked, color: b.color, selected: selectedId === b.id
+        };
+      })
+    };
+  }
+
+  function initState() {
+    state = { blocks: deepCopyBlocks(INITIAL), moves: 0, history: 0, won: false };
+    history = [];
+    selectedId = null;
+    statusTitle.textContent = 'Playing';
+    buildBoardCells();
+    renderBlocks();
+    showGhost();
+    updateStatus();
+    syncState();
+  }
+
+  board.addEventListener('click', function (ev) {
+    var cell = ev.target.closest ? ev.target.closest('.cell') : null;
+    if (cell) {
+      var rc = cell.getAttribute('data-cell').split(',');
+      onCellClick(parseInt(rc[0], 10), parseInt(rc[1], 10));
+    } else if (ev.target === board) {
+      clearSelection(); statusTitle.textContent = 'Playing'; renderBlocks(); showGhost(); syncState();
+    }
+  });
+
+  undoBtn.addEventListener('click', function (ev) { ev.stopPropagation(); undo(); });
+  restartBtn.addEventListener('click', function (ev) { ev.stopPropagation(); restart(); });
+
+  initState();
+})();
+</script>
+</body>
+</html>

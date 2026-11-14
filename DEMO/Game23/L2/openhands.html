@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game23_2</title>
+<style>
+  :root{
+    --page-bg1:#efe9dd; --page-bg2:#dbe4d6;
+    --light:#e8d8aa; --dark:#476650;
+    --black:#20201e; --white:#f8f4e8;
+    --frame:#2d3f33; --sel:#e4b94e; --hint:#75a264;
+    --btn:#c0433a; --statusbg:#fbf7e6;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    font-family:"Segoe UI",Arial,Helvetica,sans-serif;
+    background:linear-gradient(135deg,var(--page-bg1) 0%, var(--page-bg2) 70%);
+    display:flex; align-items:center; min-height:100%;
+    color:#222;
+  }
+  #layout{display:flex; align-items:center; width:100%; padding:0; gap:0;}
+  #panel{width:300px; margin-left:193px;}
+  #title{font-size:60px; font-weight:800; margin:0 0 22px 0; letter-spacing:1px; color:#1e1e1e;
+         border-bottom:6px solid rgba(30,30,30,0.85); display:inline-block; line-height:1.05; padding-bottom:2px;}
+  #statusbox{background:var(--statusbg); border:1px solid #e2dcc4; border-radius:8px;
+             padding:14px 18px; font-weight:700; font-size:18px; color:#333; margin-bottom:20px;}
+  .info{color:#6b6f68; font-weight:700; font-size:13px; margin:10px 0; line-height:1.4;}
+  #restart{background:var(--btn); color:#fff; border:none; border-radius:8px;
+           font-weight:700; font-size:17px; padding:14px 22px; cursor:pointer; margin-top:6px;}
+  #restart:hover{background:#b23c33;}
+  #boardWrap{margin-left:auto; margin-right:150px;}
+  #board{
+    display:grid; grid-template-columns:repeat(6,100px); grid-template-rows:repeat(6,100px);
+    background:var(--frame); padding:8px; border-radius:14px;
+    box-shadow:0 12px 30px rgba(0,0,0,0.25);
+  }
+  .cell{position:relative; width:100px; height:100px; display:flex; align-items:center; justify-content:center;}
+  .cell.light{background:var(--light);}
+  .cell.dark{background:var(--dark);}
+  .cell.selected{box-shadow:inset 0 0 0 5px var(--sel);}
+  .piece{
+    width:78px; height:78px; border-radius:50%;
+    box-shadow:0 3px 4px rgba(0,0,0,0.35), inset 0 -4px 6px rgba(0,0,0,0.25), inset 0 4px 6px rgba(255,255,255,0.12);
+  }
+  .piece.black{background:radial-gradient(circle at 38% 34%, #3a3a37, var(--black));}
+  .piece.white{background:radial-gradient(circle at 38% 34%, #ffffff, var(--white));
+               box-shadow:0 3px 4px rgba(0,0,0,0.30), inset 0 -4px 6px rgba(0,0,0,0.10);}
+  .hint{position:absolute; width:34px; height:34px; border-radius:50%;
+        background:var(--hint); opacity:0.85;}
+</style>
+</head>
+<body>
+<div id="layout">
+  <div id="panel">
+    <div id="title">Game23_2</div>
+    <div id="statusbox"><span id="statusText">Playing</span></div>
+    <div class="info" id="curLine">Current player: black</div>
+    <div class="info">Rules: Mandatory capture &middot; continuous jumps &middot; no kings</div>
+    <div class="info" id="capLine">Capture required: no &middot; Chain: none</div>
+    <div class="info">No promotion and no independent failure condition</div>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="boardWrap">
+    <div id="board"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const ROWS=6, COLS=6;
+  const boardEl=document.getElementById('board');
+  const statusText=document.getElementById('statusText');
+  const curLine=document.getElementById('curLine');
+  const capLine=document.getElementById('capLine');
+
+  let state; // {rows,cols,pieces:{[r,c]->'black'|'white'}, turn, selected, chain, won}
+  let cells=[]; // DOM cells indexed [r][c]
+
+  function initState(){
+    const grid=[];
+    for(let r=0;r<ROWS;r++){grid.push(new Array(COLS).fill(null));}
+    // black top two rows, white bottom two rows, on dark squares ((r+c) odd)
+    const black=[[0,1],[0,3],[0,5],[1,0],[1,2],[1,4]];
+    const white=[[4,1],[4,3],[4,5],[5,0],[5,2],[5,4]];
+    black.forEach(([r,c])=>grid[r][c]='black');
+    white.forEach(([r,c])=>grid[r][c]='white');
+    state={rows:ROWS,cols:COLS,grid,turn:'black',selected:null,chain:false,chainPiece:null,won:null,moves:0};
+  }
+
+  function inBounds(r,c){return r>=0&&r<ROWS&&c>=0&&c<COLS;}
+  function dir(color){return color==='black'?1:-1;} // black moves down (+row), white up (-row)
+
+  // returns array of moves for a piece at (r,c): {to:[r,c], capture:[r,c]|null}
+  function movesForPiece(r,c){
+    const color=state.grid[r][c];
+    if(!color) return [];
+    const d=dir(color);
+    const res=[];
+    for(const dc of [-1,1]){
+      // simple move
+      const nr=r+d, nc=c+dc;
+      if(inBounds(nr,nc) && !state.grid[nr][nc]){
+        res.push({to:[nr,nc], capture:null});
+      }
+      // capture
+      const mr=r+d, mc=c+dc;      // enemy square
+      const lr=r+2*d, lc=c+2*dc;  // landing
+      if(inBounds(lr,lc) && !state.grid[lr][lc] && inBounds(mr,mc)){
+        const occ=state.grid[mr][mc];
+        if(occ && occ!==color){
+          res.push({to:[lr,lc], capture:[mr,mc]});
+        }
+      }
+    }
+    return res;
+  }
+
+  function pieceHasCapture(r,c){
+    return movesForPiece(r,c).some(m=>m.capture);
+  }
+
+  // does the current side have any capture available anywhere?
+  function sideHasCapture(color){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      if(state.grid[r][c]===color && pieceHasCapture(r,c)) return true;
+    }
+    return false;
+  }
+
+  function sideHasAnyMove(color){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      if(state.grid[r][c]===color && movesForPiece(r,c).length>0) return true;
+    }
+    return false;
+  }
+
+  // legal moves for a piece considering mandatory-capture and chain constraints
+  function legalMovesForPiece(r,c){
+    if(state.won) return [];
+    const color=state.grid[r][c];
+    if(color!==state.turn) return [];
+    if(state.chain){
+      // only the chaining piece may move, and only captures
+      if(!state.chainPiece || state.chainPiece[0]!==r || state.chainPiece[1]!==c) return [];
+      return movesForPiece(r,c).filter(m=>m.capture);
+    }
+    const mustCapture=sideHasCapture(color);
+    let mvs=movesForPiece(r,c);
+    if(mustCapture) mvs=mvs.filter(m=>m.capture);
+    return mvs;
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cells=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement('div');
+        cell.className='cell '+(((r+c)%2===0)?'light':'dark');
+        cell.dataset.row=r; cell.dataset.col=c;
+        cell.addEventListener('click',()=>onCellClick(r,c));
+        boardEl.appendChild(cell);
+        row.push(cell);
+      }
+      cells.push(row);
+    }
+  }
+
+  function render(){
+    // pieces + highlights
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const cell=cells[r][c];
+      cell.innerHTML='';
+      cell.classList.remove('selected');
+      const p=state.grid[r][c];
+      if(p){
+        const pe=document.createElement('div');
+        pe.className='piece '+p;
+        pe.dataset.color=p;
+        cell.appendChild(pe);
+      }
+    }
+    // selection + hints
+    if(state.selected && !state.won){
+      const [sr,sc]=state.selected;
+      cells[sr][sc].classList.add('selected');
+      const mvs=legalMovesForPiece(sr,sc);
+      mvs.forEach(m=>{
+        const [tr,tc]=m.to;
+        const h=document.createElement('div');
+        h.className='hint';
+        h.dataset.capture=m.capture?'1':'0';
+        cells[tr][tc].appendChild(h);
+      });
+    }
+    // status text
+    if(state.won){
+      statusText.textContent=state.won+' wins';
+      curLine.textContent='Current player: '+state.won;
+    }else{
+      statusText.textContent='Playing';
+      curLine.textContent='Current player: '+state.turn;
+    }
+    const capReq = !state.won && (state.chain || sideHasCapture(state.turn)) ? 'yes' : 'no';
+    const chainTxt = state.chain ? (state.chainPiece[0]+','+state.chainPiece[1]) : 'none';
+    capLine.innerHTML='Capture required: '+capReq+' &middot; Chain: '+chainTxt;
+    updateGlobalState();
+  }
+
+  function onCellClick(r,c){
+    if(state.won) return;
+    const p=state.grid[r][c];
+    // if clicking a hint destination for the selected piece -> move
+    if(state.selected){
+      const [sr,sc]=state.selected;
+      const mvs=legalMovesForPiece(sr,sc);
+      const chosen=mvs.find(m=>m.to[0]===r&&m.to[1]===c);
+      if(chosen){ applyMove(sr,sc,chosen); return; }
+    }
+    // otherwise, try to select own movable piece (not while mid-chain with a fixed piece)
+    if(state.chain){
+      // during chain only chaining piece is selectable
+      if(state.chainPiece && state.chainPiece[0]===r && state.chainPiece[1]===c){
+        state.selected=[r,c]; render();
+      }
+      return;
+    }
+    if(p===state.turn){
+      if(legalMovesForPiece(r,c).length>0){
+        state.selected=[r,c];
+      }else{
+        // selecting a piece with no legal moves: keep no hints (clears selection visually)
+        state.selected=[r,c];
+      }
+      render();
+    }
+  }
+
+  function applyMove(sr,sc,move){
+    const color=state.grid[sr][sc];
+    const [tr,tc]=move.to;
+    state.grid[tr][tc]=color;
+    state.grid[sr][sc]=null;
+    if(move.capture){
+      const [cr,cc]=move.capture;
+      state.grid[cr][cc]=null;
+    }
+    state.moves++;
+    // continuous jumps: if this was a capture and the same piece can capture again, keep turn
+    if(move.capture && pieceHasCapture(tr,tc)){
+      state.chain=true;
+      state.chainPiece=[tr,tc];
+      state.selected=[tr,tc];
+      render();
+      return;
+    }
+    // end of move: switch turn
+    state.chain=false;
+    state.chainPiece=null;
+    state.selected=null;
+    state.turn = (color==='black')?'white':'black';
+    // check terminal: if the side to move has no legal move, opponent wins
+    if(!sideHasAnyMove(state.turn)){
+      state.won = (state.turn==='black')?'white':'black';
+    }
+    render();
+  }
+
+  function updateGlobalState(){
+    const black=[], white=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      if(state.grid[r][c]==='black') black.push({row:r,col:c});
+      else if(state.grid[r][c]==='white') white.push({row:r,col:c});
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      turn:state.won?null:state.turn,
+      currentPlayer:state.won?state.won:state.turn,
+      black, white,
+      blackCount:black.length, whiteCount:white.length,
+      selected:state.selected?{row:state.selected[0],col:state.selected[1]}:null,
+      captureRequired: !state.won && (state.chain || sideHasCapture(state.turn)),
+      chain: state.chain ? {row:state.chainPiece[0],col:state.chainPiece[1]} : null,
+      moves:state.moves,
+      won:state.won,        // 'black' | 'white' | null
+      status: state.won ? (state.won+' wins') : 'Playing'
+    };
+  }
+
+  function restart(){
+    initState();
+    render();
+  }
+  document.getElementById('restart').addEventListener('click',restart);
+
+  buildBoard();
+  restart();
+})();
+</script>
+</body>
+</html>

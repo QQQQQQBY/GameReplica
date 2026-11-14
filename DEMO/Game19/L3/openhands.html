@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game19-3</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #eef2f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1e293b;
+  }
+  #app {
+    position: relative;
+    padding: 24px 32px;
+  }
+  .title {
+    font-size: 30px;
+    font-weight: 700;
+    color: #1e293b;
+    margin: 0 0 20px 0;
+  }
+  #restart {
+    position: absolute;
+    top: 24px;
+    left: 986px;
+    background: #243b53;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    padding: 12px 22px;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  .layout {
+    display: flex;
+    align-items: flex-start;
+  }
+  /* Board */
+  #board {
+    position: relative;
+    width: 410px;   /* 5*50 + 4*40 gaps => centers at 82 pitch approx */
+    height: 410px;
+    flex: 0 0 auto;
+  }
+  .cell {
+    position: absolute;
+    width: 50px;
+    height: 50px;
+    box-sizing: border-box;
+    background: #ffffff;
+    border: 1px solid #bac3d0;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 26px;
+    font-weight: 600;
+    color: #0f172a;
+    cursor: pointer;
+    user-select: none;
+  }
+  .cell.given {
+    background: #d7e0ec;
+    cursor: default;
+  }
+  .cell.selected {
+    background: #fdf3e3;
+    border: 2px solid #b45309;
+  }
+  .cell.locked {
+    cursor: default;
+  }
+  .sign {
+    position: absolute;
+    color: #b45309;
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1;
+    transform: translate(-50%, -50%);
+    user-select: none;
+    pointer-events: none;
+  }
+  /* Right panel */
+  .divider {
+    width: 1px;
+    align-self: stretch;
+    min-height: 260px;
+    background: #d6dde6;
+    margin: 0 26px;
+  }
+  .panel {
+    padding-top: 4px;
+  }
+  .label {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: #64748b;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+  #status {
+    font-size: 28px;
+    font-weight: 500;
+    color: #1e293b;
+    margin: 0 0 26px 0;
+  }
+  #keypad {
+    display: grid;
+    grid-template-columns: repeat(4, 44px);
+    grid-gap: 8px;
+  }
+  .key {
+    width: 44px;
+    height: 44px;
+    background: #243b53;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    font-size: 18px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .key.clear {
+    background: #7f1d1d;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="title">Game19-3</div>
+  <button id="restart">Restart</button>
+  <div class="layout">
+    <div id="board"></div>
+    <div class="divider"></div>
+    <div class="panel">
+      <div class="label">STATUS</div>
+      <div id="status">Playing</div>
+      <div class="label">KEYPAD</div>
+      <div id="keypad"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var ROWS = 5, COLS = 5;
+  var PITCH = 82;   // center-to-center pixel distance between adjacent cells
+
+  // Given (prefilled) values, 0-based [row][col]
+  var GIVENS = [
+    [1, 2, 1], // (1,2)=1
+    [1, 3, 3], // (1,3)=3
+    [2, 0, 4], // (2,0)=4
+    [2, 1, 1], // (2,1)=1
+    [4, 0, 3]  // (4,0)=3
+  ];
+
+  // Inequality constraints expressed as "smaller < larger": [rA,cA, rB,cB]  means cell(A) < cell(B)
+  var CONSTRAINTS = [
+    [0, 1, 0, 2],
+    [0, 3, 0, 4],
+    [1, 4, 0, 4],
+    [2, 1, 1, 1],
+    [3, 3, 3, 2],
+    [3, 1, 4, 1],
+    [4, 3, 4, 2],
+    [4, 3, 4, 4]
+  ];
+
+  // Visual signs between adjacent cells. type 'h' (horizontal, between (r,c) and (r,c+1))
+  // or 'v' (vertical, between (r,c) and (r+1,c)). glyph is the rendered character.
+  // Derived from constraints: for horizontal, '<' means left<right, '>' left>right.
+  // for vertical, 'v' means top>bottom (arrow points to smaller=bottom), '^' means top<bottom.
+  var SIGNS = [
+    { type: 'h', r: 0, c: 1, glyph: '<' }, // (0,1)<(0,2)
+    { type: 'h', r: 0, c: 3, glyph: '<' }, // (0,3)<(0,4)
+    { type: 'v', r: 0, c: 4, glyph: 'v' }, // (0,4)>(1,4)
+    { type: 'v', r: 1, c: 1, glyph: 'v' }, // (1,1)>(2,1)
+    { type: 'h', r: 3, c: 2, glyph: '>' }, // (3,2)>(3,3)
+    { type: 'v', r: 3, c: 1, glyph: '^' }, // (3,1)<(4,1)
+    { type: 'h', r: 4, c: 2, glyph: '>' }, // (4,2)>(4,3)
+    { type: 'h', r: 4, c: 3, glyph: '<' }  // (4,3)<(4,4)
+  ];
+
+  var givenSet = {};
+  GIVENS.forEach(function (g) { givenSet[g[0] + ',' + g[1]] = g[2]; });
+
+  // Game state
+  var values = [];      // values[r][c] = number 1..5 or 0
+  var selected = null;  // {row, col} or null
+  var solved = false;
+
+  var boardEl = document.getElementById('board');
+  var statusEl = document.getElementById('status');
+  var keypadEl = document.getElementById('keypad');
+  var cellEls = [];
+
+  function isGiven(r, c) { return givenSet.hasOwnProperty(r + ',' + c); }
+
+  function initState() {
+    values = [];
+    for (var r = 0; r < ROWS; r++) {
+      var row = [];
+      for (var c = 0; c < COLS; c++) {
+        row.push(isGiven(r, c) ? givenSet[r + ',' + c] : 0);
+      }
+      values.push(row);
+    }
+    selected = null;
+    solved = false;
+  }
+
+  function buildBoard() {
+    boardEl.innerHTML = '';
+    cellEls = [];
+    for (var r = 0; r < ROWS; r++) {
+      var rowEls = [];
+      for (var c = 0; c < COLS; c++) {
+        var cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.style.left = (c * PITCH) + 'px';
+        cell.style.top = (r * PITCH) + 'px';
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        (function (rr, cc) {
+          cell.addEventListener('click', function () { onCellClick(rr, cc); });
+        })(r, c);
+        boardEl.appendChild(cell);
+        rowEls.push(cell);
+      }
+      cellEls.push(rowEls);
+    }
+    // signs
+    SIGNS.forEach(function (s) {
+      var el = document.createElement('div');
+      el.className = 'sign';
+      el.textContent = s.glyph;
+      var x, y;
+      if (s.type === 'h') {
+        // center between cell c and c+1 (cell width 50, so center of col c is at c*PITCH+25)
+        x = (s.c + 0.5) * PITCH + 25;
+        y = s.r * PITCH + 25;
+      } else {
+        x = s.c * PITCH + 25;
+        y = (s.r + 0.5) * PITCH + 25;
+      }
+      el.style.left = x + 'px';
+      el.style.top = y + 'px';
+      boardEl.appendChild(el);
+    });
+  }
+
+  function buildKeypad() {
+    keypadEl.innerHTML = '';
+    var order = [1, 2, 3, 4, 5, 'clear'];
+    order.forEach(function (v) {
+      var b = document.createElement('button');
+      b.className = 'key' + (v === 'clear' ? ' clear' : '');
+      b.textContent = (v === 'clear') ? '\u00D7' : String(v);
+      b.dataset.value = v;
+      b.addEventListener('click', function () { onKey(v); });
+      keypadEl.appendChild(b);
+    });
+  }
+
+  function onCellClick(r, c) {
+    if (solved) return;
+    if (isGiven(r, c)) return;
+    selected = { row: r, col: c };
+    render();
+  }
+
+  function onKey(v) {
+    if (solved) return;
+    if (!selected) return;
+    var r = selected.row, c = selected.col;
+    if (isGiven(r, c)) return;
+    if (v === 'clear') {
+      values[r][c] = 0;
+    } else {
+      values[r][c] = v;
+    }
+    checkSolved();
+    render();
+  }
+
+  function checkSolved() {
+    // all cells filled
+    for (var r = 0; r < ROWS; r++)
+      for (var c = 0; c < COLS; c++)
+        if (values[r][c] === 0) { solved = false; return; }
+    // rows unique 1..5
+    for (var r = 0; r < ROWS; r++) {
+      var seen = {};
+      for (var c = 0; c < COLS; c++) {
+        var v = values[r][c];
+        if (v < 1 || v > 5 || seen[v]) { solved = false; return; }
+        seen[v] = true;
+      }
+    }
+    // cols unique
+    for (var c = 0; c < COLS; c++) {
+      var seenc = {};
+      for (var r = 0; r < ROWS; r++) {
+        var vv = values[r][c];
+        if (seenc[vv]) { solved = false; return; }
+        seenc[vv] = true;
+      }
+    }
+    // constraints
+    for (var i = 0; i < CONSTRAINTS.length; i++) {
+      var k = CONSTRAINTS[i];
+      var a = values[k[0]][k[1]], b = values[k[2]][k[3]];
+      if (!(a < b)) { solved = false; return; }
+    }
+    solved = true;
+  }
+
+  function render() {
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var cell = cellEls[r][c];
+        var cls = 'cell';
+        var given = isGiven(r, c);
+        if (given) cls += ' given';
+        if (selected && selected.row === r && selected.col === c && !solved) cls += ' selected';
+        if (solved) cls += ' locked';
+        cell.className = cls;
+        cell.textContent = values[r][c] ? String(values[r][c]) : '';
+        cell.dataset.value = values[r][c] || '';
+        cell.dataset.given = given ? '1' : '0';
+      }
+    }
+    statusEl.textContent = solved ? 'Solved' : 'Playing';
+    updateGlobalState();
+  }
+
+  function updateGlobalState() {
+    var cells = [];
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        cells.push({
+          row: r,
+          col: c,
+          value: values[r][c] || null,
+          given: isGiven(r, c)
+        });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      cells: cells,
+      grid: values.map(function (row) { return row.slice(); }),
+      givens: GIVENS.map(function (g) { return { row: g[0], col: g[1], value: g[2] }; }),
+      constraints: CONSTRAINTS.map(function (k) {
+        return { smaller: { row: k[0], col: k[1] }, larger: { row: k[2], col: k[3] } };
+      }),
+      selected: selected ? { row: selected.row, col: selected.col } : null,
+      status: solved ? 'Solved' : 'Playing',
+      solved: solved
+    };
+  }
+
+  function restart() {
+    initState();
+    render();
+  }
+
+  document.getElementById('restart').addEventListener('click', restart);
+
+  // init
+  initState();
+  buildBoard();
+  buildKeypad();
+  render();
+})();
+</script>
+</body>
+</html>

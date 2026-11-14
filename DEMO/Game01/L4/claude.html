@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Colored Sokoban</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    background:#e6ece3;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#2b3a2f;
+    display:flex;flex-direction:column;align-items:center;
+    padding-top:22px;
+  }
+  #topbar{
+    display:flex;align-items:center;gap:14px;
+    width:660px;max-width:94vw;margin-bottom:20px;
+  }
+  #status{
+    flex:1;background:#faf6e9;border:1px solid #ece4cf;border-radius:12px;
+    padding:12px 18px;font-size:17px;color:#3a3a3a;
+  }
+  #status.win{background:#fbe3da;border-color:#e9bcae;color:#c0392b;}
+  button{
+    font-size:16px;padding:9px 18px;border-radius:9px;border:none;cursor:pointer;
+    background:#2f4636;color:#fff;font-family:inherit;
+  }
+  button#undo:disabled{background:#b9c2b7;color:#e7ede4;cursor:default;}
+  #board{
+    display:grid;grid-template-columns:repeat(10,56px);grid-template-rows:repeat(10,56px);
+    gap:3px;background:#35604a;padding:14px;border-radius:16px;
+    box-shadow:0 18px 40px rgba(30,60,45,0.28);
+  }
+  .cell{
+    position:relative;border-radius:6px;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .cell.wall{background:linear-gradient(135deg,#547f66,#48745b);}
+  .cell.floor{background:#f1ead8;}
+  .target{
+    position:absolute;width:34px;height:34px;border-radius:50%;
+    border:3px dashed #888;box-sizing:border-box;
+  }
+  .target.red{border-color:#d24b4b;}
+  .target.blue{border-color:#3f6fd6;}
+  .target.green{border-color:#3fa869;}
+  .target.gold{border-color:#d3a41f;}
+  .box{
+    position:relative;width:44px;height:44px;border-radius:8px;
+    display:flex;align-items:center;justify-content:center;
+    color:#fff;font-size:24px;font-weight:700;line-height:1;
+    box-sizing:border-box;
+  }
+  .box.red{background:#d24b4b;border:3px solid #a83a3a;}
+  .box.blue{background:#3f6fd6;border:3px solid #2f56b0;}
+  .box.green{background:#3fa869;border:3px solid #2f8452;}
+  .box.gold{background:#d3a41f;border:3px solid #a67e14;}
+  .player{
+    position:relative;width:40px;height:40px;border-radius:50%;
+    background:#f7f7f4;border:4px solid #1f2b45;box-sizing:border-box;
+  }
+</style>
+</head>
+<body>
+  <div id="topbar">
+    <div id="status">Playing · moves 0 · pushes 0</div>
+    <button id="undo" disabled>Undo</button>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="board"></div>
+
+<script>
+(function(){
+  var ROWS=10, COLS=10;
+  // 1 = wall, 0 = floor
+  var WALLS=[
+    [1,1,1,1,1,1,1,1,1,1],
+    [1,1,0,0,0,0,0,0,0,1],
+    [1,0,1,0,0,0,0,0,0,1],
+    [1,0,0,0,0,0,0,0,0,1],
+    [1,0,0,1,0,1,0,0,0,1],
+    [1,0,0,0,0,0,0,0,0,1],
+    [1,0,0,0,0,0,0,0,0,1],
+    [1,0,0,0,0,1,0,0,0,1],
+    [1,0,0,0,1,0,0,0,1,1],
+    [1,1,1,1,1,1,1,1,1,1]
+  ];
+  var TARGETS=[
+    {row:5,col:2,color:'red'},
+    {row:5,col:5,color:'blue'},
+    {row:6,col:2,color:'green'},
+    {row:8,col:5,color:'gold'}
+  ];
+  var INIT_PLAYER={row:7,col:4};
+  var INIT_BOXES=[
+    {row:7,col:3,color:'red'},
+    {row:6,col:4,color:'blue'},
+    {row:2,col:7,color:'green'},
+    {row:8,col:5,color:'gold'}
+  ];
+
+  var boardEl=document.getElementById('board');
+  var statusEl=document.getElementById('status');
+  var undoBtn=document.getElementById('undo');
+  var restartBtn=document.getElementById('restart');
+
+  var state, history, cellEls;
+
+  function isWall(r,c){
+    if(r<0||c<0||r>=ROWS||c>=COLS) return true;
+    return WALLS[r][c]===1;
+  }
+  function targetAt(r,c){
+    for(var i=0;i<TARGETS.length;i++){
+      if(TARGETS[i].row===r&&TARGETS[i].col===c) return TARGETS[i];
+    }
+    return null;
+  }
+  function boxAt(r,c){
+    for(var i=0;i<state.boxes.length;i++){
+      if(state.boxes[i].row===r&&state.boxes[i].col===c) return state.boxes[i];
+    }
+    return null;
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cellEls=[];
+    for(var r=0;r<ROWS;r++){
+      var rowarr=[];
+      for(var c=0;c<COLS;c++){
+        var cell=document.createElement('div');
+        cell.className='cell '+(WALLS[r][c]===1?'wall':'floor');
+        cell.setAttribute('data-row',r);
+        cell.setAttribute('data-col',c);
+        var t=targetAt(r,c);
+        if(t){
+          var ring=document.createElement('div');
+          ring.className='target '+t.color;
+          ring.setAttribute('data-target-color',t.color);
+          cell.appendChild(ring);
+        }
+        boardEl.appendChild(cell);
+        rowarr.push(cell);
+      }
+      cellEls.push(rowarr);
+    }
+  }
+
+  function initState(){
+    state={
+      rows:ROWS, cols:COLS,
+      player:{row:INIT_PLAYER.row,col:INIT_PLAYER.col},
+      boxes:INIT_BOXES.map(function(b){return {row:b.row,col:b.col,color:b.color};}),
+      moves:0, pushes:0, won:false
+    };
+    history=[];
+  }
+
+  function snapshot(){
+    return {
+      player:{row:state.player.row,col:state.player.col},
+      boxes:state.boxes.map(function(b){return {row:b.row,col:b.col,color:b.color};}),
+      moves:state.moves, pushes:state.pushes
+    };
+  }
+
+  function checkWin(){
+    for(var i=0;i<state.boxes.length;i++){
+      var b=state.boxes[i];
+      var t=targetAt(b.row,b.col);
+      if(!t||t.color!==b.color) return false;
+    }
+    return true;
+  }
+
+  function render(){
+    // remove existing box/player nodes
+    var old=boardEl.querySelectorAll('.box,.player');
+    for(var i=0;i<old.length;i++) old[i].parentNode.removeChild(old[i]);
+
+    // boxes
+    for(var j=0;j<state.boxes.length;j++){
+      var b=state.boxes[j];
+      var t=targetAt(b.row,b.col);
+      var onTarget=(t&&t.color===b.color);
+      var el=document.createElement('div');
+      el.className='box '+b.color;
+      el.setAttribute('data-color',b.color);
+      el.setAttribute('data-on-target',onTarget?'true':'false');
+      el.textContent=onTarget?'✓':'+';
+      cellEls[b.row][b.col].appendChild(el);
+    }
+    // player
+    var p=document.createElement('div');
+    p.className='player';
+    p.setAttribute('data-row',state.player.row);
+    p.setAttribute('data-col',state.player.col);
+    cellEls[state.player.row][state.player.col].appendChild(p);
+
+    // status
+    if(state.won){
+      statusEl.className='win';
+      statusEl.textContent='You win! · moves '+state.moves+' · pushes '+state.pushes;
+    }else{
+      statusEl.className='';
+      statusEl.textContent='Playing · moves '+state.moves+' · pushes '+state.pushes;
+    }
+    undoBtn.disabled=(history.length===0)||state.won;
+
+    updateGlobal();
+  }
+
+  function updateGlobal(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      player:{row:state.player.row,col:state.player.col},
+      boxes:state.boxes.map(function(b){
+        var t=targetAt(b.row,b.col);
+        return {row:b.row,col:b.col,color:b.color,onTarget:!!(t&&t.color===b.color)};
+      }),
+      targets:TARGETS.map(function(t){return {row:t.row,col:t.col,color:t.color};}),
+      walls:(function(){var w=[];for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++)if(WALLS[r][c]===1)w.push([r,c]);return w;})(),
+      moves:state.moves, pushes:state.pushes, won:state.won
+    };
+  }
+
+  function move(dr,dc){
+    if(state.won) return;
+    var nr=state.player.row+dr, nc=state.player.col+dc;
+    if(isWall(nr,nc)) return;
+    var box=boxAt(nr,nc);
+    if(box){
+      var br=nr+dr, bc=nc+dc;
+      if(isWall(br,bc)||boxAt(br,bc)) return; // blocked by wall or another box
+      history.push(snapshot());
+      box.row=br; box.col=bc;
+      state.player.row=nr; state.player.col=nc;
+      state.moves++; state.pushes++;
+    }else{
+      history.push(snapshot());
+      state.player.row=nr; state.player.col=nc;
+      state.moves++;
+    }
+    if(checkWin()) state.won=true;
+    render();
+  }
+
+  function undo(){
+    if(history.length===0||state.won) return;
+    var s=history.pop();
+    state.player=s.player;
+    state.boxes=s.boxes;
+    state.moves=s.moves;
+    state.pushes=s.pushes;
+    state.won=false;
+    render();
+  }
+
+  function restart(){
+    initState();
+    render();
+  }
+
+  document.addEventListener('keydown',function(e){
+    var handled=true;
+    switch(e.key){
+      case 'ArrowUp': move(-1,0); break;
+      case 'ArrowDown': move(1,0); break;
+      case 'ArrowLeft': move(0,-1); break;
+      case 'ArrowRight': move(0,1); break;
+      default: handled=false;
+    }
+    if(handled) e.preventDefault();
+  });
+
+  undoBtn.addEventListener('click',undo);
+  restartBtn.addEventListener('click',restart);
+
+  buildBoard();
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

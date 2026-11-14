@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game8_1</title>
+<style>
+  :root{
+    --page-bg:#0e1420;
+    --card-bg:#16202f;
+    --board-bg:#0a0f18;
+    --pipe:#38bdf8;
+    --pipe-win:#34d399;
+    --focus:#1a2638;
+    --text-dim:#8a97a8;
+    --btn-bg:#1f2c3f;
+    --arm:16px;      /* pipe line width */
+    --cell:125px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    min-height:100vh;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding-top:26px;
+  }
+  .badge{
+    font-size:13px;font-weight:600;letter-spacing:.5px;
+    color:#6ba4e0;
+    background:#182338;
+    border:1px solid #2b3a55;
+    padding:2px 12px;border-radius:8px;
+    margin-bottom:8px;
+  }
+  .card{
+    width:530px;
+    background:var(--card-bg);
+    border:1px solid rgba(120,140,170,.18);
+    border-radius:16px;
+    padding:18px 15px 15px;
+    box-shadow:0 10px 40px rgba(0,0,0,.35);
+  }
+  .header{
+    display:flex;align-items:center;gap:22px;
+    padding:0 6px 14px;
+  }
+  .reset-btn{
+    font-size:14px;color:#c7d2df;
+    background:var(--btn-bg);
+    border:1px solid rgba(120,140,170,.28);
+    border-radius:8px;
+    padding:8px 18px;
+    cursor:pointer;
+  }
+  .reset-btn:hover{filter:brightness(1.12);}
+  .status{
+    font-size:15px;color:var(--text-dim);
+    font-weight:500;
+  }
+  .status.won{color:var(--pipe-win);font-weight:600;}
+  .board{
+    width:500px;height:500px;
+    background:var(--board-bg);
+    border-radius:12px;
+    display:grid;
+    grid-template-columns:repeat(4,var(--cell));
+    grid-template-rows:repeat(4,var(--cell));
+    position:relative;
+  }
+  .cell{
+    width:var(--cell);height:var(--cell);
+    position:relative;
+    padding:0;margin:0;border:none;background:transparent;
+    cursor:pointer;
+    outline:none;
+  }
+  .cell.empty{cursor:default;}
+  .cell.focused{
+    background:var(--focus);
+    border-radius:10px;
+  }
+  /* hub node */
+  .hub{
+    position:absolute;
+    width:30px;height:30px;
+    left:50%;top:50%;transform:translate(-50%,-50%);
+    border-radius:50%;
+    background:var(--pipe);
+    display:none;
+  }
+  .cell.endpoint .hub{display:block;}
+  /* arms: rounded bars from centre to edge */
+  .arm{
+    position:absolute;
+    background:var(--pipe);
+    border-radius:8px;
+    display:none;
+  }
+  .arm.v{ width:var(--arm); left:calc(50% - 8px); height:74px; }
+  .arm.h{ height:var(--arm); top:calc(50% - 8px); width:74px; }
+  .arm.U{ top:0; }
+  .arm.D{ bottom:0; }
+  .arm.L{ left:0; }
+  .arm.R{ right:0; }
+  .cell[data-arms~="U"] .arm.U{display:block;}
+  .cell[data-arms~="D"] .arm.D{display:block;}
+  .cell[data-arms~="L"] .arm.L{display:block;}
+  .cell[data-arms~="R"] .arm.R{display:block;}
+  /* win colour */
+  .board.won .hub,.board.won .arm{background:var(--pipe-win);}
+</style>
+</head>
+<body>
+  <div class="badge">Game8_1</div>
+  <div class="card">
+    <div class="header">
+      <button class="reset-btn" id="resetBtn">重置</button>
+      <div class="status" id="status">8/22 · Playing</div>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=4, COLS=4, TOTAL=22;
+  // initial arm configuration (0-based row,col). empty => null
+  const INITIAL = {
+    "0,0":["D"], "0,1":["D"], "0,2":["D","R"], "0,3":null,
+    "1,0":["U","D"], "1,1":["D"], "1,2":["U","R"], "1,3":["U","R"],
+    "2,0":["R"], "2,1":["U"], "2,2":["L"], "2,3":["U","D"],
+    "3,0":["L"], "3,1":["U","D"], "3,2":["D","L"], "3,3":["U"]
+  };
+  const CW = {U:"R", R:"D", D:"L", L:"U"};
+  const OPP = {U:"D", D:"U", L:"R", R:"L"};
+  const DELTA = {U:[-1,0], D:[1,0], L:[0,-1], R:[0,1]};
+
+  const board = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const resetBtn = document.getElementById('resetBtn');
+
+  let cells = {};          // "r,c" -> {arms:[], el, type}
+
+  function pieceType(arms){
+    if(!arms || arms.length===0) return 'empty';
+    if(arms.length===1) return 'endpoint';
+    // two arms: opposite => straight, else elbow
+    return (arms[0]===OPP[arms[1]]) ? 'straight' : 'elbow';
+  }
+
+  function buildCell(r,c){
+    const btn=document.createElement('button');
+    btn.className='cell';
+    btn.dataset.row=r; btn.dataset.col=c;
+    const hub=document.createElement('span'); hub.className='hub'; btn.appendChild(hub);
+    ['U','D','L','R'].forEach(d=>{
+      const a=document.createElement('span');
+      a.className='arm '+((d==='U'||d==='D')?'v ':'h ')+d;
+      btn.appendChild(a);
+    });
+    btn.addEventListener('click',()=>onCellClick(r,c,btn));
+    return btn;
+  }
+
+  function applyCell(r,c){
+    const key=r+","+c;
+    const cell=cells[key];
+    const el=cell.el;
+    if(cell.arms===null){
+      el.classList.add('empty');
+      el.classList.remove('has-piece');
+      el.dataset.arms='';
+      el.dataset.type='empty';
+      return;
+    }
+    el.classList.add('has-piece');
+    el.classList.toggle('endpoint', cell.type==='endpoint');
+    el.dataset.arms=cell.arms.join(' ');
+    el.dataset.type=cell.type;
+  }
+
+  function computeConnected(){
+    let count=0;
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      const cell=cells[r+","+c];
+      if(!cell.arms) continue;
+      for(const d of cell.arms){
+        const [dr,dc]=DELTA[d];
+        const nk=(r+dr)+","+(c+dc);
+        const n=cells[nk];
+        if(n && n.arms && n.arms.indexOf(OPP[d])!==-1) count++;
+      }
+    }
+    return count; // each connection counted from both sides -> arm-endpoint count
+  }
+
+  function refresh(){
+    const connected=computeConnected();
+    const won = connected===TOTAL;
+    board.classList.toggle('won', won);
+    statusEl.classList.toggle('won', won);
+    statusEl.textContent = won ? "🎉 完成!" : (connected+"/"+TOTAL+" · Playing");
+    updateState(connected, won);
+  }
+
+  function onCellClick(r,c,btn){
+    const cell=cells[r+","+c];
+    // focus highlight follows last clicked interactive cell
+    document.querySelectorAll('.cell.focused').forEach(e=>e.classList.remove('focused'));
+    if(!cell.arms) return;              // empty cell: no-op
+    btn.classList.add('focused');
+    cell.arms = cell.arms.map(d=>CW[d]);
+    cell.type = pieceType(cell.arms);
+    applyCell(r,c);
+    refresh();
+  }
+
+  function loadInitial(){
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      const key=r+","+c;
+      const base=INITIAL[key];
+      cells[key].arms = base===null ? null : base.slice();
+      cells[key].type = pieceType(cells[key].arms);
+      applyCell(r,c);
+    }
+  }
+
+  function updateState(connected, won){
+    const objCells=[];
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      const cell=cells[r+","+c];
+      objCells.push({
+        row:r, col:c,
+        type:cell.type,
+        arms: cell.arms ? cell.arms.slice() : []
+      });
+    }
+    window.__GAME_STATE__ = {
+      rows:ROWS, cols:COLS,
+      total:TOTAL,
+      connected:connected,
+      won:won,
+      status: won ? "完成" : "Playing",
+      cells: objCells
+    };
+  }
+
+  // build board
+  for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+    const el=buildCell(r,c);
+    board.appendChild(el);
+    cells[r+","+c]={arms:null,el:el,type:'empty'};
+  }
+
+  resetBtn.addEventListener('click',()=>{
+    loadInitial();
+    refresh();
+  });
+
+  loadInitial();
+  refresh();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Camino</title>
+<style>
+  :root{
+    --bg:#EDF5EF;
+    --board:#1A6E45;
+    --grid:#0B3F29;
+    --white-pearl:#E2A610;
+    --black-pearl:#101418;
+    --title:#17231F;
+    --slate:#94A3B8;
+    --slate-icon:#ECEFF3;
+    --reset:#15251E;
+    --reset-text:#ECF4EE;
+    --line:#F4D97A;
+    --sel:#F8FAFC;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    width:1280px;height:720px;
+    font-family:"Segoe UI",Arial,Helvetica,sans-serif;
+    position:relative;overflow:hidden;
+    -webkit-user-select:none;user-select:none;
+  }
+  #topbar{position:absolute;top:0;left:0;width:1280px;height:88px;}
+  #title{
+    position:absolute;left:284px;top:24px;
+    color:var(--title);font-size:34px;font-weight:800;
+    letter-spacing:1px;font-family:Georgia,"Times New Roman",serif;
+  }
+  .btn{
+    position:absolute;top:22px;height:40px;border:none;border-radius:10px;
+    cursor:pointer;display:flex;align-items:center;justify-content:center;
+    font-size:18px;font-weight:600;
+  }
+  #undoBtn{left:838px;width:72px;background:var(--slate);color:var(--slate-icon);}
+  #undoBtn[disabled]{cursor:default;opacity:1;}
+  #undoBtn svg{width:22px;height:22px;stroke:var(--slate-icon);fill:none;stroke-width:2.4;}
+  #resetBtn{left:918px;width:74px;background:var(--reset);color:var(--reset-text);gap:6px;}
+  #resetBtn svg{width:16px;height:16px;stroke:var(--reset-text);fill:none;stroke-width:2.2;}
+
+  #board{
+    position:absolute;left:293px;top:97px;
+    background:var(--board);
+    border:2px solid var(--grid);
+    display:grid;
+  }
+  .cell{
+    position:relative;
+    border-right:2px solid var(--grid);
+    border-bottom:2px solid var(--grid);
+    display:flex;align-items:center;justify-content:center;
+  }
+  .cell.lastcol{border-right:none;}
+  .cell.lastrow{border-bottom:none;}
+  .cell .selring{
+    position:absolute;left:7px;top:7px;right:7px;bottom:7px;
+    border:3px solid var(--sel);border-radius:10px;display:none;
+    pointer-events:none;
+  }
+  .cell.active .selring{display:block;}
+  .pearl{border-radius:50%;pointer-events:none;}
+  .pearl.white{
+    width:44%;height:44%;
+    background:var(--white-pearl);
+    -webkit-mask:radial-gradient(circle,transparent 34%, #000 36%);
+    mask:radial-gradient(circle,transparent 34%, #000 36%);
+    box-shadow:0 0 0 0 transparent;
+  }
+  .pearl.black{
+    width:56%;height:56%;
+    background:var(--black-pearl);
+  }
+  /* loop line segments (drawn between adjacent cell centers) */
+  #lines{position:absolute;left:293px;top:97px;pointer-events:none;}
+  #lines line{stroke:var(--line);stroke-width:8;stroke-linecap:round;}
+  #status{
+    position:absolute;left:293px;top:706px;width:692px;text-align:center;
+    color:var(--title);font-size:18px;font-weight:700;
+  }
+</style>
+</head>
+<body>
+  <div id="topbar">
+    <div id="title">Camino</div>
+    <button id="undoBtn" class="btn" title="Undo" disabled>
+      <svg viewBox="0 0 24 24"><path d="M9 7 L4 12 L9 17"/><path d="M4 12 H15 a5 5 0 0 1 0 10 H10"/></svg>
+    </button>
+    <button id="resetBtn" class="btn" title="Reset">
+      <svg viewBox="0 0 24 24"><path d="M20 8 a8 8 0 1 0 1.5 6"/><path d="M20 3 V9 H14"/></svg>
+      Reset
+    </button>
+  </div>
+
+  <div id="board"></div>
+  <svg id="lines"></svg>
+  <div id="status"></div>
+
+<script>
+(function(){
+  "use strict";
+  var ROWS=7, COLS=8, CELL=86; // px per cell (board 692x604 -> 86.5x86.3, use 86 with 2px lines)
+  // pearls: 'w' white (orange ring), 'b' black (solid)
+  var PEARLS={};
+  function key(r,c){return r+","+c;}
+  PEARLS[key(2,3)]='w';
+  PEARLS[key(5,4)]='w';
+  PEARLS[key(3,4)]='b';
+  PEARLS[key(4,3)]='b';
+
+  var board=document.getElementById('board');
+  var linesSvg=document.getElementById('lines');
+  var undoBtn=document.getElementById('undoBtn');
+  var resetBtn=document.getElementById('resetBtn');
+  var statusEl=document.getElementById('status');
+
+  // Board sizing to match observed pixel extent (293..985 = 692 wide, 97..701 = 604 tall)
+  var BW=692, BH=604;
+  var cw=(BW-2)/COLS, ch=(BH-2)/ROWS; // interior after 2px outer border approx
+  board.style.width=BW+'px';
+  board.style.height=BH+'px';
+  board.style.gridTemplateColumns='repeat('+COLS+',1fr)';
+  board.style.gridTemplateRows='repeat('+ROWS+',1fr)';
+  linesSvg.setAttribute('width',BW);
+  linesSvg.setAttribute('height',BH);
+
+  // edges: represented as set of "H"/"V" between adjacent cells
+  // horizontal edge between (r,c)-(r,c+1) id: 'H:r:c'  (c in 0..COLS-2)
+  // vertical edge between (r,c)-(r+1,c) id: 'V:r:c'    (r in 0..ROWS-2)
+  var edges={};      // id -> true
+  var history=[];    // stack of edge ids toggled (for undo)
+
+  var cells={};
+  function buildBoard(){
+    board.innerHTML='';
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var d=document.createElement('div');
+        d.className='cell';
+        if(c===COLS-1) d.className+=' lastcol';
+        if(r===ROWS-1) d.className+=' lastrow';
+        d.setAttribute('data-row',r);
+        d.setAttribute('data-col',c);
+        var ring=document.createElement('div');
+        ring.className='selring';
+        d.appendChild(ring);
+        var p=PEARLS[key(r,c)];
+        if(p){
+          var pe=document.createElement('div');
+          pe.className='pearl '+(p==='w'?'white':'black');
+          pe.setAttribute('data-pearl',p==='w'?'white':'black');
+          d.appendChild(pe);
+        }
+        board.appendChild(d);
+        cells[key(r,c)]=d;
+      }
+    }
+  }
+
+  function cellCenter(r,c){
+    // center of cell in board-local coords
+    return {x:1 + c*cw + cw/2, y:1 + r*ch + ch/2};
+  }
+
+  function renderLines(){
+    while(linesSvg.firstChild) linesSvg.removeChild(linesSvg.firstChild);
+    for(var id in edges){
+      if(!edges[id]) continue;
+      var parts=id.split(':'); var t=parts[0], r=+parts[1], c=+parts[2];
+      var a,b;
+      if(t==='H'){ a=cellCenter(r,c); b=cellCenter(r,c+1); }
+      else { a=cellCenter(r,c); b=cellCenter(r+1,c); }
+      var ln=document.createElementNS('http://www.w3.org/2000/svg','line');
+      ln.setAttribute('x1',a.x); ln.setAttribute('y1',a.y);
+      ln.setAttribute('x2',b.x); ln.setAttribute('y2',b.y);
+      linesSvg.appendChild(ln);
+    }
+  }
+
+  function edgeIdBetween(r1,c1,r2,c2){
+    if(r1===r2 && Math.abs(c1-c2)===1) return 'H:'+r1+':'+Math.min(c1,c2);
+    if(c1===c2 && Math.abs(r1-r2)===1) return 'V:'+Math.min(r1,r2)+':'+c1;
+    return null;
+  }
+
+  function toggleEdge(id){
+    if(edges[id]) delete edges[id]; else edges[id]=true;
+    history.push(id);
+    updateAfterChange();
+  }
+
+  function updateAfterChange(){
+    renderLines();
+    undoBtn.disabled = history.length===0;
+    updateState();
+    checkWin();
+  }
+
+  // ---- Masyu-style win check (inferred rules; checks any drawn loop) ----
+  function degreeMap(){
+    var deg={}; // key -> count, and neighbor list
+    var nb={};
+    function add(a,b){
+      deg[a]=(deg[a]||0)+1; deg[b]=(deg[b]||0)+1;
+      (nb[a]=nb[a]||[]).push(b); (nb[b]=nb[b]||[]).push(a);
+    }
+    for(var id in edges){
+      if(!edges[id]) continue;
+      var p=id.split(':'), t=p[0], r=+p[1], c=+p[2];
+      if(t==='H') add(key(r,c),key(r,c+1)); else add(key(r,c),key(r+1,c));
+    }
+    return {deg:deg,nb:nb};
+  }
+
+  function isSingleLoop(dm){
+    var nodes=Object.keys(dm.deg);
+    if(nodes.length===0) return false;
+    for(var i=0;i<nodes.length;i++){ if(dm.deg[nodes[i]]!==2) return false; }
+    // connectivity: single cycle -> BFS from one node reaches all
+    var seen={}, stack=[nodes[0]]; seen[nodes[0]]=true; var cnt=1;
+    while(stack.length){
+      var n=stack.pop(); var list=dm.nb[n]||[];
+      for(var j=0;j<list.length;j++){ if(!seen[list[j]]){seen[list[j]]=true;cnt++;stack.push(list[j]);} }
+    }
+    return cnt===nodes.length;
+  }
+
+  function loopThroughPearls(dm){
+    for(var k in PEARLS){ if(!(k in dm.deg)) return false; }
+    return true;
+  }
+
+  function pearlConstraints(dm){
+    // For each pearl determine in/out directions
+    for(var k in PEARLS){
+      var parts=k.split(','); var r=+parts[0], c=+parts[1];
+      var dirs=[]; // list of [dr,dc]
+      var neigh=[[r-1,c],[r+1,c],[r,c-1],[r,c+1]];
+      for(var i=0;i<neigh.length;i++){
+        var id=edgeIdBetween(r,c,neigh[i][0],neigh[i][1]);
+        if(id && edges[id]) dirs.push([neigh[i][0]-r, neigh[i][1]-c]);
+      }
+      if(dirs.length!==2) return false;
+      var straight=(dirs[0][0]===-dirs[1][0] && dirs[0][1]===-dirs[1][1]);
+      if(PEARLS[k]==='w'){
+        // white: must go straight through, and turn in at least one adjacent cell
+        if(!straight) return false;
+        if(!whiteTurnAdjacent(r,c,dirs[0])) return false;
+      } else {
+        // black: must turn here, and straight for at least one cell on both sides
+        if(straight) return false;
+        if(!blackStraightBeyond(r,c,dirs[0])) return false;
+        if(!blackStraightBeyond(r,c,dirs[1])) return false;
+      }
+    }
+    return true;
+  }
+  function hasEdge(r,c,dr,dc){
+    var id=edgeIdBetween(r,c,r+dr,c+dc);
+    return !!(id && edges[id]);
+  }
+  function whiteTurnAdjacent(r,c,d){
+    // white line is straight along axis d; a turn must occur in one of the two neighbor cells along the line
+    var n1=[r+d[0], c+d[1]], n2=[r-d[0], c-d[1]];
+    return cellTurns(n1[0],n1[1]) || cellTurns(n2[0],n2[1]);
+  }
+  function cellTurns(r,c){
+    if(r<0||c<0||r>=ROWS||c>=COLS) return false;
+    var dirs=[];
+    var neigh=[[-1,0],[1,0],[0,-1],[0,1]];
+    for(var i=0;i<neigh.length;i++) if(hasEdge(r,c,neigh[i][0],neigh[i][1])) dirs.push(neigh[i]);
+    if(dirs.length!==2) return false;
+    return !(dirs[0][0]===-dirs[1][0] && dirs[0][1]===-dirs[1][1]);
+  }
+  function blackStraightBeyond(r,c,d){
+    // moving in direction d from black cell, the next cell must continue straight in d
+    var nr=r+d[0], nc=c+d[1];
+    if(nr<0||nc<0||nr>=ROWS||nc>=COLS) return false;
+    return hasEdge(nr,nc,d[0],d[1]);
+  }
+
+  var won=false;
+  function checkWin(){
+    var dm=degreeMap();
+    var ok = isSingleLoop(dm) && loopThroughPearls(dm) && pearlConstraints(dm);
+    won=ok;
+    statusEl.textContent = ok ? 'Solved!' : '';
+    updateState();
+  }
+
+  // ---- interaction: drag between adjacent cell centers toggles the edge ----
+  var dragStart=null;
+  function cellFromEvent(e){
+    var t=e.target;
+    while(t && t!==board && !(t.classList && t.classList.contains('cell'))) t=t.parentNode;
+    if(t && t.classList && t.classList.contains('cell'))
+      return {r:+t.getAttribute('data-row'), c:+t.getAttribute('data-col'), el:t};
+    return null;
+  }
+  function clearActive(){
+    var act=board.querySelectorAll('.cell.active');
+    for(var i=0;i<act.length;i++) act[i].classList.remove('active');
+  }
+
+  board.addEventListener('mousedown', function(e){
+    if(e.button===2) { // right button -> show active ring like original (no state change)
+      var cc=cellFromEvent(e);
+      if(cc){ clearActive(); cc.el.classList.add('active'); }
+      return;
+    }
+    var cc=cellFromEvent(e);
+    if(!cc) return;
+    dragStart=cc;
+    clearActive();
+    cc.el.classList.add('active');
+    updateState();
+  });
+  board.addEventListener('mouseup', function(e){
+    if(e.button===2) return;
+    var cc=cellFromEvent(e);
+    if(dragStart && cc){
+      var id=edgeIdBetween(dragStart.r,dragStart.c,cc.r,cc.c);
+      if(id){ clearActive(); toggleEdge(id); }
+    }
+    dragStart=null;
+  });
+  // support entering a neighboring cell while dragging (continuous draw)
+  board.addEventListener('mouseover', function(e){
+    if(!dragStart) return;
+    var cc=cellFromEvent(e);
+    if(!cc) return;
+    var id=edgeIdBetween(dragStart.r,dragStart.c,cc.r,cc.c);
+    if(id){ toggleEdge(id); dragStart=cc; clearActive(); cc.el.classList.add('active'); }
+  });
+  board.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+
+  undoBtn.addEventListener('click', function(){
+    if(history.length===0) return;
+    clearActive();
+    var id=history.pop();
+    if(edges[id]) delete edges[id]; else edges[id]=true; // reverse the toggle
+    renderLines();
+    undoBtn.disabled=history.length===0;
+    checkWin();
+  });
+
+  resetBtn.addEventListener('click', function(){
+    edges={}; history=[]; won=false;
+    clearActive();
+    renderLines();
+    undoBtn.disabled=true;
+    statusEl.textContent='';
+    updateState();
+  });
+
+  // ---- global state ----
+  function updateState(){
+    var pearls=[];
+    for(var k in PEARLS){ var p=k.split(','); pearls.push({row:+p[0],col:+p[1],type:PEARLS[k]==='w'?'white':'black'}); }
+    var segs=[];
+    for(var id in edges){ if(!edges[id]) continue; var q=id.split(':'); segs.push({dir:q[0]==='H'?'horizontal':'vertical',row:+q[1],col:+q[2]}); }
+    var active=null;
+    var ae=board.querySelector('.cell.active');
+    if(ae) active={row:+ae.getAttribute('data-row'),col:+ae.getAttribute('data-col')};
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      pearls:pearls,
+      segments:segs,
+      segmentCount:segs.length,
+      activeCell:active,
+      canUndo:history.length>0,
+      won:won,
+      title:'Camino'
+    };
+  }
+
+  buildBoard();
+  renderLines();
+  updateState();
+})();
+</script>
+</body>
+</html>

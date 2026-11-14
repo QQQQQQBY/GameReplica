@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sudoku</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #f5f5f5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: #222;
+      user-select: none;
+    }
+    .page {
+      min-height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding-top: 24px;
+    }
+    h1.title {
+      font-size: 26px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: #1a1a1a;
+      line-height: 1.15;
+      margin-bottom: 42px;
+    }
+    .board-wrap {
+      position: relative;
+    }
+    .board {
+      display: grid;
+      grid-template-columns: repeat(5, 46px);
+      grid-template-rows: repeat(5, 46px);
+      border: 2px solid #333;
+      background: #fff;
+    }
+    .cell {
+      width: 46px;
+      height: 46px;
+      border: 1px solid #333;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      background: #fff;
+      cursor: pointer;
+      margin: -0.5px;
+    }
+    .cell .value {
+      font-size: 22px;
+      font-weight: 500;
+      color: #222;
+      line-height: 1;
+      pointer-events: none;
+    }
+    .cell.given .value {
+      color: #222;
+      font-weight: 500;
+    }
+    .cell.user .value {
+      color: #1a1a1a;
+    }
+    .cell.selected {
+      z-index: 1;
+    }
+    .cell.selected::after {
+      content: "";
+      position: absolute;
+      left: 3px;
+      right: 3px;
+      bottom: 2px;
+      height: 3px;
+      background: #111;
+      border-radius: 1px;
+    }
+    .cell.selected::before {
+      content: "";
+      position: absolute;
+      left: 3px;
+      right: 3px;
+      top: 2px;
+      height: 2px;
+      background: #333;
+      opacity: 0.85;
+    }
+    .cell .mark-x {
+      display: none;
+      position: absolute;
+      left: 50%;
+      top: 58%;
+      width: 16px;
+      height: 16px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+    .cell .mark-x::before,
+    .cell .mark-x::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 0;
+      width: 2px;
+      height: 100%;
+      background: #cc0000;
+      border-radius: 1px;
+    }
+    .cell .mark-x::before { transform: translateX(-50%) rotate(45deg); }
+    .cell .mark-x::after { transform: translateX(-50%) rotate(-45deg); }
+    .cell.marked .mark-x {
+      display: block;
+    }
+    .meta {
+      margin-top: 52px;
+      font-size: 15px;
+      color: #333;
+      font-weight: 400;
+    }
+    .controls {
+      margin-top: 16px;
+    }
+    .btn-check {
+      min-width: 72px;
+      height: 34px;
+      padding: 0 16px;
+      border: 1.5px solid #666;
+      border-radius: 10px;
+      background: #fff;
+      color: #222;
+      font-size: 15px;
+      font-weight: 500;
+      cursor: pointer;
+      box-shadow: 0 1px 0 rgba(0,0,0,0.06);
+    }
+    .btn-check:hover {
+      background: #fafafa;
+    }
+    .btn-check:active,
+    .btn-check.pressed {
+      background: #eeeeee;
+      box-shadow: inset 0 1px 2px rgba(0,0,0,0.12);
+      transform: translateY(1px);
+    }
+    .status {
+      margin-top: 14px;
+      min-height: 22px;
+      font-size: 15px;
+      color: #333;
+      text-align: center;
+    }
+    .status.win { color: #0a7a2f; font-weight: 600; }
+    .status.fail { color: #a33; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <h1 class="title">Sudoku</h1>
+    <div class="board-wrap">
+      <div class="board" id="board" aria-label="Sudoku board"></div>
+    </div>
+    <div class="meta" id="puzzleLabel">Puzzle: 1</div>
+    <div class="controls">
+      <button type="button" class="btn-check" id="checkBtn">Check</button>
+    </div>
+    <div class="status" id="status"></div>
+  </div>
+
+  <script>
+    (function () {
+      const ROWS = 5;
+      const COLS = 5;
+      // Initial layout from observation (Puzzle 1). null = empty.
+      const INITIAL = [
+        [1, null, 0, 0, 0],
+        [null, 2, 1, 1, null],
+        [1, 1, null, 1, 2],
+        [2, 1, null, 0, 2],
+        [1, null, null, 3, null],
+      ];
+
+      /** @type {{value: number|null, given: boolean, marked: boolean}[][]} */
+      let grid = [];
+      let selected = null; // {r,c} or null
+      let won = false;
+      let checked = false;
+      let checkMessage = '';
+
+      const boardEl = document.getElementById('board');
+      const statusEl = document.getElementById('status');
+      const checkBtn = document.getElementById('checkBtn');
+
+      function cloneInitial() {
+        return INITIAL.map((row) =>
+          row.map((v) => ({
+            value: v,
+            given: v !== null,
+            marked: false,
+          }))
+        );
+      }
+
+      function cellKey(r, c) {
+        return r + ',' + c;
+      }
+
+      function isSelected(r, c) {
+        return selected && selected.r === r && selected.c === c;
+      }
+
+      function render() {
+        boardEl.innerHTML = '';
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            const cell = grid[r][c];
+            const el = document.createElement('div');
+            el.className = 'cell';
+            el.dataset.row = String(r);
+            el.dataset.col = String(c);
+            el.dataset.given = cell.given ? '1' : '0';
+            el.dataset.marked = cell.marked ? '1' : '0';
+            el.dataset.value = cell.value === null ? '' : String(cell.value);
+            if (cell.given) el.classList.add('given');
+            else if (cell.value !== null) el.classList.add('user');
+            if (cell.marked) el.classList.add('marked');
+            if (isSelected(r, c)) el.classList.add('selected');
+
+            const val = document.createElement('span');
+            val.className = 'value';
+            val.textContent = cell.value === null ? '' : String(cell.value);
+            el.appendChild(val);
+
+            const mx = document.createElement('span');
+            mx.className = 'mark-x';
+            el.appendChild(mx);
+
+            el.addEventListener('click', (e) => onLeftClick(r, c, e));
+            el.addEventListener('contextmenu', (e) => onRightClick(r, c, e));
+            boardEl.appendChild(el);
+          }
+        }
+
+        if (won) {
+          statusEl.textContent = checkMessage || 'Correct!';
+          statusEl.className = 'status win';
+        } else if (checked && checkMessage) {
+          statusEl.textContent = checkMessage;
+          statusEl.className = 'status fail';
+        } else {
+          statusEl.textContent = '';
+          statusEl.className = 'status';
+        }
+        syncState();
+      }
+
+      function onLeftClick(r, c, e) {
+        e.preventDefault();
+        if (won) return;
+        const cell = grid[r][c];
+        // Clear mark when selecting a marked empty / any cell via left click
+        if (cell.marked) {
+          cell.marked = false;
+        }
+        if (isSelected(r, c)) {
+          selected = null;
+        } else {
+          selected = { r, c };
+        }
+        checked = false;
+        checkMessage = '';
+        render();
+      }
+
+      function onRightClick(r, c, e) {
+        e.preventDefault();
+        if (won) return;
+        const cell = grid[r][c];
+        cell.marked = !cell.marked;
+        // Right-click focus behavior: marking tends to leave selection off the cell
+        if (isSelected(r, c) && cell.marked) {
+          selected = null;
+        }
+        checked = false;
+        checkMessage = '';
+        render();
+      }
+
+      function setUserValue(r, c, val) {
+        const cell = grid[r][c];
+        if (cell.given) return false;
+        cell.value = val;
+        cell.marked = false;
+        return true;
+      }
+
+      function onKeyDown(e) {
+        if (won) return;
+        if (!selected) return;
+        const { r, c } = selected;
+        const cell = grid[r][c];
+
+        let key = e.key;
+        if (key === 'Backspace' || key === 'Delete') {
+          e.preventDefault();
+          if (!cell.given) {
+            cell.value = null;
+            cell.marked = false;
+            checked = false;
+            checkMessage = '';
+            render();
+          }
+          return;
+        }
+
+        // Digits 0-4 (5x5 sudoku / observed glyphs 0-3, allow 4 for completeness)
+        let digit = null;
+        if (/^[0-4]$/.test(key)) digit = parseInt(key, 10);
+        else if (e.code && /^Digit[0-4]$/.test(e.code)) digit = parseInt(e.code.slice(5), 10);
+        else if (e.code && /^Numpad[0-4]$/.test(e.code)) digit = parseInt(e.code.slice(6), 10);
+
+        if (digit !== null) {
+          e.preventDefault();
+          if (!cell.given) {
+            setUserValue(r, c, digit);
+            checked = false;
+            checkMessage = '';
+            render();
+          }
+          return;
+        }
+
+        // Arrow navigation between cells
+        let nr = r, nc = c;
+        if (key === 'ArrowUp') nr = Math.max(0, r - 1);
+        else if (key === 'ArrowDown') nr = Math.min(ROWS - 1, r + 1);
+        else if (key === 'ArrowLeft') nc = Math.max(0, c - 1);
+        else if (key === 'ArrowRight') nc = Math.min(COLS - 1, c + 1);
+        else return;
+        e.preventDefault();
+        selected = { r: nr, c: nc };
+        render();
+      }
+
+      function rowsValid(values) {
+        for (let r = 0; r < ROWS; r++) {
+          const seen = new Set();
+          for (let c = 0; c < COLS; c++) {
+            const v = values[r][c];
+            if (v === null) return false;
+            if (seen.has(v)) return false;
+            seen.add(v);
+          }
+        }
+        return true;
+      }
+
+      function colsValid(values) {
+        for (let c = 0; c < COLS; c++) {
+          const seen = new Set();
+          for (let r = 0; r < ROWS; r++) {
+            const v = values[r][c];
+            if (v === null) return false;
+            if (seen.has(v)) return false;
+            seen.add(v);
+          }
+        }
+        return true;
+      }
+
+      function currentValues() {
+        return grid.map((row) => row.map((cell) => cell.value));
+      }
+
+      function doCheck() {
+        // Observed: Check only shows press feedback when puzzle not completed.
+        // Full win/fail copy was never confirmed on the original, so do not invent it.
+        checkBtn.classList.add('pressed');
+        setTimeout(() => checkBtn.classList.remove('pressed'), 120);
+
+        const values = currentValues();
+        const full = values.every((row) => row.every((v) => v !== null));
+        checked = true;
+        // Keep an internal completeness flag only; no unobserved banner text.
+        won = false;
+        checkMessage = '';
+        // Optional internal hint for state consumers: whether rows/cols are unique if full
+        window.__LAST_CHECK__ = {
+          full,
+          rowsUnique: full ? rowsValid(values) : false,
+          colsUnique: full ? colsValid(values) : false,
+        };
+        render();
+      }
+
+      function syncState() {
+        const cells = [];
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            const cell = grid[r][c];
+            cells.push({
+              row: r,
+              col: c,
+              value: cell.value,
+              given: cell.given,
+              marked: cell.marked,
+              selected: !!(selected && selected.r === r && selected.c === c),
+            });
+          }
+        }
+        window.__GAME_STATE__ = {
+          rows: ROWS,
+          cols: COLS,
+          puzzle: 1,
+          title: 'Sudoku',
+          board: grid.map((row) => row.map((c) => c.value)),
+          given: grid.map((row) => row.map((c) => c.given)),
+          marked: grid.map((row) => row.map((c) => c.marked)),
+          cells,
+          selected: selected ? { row: selected.r, col: selected.c } : null,
+          won,
+          checked,
+          message: checkMessage,
+        };
+      }
+
+      function init() {
+        grid = cloneInitial();
+        selected = null;
+        won = false;
+        checked = false;
+        checkMessage = '';
+        render();
+      }
+
+      checkBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        doCheck();
+      });
+      checkBtn.addEventListener('mousedown', () => checkBtn.classList.add('pressed'));
+      checkBtn.addEventListener('mouseup', () => checkBtn.classList.remove('pressed'));
+      checkBtn.addEventListener('mouseleave', () => checkBtn.classList.remove('pressed'));
+
+      document.addEventListener('keydown', onKeyDown);
+
+      // Click outside board clears selection
+      document.addEventListener('click', (e) => {
+        if (!(e.target instanceof Element)) return;
+        if (e.target.closest('.cell') || e.target.closest('.btn-check')) return;
+        if (selected) {
+          selected = null;
+          render();
+        }
+      });
+
+      // Prevent default context menu on board
+      boardEl.addEventListener('contextmenu', (e) => e.preventDefault());
+
+      init();
+    })();
+  </script>
+</body>
+</html>

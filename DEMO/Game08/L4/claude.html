@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_4</title>
+<style>
+  :root{
+    --bg:#0e1420; --panel:#16202f; --board:#0a0f18; --cell:#0a0f18;
+    --pipe:#38bdf8; --amber:#f59e0b; --red:#ef4444; --green:#22c55e;
+    --bolt:#ffc927; --muted:#93a3b8; --title:#76abdf; --btn:#1f2c3f;
+    --cs:83px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;align-items:flex-start;justify-content:center;
+    padding-top:22px;color:#e5edf7;
+  }
+  .wrap{display:flex;flex-direction:column;align-items:center;}
+  .title{
+    display:inline-block;margin-bottom:14px;
+    background:#182234;color:var(--title);
+    font-weight:700;font-size:13px;letter-spacing:.5px;
+    padding:4px 12px;border-radius:8px;
+  }
+  .panel{
+    background:var(--panel);border-radius:16px;padding:18px;
+    box-shadow:0 1px 0 rgba(255,255,255,.03) inset;
+  }
+  .header{
+    display:flex;align-items:center;gap:14px;
+    padding:6px 8px 16px 8px;
+  }
+  #reset{
+    background:var(--btn);color:#cbd5e1;border:none;
+    padding:8px 16px;border-radius:8px;font-size:14px;cursor:pointer;
+    font-family:inherit;
+  }
+  #reset:hover{background:#26374f;}
+  #status{color:var(--muted);font-size:14px;white-space:nowrap;}
+  #status .msg{color:#e2b04a;}
+  .board{
+    position:relative;
+    width:calc(var(--cs) * 6);height:calc(var(--cs) * 6);
+    background:var(--board);border-radius:4px;
+  }
+  .cell{
+    position:absolute;width:var(--cs);height:var(--cs);
+    cursor:pointer;
+  }
+  .cell:hover{background:rgba(255,255,255,.018);}
+  .cell.locked, .cell.gate{cursor:default;}
+  .cell svg{position:absolute;inset:0;width:100%;height:100%;display:block;}
+  /* group borders drawn via pseudo overlays */
+  .brd{position:absolute;pointer-events:none;border-radius:12px;}
+  .glabel{
+    position:absolute;top:3px;right:6px;font-size:12px;color:#fff;
+    pointer-events:none;font-weight:500;
+  }
+  .bolt{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:22px;height:22px;pointer-events:none;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="title">Game8_4</div>
+  <div class="panel">
+    <div class="header">
+      <button id="reset">重置</button>
+      <div id="status"></div>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+</div>
+<script>
+/* ---- direction bits: N=1 E=2 S=4 W=8 ---- */
+const N=1,E=2,S=4,W=8;
+const DIRS=[[N,'N'],[E,'E'],[S,'S'],[W,'W']];
+const CS=83;
+
+/* initial masks (row-major), 0-based (0,0) top-left */
+const INITIAL=[
+  [4,2,13,10,8,1],
+  [4,2,6,8,8,6],
+  [12,13,6,14,12,2],
+  [1,4,10,12,12,5],
+  [3,11,15,8,1,1],
+  [8,6,9,8,14,8],
+];
+const LOCKED=new Set(['0,1','1,3','2,2','2,3','2,4','4,3']);
+const GATES=[[1,2],[5,1]];
+const GATESET=new Set(GATES.map(g=>g[0]+','+g[1]));
+const SOURCE=[4,0];
+
+/* rotate mask 90 deg clockwise: N->E->S->W->N  */
+function rotCW(m){ return ((m<<1)|(m>>3)) & 15; }
+function popcount(m){ let c=0; while(m){c+=m&1;m>>=1;} return c; }
+
+/* game state */
+let mask=[]; // current masks
+let message='';
+function resetState(){
+  mask = INITIAL.map(r=>r.slice());
+  message='';
+}
+
+/* gate open iff source arms point E+S (6) or N+W (9) */
+function gateOpen(){
+  const sm = mask[SOURCE[0]][SOURCE[1]];
+  return sm===(E|S) || sm===(N|W);
+}
+
+/* matched arm-endpoints count (both sides counted) */
+function matchedCount(){
+  let t=0;
+  for(let r=0;r<6;r++)for(let c=0;c<6;c++){
+    const m=mask[r][c];
+    if((m&N)&&r>0&&(mask[r-1][c]&S)) t++;
+    if((m&S)&&r<5&&(mask[r+1][c]&N)) t++;
+    if((m&E)&&c<5&&(mask[r][c+1]&W)) t++;
+    if((m&W)&&c>0&&(mask[r][c-1]&E)) t++;
+  }
+  return t;
+}
+const TOTAL=(function(){let t=0;for(const r of INITIAL)for(const m of r)t+=popcount(m);return t;})(); // 62
+
+/* ---- rendering ---- */
+const board=document.getElementById('board');
+const statusEl=document.getElementById('status');
+
+function armPath(m,withBolt){
+  // returns SVG string of pipe arms + node for a mask, in 83x83
+  const cx=CS/2, cy=CS/2, wdt=13;
+  const ends={N:[cx,0],E:[CS,cy],S:[cx,CS],W:[0,cy]};
+  let paths='';
+  for(const [bit,name] of DIRS){
+    if(m&bit){
+      const [ex,ey]=ends[name];
+      paths+=`<line x1="${cx}" y1="${cy}" x2="${ex}" y2="${ey}" stroke="var(--pipe)" stroke-width="${wdt}" stroke-linecap="round"/>`;
+    }
+  }
+  // dead-end knob at center
+  if(popcount(m)===1){
+    paths+=`<circle cx="${cx}" cy="${cy}" r="${wdt-1}" fill="var(--pipe)"/>`;
+  }
+  if(withBolt){
+    paths+=`<g transform="translate(28.8,28.3) scale(1.1)"><path d="M13 2L4.5 13.5H11L10 22l8.5-11.5H12L13 2z" fill="var(--bolt)"/></g>`;
+  }
+  return `<svg viewBox="0 0 ${CS} ${CS}">${paths}</svg>`;
+}
+
+function buildCells(){
+  board.innerHTML='';
+  for(let r=0;r<6;r++)for(let c=0;c<6;c++){
+    const key=r+','+c;
+    const cell=document.createElement('div');
+    cell.className='cell';
+    cell.style.left=(c*CS)+'px';
+    cell.style.top=(r*CS)+'px';
+    cell.dataset.row=r; cell.dataset.col=c;
+    if(LOCKED.has(key)) cell.classList.add('locked');
+    if(GATESET.has(key)) cell.classList.add('gate');
+    if(r===SOURCE[0]&&c===SOURCE[1]) cell.classList.add('source');
+    cell.addEventListener('click',()=>onClick(r,c));
+    board.appendChild(cell);
+  }
+  drawBorders();
+}
+
+/* draw merged rounded borders for locked group + gate cells */
+let borderLayer=[];
+function drawBorders(){
+  borderLayer.forEach(e=>e.remove()); borderLayer=[];
+  function edge(key){ // does neighbor share same border-type
+    return false;
+  }
+  // locked: draw border on each cell edge not shared with another locked cell (merged look)
+  function drawGroup(set,color,cls){
+    for(const key of set){
+      const [r,c]=key.split(',').map(Number);
+      const div=document.createElement('div');
+      div.className='brd '+cls;
+      div.style.left=(c*CS)+'px'; div.style.top=(r*CS)+'px';
+      div.style.width=CS+'px'; div.style.height=CS+'px';
+      const t=set.has((r-1)+','+c), b=set.has((r+1)+','+c),
+            l=set.has(r+','+(c-1)), ri=set.has(r+','+(c+1));
+      div.style.borderTop=t?'none':`2px solid ${color}`;
+      div.style.borderBottom=b?'none':`2px solid ${color}`;
+      div.style.borderLeft=l?'none':`2px solid ${color}`;
+      div.style.borderRight=ri?'none':`2px solid ${color}`;
+      // soften inner corners: only round outer corners
+      div.style.borderRadius='12px';
+      board.appendChild(div);
+      borderLayer.push(div);
+    }
+  }
+  drawGroup(LOCKED,'var(--amber)','brd-lock');
+  const open=gateOpen();
+  const gcolor=open?'var(--green)':'var(--red)';
+  drawGroup(GATESET,gcolor,'brd-gate');
+}
+
+function renderCell(r,c){
+  const idx=r*6+c;
+  const cell=board.children[idx];
+  const key=r+','+c;
+  const m=mask[r][c];
+  const isSrc=(r===SOURCE[0]&&c===SOURCE[1]);
+  // pipe svg (+bolt for source)
+  let inner=armPath(m,isSrc);
+  // source bg
+  if(isSrc){
+    cell.style.background='#262618';
+  } else {
+    cell.style.background='';
+  }
+  // gate label
+  if(GATESET.has(key)){
+    inner+=`<span class="glabel">${gateOpen()?'开':'关'}</span>`;
+  }
+  cell.innerHTML=inner;
+  // expose per-cell state
+  cell.dataset.mask=m;
+  cell.dataset.dirs=DIRS.filter(([b])=>m&b).map(([,n])=>n).join('')||'';
+  cell.dataset.locked=LOCKED.has(key)?'1':'0';
+  cell.dataset.gate=GATESET.has(key)?'1':'0';
+  cell.dataset.source=(r===SOURCE[0]&&c===SOURCE[1])?'1':'0';
+}
+
+function renderAll(){
+  for(let r=0;r<6;r++)for(let c=0;c<6;c++) renderCell(r,c);
+  drawBorders();
+  renderStatus();
+  updateGameState();
+}
+
+function renderStatus(){
+  const x=matchedCount();
+  const gate=gateOpen()?'闸门开启':'闸门关闭';
+  const msg=message?`<span class="msg">${message}</span> · `:'';
+  statusEl.innerHTML=`${msg}${x}/${TOTAL} · ${gate} · Playing`;
+}
+
+function onClick(r,c){
+  const key=r+','+c;
+  if(LOCKED.has(key)){ message='锁定格不可旋转'; renderStatus(); updateGameState(); return; }
+  if(GATESET.has(key)){ message=gateOpen()?'':'闸门关闭'; renderStatus(); updateGameState(); return; }
+  // rotatable (including source)
+  mask[r][c]=rotCW(mask[r][c]);
+  message='';
+  renderAll();
+}
+
+document.getElementById('reset').addEventListener('click',()=>{
+  resetState();
+  renderAll();
+});
+
+/* expose machine-readable state */
+function updateGameState(){
+  const cells=[];
+  for(let r=0;r<6;r++)for(let c=0;c<6;c++){
+    const key=r+','+c;
+    const m=mask[r][c];
+    const dirs=DIRS.filter(([b])=>m&b).map(([,n])=>n);
+    let type;
+    const pc=popcount(m);
+    if(pc===1)type='deadend'; else if(pc===4)type='cross';
+    else if(pc===3)type='tee';
+    else type=(dirs.includes('N')&&dirs.includes('S'))||(dirs.includes('E')&&dirs.includes('W'))?'straight':'elbow';
+    cells.push({row:r,col:c,dirs,mask:m,type,
+      locked:LOCKED.has(key),gate:GATESET.has(key),
+      source:(r===SOURCE[0]&&c===SOURCE[1])});
+  }
+  window.__GAME_STATE__={
+    rows:6, cols:6, cellSize:CS,
+    cells,
+    source:{row:SOURCE[0],col:SOURCE[1],dirs:DIRS.filter(([b])=>mask[SOURCE[0]][SOURCE[1]]&b).map(([,n])=>n)},
+    gates:GATES.map(([r,c])=>({row:r,col:c})),
+    locked:[...LOCKED].map(k=>{const[r,c]=k.split(',').map(Number);return{row:r,col:c};}),
+    matched:matchedCount(),
+    total:TOTAL,
+    gateOpen:gateOpen(),
+    status:'Playing',
+    message
+  };
+}
+
+/* init */
+resetState();
+buildCells();
+renderAll();
+</script>
+</body>
+</html>

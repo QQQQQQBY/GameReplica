@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game 15</title>
+<style>
+  :root{
+    --bg:#eef2f6;
+    --ink:#1f2937;
+    --muted:#667085;
+    --line:#cbd5e1;
+    --tube:#fdfdfe;
+    --rim:#94a3b8;
+    --button:#243b53;
+    --red:#c0392b;
+    --blue:#2f6db3;
+    --yellow:#c8912a;
+    --purple:#7d4fa0;
+    --green:#1e8a5f;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink)}
+  #game{position:relative;width:1280px;height:720px;margin:0 auto;background:var(--bg)}
+  .title{position:absolute;left:214px;top:195px;font-size:46px;line-height:1;font-weight:800;letter-spacing:-1.7px;color:var(--ink)}
+  .reset{position:absolute;left:987px;top:195px;width:79px;height:41px;border:0;border-radius:12px;background:var(--button);color:white;font-size:14px;font-weight:800;letter-spacing:.1px;box-shadow:0 1px 0 rgba(0,0,0,.04);cursor:pointer}
+  .board{position:absolute;left:299px;top:293px;width:488px;height:202px;display:flex;gap:16px;align-items:flex-start}
+  .tube{position:relative;width:56px;height:202px;border:2px solid var(--rim);border-top:0;border-radius:0 0 24px 24px;background:var(--tube);cursor:pointer;transition:transform .05s linear,filter .05s linear;box-shadow:inset 0 -1px 0 rgba(148,163,184,.35)}
+  .tube::before,.tube::after{content:"";position:absolute;top:0;width:2px;height:201px;background:var(--rim)}
+  .tube::before{left:-2px}.tube::after{right:-2px}
+  .tube:hover{transform:translateY(-3px);filter:brightness(1.01)}
+  .tube.selected{transform:translateY(-7px);filter:drop-shadow(0 5px 0 rgba(203,213,225,.85))}
+  .tube.locked{cursor:pointer}
+  .ball{position:absolute;left:9px;width:38px;height:36px;border-radius:50%;box-shadow:inset 0 5px 0 rgba(255,255,255,.12), inset 0 -4px 0 rgba(0,0,0,.13)}
+  .ball.empty{display:none}
+  .ball.red{background:var(--red)}
+  .ball.blue{background:var(--blue)}
+  .ball.yellow{background:var(--yellow)}
+  .ball.purple{background:var(--purple)}
+  .ball.green{background:var(--green)}
+  .slot-0{top:16px}.slot-1{top:62px}.slot-2{top:108px}.slot-3{top:154px}
+  .side-line{position:absolute;left:896px;top:254px;width:1px;height:146px;background:#cbd5e1}
+  .stats{position:absolute;left:915px;top:252px;width:150px;color:var(--ink)}
+  .label{font-size:14px;line-height:1;font-weight:800;letter-spacing:.9px;text-transform:uppercase;color:#1f2937;margin:0 0 14px}
+  .big{font-size:28px;line-height:1;font-weight:800;letter-spacing:-.6px;color:#1f2937;margin:0 0 16px}
+  .small{font-size:14px;line-height:1;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:#667085;margin:0 0 13px}
+  .moves{font-size:24px;line-height:1;font-weight:800;color:#1f2937;margin:0}
+  .message{position:absolute;left:300px;top:526px;width:488px;text-align:center;font-size:18px;font-weight:800;color:#1e8a5f;opacity:0}
+  .message.show{opacity:1}
+</style>
+</head>
+<body>
+<main id="game" aria-label="Game 15 ball sorting puzzle">
+  <div class="title">Game 15</div>
+  <button class="reset" id="resetBtn" type="button">Reset</button>
+  <section class="board" id="board" aria-label="Tubes"></section>
+  <div class="side-line"></div>
+  <aside class="stats" aria-label="Stats">
+    <p class="label">Level</p>
+    <p class="big">4</p>
+    <p class="small">Moves</p>
+    <p class="moves" id="movesText">0</p>
+  </aside>
+  <div class="message" id="message">Complete!</div>
+</main>
+<script>
+(() => {
+  const CAPACITY = 4;
+  const initialTopToBottom = [
+    ['red','purple','purple','blue'],
+    ['red','green','green','yellow'],
+    ['blue','green','yellow','purple'],
+    ['red','green','red','blue'],
+    ['yellow','yellow','blue','purple'],
+    [],
+    []
+  ];
+  const tubeCount = 7;
+  const lockedReceivers = new Set([6]);
+  const board = document.getElementById('board');
+  const movesText = document.getElementById('movesText');
+  const message = document.getElementById('message');
+  const state = {
+    rows: CAPACITY,
+    cols: tubeCount,
+    tubes: [],
+    selectedTube: null,
+    moves: 0,
+    won: false,
+    lockedTubes: [6]
+  };
+  window.__GAME_STATE__ = state;
+
+  function cloneInitial(){
+    return initialTopToBottom.map(t => t.slice());
+  }
+
+  function ballsFromSlots(slots, col){
+    return slots.map((color, row) => color ? ({ row, col, color }) : null).filter(Boolean);
+  }
+
+  function resetState(){
+    state.tubes = cloneInitial().map((colors, col) => {
+      const slots = Array(CAPACITY).fill(null);
+      colors.forEach((color, row) => { slots[row] = color; });
+      return {
+        col,
+        capacity: CAPACITY,
+        lockedAsReceiver: lockedReceivers.has(col),
+        slots,
+        balls: ballsFromSlots(slots, col)
+      };
+    });
+    state.selectedTube = null;
+    state.moves = 0;
+    state.won = false;
+    render();
+  }
+
+  function topIndex(tube){
+    return tube.slots.findIndex(Boolean);
+  }
+
+  function topBall(tube){
+    const index = topIndex(tube);
+    return index >= 0 ? { row:index, col:tube.col, color:tube.slots[index] } : null;
+  }
+
+  function ballCount(tube){
+    return tube.slots.filter(Boolean).length;
+  }
+
+  function canReceive(sourceIndex, targetIndex){
+    if (sourceIndex === targetIndex) return false;
+    const source = state.tubes[sourceIndex];
+    const target = state.tubes[targetIndex];
+    if (!source || !target || ballCount(source) === 0) return false;
+    if (target.lockedAsReceiver) return false;
+    if (ballCount(target) >= CAPACITY) return false;
+    const moving = topBall(source);
+    const targetTop = topBall(target);
+    return !targetTop || targetTop.color === moving.color;
+  }
+
+  function landingIndex(tube){
+    const top = topIndex(tube);
+    return top === -1 ? CAPACITY - 1 : top - 1;
+  }
+
+  function updateRows(){
+    state.tubes.forEach((tube, col) => {
+      tube.balls = ballsFromSlots(tube.slots, col);
+    });
+  }
+
+  function checkWin(){
+    return state.tubes.every(tube => {
+      const colors = tube.slots.filter(Boolean);
+      if (colors.length === 0) return true;
+      if (colors.length !== CAPACITY) return false;
+      return colors.every(color => color === colors[0]);
+    });
+  }
+
+  function selectTube(index){
+    if (state.won) return;
+    if (state.selectedTube === null){
+      state.selectedTube = index;
+      render();
+      return;
+    }
+    const source = state.selectedTube;
+    if (canReceive(source, index)){
+      const sourceTube = state.tubes[source];
+      const targetTube = state.tubes[index];
+      const fromRow = topIndex(sourceTube);
+      const toRow = landingIndex(targetTube);
+      const color = sourceTube.slots[fromRow];
+      sourceTube.slots[fromRow] = null;
+      targetTube.slots[toRow] = color;
+      state.moves += 1;
+      state.selectedTube = null;
+      updateRows();
+      state.won = checkWin();
+      render();
+      return;
+    }
+    state.selectedTube = index;
+    render();
+  }
+
+  function render(){
+    board.innerHTML = '';
+    state.tubes.forEach((tube, col) => {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'tube' + (state.selectedTube === col ? ' selected' : '') + (tube.lockedAsReceiver ? ' locked' : '');
+      el.dataset.col = String(col);
+      el.dataset.lockedReceiver = String(tube.lockedAsReceiver);
+      el.dataset.selected = String(state.selectedTube === col);
+      el.dataset.count = String(tube.balls.length);
+      el.setAttribute('aria-label', `tube ${col + 1}`);
+      el.addEventListener('click', () => selectTube(col));
+
+      const slots = tube.slots.slice();
+      for (let row = 0; row < CAPACITY; row++){
+        const ball = document.createElement('div');
+        const color = slots[row];
+        ball.className = `ball slot-${row}` + (color ? ` ${color}` : ' empty');
+        ball.dataset.row = String(row);
+        ball.dataset.col = String(col);
+        ball.dataset.color = color || '';
+        ball.dataset.empty = String(!color);
+        el.appendChild(ball);
+      }
+      board.appendChild(el);
+    });
+    movesText.textContent = String(state.moves);
+    message.classList.toggle('show', state.won);
+    updateRows();
+  }
+
+  document.getElementById('resetBtn').addEventListener('click', resetState);
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') { state.selectedTube = null; render(); }
+    if (ev.key === 'r' || ev.key === 'R') resetState();
+  });
+  resetState();
+})();
+</script>
+</body>
+</html>

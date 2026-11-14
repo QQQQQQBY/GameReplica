@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game10_4</title>
+<style>
+  :root{
+    --bg:#f5f5f5; --card:#ffffff; --dot:#333333; --digit:#32323e;
+    --blue:#1a6fd0; --line:#111111; --grayx:#99aaaa; --redx:#cc0000;
+    --gold:#b8860b; --green:#0a7a2a; --gray:#888888; --tri-red:#cc0000;
+    --band:#fff5d7;
+  }
+  html,body{margin:0;padding:0;background:var(--bg);font-family:Arial,Helvetica,"Segoe UI",sans-serif;}
+  #wrap{max-width:900px;margin:0 auto;text-align:center;padding-top:12px;}
+  h1{font-size:26px;font-weight:bold;color:#000;margin:14px 0 18px;}
+  #card{display:inline-block;background:var(--card);border-radius:14px;
+        box-shadow:0 1px 4px rgba(0,0,0,.06);padding:28px;}
+  #board{position:relative;}
+  .cell{position:absolute;display:flex;align-items:center;justify-content:center;
+        box-sizing:border-box;}
+  .cell .num{font-size:20px;font-weight:bold;color:var(--digit);line-height:1;}
+  .band{position:absolute;background:var(--band);z-index:0;}
+  .dot{position:absolute;width:5px;height:5px;border-radius:50%;background:var(--dot);
+       transform:translate(-50%,-50%);z-index:3;}
+  .edge{position:absolute;z-index:4;cursor:pointer;}
+  .edge .vis{position:absolute;background:transparent;}
+  .edge.h{height:22px;transform:translateY(-11px);}
+  .edge.v{width:22px;transform:translateX(-11px);}
+  .edge.h .vis{left:6px;right:6px;top:9px;height:4px;border-radius:2px;}
+  .edge.v .vis{top:6px;bottom:6px;left:9px;width:4px;border-radius:2px;}
+  .edge.line .vis{background:var(--line);}
+  .edge.given-line .vis{background:var(--blue);}
+  .edge.h.given-line .vis{left:3px;right:3px;top:8.5px;height:5px;border-radius:2.5px;}
+  .edge.v.given-line .vis{top:3px;bottom:3px;left:8.5px;width:5px;border-radius:2.5px;}
+  .edge.given-line,.edge.given-x{cursor:not-allowed;}
+  .xmark{position:absolute;z-index:5;pointer-events:none;font-weight:bold;
+         transform:translate(-50%,-50%);line-height:1;}
+  .xmark.user{color:var(--redx);}
+  .xmark.given{color:var(--grayx);}
+  .star{width:28px;height:28px;display:block;}
+  .tri{width:0;height:0;border-left:9px solid transparent;border-right:9px solid transparent;
+       border-bottom:15px solid var(--gray);}
+  .cell.inside .num{}
+  #status{margin-top:18px;color:#666;font-size:17px;}
+  #status.win{color:var(--green);font-weight:bold;}
+  #counts{margin-top:8px;color:#444;font-size:15px;}
+  #counts .n{font-weight:bold;}
+  #resetBtn{margin-top:16px;padding:6px 16px;background:#fff;border:1px solid #ccc;
+            border-radius:6px;font-size:15px;cursor:pointer;color:#333;}
+  #resetBtn:hover{background:#f0f0f0;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <h1>Game10_4</h1>
+  <div id="card">
+    <div id="board"></div>
+  </div>
+  <div id="status">Playing</div>
+  <div id="counts">宝藏在环内 <span class="n" id="treasCount">0/3</span>&nbsp;&nbsp;&nbsp;&nbsp;禁区在环外 <span class="n" id="forbidCount">3/3</span></div>
+  <div><button id="resetBtn">重置</button></div>
+</div>
+<script>
+(function(){
+  "use strict";
+  var ROWS=9, COLS=9;           // cells
+  var NR=ROWS+1, NC=COLS+1;     // nodes
+  var GAP=40, OFF=20;           // node spacing / board padding offset
+
+  // ---- puzzle data (0-based row,col) ----
+  var CLUES={};
+  [[0,0,2],[0,1,3],[0,3,0],[0,5,1],[0,6,0],[0,8,0],
+   [1,0,3],[1,1,1],[1,3,0],[1,5,3],[1,8,1],
+   [2,1,2],[2,2,2],[2,3,0],[2,6,3],[2,7,2],
+   [3,2,2],[3,3,2],[3,4,2],[3,5,1],[3,6,1],[3,7,1],[3,8,2],
+   [4,0,1],[4,2,0],[4,3,1],[4,6,1],[4,7,3],
+   [5,2,0],[5,3,1],[5,4,0],[5,6,0],
+   [6,2,2],[6,6,2],[6,7,3],
+   [7,0,1],[7,2,3],[7,3,2],[7,4,2],[7,5,2],[7,6,1],
+   [8,0,0],[8,1,0],[8,4,3],[8,6,0]
+  ].forEach(function(t){CLUES[t[0]+","+t[1]]=t[2];});
+
+  var TREASURES=[[3,0],[5,1],[6,4]];
+  var FORBIDDEN=[[1,2],[6,1],[8,3]];
+
+  // given fixed edges. H edge id "H,r,c": node-row r (0..9), between col c and c+1 (c 0..8)
+  //                    V edge id "V,r,c": node-col c (0..9), between row r and r+1 (r 0..8)
+  var GIVEN_LINE={ "H,2,8":1, "H,6,7":1, "V,1,6":1, "V,4,0":1, "V,7,2":1 };
+  var GIVEN_X={ "H,1,1":1, "H,9,2":1, "H,3,8":1, "H,6,6":1, "V,4,6":1, "V,1,8":1, "V,7,9":1 };
+
+  // edge state: 0 empty, 1 line, 2 x. (given handled separately)
+  var edgeState={};
+
+  var board=document.getElementById("board");
+  var boardW=(NC-1)*GAP+2*OFF, boardH=(NR-1)*GAP+2*OFF;
+  board.style.width=boardW+"px";
+  board.style.height=boardH+"px";
+
+  function nx(c){return OFF+c*GAP;}
+  function ny(r){return OFF+r*GAP;}
+
+  var cellEls={}, edgeEls={}, xmarkEls={}, bandEls={};
+
+  // ---- build cell bands + cells ----
+  for(var r=0;r<ROWS;r++){
+    for(var c=0;c<COLS;c++){
+      var band=document.createElement("div");
+      band.className="band";
+      band.style.left=nx(c)+"px"; band.style.top=ny(r)+"px";
+      band.style.width=GAP+"px"; band.style.height=GAP+"px";
+      band.style.display="none";
+      band.setAttribute("data-band",r+","+c);
+      board.appendChild(band); bandEls[r+","+c]=band;
+
+      var cell=document.createElement("div");
+      cell.className="cell";
+      cell.style.left=nx(c)+"px"; cell.style.top=ny(r)+"px";
+      cell.style.width=GAP+"px"; cell.style.height=GAP+"px";
+      cell.setAttribute("data-cell",r+","+c);
+      var key=r+","+c;
+      if(CLUES.hasOwnProperty(key)){
+        var num=document.createElement("span");
+        num.className="num"; num.textContent=CLUES[key];
+        cell.appendChild(num);
+        cell.setAttribute("data-clue",CLUES[key]);
+      }
+      board.appendChild(cell); cellEls[key]=cell;
+    }
+  }
+  // treasures
+  TREASURES.forEach(function(t){
+    var cell=cellEls[t[0]+","+t[1]];
+    cell.setAttribute("data-treasure","1");
+    var s=document.createElement("div");
+    s.className="star";
+    s.innerHTML='<svg viewBox="0 0 24 24" width="28" height="28"><polygon points="12,1 15.09,7.86 22.5,8.5 17,13.4 18.9,21 12,17.1 5.1,21 7,13.4 1.5,8.5 8.91,7.86" fill="#b8860b"/></svg>';
+    cell.appendChild(s);
+  });
+  // forbidden
+  FORBIDDEN.forEach(function(f){
+    var cell=cellEls[f[0]+","+f[1]];
+    cell.setAttribute("data-forbidden","1");
+    var tri=document.createElement("div");
+    tri.className="tri";
+    cell.appendChild(tri);
+  });
+
+  // ---- dots ----
+  for(var r2=0;r2<NR;r2++){
+    for(var c2=0;c2<NC;c2++){
+      var d=document.createElement("div");
+      d.className="dot";
+      d.style.left=nx(c2)+"px"; d.style.top=ny(r2)+"px";
+      board.appendChild(d);
+    }
+  }
+
+  // ---- edges ----
+  function makeEdge(type,r,c){
+    var id=type+","+r+","+c;
+    var e=document.createElement("div");
+    e.className="edge "+(type==="H"?"h":"v");
+    var vis=document.createElement("div"); vis.className="vis"; e.appendChild(vis);
+    if(type==="H"){
+      e.style.left=nx(c)+"px"; e.style.top=ny(r)+"px";
+      e.style.width=GAP+"px";
+    }else{
+      e.style.left=nx(c)+"px"; e.style.top=ny(r)+"px";
+      e.style.height=GAP+"px";
+    }
+    e.setAttribute("data-edge",id);
+    if(GIVEN_LINE[id]){ e.classList.add("given-line"); }
+    if(GIVEN_X[id]){ e.classList.add("given-x"); }
+    e.addEventListener("click",function(ev){ ev.preventDefault(); onEdge(id,"left"); });
+    e.addEventListener("contextmenu",function(ev){ ev.preventDefault(); onEdge(id,"right"); });
+    board.appendChild(e);
+    edgeEls[id]=e;
+    // xmark element (for given-x and user-x)
+    var xm=document.createElement("div");
+    xm.className="xmark";
+    xm.textContent="\u2715";
+    var mx,my;
+    if(type==="H"){ mx=nx(c)+GAP/2; my=ny(r); }
+    else { mx=nx(c); my=ny(r)+GAP/2; }
+    xm.style.left=mx+"px"; xm.style.top=my+"px"; xm.style.fontSize="18px";
+    xm.style.display="none";
+    board.appendChild(xm); xmarkEls[id]=xm;
+    if(GIVEN_X[id]){ xm.classList.add("given"); xm.style.display="block"; }
+  }
+  for(var hr=0;hr<NR;hr++){ for(var hc=0;hc<COLS;hc++){ makeEdge("H",hr,hc); } }
+  for(var vr=0;vr<ROWS;vr++){ for(var vc=0;vc<NC;vc++){ makeEdge("V",vr,vc); } }
+
+  // ---- edge interaction ----
+  function isGiven(id){ return GIVEN_LINE[id]||GIVEN_X[id]; }
+  function onEdge(id,btn){
+    if(isGiven(id)) return;           // fixed edges can't change
+    var s=edgeState[id]||0;
+    if(btn==="left"){
+      edgeState[id]=(s===1)?0:1;      // toggle line; overrides x
+    }else{
+      edgeState[id]=(s===2)?0:2;      // toggle x; overrides line
+    }
+    render();
+  }
+
+  // ---- geometry helpers ----
+  // an edge is "on" (a line) if given line OR state==1
+  function edgeOn(type,r,c){
+    var id=type+","+r+","+c;
+    if(GIVEN_LINE[id]) return true;
+    return edgeState[id]===1;
+  }
+  // inside test: ray to the left counting vertical edges crossed at cell (r,c)
+  function insideCell(r,c){
+    var cnt=0;
+    for(var cc=0;cc<=c;cc++){
+      if(edgeOn("V",r,cc)) cnt++;
+    }
+    return (cnt%2)===1;
+  }
+
+  // ---- single-loop validity ----
+  function validLoop(){
+    // collect all "on" edges (lines), including given lines
+    var on=[];
+    var deg={};
+    function node(r,c){return r+"_"+c;}
+    function add(a,b){
+      deg[a]=(deg[a]||0)+1; deg[b]=(deg[b]||0)+1;
+    }
+    // adjacency
+    var adj={};
+    function link(a,b){ (adj[a]=adj[a]||[]).push(b); (adj[b]=adj[b]||[]).push(a); }
+    var hasEdge=false;
+    for(var r=0;r<NR;r++) for(var c=0;c<COLS;c++){
+      if(edgeOn("H",r,c)){ hasEdge=true; var a=node(r,c),b=node(r,c+1); add(a,b); link(a,b); on.push(1);}
+    }
+    for(var r2=0;r2<ROWS;r2++) for(var c2=0;c2<NC;c2++){
+      if(edgeOn("V",r2,c2)){ hasEdge=true; var a2=node(r2,c2),b2=node(r2+1,c2); add(a2,b2); link(a2,b2); on.push(1);}
+    }
+    if(!hasEdge) return false;
+    // every node with edges must have degree exactly 2
+    var nodesWith=Object.keys(deg);
+    for(var i=0;i<nodesWith.length;i++){ if(deg[nodesWith[i]]!==2) return false; }
+    // must be a single connected component
+    var start=nodesWith[0];
+    var seen={}; var stack=[start]; seen[start]=1; var cntSeen=1;
+    while(stack.length){
+      var cur=stack.pop();
+      var nb=adj[cur]||[];
+      for(var k=0;k<nb.length;k++){ if(!seen[nb[k]]){ seen[nb[k]]=1; cntSeen++; stack.push(nb[k]); } }
+    }
+    return cntSeen===nodesWith.length;
+  }
+
+  // ---- render + state ----
+  var GS={
+    rows:ROWS, cols:COLS,
+    clues:[], treasures:[], forbidden:[],
+    edges:{lines:[], xmarks:[]},
+    givenLines:Object.keys(GIVEN_LINE),
+    givenXmarks:Object.keys(GIVEN_X),
+    inside:[], treasuresInside:0, forbiddenOutside:0,
+    validLoop:false, won:false, status:"Playing"
+  };
+  // static parts of state
+  for(var kk in CLUES){ var p=kk.split(","); GS.clues.push({row:+p[0],col:+p[1],value:CLUES[kk]}); }
+  TREASURES.forEach(function(t){GS.treasures.push({row:t[0],col:t[1]});});
+  FORBIDDEN.forEach(function(f){GS.forbidden.push({row:f[0],col:f[1]});});
+
+  function render(){
+    // edges visuals
+    var lines=[], xmarks=[];
+    for(var id in edgeEls){
+      var e=edgeEls[id]; var st=edgeState[id]||0;
+      e.classList.remove("line");
+      var isGivenLine=!!GIVEN_LINE[id], isGivenX=!!GIVEN_X[id];
+      // line class for user lines
+      if(!isGivenLine && !isGivenX && st===1){ e.classList.add("line"); }
+      // xmark
+      var xm=xmarkEls[id];
+      if(isGivenX){ xm.className="xmark given"; xm.style.display="block"; }
+      else if(st===2){ xm.className="xmark user"; xm.style.display="block"; }
+      else { xm.style.display="none"; }
+      if(isGivenLine || st===1) lines.push(id);
+      if(isGivenX || st===2) xmarks.push(id);
+    }
+    // inside cells / bands / markers / counts
+    var insideList=[]; var treasIn=0; var forbOut=0;
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var ins=insideCell(r,c);
+        var key=r+","+c;
+        var cell=cellEls[key], band=bandEls[key];
+        if(ins){ band.style.display="block"; cell.classList.add("inside"); insideList.push({row:r,col:c}); }
+        else { band.style.display="none"; cell.classList.remove("inside"); }
+      }
+    }
+    // treasures color
+    TREASURES.forEach(function(t){
+      var cell=cellEls[t[0]+","+t[1]];
+      var poly=cell.querySelector("svg polygon");
+      var ins=insideCell(t[0],t[1]);
+      if(ins){ poly.setAttribute("fill","#0a7a2a"); treasIn++; }
+      else { poly.setAttribute("fill","#b8860b"); }
+      cell.setAttribute("data-inside",ins?"1":"0");
+    });
+    FORBIDDEN.forEach(function(f){
+      var cell=cellEls[f[0]+","+f[1]];
+      var tri=cell.querySelector(".tri");
+      var ins=insideCell(f[0],f[1]);
+      if(ins){ tri.style.borderBottomColor="#cc0000"; }
+      else { tri.style.borderBottomColor="#888888"; forbOut++; }
+      cell.setAttribute("data-inside",ins?"1":"0");
+    });
+
+    document.getElementById("treasCount").textContent=treasIn+"/3";
+    document.getElementById("forbidCount").textContent=forbOut+"/3";
+
+    var loopOk=validLoop();
+    var won = loopOk && (treasIn===TREASURES.length) && (forbOut===FORBIDDEN.length);
+    var statusEl=document.getElementById("status");
+    if(won){ statusEl.textContent="You Win!"; statusEl.classList.add("win"); }
+    else { statusEl.textContent="Playing"; statusEl.classList.remove("win"); }
+
+    // update global state
+    GS.edges.lines=lines; GS.edges.xmarks=xmarks;
+    GS.inside=insideList;
+    GS.treasuresInside=treasIn;
+    GS.forbiddenOutside=forbOut;
+    GS.validLoop=loopOk;
+    GS.won=won;
+    GS.status=won?"You Win!":"Playing";
+    window.__GAME_STATE__=GS;
+  }
+
+  // ---- reset ----
+  document.getElementById("resetBtn").addEventListener("click",function(){
+    edgeState={};
+    render();
+  });
+  // prevent context menu on whole board
+  board.addEventListener("contextmenu",function(e){e.preventDefault();});
+
+  render();
+})();
+</script>
+</body>
+</html>

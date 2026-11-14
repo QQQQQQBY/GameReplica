@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game7_3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef1f4;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  #app { width: 1280px; margin: 0 auto; padding-top: 14px; }
+  #title {
+    text-align: center;
+    color: #3f6fd6;
+    font-weight: 700;
+    font-size: 26px;
+    margin: 4px 0 8px 0;
+  }
+  #reset-wrap { text-align: center; margin-bottom: 12px; }
+  #reset {
+    background: #ffffff;
+    border: 1px solid #d3d8de;
+    border-radius: 6px;
+    padding: 6px 14px;
+    font-size: 15px;
+    color: #333;
+    cursor: pointer;
+  }
+  #reset:hover { background: #f6f7f9; }
+  #status {
+    display: flex; justify-content: center; gap: 10px; margin-bottom: 12px;
+  }
+  .pill {
+    background: #ffffff;
+    border: 1px solid #d3d8de;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: 14px;
+    color: #4a4a4a;
+    white-space: nowrap;
+  }
+  #board-wrap { display: flex; justify-content: center; }
+  #board {
+    position: relative;
+    width: 560px;
+    height: 560px;
+    background: #dfe4ea;
+    border: 12px solid #ffffff;
+    border-radius: 16px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+  }
+  .island {
+    position: absolute;
+    width: 56px; height: 56px;
+    margin-left: -28px; margin-top: -28px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 4px solid #2b2f36;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 20px; color: #222;
+    cursor: pointer;
+    z-index: 3;
+    user-select: none;
+  }
+  .island.relay { border-color: #8f6ce1; }
+  .island.selected { border-color: #3f8ae0 !important; }
+  .island.satisfied { border-color: #49ac76 !important; color: #49ac76; }
+  .bridge {
+    position: absolute;
+    background: #444;
+    z-index: 1;
+  }
+  #board.locked .island { cursor: default; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game7_3</div>
+  <div id="reset-wrap"><button id="reset">重置</button></div>
+  <div id="status">
+    <div class="pill" id="pill-moves">操作 : 0</div>
+    <div class="pill" id="pill-illegal">非法 : 0</div>
+    <div class="pill" id="pill-relay">继电器 : 0/2 | 双桥锁定</div>
+  </div>
+  <div id="board-wrap">
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function () {
+  "use strict";
+
+  // ---- Level definition (0-based row,col) ----
+  // grid columns/rows mapped to pixel positions inside the 560x560 board.
+  // Distinct columns observed: c0, c1, c2, c3 ; rows: r0, r1, r2, r3.
+  var COL_X = { 0: 60, 1: 205, 2: 355, 3: 500 };
+  var ROW_Y = { 0: 60, 1: 250, 2: 400, 3: 500 };
+
+  // island id, row, col, value, relay(purple)?
+  var ISLANDS = [
+    { id: "A", row: 0, col: 0, value: 4, relay: true },
+    { id: "B", row: 0, col: 2, value: 4, relay: true },
+    { id: "C", row: 1, col: 0, value: 6, relay: true },
+    { id: "D", row: 1, col: 2, value: 7, relay: true },
+    { id: "E", row: 1, col: 3, value: 3, relay: false },
+    { id: "F", row: 2, col: 1, value: 2, relay: false },
+    { id: "G", row: 2, col: 2, value: 6, relay: false },
+    { id: "H", row: 2, col: 3, value: 4, relay: false },
+    { id: "I", row: 3, col: 0, value: 2, relay: false }
+  ];
+
+  // The two relay pairs (purple-purple that drive the counter)
+  var RELAY_PAIRS = [ ["A", "B"], ["C", "D"] ];
+
+  var board = document.getElementById("board");
+  var pillMoves = document.getElementById("pill-moves");
+  var pillIllegal = document.getElementById("pill-illegal");
+  var pillRelay = document.getElementById("pill-relay");
+
+  var islandById = {};
+  ISLANDS.forEach(function (o) { islandById[o.id] = o; });
+
+  // runtime state
+  var state;
+  var domIslands = {}; // id -> element
+  var selected = null;
+
+  function keyOf(a, b) {
+    return [a, b].sort().join("-");
+  }
+
+  function initState() {
+    state = {
+      rows: 4,
+      cols: 4,
+      moves: 0,
+      illegal: 0,
+      relayCount: 0,      // latched max of doubled relay pairs
+      doubleUnlocked: false,
+      won: false,
+      islands: ISLANDS.map(function (o) {
+        return { id: o.id, row: o.row, col: o.col, value: o.value, relay: o.relay, degree: 0, satisfied: false };
+      }),
+      bridges: {}         // key "X-Y" -> count 0..2
+    };
+  }
+
+  // ---- geometry helpers ----
+  function centerX(o) { return COL_X[o.col] + 28; } // +28 = half island; base cell offset
+  function centerY(o) { return ROW_Y[o.row] + 28; }
+
+  // Are two islands orthogonally adjacent with nothing between them?
+  function adjacency(a, b) {
+    if (a.id === b.id) return null;
+    if (a.row === b.row) {
+      var lo = Math.min(a.col, b.col), hi = Math.max(a.col, b.col);
+      // any island strictly between in same row?
+      for (var i = 0; i < ISLANDS.length; i++) {
+        var o = ISLANDS[i];
+        if (o.row === a.row && o.col > lo && o.col < hi) return null;
+      }
+      return "h";
+    }
+    if (a.col === b.col) {
+      var lo2 = Math.min(a.row, b.row), hi2 = Math.max(a.row, b.row);
+      for (var j = 0; j < ISLANDS.length; j++) {
+        var p = ISLANDS[j];
+        if (p.col === a.col && p.row > lo2 && p.row < hi2) return null;
+      }
+      return "v";
+    }
+    return null;
+  }
+
+  // ---- rendering ----
+  function buildIslands() {
+    board.innerHTML = "";
+    domIslands = {};
+    ISLANDS.forEach(function (o) {
+      var el = document.createElement("div");
+      el.className = "island" + (o.relay ? " relay" : "");
+      el.style.left = centerX(o) + "px";
+      el.style.top = centerY(o) + "px";
+      el.textContent = String(o.value);
+      el.setAttribute("data-id", o.id);
+      el.setAttribute("data-row", o.row);
+      el.setAttribute("data-col", o.col);
+      el.setAttribute("data-value", o.value);
+      el.setAttribute("data-relay", o.relay ? "1" : "0");
+      el.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        onIslandClick(o.id);
+      });
+      // suppress right-click effect (no-op) but keep default menu prevented
+      el.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
+      board.appendChild(el);
+      domIslands[o.id] = el;
+    });
+  }
+
+  function renderBridges() {
+    // remove existing bridge divs
+    var olds = board.querySelectorAll(".bridge");
+    for (var i = 0; i < olds.length; i++) olds[i].remove();
+
+    Object.keys(state.bridges).forEach(function (k) {
+      var cnt = state.bridges[k];
+      if (!cnt) return;
+      var ids = k.split("-");
+      var a = islandById[ids[0]], b = islandById[ids[1]];
+      var ax = centerX(a), ay = centerY(a), bx = centerX(b), by = centerY(b);
+      var horizontal = (a.row === b.row);
+      for (var n = 0; n < cnt; n++) {
+        var seg = document.createElement("div");
+        seg.className = "bridge";
+        seg.setAttribute("data-bridge", k);
+        seg.setAttribute("data-count", cnt);
+        var offset = (cnt === 2) ? (n === 0 ? -4 : 4) : 0;
+        if (horizontal) {
+          var x1 = Math.min(ax, bx), x2 = Math.max(ax, bx);
+          seg.style.left = x1 + "px";
+          seg.style.top = (ay + offset - 1) + "px";
+          seg.style.width = (x2 - x1) + "px";
+          seg.style.height = "2px";
+        } else {
+          var y1 = Math.min(ay, by), y2 = Math.max(ay, by);
+          seg.style.left = (ax + offset - 1) + "px";
+          seg.style.top = y1 + "px";
+          seg.style.width = "2px";
+          seg.style.height = (y2 - y1) + "px";
+        }
+        board.appendChild(seg);
+      }
+    });
+  }
+
+  function recomputeDegrees() {
+    var deg = {};
+    ISLANDS.forEach(function (o) { deg[o.id] = 0; });
+    Object.keys(state.bridges).forEach(function (k) {
+      var c = state.bridges[k];
+      if (!c) return;
+      var ids = k.split("-");
+      deg[ids[0]] += c;
+      deg[ids[1]] += c;
+    });
+    state.islands.forEach(function (isl) {
+      isl.degree = deg[isl.id];
+      isl.satisfied = (isl.degree === isl.value);
+    });
+  }
+
+  function allConnected() {
+    // connectivity among islands that have at least one bridge; win requires all islands satisfied.
+    // For win we require every island satisfied AND the whole set connected.
+    var adj = {};
+    ISLANDS.forEach(function (o) { adj[o.id] = []; });
+    Object.keys(state.bridges).forEach(function (k) {
+      if (!state.bridges[k]) return;
+      var ids = k.split("-");
+      adj[ids[0]].push(ids[1]);
+      adj[ids[1]].push(ids[0]);
+    });
+    var start = ISLANDS[0].id;
+    var seen = {}; var stack = [start]; seen[start] = true; var count = 1;
+    while (stack.length) {
+      var cur = stack.pop();
+      adj[cur].forEach(function (nx) {
+        if (!seen[nx]) { seen[nx] = true; count++; stack.push(nx); }
+      });
+    }
+    return count === ISLANDS.length;
+  }
+
+  function updateWin() {
+    recomputeDegrees();
+    var allSat = state.islands.every(function (i) { return i.satisfied; });
+    state.won = allSat && allConnected();
+  }
+
+  function renderIslandsState() {
+    state.islands.forEach(function (isl) {
+      var el = domIslands[isl.id];
+      el.classList.remove("selected", "satisfied");
+      if (isl.satisfied) el.classList.add("satisfied");
+      if (selected === isl.id) el.classList.add("selected");
+      el.setAttribute("data-degree", isl.degree);
+      el.setAttribute("data-satisfied", isl.satisfied ? "1" : "0");
+    });
+  }
+
+  function renderStatus() {
+    pillMoves.textContent = "操作 : " + state.moves;
+    pillIllegal.textContent = "非法 : " + state.illegal;
+    pillRelay.textContent = "继电器 : " + state.relayCount + "/2 | " +
+      (state.doubleUnlocked ? "双桥开放" : "双桥锁定");
+  }
+
+  function render() {
+    renderBridges();
+    renderIslandsState();
+    renderStatus();
+    board.classList.toggle("locked", state.won);
+  }
+
+  function isRelayPair(a, b) {
+    var k = keyOf(a, b);
+    return RELAY_PAIRS.some(function (p) { return keyOf(p[0], p[1]) === k; });
+  }
+
+  function updateRelayLatch() {
+    if (state.doubleUnlocked) { state.relayCount = 2; return; }
+    var doubled = 0;
+    RELAY_PAIRS.forEach(function (p) {
+      if ((state.bridges[keyOf(p[0], p[1])] || 0) === 2) doubled++;
+    });
+    state.relayCount = doubled;
+    if (doubled >= 2) state.doubleUnlocked = true;
+  }
+
+  function onIslandClick(id) {
+    if (state.won) return; // locked after win
+
+    if (selected === null) {
+      selected = id;
+      render();
+      return;
+    }
+    if (selected === id) {
+      // clicking same island again: keep selected (observed selection persists);
+      // treat as no-op re-select
+      render();
+      return;
+    }
+
+    var a = islandById[selected];
+    var b = islandById[id];
+    var adj = adjacency(a, b);
+
+    if (!adj) {
+      // illegal: not orthogonally adjacent / island between
+      state.illegal++;
+      selected = null;
+      render();
+      return;
+    }
+
+    var k = keyOf(a.id, b.id);
+    var cur = state.bridges[k] || 0;
+
+    if (cur === 0) {
+      state.bridges[k] = 1;
+      state.moves++;
+    } else if (cur === 1) {
+      // trying to make double
+      var relayPair = isRelayPair(a.id, b.id);
+      if (!relayPair && !state.doubleUnlocked) {
+        // locked: illegal
+        state.illegal++;
+        // bridge stays at 1
+      } else {
+        state.bridges[k] = 2;
+        state.moves++;
+      }
+    } else { // cur === 2
+      state.bridges[k] = 0;
+      state.moves++;
+    }
+
+    selected = null;
+    updateRelayLatch();
+    updateWin();
+    render();
+  }
+
+  document.getElementById("reset").addEventListener("click", function () {
+    doReset();
+  });
+
+  // clicking empty board area does NOT clear selection (observed)
+  board.addEventListener("click", function () { /* no-op */ });
+  board.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
+
+  function doReset() {
+    initState();
+    selected = null;
+    buildIslands();
+    updateRelayLatch();
+    updateWin();
+    render();
+    syncGlobal();
+  }
+
+  function syncGlobal() {
+    // keep a fresh reference each op
+    window.__GAME_STATE__ = state;
+  }
+
+  // wrap render to also sync global state each op
+  var _render = render;
+  render = function () {
+    _render();
+    updateWin();
+    syncGlobal();
+  };
+
+  doReset();
+})();
+</script>
+</body>
+</html>

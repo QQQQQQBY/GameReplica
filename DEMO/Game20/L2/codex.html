@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game20-2</title>
+<style>
+  :root {
+    --bg: #eef1f5;
+    --cell: #f4f7fb;
+    --given-bg: #dde5ee;
+    --border: #b9c4d2;
+    --dark: #2b3a4f;
+    --text: #33475f;
+    --clue: #7c8aa0;
+    --sel: #2f6fed;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--text);
+  }
+  .wrap {
+    display: flex;
+    padding: 200px 60px 40px 225px;
+    gap: 90px;
+  }
+  .left { flex: 0 0 auto; }
+  h1.title {
+    position: absolute;
+    top: 150px;
+    left: 215px;
+    margin: 0;
+    font-size: 34px;
+    font-weight: 400;
+    color: var(--text);
+  }
+  #restart {
+    position: absolute;
+    top: 148px;
+    left: 985px;
+    background: var(--dark);
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 12px 20px;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  .board-area {
+    margin-top: 60px;
+    display: inline-grid;
+    grid-template-columns: 34px repeat(4, 70px) 34px;
+    grid-template-rows: 34px repeat(4, 70px) 34px;
+    align-items: center;
+    justify-items: center;
+  }
+  .clue { color: var(--clue); font-size: 16px; font-weight: 600; }
+  .cell {
+    width: 70px; height: 70px;
+    background: var(--cell);
+    border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 26px; color: var(--text);
+    cursor: pointer;
+    position: relative;
+    user-select: none;
+  }
+  .cell.given {
+    background: var(--given-bg);
+    font-weight: 700;
+    cursor: default;
+  }
+  .cell.selected { outline: 3px solid var(--sel); outline-offset: -3px; z-index: 2; }
+  .cell .val { font-weight: inherit; }
+  .cell .notes {
+    position: absolute;
+    top: 4px; left: 6px;
+    font-size: 11px; color: var(--clue);
+    letter-spacing: 2px;
+    font-weight: 400;
+  }
+  /* right panel */
+  .panel { margin-top: 60px; padding-left: 30px; border-left: 1px solid #cfd6df; min-width: 220px; }
+  .label { font-size: 12px; letter-spacing: 1px; color: var(--clue); margin-top: 20px; font-weight: 600; }
+  #status { font-size: 26px; color: var(--text); margin-top: 4px; }
+  #status-sub { font-size: 14px; color: var(--clue); margin-top: 2px; min-height: 16px; }
+  #notes-btn {
+    margin-top: 8px;
+    background: var(--dark);
+    color: #fff; border: none; border-radius: 8px;
+    padding: 10px 18px; font-size: 15px; cursor: pointer;
+  }
+  #notes-btn.active { background: #3f6fe0; box-shadow: 0 0 0 3px #9cc0ff; }
+  .keys { margin-top: 10px; display: grid; grid-template-columns: repeat(3, 52px); gap: 12px; }
+  .key {
+    width: 52px; height: 52px;
+    background: var(--dark); color: #fff;
+    border: none; border-radius: 8px;
+    font-size: 20px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+</style>
+</head>
+<body>
+  <h1 class="title">Game20-2</h1>
+  <button id="restart">Restart</button>
+  <div class="wrap">
+    <div class="left">
+      <div class="board-area" id="boardArea"></div>
+    </div>
+    <div class="panel">
+      <div class="label">STATUS</div>
+      <div id="status">Playing</div>
+      <div id="status-sub"></div>
+      <div class="label">MODE</div>
+      <button id="notes-btn">Notes</button>
+      <div class="label">KEYBOARD</div>
+      <div class="keys" id="keys"></div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  const SIZE = 4;
+  const topClues = [1, 2, 2, 3];
+  const bottomClues = [3, 2, 2, 1];
+  const leftClues = [1, 2, 2, 3];
+  const rightClues = [3, 2, 2, 1];
+  const givens = { "1,0": 3, "2,2": 2, "3,3": 4 };
+
+  const state = {
+    rows: SIZE,
+    cols: SIZE,
+    clues: { top: topClues.slice(), bottom: bottomClues.slice(), left: leftClues.slice(), right: rightClues.slice() },
+    given: { "1,0": 3, "2,2": 2, "3,3": 4 },
+    cells: [],       // cells[r][c] = value or 0
+    notes: [],       // notes[r][c] = array of ints
+    selected: null,  // {row,col} or null
+    notesMode: false,
+    status: "Playing",
+    won: false
+  };
+  for (let r = 0; r < SIZE; r++) {
+    state.cells.push(new Array(SIZE).fill(0));
+    state.notes.push(Array.from({ length: SIZE }, () => []));
+  }
+  // preload givens
+  for (const k in givens) {
+    const [r, c] = k.split(",").map(Number);
+    state.cells[r][c] = givens[k];
+  }
+
+  const boardArea = document.getElementById("boardArea");
+  const cellEls = [];
+
+  function makeClue(text) {
+    const d = document.createElement("div");
+    d.className = "clue";
+    d.textContent = text;
+    return d;
+  }
+
+  function buildBoard() {
+    boardArea.innerHTML = "";
+    // Row 0: corner, top clues, corner
+    boardArea.appendChild(document.createElement("div"));
+    for (let c = 0; c < SIZE; c++) boardArea.appendChild(makeClue(topClues[c]));
+    boardArea.appendChild(document.createElement("div"));
+    // Middle rows
+    for (let r = 0; r < SIZE; r++) {
+      boardArea.appendChild(makeClue(leftClues[r]));
+      cellEls.push([]);
+      for (let c = 0; c < SIZE; c++) {
+        const cell = document.createElement("div");
+        cell.className = "cell";
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        const key = r + "," + c;
+        if (key in givens) cell.classList.add("given");
+        cell.addEventListener("click", () => onCellClick(r, c));
+        boardArea.appendChild(cell);
+        cellEls[r].push(cell);
+      }
+      boardArea.appendChild(makeClue(rightClues[r]));
+    }
+    // Bottom row: corner, bottom clues, corner
+    boardArea.appendChild(document.createElement("div"));
+    for (let c = 0; c < SIZE; c++) boardArea.appendChild(makeClue(bottomClues[c]));
+    boardArea.appendChild(document.createElement("div"));
+  }
+
+  function onCellClick(r, c) {
+    if (state.won) return;
+    const key = r + "," + c;
+    if (key in givens) return; // given cells locked
+    state.selected = { row: r, col: c };
+    render();
+  }
+
+  function inputNumber(n) {
+    if (state.won) return;
+    if (!state.selected) return;
+    const { row, col } = state.selected;
+    const key = row + "," + col;
+    if (key in givens) return;
+    if (state.notesMode) {
+      const arr = state.notes[row][col];
+      const idx = arr.indexOf(n);
+      if (idx >= 0) arr.splice(idx, 1);
+      else { arr.push(n); arr.sort((a, b) => a - b); }
+    } else {
+      state.cells[row][col] = n;
+      state.notes[row][col] = [];
+    }
+    checkWin();
+    render();
+  }
+
+  function clearCell() {
+    if (state.won) return;
+    if (!state.selected) return;
+    const { row, col } = state.selected;
+    const key = row + "," + col;
+    if (key in givens) return;
+    state.cells[row][col] = 0;
+    state.notes[row][col] = [];
+    render();
+  }
+
+  function visible(line) {
+    let max = 0, count = 0;
+    for (const v of line) { if (v > max) { max = v; count++; } }
+    return count;
+  }
+
+  function checkWin() {
+    // all filled
+    for (let r = 0; r < SIZE; r++)
+      for (let c = 0; c < SIZE; c++)
+        if (state.cells[r][c] === 0) return setWon(false);
+    // latin square
+    for (let r = 0; r < SIZE; r++) {
+      const set = new Set(state.cells[r]);
+      if (set.size !== SIZE) return setWon(false);
+    }
+    for (let c = 0; c < SIZE; c++) {
+      const col = [];
+      for (let r = 0; r < SIZE; r++) col.push(state.cells[r][c]);
+      if (new Set(col).size !== SIZE) return setWon(false);
+    }
+    // clues
+    for (let c = 0; c < SIZE; c++) {
+      const col = [];
+      for (let r = 0; r < SIZE; r++) col.push(state.cells[r][c]);
+      if (visible(col) !== topClues[c]) return setWon(false);
+      if (visible(col.slice().reverse()) !== bottomClues[c]) return setWon(false);
+    }
+    for (let r = 0; r < SIZE; r++) {
+      const row = state.cells[r];
+      if (visible(row) !== leftClues[r]) return setWon(false);
+      if (visible(row.slice().reverse()) !== rightClues[r]) return setWon(false);
+    }
+    setWon(true);
+  }
+
+  function setWon(w) {
+    state.won = w;
+    if (w) {
+      state.status = "Solved";
+      state.selected = null;
+    } else if (state.status !== "Solved" || !w) {
+      if (!state.won) state.status = "Playing";
+    }
+  }
+
+  function restart() {
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const key = r + "," + c;
+        state.cells[r][c] = (key in givens) ? givens[key] : 0;
+        state.notes[r][c] = [];
+      }
+    }
+    state.selected = null;
+    state.notesMode = false;
+    state.won = false;
+    state.status = "Playing";
+    render();
+  }
+
+  function render() {
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const el = cellEls[r][c];
+        const key = r + "," + c;
+        const val = state.cells[r][c];
+        const notes = state.notes[r][c];
+        el.classList.toggle("selected",
+          state.selected && state.selected.row === r && state.selected.col === c);
+        let html = "";
+        if (val) html = '<span class="val">' + val + "</span>";
+        else if (notes.length) html = '<span class="notes">' + notes.join(" ") + "</span>";
+        el.innerHTML = html;
+      }
+    }
+    document.getElementById("status").textContent = state.status;
+    document.getElementById("status-sub").textContent = state.won ? "Well done!" : "";
+    document.getElementById("notes-btn").classList.toggle("active", state.notesMode);
+    updateGlobalState();
+  }
+
+  function updateGlobalState() {
+    const cells = state.cells.map(row => row.slice());
+    const notes = state.notes.map(row => row.map(a => a.slice()));
+    window.__GAME_STATE__ = {
+      rows: SIZE,
+      cols: SIZE,
+      cells: cells,
+      notes: notes,
+      given: Object.assign({}, state.given),
+      clues: {
+        top: topClues.slice(), bottom: bottomClues.slice(),
+        left: leftClues.slice(), right: rightClues.slice()
+      },
+      selected: state.selected ? { row: state.selected.row, col: state.selected.col } : null,
+      notesMode: state.notesMode,
+      status: state.status,
+      won: state.won
+    };
+  }
+
+  // Build keyboard
+  const keys = document.getElementById("keys");
+  [1, 2, 3, 4, "×"].forEach(k => {
+    const b = document.createElement("button");
+    b.className = "key";
+    b.textContent = k;
+    b.addEventListener("click", () => { if (k === "×") clearCell(); else inputNumber(k); });
+    keys.appendChild(b);
+  });
+
+  document.getElementById("notes-btn").addEventListener("click", () => {
+    if (state.won) return;
+    state.notesMode = !state.notesMode;
+    render();
+  });
+  document.getElementById("restart").addEventListener("click", restart);
+
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

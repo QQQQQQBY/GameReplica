@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Game8_3</title>
+<style>
+  :root{
+    --page:#0e1420; --panel:#16202f; --board:#0a0f18; --cell:#0a0f18;
+    --cell-hover:#0c131e; --pipe:#38bdf8; --pipe-done:#34d399;
+    --cp:#a78bfa; --cp-done:#34d399; --text:#8ba0bd; --title:#9bb1e3;
+    --btn:#1f2c3f;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    background:var(--page); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",Arial,sans-serif;
+    display:flex;flex-direction:column;align-items:center;
+  }
+  #title{margin:16px 0 8px;font-size:13px;font-weight:600;color:var(--title);
+    background:#243453;border-radius:8px;padding:4px 12px;letter-spacing:.5px;}
+  #panel{background:var(--panel);border-radius:14px;padding:16px 20px 20px;
+    box-shadow:0 2px 20px rgba(0,0,0,.4);}
+  #statusbar{display:flex;align-items:center;justify-content:center;gap:12px;
+    height:40px;font-size:14px;}
+  #reset{background:var(--btn);color:#c7d3e6;border:none;border-radius:8px;
+    padding:8px 16px;font-size:14px;cursor:pointer;}
+  #reset:hover{background:#26374f;}
+  #status{color:var(--text);white-space:nowrap;}
+  #status .done{color:var(--pipe-done);font-weight:600;}
+  #board{position:relative;margin-top:12px;background:var(--board);
+    border-radius:4px;display:grid;gap:2px;padding:2px;}
+  .cell{background:var(--cell);border:none;padding:0;position:relative;
+    cursor:pointer;overflow:visible;}
+  .cell:hover{background:var(--cell-hover);}
+  .cell svg{display:block;width:100%;height:100%;}
+  .cell .arm,.cell .node{fill:var(--pipe);}
+  .cell[data-connected-all="true"] .arm,
+  .cell[data-connected-all="true"] .node{}
+  body[data-won="true"] .cell .arm,
+  body[data-won="true"] .cell .node{fill:var(--pipe-done);}
+  .cell.checkpoint{outline:3px solid var(--cp);outline-offset:-3px;border-radius:8px;}
+  .cell.checkpoint.reached{outline-color:var(--cp-done);}
+  .cell .mark{position:absolute;top:4px;right:6px;font-size:12px;line-height:1;
+    color:var(--cp);pointer-events:none;}
+  .cell.checkpoint.reached .mark{color:var(--cp-done);}
+</style>
+</head>
+<body data-won="false">
+  <div id="title">Game8_3</div>
+  <div id="panel">
+    <div id="statusbar">
+      <button id="reset">重置</button>
+      <span id="status"></span>
+    </div>
+    <div id="board"></div>
+  </div>
+<script>
+(function(){
+  "use strict";
+  const N=6, CELL=82;
+  const DIRS=["N","E","S","W"];
+  const DV={N:[-1,0],E:[0,1],S:[1,0],W:[0,-1]};
+  const OPP={N:"S",S:"N",E:"W",W:"E"};
+  const BIT={N:0,E:1,S:2,W:3};
+
+  // initial arm-sets (row-major), from observation of the original.
+  const INIT=[
+    ["S","S","E","N","NEW","NE"],
+    ["W","W","SW","NEW","NESW","NEW"],
+    ["N","S","S","S","NS","E"],
+    ["NSW","ESW","NSW","N","W","N"],
+    ["ES","NES","ESW","ES","NES","NEW"],
+    ["W","EW","ES","NW","NW","W"]
+  ];
+  const CHECKPOINTS=[[0,2],[3,3],[5,5]];
+  const isCP=(r,c)=>CHECKPOINTS.some(p=>p[0]===r&&p[1]===c);
+
+  function mask(s){let m=0;for(const d of DIRS)if(s.includes(d))m|=1<<BIT[d];return m;}
+  function rotCW(m){let n=0;for(let i=0;i<4;i++)if(m&(1<<i))n|=1<<((i+1)%4);return n;}
+  const has=(m,d)=>(m>>BIT[d])&1;
+  function typeName(m){
+    let c=0;for(let i=0;i<4;i++)if(m&(1<<i))c++;
+    if(c===1)return"end";
+    if(c===2)return (has(m,"N")&&has(m,"S"))||(has(m,"E")&&has(m,"W"))?"straight":"elbow";
+    if(c===3)return"tee";
+    return"cross";
+  }
+
+  const board=document.getElementById("board");
+  board.style.gridTemplateColumns=`repeat(${N},${CELL}px)`;
+  board.style.gridTemplateRows=`repeat(${N},${CELL}px)`;
+
+  let state=null;
+  function buildState(){
+    const cells=[];
+    for(let r=0;r<N;r++){cells.push([]);for(let c=0;c<N;c++){
+      cells[r].push({row:r,col:c,mask:mask(INIT[r][c]),checkpoint:isCP(r,c),reached:false});
+    }}
+    return {rows:N,cols:N,cells,connected:0,total:0,checkpointsTotal:CHECKPOINTS.length,checkpointsReached:0,won:false};
+  }
+
+  // pre-count total endpoints
+  function totalEndpoints(){
+    let t=0;for(let r=0;r<N;r++)for(let c=0;c<N;c++){const m=mask(INIT[r][c]);for(let i=0;i<4;i++)if(m&(1<<i))t++;}
+    return t;
+  }
+  const TOTAL=totalEndpoints();
+
+  function connectedCount(){
+    let cnt=0;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const m=state.cells[r][c].mask;
+      for(const d of DIRS){
+        if(!has(m,d))continue;
+        const nr=r+DV[d][0], nc=c+DV[d][1];
+        if(nr>=0&&nr<N&&nc>=0&&nc<N&&has(state.cells[nr][nc].mask,OPP[d]))cnt++;
+      }
+    }
+    return cnt;
+  }
+
+  // SVG geometry within a CELLxCELL viewbox
+  const V=100, MID=V/2, HALF=13, NODE=15;
+  function pipeSVG(m){
+    let parts=`<svg viewBox="0 0 ${V} ${V}">`;
+    // arms as rounded rects from center to edge
+    if(has(m,"N"))parts+=`<rect class="arm" x="${MID-HALF}" y="0" width="${HALF*2}" height="${MID}" rx="${HALF}"/>`;
+    if(has(m,"S"))parts+=`<rect class="arm" x="${MID-HALF}" y="${MID}" width="${HALF*2}" height="${MID}" rx="${HALF}"/>`;
+    if(has(m,"W"))parts+=`<rect class="arm" x="0" y="${MID-HALF}" width="${MID}" height="${HALF*2}" ry="${HALF}"/>`;
+    if(has(m,"E"))parts+=`<rect class="arm" x="${MID}" y="${MID-HALF}" width="${MID}" height="${HALF*2}" ry="${HALF}"/>`;
+    parts+=`<circle class="node" cx="${MID}" cy="${MID}" r="${NODE}"/>`;
+    parts+=`</svg>`;
+    return parts;
+  }
+
+  function render(){
+    board.innerHTML="";
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=state.cells[r][c];
+      const el=document.createElement("button");
+      el.className="cell"+(cell.checkpoint?" checkpoint":"")+(cell.reached?" reached":"");
+      el.dataset.row=r;el.dataset.col=c;
+      el.dataset.type=typeName(cell.mask);
+      el.dataset.dirs=DIRS.filter(d=>has(cell.mask,d)).join("");
+      el.dataset.checkpoint=cell.checkpoint?"true":"false";
+      el.dataset.reached=cell.reached?"true":"false";
+      el.innerHTML=pipeSVG(cell.mask);
+      if(cell.checkpoint){
+        const mk=document.createElement("span");mk.className="mark";
+        mk.textContent=cell.reached?"✓":"◇";
+        el.appendChild(mk);
+      }
+      el.addEventListener("click",()=>onClick(r,c));
+      board.appendChild(el);
+    }
+    updateStatus();
+  }
+
+  function updateStatus(){
+    state.total=TOTAL;
+    state.connected=connectedCount();
+    state.checkpointsReached=CHECKPOINTS.reduce((a,[r,c])=>a+(state.cells[r][c].reached?1:0),0);
+    state.won=(state.connected===state.total);
+    document.body.dataset.won=state.won?"true":"false";
+    const st=document.getElementById("status");
+    if(state.won){
+      st.innerHTML=`<span class="done">🎉 完成!</span>`;
+    }else{
+      st.textContent=`${state.connected}/${state.total} · 检查点 ${state.checkpointsReached}/${state.checkpointsTotal} · Playing`;
+    }
+    syncGlobal();
+  }
+
+  function onClick(r,c){
+    const cell=state.cells[r][c];
+    cell.mask=rotCW(cell.mask);
+    if(cell.checkpoint)cell.reached=true;
+    // update just this cell's DOM + neighbors' connection is derived from status
+    const el=board.querySelector(`.cell[data-row="${r}"][data-col="${c}"]`);
+    el.dataset.dirs=DIRS.filter(d=>has(cell.mask,d)).join("");
+    el.dataset.type=typeName(cell.mask);
+    el.innerHTML=pipeSVG(cell.mask);
+    if(cell.checkpoint){
+      el.classList.add("reached");el.dataset.reached="true";
+      const mk=document.createElement("span");mk.className="mark";mk.textContent="✓";
+      el.appendChild(mk);
+    }
+    updateStatus();
+  }
+
+  function syncGlobal(){
+    window.__GAME_STATE__={
+      rows:state.rows,cols:state.cols,
+      total:state.total,connected:state.connected,
+      checkpointsTotal:state.checkpointsTotal,
+      checkpointsReached:state.checkpointsReached,
+      won:state.won,
+      checkpoints:CHECKPOINTS.map(([r,c])=>({row:r,col:c,reached:state.cells[r][c].reached})),
+      cells:state.cells.map(row=>row.map(cell=>({
+        row:cell.row,col:cell.col,
+        type:typeName(cell.mask),
+        dirs:DIRS.filter(d=>has(cell.mask,d)),
+        checkpoint:cell.checkpoint,
+        reached:cell.reached
+      })))
+    };
+  }
+
+  function reset(){state=buildState();render();}
+  document.getElementById("reset").addEventListener("click",reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

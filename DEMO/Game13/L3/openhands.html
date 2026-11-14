@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game13-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef2f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1f2d3d;
+  }
+  .app {
+    max-width: 900px;
+    margin: 20px auto;
+    background: #eef2f6;
+    padding: 8px 24px 32px 24px;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 24px 8px 8px 8px;
+  }
+  .title {
+    font-size: 30px;
+    font-weight: 400;
+    color: #243b53;
+    margin: 0;
+  }
+  .restart-btn {
+    background: #243b53;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 12px 20px;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  .restart-btn:hover { background: #2d4a66; }
+
+  .main {
+    display: flex;
+    align-items: flex-start;
+    gap: 0;
+  }
+  .board {
+    display: flex;
+    gap: 24px;
+    padding: 8px;
+  }
+  .peg {
+    width: 152px;
+    background: #f5f8fc;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 8px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .peg.selected {
+    border-color: #c2410c;
+    background: #fff7ed;
+  }
+  .peg-area {
+    position: relative;
+    height: 200px;
+  }
+  /* central rod */
+  .peg-area::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    top: 20px;
+    bottom: 14px;
+    width: 6px;
+    background: #94a3b8;
+    border-radius: 3px;
+    z-index: 0;
+  }
+  .stack {
+    position: absolute;
+    left: 0; right: 0;
+    bottom: 14px;
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: center;
+    z-index: 1;
+  }
+  .base {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 6px;
+    height: 8px;
+    width: 128px;
+    background: #94a3b8;
+    border-radius: 4px;
+    z-index: 0;
+  }
+  .disk {
+    position: relative;
+    z-index: 1;
+    height: 26px;
+    margin: 1px auto;
+    border-radius: 6px;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+  .disk .lock { font-size: 11px; }
+  .peg-label {
+    text-align: center;
+    margin-top: 8px;
+    color: #64748b;
+    font-size: 15px;
+  }
+  .flag { color: #059669; margin-left: 4px; }
+
+  .sidebar {
+    border-left: 1px solid #cbd5e1;
+    padding: 8px 0 8px 24px;
+    margin-left: 24px;
+    min-width: 160px;
+  }
+  .label {
+    color: #94a3b8;
+    font-size: 12px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    margin-top: 16px;
+  }
+  .value {
+    font-size: 24px;
+    color: #1f2d3d;
+    margin-top: 4px;
+  }
+  .status-value.solved { }
+  .invalid {
+    color: #dc2626;
+    font-size: 14px;
+    margin-top: 16px;
+    min-height: 18px;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <h1 class="title">Game13-3</h1>
+    <button class="restart-btn" id="restartBtn">Restart</button>
+  </div>
+  <div class="main">
+    <div class="board" id="board"></div>
+    <div class="sidebar">
+      <div class="label">Status</div>
+      <div class="value status-value" id="statusValue">Playing</div>
+      <div class="label">Moves</div>
+      <div class="value" id="movesValue">0</div>
+      <div class="invalid" id="invalidMsg"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  // Disk model: number = size (1 smallest ... 4 largest)
+  var NUM_DISKS = 4;
+  var TARGET_PEG = 2;      // C (0=A,1=B,2=C)
+  var LOCKED_DISK = 4;     // disk 4 can only move to TARGET_PEG
+  var PEG_NAMES = ['A', 'B', 'C'];
+  var DISK_COLORS = { 1: '#2563eb', 2: '#0f766e', 3: '#b45309', 4: '#7c3aed' };
+  var DISK_WIDTHS = { 1: 57, 2: 81, 3: 105, 4: 133 };
+
+  var state = null; // { pegs: [[bottom..top],...], selected, moves, won }
+
+  function initState() {
+    state = {
+      pegs: [[4, 3, 2, 1], [], []], // index 0 bottom
+      selected: null,
+      moves: 0,
+      won: false,
+      invalid: false
+    };
+  }
+
+  function topDisk(pegIdx) {
+    var p = state.pegs[pegIdx];
+    return p.length ? p[p.length - 1] : null;
+  }
+
+  function isSolved() {
+    return state.pegs[TARGET_PEG].length === NUM_DISKS;
+  }
+
+  function canPlace(disk, destIdx) {
+    // locked disk can only go to target peg
+    if (disk === LOCKED_DISK && destIdx !== TARGET_PEG) return false;
+    var t = topDisk(destIdx);
+    if (t === null) return true;
+    return disk < t; // cannot place larger on smaller
+  }
+
+  function attemptMove(destIdx) {
+    var srcIdx = state.selected;
+    if (srcIdx === destIdx) {
+      // clicking same peg cancels selection
+      state.selected = null;
+      state.invalid = false;
+      render();
+      return;
+    }
+    var disk = topDisk(srcIdx);
+    if (disk === null) {
+      // nothing to move: not an error, just clear selection
+      state.selected = null;
+      state.invalid = false;
+      render();
+      return;
+    }
+    if (canPlace(disk, destIdx)) {
+      state.pegs[srcIdx].pop();
+      state.pegs[destIdx].push(disk);
+      state.moves += 1;
+      state.selected = null;
+      state.invalid = false;
+      if (isSolved()) state.won = true;
+    } else {
+      state.invalid = true;
+      state.selected = null;
+    }
+    render();
+  }
+
+  function onPegClick(pegIdx) {
+    if (state.won) return; // board locked after solving
+    if (state.selected === null) {
+      // select as source (pick up top disk); empty peg can still be selected
+      state.selected = pegIdx;
+      state.invalid = false;
+      render();
+    } else {
+      attemptMove(pegIdx);
+    }
+  }
+
+  function restart() {
+    initState();
+    render();
+  }
+
+  function updateGameState() {
+    window.__GAME_STATE__ = {
+      pegNames: PEG_NAMES.slice(),
+      targetPeg: TARGET_PEG,
+      numDisks: NUM_DISKS,
+      pegs: state.pegs.map(function (p) { return p.slice(); }), // 0-based, bottom-first
+      selected: state.selected,
+      moves: state.moves,
+      won: state.won,
+      status: state.won ? 'Solved' : 'Playing',
+      invalidMove: state.invalid,
+      lockedDisk: LOCKED_DISK
+    };
+  }
+
+  var boardEl = document.getElementById('board');
+  var statusEl = document.getElementById('statusValue');
+  var movesEl = document.getElementById('movesValue');
+  var invalidEl = document.getElementById('invalidMsg');
+
+  function render() {
+    // board
+    boardEl.innerHTML = '';
+    for (var i = 0; i < 3; i++) {
+      var peg = document.createElement('div');
+      peg.className = 'peg' + (state.selected === i ? ' selected' : '');
+      peg.setAttribute('data-peg', PEG_NAMES[i]);
+      peg.setAttribute('data-peg-index', String(i));
+      (function (idx) {
+        peg.addEventListener('click', function () { onPegClick(idx); });
+      })(i);
+
+      var area = document.createElement('div');
+      area.className = 'peg-area';
+
+      var stackEl = document.createElement('div');
+      stackEl.className = 'stack';
+
+      // disks bottom-first; column-reverse means first child sits at bottom
+      var stack = state.pegs[i];
+      for (var d = 0; d < stack.length; d++) {
+        var diskNum = stack[d];
+        var disk = document.createElement('div');
+        disk.className = 'disk';
+        disk.setAttribute('data-disk', String(diskNum));
+        disk.setAttribute('data-peg', PEG_NAMES[i]);
+        disk.setAttribute('data-position', String(d)); // 0 = bottom
+        disk.style.background = DISK_COLORS[diskNum];
+        disk.style.width = DISK_WIDTHS[diskNum] + 'px';
+        var labelSpan = document.createElement('span');
+        labelSpan.textContent = diskNum;
+        disk.appendChild(labelSpan);
+        if (diskNum === LOCKED_DISK && i !== TARGET_PEG) {
+          var lock = document.createElement('span');
+          lock.className = 'lock';
+          lock.textContent = '\uD83D\uDD12';
+          disk.appendChild(lock);
+        }
+        stackEl.appendChild(disk);
+      }
+
+      var base = document.createElement('div');
+      base.className = 'base';
+
+      area.appendChild(stackEl);
+      area.appendChild(base);
+
+      peg.appendChild(area);
+
+      var label = document.createElement('div');
+      label.className = 'peg-label';
+      label.textContent = PEG_NAMES[i];
+      if (i === TARGET_PEG) {
+        var flag = document.createElement('span');
+        flag.className = 'flag';
+        flag.textContent = '\uD83D\uDEA9';
+        label.appendChild(flag);
+      }
+      peg.appendChild(label);
+
+      boardEl.appendChild(peg);
+    }
+
+    // sidebar
+    statusEl.textContent = state.won ? 'Solved' : 'Playing';
+    statusEl.className = 'value status-value' + (state.won ? ' solved' : '');
+    movesEl.textContent = String(state.moves);
+    invalidEl.textContent = state.invalid ? 'Invalid move' : '';
+
+    updateGameState();
+  }
+
+  document.getElementById('restartBtn').addEventListener('click', restart);
+
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

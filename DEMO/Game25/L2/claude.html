@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 25-2</title>
+<style>
+  :root{
+    --cell:83px;      /* spacing between intersections */
+    --pad:58px;       /* board padding around grid */
+    --stone:62px;     /* stone diameter */
+    --line:#74501f;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:#f3efe5;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    color:#1a1a1a;
+    padding:4px 0 0 0;
+  }
+  .wrap{width:782px;margin:0 auto;}
+  header{
+    display:flex;align-items:center;justify-content:space-between;
+    margin:2px 0 12px 0;
+  }
+  h1{font-size:52px;font-weight:600;margin:0;letter-spacing:-1px;color:#171717;}
+  #restart{
+    font-size:17px;padding:9px 20px;border-radius:9px;
+    background:#fdfdfb;border:1px solid #d9d3c8;color:#2f2f2f;cursor:pointer;
+  }
+  #restart:hover{background:#f5f2ec;}
+  #statusbar{
+    background:#fffaf0;border:1px solid #ece2d0;border-radius:10px;
+    display:flex;align-items:center;gap:12px;
+    padding:16px 28px;margin-bottom:18px;font-size:17px;
+  }
+  #statusbar .seg{flex:0 0 auto;}
+  #statusbar .seg.msg{flex:1 1 auto;text-align:right;}
+  .lbl{color:#8a8378;}
+  .val{color:#242424;font-weight:600;}
+  .msg-default{color:#8a8378;}
+  .msg-illegal{color:#c0392b;}
+  .msg-win{color:#2f7d43;font-weight:600;}
+
+  #board{
+    position:relative;
+    width:782px;height:782px;
+    border-radius:14px;
+    background:linear-gradient(135deg,#ecc477 0%,#e3b45b 55%,#d9a648 100%);
+    box-shadow:0 18px 40px rgba(120,82,35,.25);
+  }
+  #grid{position:absolute;left:var(--pad);top:var(--pad);}
+  .gline{position:absolute;background:var(--line);}
+  .gline.h{height:1.5px;left:0;}
+  .gline.v{width:1.5px;top:0;}
+  .star{
+    position:absolute;width:9px;height:9px;border-radius:50%;
+    background:#6f4a1e;transform:translate(-50%,-50%);
+  }
+  .pt{
+    position:absolute;width:var(--cell);height:var(--cell);
+    transform:translate(-50%,-50%);
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;z-index:2;
+  }
+  .pt.blocked,.pt.occupied,.locked .pt{cursor:default;}
+  .obstacle{
+    width:66px;height:66px;border-radius:7px;
+    background:#4a3216;
+    background-image:repeating-linear-gradient(45deg,
+      rgba(0,0,0,.28) 0 5px, rgba(255,255,255,.05) 5px 10px);
+    box-shadow:0 2px 4px rgba(0,0,0,.3);
+  }
+  .stone{
+    width:var(--stone);height:var(--stone);border-radius:50%;
+    box-shadow:0 4px 7px rgba(0,0,0,.35);
+  }
+  .stone.black{
+    background:radial-gradient(circle at 35% 30%,#5a5a5a 0%,#242424 45%,#0d0d0d 100%);
+  }
+  .stone.white{
+    background:radial-gradient(circle at 35% 30%,#ffffff 0%,#f0f0f0 55%,#d3d3d3 100%);
+    border:1px solid #cfcfcf;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Game 25-2</h1>
+    <button id="restart">Restart</button>
+  </header>
+  <div id="statusbar">
+    <div class="seg"><span class="lbl">Current: </span><span class="val" id="current">Black</span></div>
+    <div class="seg"><span class="lbl">Status: </span><span class="val" id="status">Playing</span></div>
+    <div class="seg"><span class="lbl">Target: </span><span class="val" id="target">4</span></div>
+    <div class="seg msg"><span id="message" class="msg-default">Black to move</span></div>
+  </div>
+  <div id="board"><div id="grid"></div></div>
+</div>
+
+<script>
+(function(){
+  const SIZE = 9;              // intersections per side
+  const TARGET = 4;
+  const CELL = 83;
+  const OBSTACLES = [ {row:2,col:4},{row:4,col:2},{row:4,col:6},{row:6,col:4} ];
+  const STARS = [ {row:2,col:2},{row:2,col:6},{row:4,col:4},{row:6,col:2},{row:6,col:6} ];
+
+  const boardEl = document.getElementById('board');
+  const gridEl = document.getElementById('grid');
+  const currentEl = document.getElementById('current');
+  const statusEl = document.getElementById('status');
+  const messageEl = document.getElementById('message');
+
+  const isObstacle = (r,c)=>OBSTACLES.some(o=>o.row===r&&o.col===c);
+
+  let state;
+  function initState(){
+    const board = [];
+    for(let r=0;r<SIZE;r++){board.push(new Array(SIZE).fill(null));}
+    state = {
+      rows:SIZE, cols:SIZE, target:TARGET,
+      current:'black', status:'playing', winner:null,
+      message:'Black to move',
+      obstacles: OBSTACLES.map(o=>({row:o.row,col:o.col})),
+      board: board,
+      stones: []
+    };
+  }
+
+  // ---- build static grid (decorative lines + stars) ----
+  function buildGrid(){
+    const span = (SIZE-1)*CELL;
+    gridEl.style.width = span+'px';
+    gridEl.style.height = span+'px';
+    for(let i=0;i<SIZE;i++){
+      const h=document.createElement('div');
+      h.className='gline h'; h.style.width=span+'px'; h.style.top=(i*CELL)+'px';
+      gridEl.appendChild(h);
+      const v=document.createElement('div');
+      v.className='gline v'; v.style.height=span+'px'; v.style.left=(i*CELL)+'px';
+      gridEl.appendChild(v);
+    }
+    STARS.forEach(s=>{
+      const d=document.createElement('div'); d.className='star';
+      d.style.left=(s.col*CELL)+'px'; d.style.top=(s.row*CELL)+'px';
+      gridEl.appendChild(d);
+    });
+  }
+
+  // ---- build clickable intersection points ----
+  const ptEls = [];
+  function buildPoints(){
+    const off = 58; // board padding == --pad
+    for(let r=0;r<SIZE;r++){
+      ptEls[r]=[];
+      for(let c=0;c<SIZE;c++){
+        const p=document.createElement('div');
+        p.className='pt';
+        p.style.left=(off+c*CELL)+'px';
+        p.style.top=(off+r*CELL)+'px';
+        p.dataset.row=r; p.dataset.col=c;
+        p.addEventListener('click',()=>handleClick(r,c));
+        boardEl.appendChild(p);
+        ptEls[r][c]=p;
+        if(isObstacle(r,c)){
+          const o=document.createElement('div'); o.className='obstacle';
+          p.appendChild(o); p.classList.add('blocked');
+        }
+      }
+    }
+  }
+
+  function checkWin(r,c,color){
+    const dirs=[[0,1],[1,0],[1,1],[1,-1]];
+    for(const [dr,dc] of dirs){
+      let count=1;
+      for(const sign of [1,-1]){
+        let rr=r+dr*sign, cc=c+dc*sign;
+        while(rr>=0&&rr<SIZE&&cc>=0&&cc<SIZE&&state.board[rr][cc]===color){
+          count++; rr+=dr*sign; cc+=dc*sign;
+        }
+      }
+      if(count>=TARGET) return true;
+    }
+    return false;
+  }
+
+  function handleClick(r,c){
+    if(state.status!=='playing') return;               // locked after win (E3)
+    if(isObstacle(r,c)){
+      setMessage("Illegal move: that intersection is blocked.", 'illegal');  // E2
+      return;
+    }
+    if(state.board[r][c]!==null){
+      setMessage("Illegal move: choose an empty intersection.", 'illegal');  // E1
+      return;
+    }
+    const color = state.current;
+    state.board[r][c]=color;
+    state.stones.push({row:r,col:c,color:color});
+    renderStone(r,c,color);
+    if(checkWin(r,c,color)){
+      state.status = color==='black' ? 'black_win' : 'white_win';
+      state.winner = color;
+      const name = color.charAt(0).toUpperCase()+color.slice(1);
+      statusEl.textContent = name+" wins!";
+      setMessage(name+" wins!", 'win');
+      boardEl.classList.add('locked');
+      // current stays on winner
+    } else {
+      state.current = color==='black' ? 'white' : 'black';
+      currentEl.textContent = state.current==='black' ? 'Black' : 'White';
+      setMessage(state.current==='black' ? 'Black to move' : 'White to move', 'default');
+    }
+    syncState();
+  }
+
+  function renderStone(r,c,color){
+    const s=document.createElement('div');
+    s.className='stone '+color;
+    ptEls[r][c].appendChild(s);
+    ptEls[r][c].classList.add('occupied');
+  }
+
+  function setMessage(text, kind){
+    state.message = text;
+    messageEl.textContent = text;
+    messageEl.className = kind==='illegal' ? 'msg-illegal' : kind==='win' ? 'msg-win' : 'msg-default';
+  }
+
+  function clearStones(){
+    for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++){
+      const p=ptEls[r][c];
+      p.classList.remove('occupied');
+      const st=p.querySelector('.stone'); if(st) p.removeChild(st);
+    }
+  }
+
+  function restart(){
+    clearStones();
+    initState();
+    boardEl.classList.remove('locked');
+    currentEl.textContent='Black';
+    statusEl.textContent='Playing';
+    setMessage('Black to move','default');
+    syncState();
+  }
+
+  function syncState(){ window.__GAME_STATE__ = state; }
+
+  document.getElementById('restart').addEventListener('click', restart);
+
+  // init
+  buildGrid();
+  buildPoints();
+  initState();
+  syncState();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Pixel Nonogram Gallery</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1280px; height: 720px;
+    background: #eef2f6;
+    font-family: -apple-system, "Segoe UI", Arial, sans-serif;
+    overflow: hidden;
+    color: #1f2937;
+  }
+  #app { position: relative; width: 1280px; height: 720px; }
+  canvas { display: block; }
+
+  /* ---- Top decorative pixel icons ---- */
+  .top-icon-left { position: absolute; left: 430px; top: 209px; }
+  .top-icon-right { position: absolute; left: 930px; top: 196px; }
+
+  /* ---- Pyramid columns ---- */
+  .col {
+    position: absolute;
+    border: 2px solid #1f2937;
+    background: #e7edf5;
+    cursor: pointer;
+  }
+  .col-inner {
+    position: absolute; inset: 2px;
+    background:
+      repeating-linear-gradient(to bottom, transparent 0, transparent 20px, #cbd5e1 20px, #cbd5e1 21px),
+      repeating-linear-gradient(to right, transparent 0, transparent 19px, #cbd5e1 19px, #cbd5e1 20px),
+      #e7edf5;
+  }
+  /* shared curved bottom under all columns */
+  #pyramid-bottom {
+    position: absolute;
+    pointer-events: none;
+  }
+  /* tile sub-box for an icon tile */
+  .icon-tile {
+    position: absolute;
+    left: 0; right: 0;
+    height: 20px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    padding: 0 4px;
+  }
+  .icon-tile canvas { margin-right: 4px; }
+  .tile-num {
+    font-size: 7px; color: #b7791f; font-weight: bold;
+    line-height: 1;
+    letter-spacing: 2px;
+  }
+  /* tile separator line */
+  .sep { position: absolute; left: 0; right: 0; height: 1px; background: #cbd5e1; }
+
+  /* column highlight overlay */
+  .col-highlight {
+    position: absolute;
+    border: 4px solid #b7791f;
+    border-radius: 4px;
+    pointer-events: none;
+    display: none;
+  }
+  .col-highlight.active { display: block; }
+
+  /* ---- Right panel ---- */
+  #right-panel { position: absolute; left: 780px; top: 252px; width: 250px; height: 280px; }
+  .rp-text-box {
+    position: absolute;
+    left: 76px; top: 134px;
+    width: 70px; height: 12px;
+    border-left: 2px solid #b7791f;
+    padding-left: 2px;
+    display: none;
+  }
+  .rp-text-box.show { display: block; }
+
+  /* ---- Bottom cards ---- */
+  #cards { position: absolute; left: 256px; top: 490px; width: 500px; height: 30px; }
+  .card {
+    position: absolute;
+    width: 96px; height: 28px;
+    border: 2px solid #cbd5e1;
+    border-radius: 10px;
+    background: #e7edf5;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 6px;
+    gap: 8px;
+  }
+  .card canvas { background: #ffffff; border: 1px solid #1f2937; padding: 1px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas class="top-icon-left" id="topLeftIcon" width="130" height="24"></canvas>
+  <canvas class="top-icon-right" id="topRightIcon" width="100" height="42"></canvas>
+
+  <!-- columns -->
+  <div class="col" id="col0" data-col="0"></div>
+  <div class="col" id="col1" data-col="1"></div>
+  <div class="col" id="col2" data-col="2"></div>
+  <div class="col" id="col3" data-col="3"></div>
+  <canvas id="pyramid-bottom" width="500" height="30"></canvas>
+
+  <div class="col-highlight" id="hl0"></div>
+  <div class="col-highlight" id="hl1"></div>
+  <div class="col-highlight" id="hl2"></div>
+  <div class="col-highlight" id="hl3"></div>
+
+  <div id="right-panel">
+    <canvas id="rpIcon1" width="40" height="10" style="position:absolute;left:60px;top:6px;"></canvas>
+    <canvas id="rpIcon2" width="40" height="20" style="position:absolute;left:60px;top:32px;"></canvas>
+    <canvas id="rpIcon3" width="60" height="10" style="position:absolute;left:0;top:72px;"></canvas>
+    <canvas id="rpIcon4" width="30" height="20" style="position:absolute;left:0;top:96px;"></canvas>
+    <canvas id="rpIcon5" width="30" height="20" style="position:absolute;left:40px;top:96px;"></canvas>
+    <div class="rp-text-box" id="rpTextBox"><canvas id="rpText" width="66" height="10"></canvas></div>
+  </div>
+
+  <div id="cards">
+    <div class="card" id="card0" style="left:0px;"></div>
+    <div class="card" id="card1" style="left:130px;"></div>
+    <div class="card" id="card2" style="left:260px;"></div>
+    <div class="card" id="card3" style="left:390px;"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ---- Pixel art helpers ----
+  function drawPattern(canvas, pattern, palette){
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const cols = pattern[0].length, rows = pattern.length;
+    const px = Math.min(canvas.width/cols, canvas.height/rows);
+    const offX = Math.floor((canvas.width - cols*px)/2);
+    const offY = Math.floor((canvas.height - rows*px)/2);
+    for (let y=0; y<rows; y++){
+      for (let x=0; x<cols; x++){
+        const v = pattern[y][x];
+        if (v){
+          ctx.fillStyle = palette[v] || '#1f2937';
+          ctx.fillRect(offX + x*px, offY + y*px, Math.ceil(px), Math.ceil(px));
+        }
+      }
+    }
+  }
+
+  // small creature icons (1px pixels). values: 1=dark 2=green 3=tan 4=blue
+  const ICONS = {
+    duck: [ // a duck/egg-like creature, 16w x 12h
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,0],
+      [0,0,0,1,2,2,2,1,1,1,1,1,0,0,0,0],
+      [0,0,1,1,2,2,2,2,2,2,2,2,1,1,1,0],
+      [0,0,1,2,2,2,2,2,2,2,2,2,2,2,1,0],
+      [0,0,1,2,2,2,2,2,2,2,2,2,2,2,1,0],
+      [0,0,1,2,2,2,2,2,2,2,2,2,2,2,1,0],
+      [0,0,1,2,2,2,2,2,2,2,2,2,2,2,1,0],
+      [0,0,0,1,2,2,2,2,2,2,2,2,2,1,0,0],
+      [0,0,0,0,1,1,1,1,1,1,1,1,1,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    ],
+    bird: [
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,2,2,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,2,2,2,2,0,0,0,0,0,0,0,0,0],
+      [0,0,2,2,2,2,2,2,2,2,2,2,0,0,0,0],
+      [0,2,2,2,2,2,2,2,2,2,2,2,2,0,0,0],
+      [2,2,2,2,2,2,2,2,2,2,2,2,2,2,0,0],
+      [2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,0],
+      [0,2,2,2,2,2,2,2,2,2,2,2,2,2,0,0],
+      [0,0,2,2,2,2,2,2,2,2,2,2,2,0,0,0],
+      [0,0,0,2,2,2,2,2,2,2,2,2,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    ],
+    cat: [
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,1,0,0,0,0,0,0,0,0,0,0,0,1,0,0],
+      [0,1,1,0,0,0,0,0,0,0,0,0,1,1,0,0],
+      [0,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0],
+      [0,1,3,1,1,1,1,1,1,1,1,1,1,3,1,0],
+      [0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0],
+      [0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0],
+      [0,1,1,1,3,3,1,1,1,1,3,3,1,1,1,0],
+      [0,1,1,1,3,3,1,1,1,1,3,3,1,1,1,0],
+      [0,0,1,1,1,1,1,1,1,1,1,1,1,1,0,0],
+      [0,0,0,1,1,1,1,1,1,1,1,1,1,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    ],
+    fish: [
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,4,4,4,4,4,0,0,0,0,0,0],
+      [0,4,4,4,4,4,4,4,4,4,4,4,4,0,0,0],
+      [4,4,4,4,4,4,4,4,4,4,4,4,4,4,0,0],
+      [4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,0],
+      [4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,0],
+      [4,4,4,4,4,4,4,4,4,4,4,4,4,4,0,0],
+      [0,4,4,4,4,4,4,4,4,4,4,4,4,0,0,0],
+      [0,0,0,0,0,4,4,4,4,4,0,0,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    ],
+    star: [
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,0,3,3,3,0,0,0,0,0,0,0],
+      [0,0,0,0,0,3,3,3,3,3,0,0,0,0,0,0],
+      [0,3,3,3,3,3,3,3,3,3,3,3,3,3,0,0],
+      [3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,0],
+      [0,3,3,3,3,3,3,3,3,3,3,3,3,3,0,0],
+      [0,0,3,3,0,3,3,3,3,3,0,3,3,0,0,0],
+      [0,0,0,3,0,0,3,3,3,0,0,3,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    ],
+    leaf: [
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,2,2,2,2,2,2,0,0,0,0,0,0,0,0],
+      [0,2,2,2,2,2,2,2,2,0,0,0,0,0,0,0],
+      [2,2,2,2,2,2,2,2,2,2,0,0,0,0,0,0],
+      [0,2,2,2,2,2,2,2,2,0,0,0,0,0,0,0],
+      [0,0,2,2,2,2,2,2,0,0,0,0,0,0,0,0],
+      [0,0,0,2,2,2,2,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,2,2,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    ],
+  };
+  const PAL = {1:'#1f2937',2:'#4caf50',3:'#caa672',4:'#73bcec',5:'#ffffff'};
+
+  // ---- Column geometry (observed coords) ----
+  // borders extend to y=479 for all; tiles end at y=461; curved bottom overlay 460-484
+  const COLS = [
+    {x:262, y:287, w:87, h:193, tileStart:287, tiles:4},  // col0: 287-479
+    {x:392, y:331, w:87, h:149, tileStart:331, tiles:3},  // col1: 331-479
+    {x:522, y:397, w:87, h:83,  tileStart:397, tiles:2},  // col2: 397-479
+    {x:652, y:441, w:87, h:39,  tileStart:441, tiles:1},  // col3: 441-479
+  ];
+
+  // icon placement: snake pattern across rows
+  // tile (col,row) -> icon or null
+  // Row0: col0=duck ; Row1: col0=bird, col1=cat ; Row2: col1=fish, col2=star ; Row3: col2=leaf, col3=duck
+  const TILE_ICON = {
+    '0_0':'duck',
+    '0_1':'bird','1_1':'cat',
+    '1_2':'fish','2_2':'star',
+    '2_3':'leaf','3_3':'duck',
+  };
+
+  // Build each column
+  const colEls = [document.getElementById('col0'),document.getElementById('col1'),document.getElementById('col2'),document.getElementById('col3')];
+  const hlEls = [document.getElementById('hl0'),document.getElementById('hl1'),document.getElementById('hl2'),document.getElementById('hl3')];
+
+  COLS.forEach((c, ci) => {
+    const el = colEls[ci];
+    el.style.left = c.x + 'px';
+    el.style.top = c.y + 'px';
+    el.style.width = c.w + 'px';
+    el.style.height = c.h + 'px';
+
+    // inner with grid lines
+    const inner = document.createElement('div');
+    inner.className = 'col-inner';
+    inner.style.position = 'absolute';
+    inner.style.inset = '2px';
+
+    // tile separators + icon tiles
+    for (let t=0; t<c.tiles; t++){
+      const ty = c.tileStart - c.y + t*44;  // relative to col
+      // icon tile if present
+      const iconKey = ci + '_' + (t);
+      // map: col0 has tiles at rows 0,1,2,3; col1 at rows 1,2,3; etc. Row index global = ?
+      // For icon lookup, use the absolute row = (c.tileStart - 287)/44 + t
+      const absRow = (c.tileStart - 287)/44 + t;
+      const iconName = TILE_ICON[ci+'_'+absRow];
+
+      if (iconName){
+        const it = document.createElement('div');
+        it.className = 'icon-tile';
+        it.style.top = ty + 'px';
+        const cv = document.createElement('canvas');
+        cv.width = 16; cv.height = 12;
+        cv.style.width = '16px'; cv.style.height = '12px';
+        drawPattern(cv, ICONS[iconName], PAL);
+        it.appendChild(cv);
+        const num = document.createElement('div');
+        num.className = 'tile-num';
+        num.textContent = '3 1 2';
+        it.appendChild(num);
+        inner.appendChild(it);
+      }
+      // separator after tile (except maybe last)
+      if (t < c.tiles-1){
+        const sep = document.createElement('div');
+        sep.className = 'sep';
+        sep.style.top = (ty + 44) + 'px';
+        inner.appendChild(sep);
+      }
+    }
+    el.appendChild(inner);
+
+    el.addEventListener('click', () => onTileClick(ci));
+
+    // highlight overlay
+    const h = hlEls[ci];
+    h.style.left = (c.x - 4) + 'px';
+    h.style.top = (c.y - 4) + 'px';
+    h.style.width = (c.w + 8) + 'px';
+    h.style.height = (c.h + 8) + 'px';
+  });
+
+  // ---- Pyramid curved bottom (shared by all 4 columns) ----
+  const pbCanvas = document.getElementById('pyramid-bottom');
+  pbCanvas.style.left = '256px';
+  pbCanvas.style.top = '460px';
+  pbCanvas.style.width = '500px';
+  pbCanvas.style.height = '30px';
+  (function(){
+    const ctx = pbCanvas.getContext('2d');
+    // Draw the curved bottom border connecting all 4 columns
+    // The curve goes around the bottom of the triangular pyramid
+    ctx.fillStyle = '#1f2937';
+    // Bottom area spans x 262-743 (cols) then curves to a point
+    // Based on observed: a wide curved bottom from col1 left (262) to col4 right (743)
+    // with small rounded corners and a flat bottom at y~483
+    ctx.beginPath();
+    // outer outline (top of curve area)
+    ctx.moveTo(2, 1);
+    ctx.lineTo(2, 22);          // left side down
+    ctx.quadraticCurveTo(2, 30, 14, 30);
+    ctx.lineTo(486, 30);        // bottom
+    ctx.quadraticCurveTo(498, 30, 498, 22);
+    ctx.lineTo(498, 1);         // right side up
+    // inner cutout
+    ctx.lineTo(498-2, 1);
+    ctx.lineTo(498-2, 22);
+    ctx.quadraticCurveTo(498-2, 28, 486-2, 28);
+    ctx.lineTo(14, 28);
+    ctx.quadraticCurveTo(4, 28, 4, 22);
+    ctx.lineTo(4, 1);
+    ctx.closePath();
+    ctx.fill();
+  })();
+
+  // ---- Top-left pixel icon (creature) ----
+  const TL = [
+    [0,0,1,1,1,1,0,0,0,0,0,0,0],
+    [0,1,1,1,1,1,1,0,0,0,0,0,0],
+    [1,1,2,2,1,1,1,1,0,0,0,0,0],
+    [1,1,2,2,1,1,1,1,1,0,0,0,0],
+    [0,1,1,1,1,1,1,1,1,1,0,0,0],
+    [0,0,1,1,1,1,1,1,1,1,1,0,0],
+    [0,0,0,1,1,1,1,1,1,1,1,1,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0],
+  ];
+  drawPattern(document.getElementById('topLeftIcon'), TL, PAL);
+
+  // ---- Top-right pixel icon (emblem) ----
+  const TR = [
+    [0,1,1,1,1,1,1,1,1,1,1,1,0],
+    [1,1,0,0,0,0,0,0,0,0,0,1,1],
+    [1,0,0,2,2,2,0,0,1,1,1,0,1],
+    [1,0,0,2,2,2,0,0,1,0,1,0,1],
+    [1,0,0,2,2,2,0,0,1,1,1,0,1],
+    [1,1,0,0,0,0,0,0,0,0,0,1,1],
+    [0,1,1,1,1,1,1,1,1,1,1,1,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0],
+  ];
+  drawPattern(document.getElementById('topRightIcon'), TR, PAL);
+
+  // ---- Right panel icons ----
+  const RP1 = [ // small text emblem
+    [0,1,1,0,0,1,1,0,0,1,1,0,1,1,1],
+    [1,0,0,1,1,0,0,1,1,0,0,1,1,0,0],
+    [1,0,0,0,0,0,0,0,1,0,0,1,1,0,0],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,0],
+    [1,0,0,0,0,0,0,0,1,0,0,1,1,0,0],
+    [1,0,0,0,0,0,0,0,1,0,0,1,1,0,0],
+  ];
+  drawPattern(document.getElementById('rpIcon1'), RP1, PAL);
+
+  const RP2 = [ // duck
+    [0,0,1,1,1,1,1,1,1,0,0,0,1,1,1],
+    [0,1,1,1,1,1,1,1,1,1,0,1,1,1,1,1],
+    [1,1,1,0,0,0,0,0,1,1,1,1,1,1,1,1],
+    [1,1,0,0,0,0,0,0,0,1,1,1,1,1,1,0],
+    [1,1,1,0,0,0,0,0,0,1,1,1,1,0,0,0],
+    [1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0],
+    [0,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0],
+    [0,0,1,1,1,1,1,1,1,0,0,0,0,0,0,0],
+  ];
+  drawPattern(document.getElementById('rpIcon2'), RP2, PAL);
+
+  const RP3 = [ // text strip
+    [0,1,1,0,0,1,1,0,1,1,1,0,0,1,0,0,1,1,0,0,1,1,1,1,1,1,1,0,0,1,1],
+    [1,0,0,1,1,0,0,1,1,0,0,1,1,0,1,1,0,0,1,1,0,0,0,0,0,0,1,0,1,0,0],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    [1,0,0,0,0,0,0,0,1,0,0,1,1,0,1,1,0,0,1,1,0,0,0,0,0,0,1,0,1,0,0],
+    [1,0,0,0,0,0,0,0,1,0,0,1,1,0,1,1,0,0,1,1,1,1,1,1,1,1,1,0,1,1,1],
+    [0,1,1,1,1,1,1,1,0,1,1,0,0,1,1,1,1,1,0,0,1,0,0,0,0,0,1,0,1,0,0],
+  ];
+  drawPattern(document.getElementById('rpIcon3'), RP3, PAL);
+
+  const RP4 = [ // bird
+    [0,1,1,1,1,1,1,0,0,0,0,0,1,1,1,1],
+    [1,1,1,1,1,1,1,1,1,0,1,1,1,1,1,1],
+    [1,1,0,0,0,0,0,1,1,1,1,1,1,0,0,0],
+    [1,1,0,0,0,0,0,1,1,1,0,0,0,0,0,0],
+    [1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0],
+    [0,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0],
+    [0,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+  ];
+  drawPattern(document.getElementById('rpIcon4'), RP4, PAL);
+
+  const RP5 = [ // ruler
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+    [1,0,1,0,1,0,1,0,1,0,1,0,1,0,0,1],
+    [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+    [1,0,1,0,1,0,1,0,1,0,1,0,1,0,0,1],
+    [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+  ];
+  drawPattern(document.getElementById('rpIcon5'), RP5, PAL);
+
+  // ---- Right panel text (pixel text, tan/gold) ----
+  const RP_TEXT = [
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,1,1,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    [0,1,0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,1,1,0,0,1,1,0,0,0,0,1,1,0,0,0],
+    [1,1,1,0,1,1,0,1,1,0,0,0,0,1,0,1,0,0,0,1,1,0,0,1,0,0,1,0,0,1,0,0],
+    [1,0,1,0,1,0,0,1,0,0,0,0,0,1,0,1,0,1,0,0,0,1,1,0,1,1,0,1,1,0,0,0],
+    [1,1,1,0,1,1,0,1,1,1,1,1,1,1,1,1,1,1,1,0,1,1,1,1,0,1,1,1,1,0,1,0],
+    [1,0,0,0,1,0,0,0,0,1,0,0,0,1,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    [1,0,0,0,1,1,0,1,1,0,0,0,1,1,1,1,1,1,0,1,1,1,1,1,1,1,1,1,1,1,1,1,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+  ];
+  drawPattern(document.getElementById('rpText'), RP_TEXT, {1:'#b7791f'});
+
+  // ---- Bottom cards ----
+  const CARD_ICONS = ['duck','cat','fish','bird'];
+  const cards = [document.getElementById('card0'),document.getElementById('card1'),document.getElementById('card2'),document.getElementById('card3')];
+  cards.forEach((c, i) => {
+    const left = document.createElement('canvas'); left.width=30; left.height=16;
+    drawPattern(left, ICONS[CARD_ICONS[i]], PAL);
+    const right = document.createElement('canvas'); right.width=30; right.height=16;
+    drawPattern(right, ICONS.bird, PAL);
+    c.appendChild(left); c.appendChild(right);
+    c.addEventListener('click', () => onCardClick());
+  });
+
+  // ---- State ----
+  const state = {
+    selectedCol: null,
+    textVisible: false,
+    columns: COLS.map((c,i) => ({index:i, x:c.x, y:c.y, w:c.w, h:c.h, tileCount:c.tiles, tileStart:c.tileStart})),
+    tiles: Object.keys(TILE_ICON).map(k => { const [col,row]=k.split('_').map(Number); return {col,row,icon:TILE_ICON[k]}; }),
+  };
+
+  const rpTextBox = document.getElementById('rpTextBox');
+
+  function render(){
+    hlEls.forEach((h,i) => {
+      h.classList.toggle('active', state.selectedCol === i);
+    });
+    rpTextBox.classList.toggle('show', state.textVisible);
+    window.__GAME_STATE__ = getState();
+  }
+
+  function getState(){
+    return {
+      selectedCol: state.selectedCol,
+      textVisible: state.textVisible,
+      columns: state.columns.map(c => ({...c})),
+      tiles: state.tiles.map(t => ({...t})),
+      tileCount: state.tiles.length,
+      columnCount: 4,
+      rows: 4,
+    };
+  }
+
+  function onTileClick(col){
+    if (state.selectedCol === null){
+      state.selectedCol = col;
+    } else if (state.selectedCol === col){
+      state.selectedCol = null;
+    } else {
+      state.selectedCol = null;
+      state.textVisible = true;
+    }
+    render();
+  }
+
+  function onCardClick(){
+    state.textVisible = true;
+    state.selectedCol = null;
+    render();
+  }
+
+  window.__GAME_STATE__ = getState();
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_3</title>
+<style>
+  :root{
+    --page-bg:#0e1420;
+    --panel-bg:#0d121d;
+    --board-bg:#0a0f18;
+    --pipe:#38bdf8;
+    --pipe-solved:#34d399;
+    --hover:#1a2638;
+    --checkpoint:#a78bfa;
+    --checkpoint-solved:#22c55e;
+    --text:#94a3b8;
+    --cell:83.33px;
+    --arm:11px;        /* pipe thickness */
+    --dot:22px;        /* endpoint dot diameter */
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);height:100%;}
+  body{display:flex;align-items:center;justify-content:center;min-height:100vh;
+       font-family:-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;}
+  .wrap{position:relative;}
+  .tag{position:absolute;top:-14px;left:50%;transform:translateX(-50%);
+       background:#111a2b;color:#93c5fd;font-size:12px;font-weight:600;
+       padding:3px 12px;border-radius:8px;letter-spacing:.5px;z-index:2;}
+  .panel{background:var(--panel-bg);border:1px solid #1b2436;border-radius:16px;
+         padding:24px 26px 26px;box-shadow:0 10px 40px rgba(0,0,0,.5);}
+  .statusbar{display:flex;align-items:center;justify-content:center;gap:16px;
+             margin:6px 0 16px;height:34px;}
+  #resetBtn{background:#111a2b;color:#cbd5e1;border:1px solid #26324a;
+            font-size:16px;font-weight:600;padding:7px 18px;border-radius:9px;cursor:pointer;}
+  #resetBtn:hover{background:#17233a;}
+  #statusText{color:var(--text);font-size:17px;white-space:nowrap;}
+  #statusText.won{color:#34d399;font-weight:600;}
+  .board{position:relative;background:var(--board-bg);border-radius:6px;
+         display:grid;grid-template-columns:repeat(6,var(--cell));
+         grid-template-rows:repeat(6,var(--cell));}
+  .cell{position:relative;width:var(--cell);height:var(--cell);cursor:pointer;}
+  .cell:hover{background:var(--hover);}
+  .cell.checkpoint{border:2px solid var(--checkpoint);border-radius:12px;}
+  .cell.checkpoint.cp-done{border-color:var(--checkpoint-solved);}
+  /* diamond / check marker top-right */
+  .marker{position:absolute;top:5px;right:6px;width:12px;height:12px;z-index:3;
+          color:var(--checkpoint);}
+  .cell.cp-done .marker{color:var(--checkpoint-solved);}
+  .diamond{width:9px;height:9px;border:1.5px solid currentColor;transform:rotate(45deg);
+           position:absolute;top:1px;right:1px;}
+  .check{position:absolute;top:-2px;right:-1px;font-size:14px;line-height:1;color:currentColor;}
+  /* pipe pieces */
+  .hub{position:absolute;left:50%;top:50%;width:var(--arm);height:var(--arm);
+       transform:translate(-50%,-50%);background:var(--pipe);border-radius:2px;}
+  .arm{position:absolute;background:var(--pipe);}
+  .arm.up{left:50%;top:0;width:var(--arm);height:50%;transform:translateX(-50%);}
+  .arm.down{left:50%;top:50%;width:var(--arm);height:50%;transform:translateX(-50%);}
+  .arm.left{left:0;top:50%;height:var(--arm);width:50%;transform:translateY(-50%);}
+  .arm.right{left:50%;top:50%;height:var(--arm);width:50%;transform:translateY(-50%);}
+  /* endpoint dead-end dot sits at the cell center; arm extends toward its edge */
+  .dot{position:absolute;left:50%;top:50%;width:var(--dot);height:var(--dot);
+       border-radius:50%;background:var(--pipe);transform:translate(-50%,-50%);z-index:1;}
+  /* solved recolor */
+  .board.won .arm,.board.won .hub,.board.won .dot{background:var(--pipe-solved);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="tag">Game8_3</div>
+  <div class="panel">
+    <div class="statusbar">
+      <button id="resetBtn">重置</button>
+      <span id="statusText"></span>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  "use strict";
+  const ROWS=6, COLS=6;
+  const TOTAL_ENDS=68;
+  // shape types per cell (rotation-invariant)
+  const TYPE=[
+    ["END","END","END","END","T","CORNER"],
+    ["END","END","CORNER","T","CROSS","T"],
+    ["END","END","END","END","LINE","END"],
+    ["T","T","T","END","END","END"],
+    ["CORNER","T","T","CORNER","T","T"],
+    ["END","LINE","CORNER","CORNER","CORNER","END"]
+  ];
+  // initial connection direction-sets (each cell: set of U/D/L/R it points to)
+  const INIT=[
+    ["D","D","R","U","ULR","UR"],
+    ["L","L","DL","ULR","UDLR","ULR"],
+    ["U","D","D","D","UD","R"],
+    ["UDL","DLR","UDL","U","L","U"],
+    ["DR","UDR","DLR","DR","UDR","ULR"],
+    ["L","LR","DR","UL","UL","L"]
+  ];
+  const CHECKPOINTS=[[0,2],[3,3],[5,5]];
+  const isCP=(r,c)=>CHECKPOINTS.some(p=>p[0]===r&&p[1]===c);
+
+  const ORDER=["U","R","D","L"]; // clockwise
+  const CW={U:"R",R:"D",D:"L",L:"U"};
+  function dirsOf(str){return str.split("");}
+  function rotateStr(str){ // one 90deg clockwise
+    return str.split("").map(d=>CW[d]).join("");
+  }
+  function norm(str){return str.split("").sort().join("");}
+
+  // state: current direction string per cell
+  let cur; // array[r][c] = string of dirs
+  const cells=[]; // dom refs
+
+  const board=document.getElementById("board");
+  const statusText=document.getElementById("statusText");
+
+  function buildDom(){
+    board.innerHTML="";
+    for(let r=0;r<ROWS;r++){
+      const rowRefs=[];
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement("div");
+        cell.className="cell";
+        cell.dataset.row=r; cell.dataset.col=c;
+        cell.dataset.type=TYPE[r][c];
+        if(isCP(r,c)){
+          cell.classList.add("checkpoint");
+          const m=document.createElement("div"); m.className="marker";
+          const dia=document.createElement("div"); dia.className="diamond";
+          m.appendChild(dia); cell.appendChild(m);
+        }
+        cell.addEventListener("click",()=>onClick(r,c));
+        board.appendChild(cell);
+        rowRefs.push(cell);
+      }
+      cells.push(rowRefs);
+    }
+  }
+
+  function renderCell(r,c){
+    const cell=cells[r][c];
+    // remove existing pipe pieces (keep marker)
+    Array.from(cell.querySelectorAll(".arm,.hub,.dot")).forEach(e=>e.remove());
+    const dirs=dirsOf(cur[r][c]);
+    const type=TYPE[r][c];
+    cell.dataset.dirs=norm(cur[r][c]);
+    if(type==="END"){
+      // single arm + dot
+      const d=dirs[0];
+      const arm=document.createElement("div"); arm.className="arm "+dirName(d); cell.appendChild(arm);
+      const dot=document.createElement("div"); dot.className="dot"; cell.appendChild(dot);
+    }else{
+      const hub=document.createElement("div"); hub.className="hub"; cell.appendChild(hub);
+      dirs.forEach(d=>{const arm=document.createElement("div"); arm.className="arm "+dirName(d); cell.appendChild(arm);});
+    }
+  }
+  function dirName(d){return {U:"up",D:"down",L:"left",R:"right"}[d];}
+
+  function onClick(r,c){
+    if(state.won) return;            // locked after solve (inferred)
+    cur[r][c]=rotateStr(cur[r][c]);
+    renderCell(r,c);
+    recompute();
+  }
+
+  // compute matched ends, checkpoints connected to largest component, won
+  function has(str,d){return str.indexOf(d)!==-1;}
+  const OPP={U:"D",D:"U",L:"R",R:"L"};
+  const DELTA={U:[-1,0],D:[1,0],L:[0,-1],R:[0,1]};
+
+  function matchedPair(r,c,d){
+    const [dr,dc]=DELTA[d]; const nr=r+dr,nc=c+dc;
+    if(nr<0||nc<0||nr>=ROWS||nc>=COLS) return false;
+    return has(cur[r][c],d) && has(cur[nr][nc],OPP[d]);
+  }
+
+  function recompute(){
+    // matched ends count
+    let matched=0;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      dirsOf(cur[r][c]).forEach(d=>{ if(matchedPair(r,c,d)) matched++; });
+    }
+    // matched counts each satisfied end once; a matched pair contributes 2 (both cells count their end)
+    // connected components using only mutually-matched edges
+    const comp=Array.from({length:ROWS},()=>new Array(COLS).fill(-1));
+    let cid=0; const sizes=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      if(comp[r][c]!==-1) continue;
+      // BFS
+      let size=0; const stack=[[r,c]]; comp[r][c]=cid;
+      while(stack.length){
+        const [cr,cc]=stack.pop(); size++;
+        ["U","D","L","R"].forEach(d=>{
+          if(matchedPair(cr,cc,d)){
+            const [dr,dc]=DELTA[d]; const nr=cr+dr,nc=cc+dc;
+            if(comp[nr][nc]===-1){comp[nr][nc]=cid; stack.push([nr,nc]);}
+          }
+        });
+      }
+      sizes.push(size); cid++;
+    }
+    // largest component id
+    let maxId=0,maxSz=-1;
+    sizes.forEach((s,i)=>{if(s>maxSz){maxSz=s;maxId=i;}});
+    // a checkpoint is satisfied when all its ends matched AND it is in the largest component (size>1)
+    let cpDone=0;
+    CHECKPOINTS.forEach(([r,c])=>{
+      const cell=cells[r][c];
+      const allMatched=dirsOf(cur[r][c]).every(d=>matchedPair(r,c,d));
+      const inMain=(comp[r][c]===maxId && maxSz>1);
+      const ok=allMatched && inMain;
+      cell.classList.toggle("cp-done",ok);
+      const marker=cell.querySelector(".marker");
+      if(marker){
+        marker.innerHTML = ok ? '<span class="check">\u2713</span>'
+                              : '<div class="diamond"></div>';
+      }
+      if(ok) cpDone++;
+    });
+
+    const won = matched===TOTAL_ENDS;
+    board.classList.toggle("won",won);
+    if(won){
+      statusText.textContent="\uD83C\uDF89 \u5B8C\u6210!";
+      statusText.classList.add("won");
+    }else{
+      statusText.textContent=matched+"/"+TOTAL_ENDS+" \u00B7 \u68C0\u67E5\u70B9 "+cpDone+"/3 \u00B7 Playing";
+      statusText.classList.remove("won");
+    }
+
+    // publish state
+    const grid=[];
+    for(let r=0;r<ROWS;r++){const row=[];for(let c=0;c<COLS;c++){
+      row.push({row:r,col:c,type:TYPE[r][c],dirs:cur[r][c].split(""),
+                checkpoint:isCP(r,c),
+                checkpointDone:isCP(r,c)?cells[r][c].classList.contains("cp-done"):false});
+    }grid.push(row);}
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      totalEnds:TOTAL_ENDS, matchedEnds:matched,
+      checkpoints:CHECKPOINTS.map(([r,c])=>({row:r,col:c,
+        done:cells[r][c].classList.contains("cp-done")})),
+      checkpointsDone:cpDone, checkpointsTotal:3,
+      won:won,
+      status: won ? "won" : "playing",
+      cells:grid
+    };
+  }
+
+  function reset(){
+    cur=INIT.map(row=>row.slice());
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++) renderCell(r,c);
+    board.classList.remove("won");
+    statusText.classList.remove("won");
+    recompute();
+  }
+
+  const state={get won(){return window.__GAME_STATE__&&window.__GAME_STATE__.won;}};
+
+  document.getElementById("resetBtn").addEventListener("click",reset);
+
+  buildDom();
+  reset();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game3-3</title>
+<style>
+  :root{
+    --bg:#eef2f6; --clue:#243b53; --clue-text:#8595a8;
+    --empty:#f4f7fb; --line:#64748b; --fill:#0f172a;
+    --error:#ef4444; --given-empty:#f8fafc; --given-border:#c7d2df;
+    --btn-inactive:#8c98a5;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{background:var(--bg);font-family:"Segoe UI",Helvetica,Arial,sans-serif;color:#243b53;}
+  .wrap{position:relative;padding:40px 48px;}
+  .topbar{display:flex;justify-content:space-between;align-items:flex-start;}
+  h1{font-size:30px;font-weight:400;margin:8px 0 0 24px;}
+  #restart{background:var(--clue);color:#fff;border:none;border-radius:8px;
+    padding:14px 26px;font-size:16px;cursor:pointer;}
+  #restart:hover{filter:brightness(1.08);}
+  .main{display:flex;gap:40px;margin-top:16px;}
+  /* board */
+  .board{display:grid;grid-template-columns:100px repeat(10,47px);
+    grid-template-rows:72px repeat(10,47px);margin-left:24px;}
+  .corner{grid-column:1;grid-row:1;}
+  .colclue,.rowclue{background:var(--clue);border-radius:8px;margin:2px;
+    display:flex;align-items:center;justify-content:center;
+    color:var(--clue-text);font-size:13px;font-weight:600;line-height:1.15;}
+  .colclue{flex-direction:column;}
+  .rowclue{justify-content:flex-end;padding-right:14px;gap:6px;}
+  .grid{grid-column:2 / span 10;grid-row:2 / span 10;
+    display:grid;grid-template-columns:repeat(10,47px);grid-template-rows:repeat(10,47px);
+    border-top:1px solid var(--line);border-left:1px solid var(--line);}
+  .cell{border-right:1px solid var(--line);border-bottom:1px solid var(--line);
+    background:var(--empty);cursor:pointer;position:relative;
+    display:flex;align-items:center;justify-content:center;
+    font-weight:700;font-size:22px;}
+  .cell.fill{background:var(--fill);}
+  .cell.error{background:var(--error);color:#fff;}
+  .cell.error::after{content:"!";}
+  .cell.xmark{color:#94a3b8;}
+  .cell.xmark::after{content:"\00d7";}
+  .cell.given-fill{background:var(--fill);box-shadow:inset 0 0 0 3px var(--given-border);}
+  .cell.given-empty{background:var(--given-empty);box-shadow:inset 0 0 0 3px var(--given-border);}
+  .cell.locked{cursor:default;}
+  /* status panel */
+  .panel{border-left:1px solid #d3dbe4;padding-left:24px;min-width:200px;}
+  .status-label{font-size:12px;letter-spacing:1px;color:#94a3b8;}
+  #status{font-size:24px;font-weight:700;margin:8px 0;}
+  #errors{font-size:16px;margin-bottom:20px;}
+  .modebtn{display:block;width:170px;padding:14px 0;border:2px solid transparent;
+    border-radius:8px;font-size:16px;cursor:pointer;margin-bottom:12px;
+    background:var(--btn-inactive);color:#243b53;}
+  .modebtn.active{background:var(--fill);color:#fff;border-color:#7ea6e0;box-shadow:0 0 0 2px #7ea6e0;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <h1>Game3-3</h1>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="main">
+    <div class="board" id="board"></div>
+    <div class="panel">
+      <div class="status-label">STATUS</div>
+      <div id="status">Playing</div>
+      <div id="errors">Errors: 0 / 8</div>
+      <button class="modebtn active" id="fillBtn">Fill</button>
+      <button class="modebtn" id="markBtn">Mark Empty</button>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const N=10, MAX_ERR=8;
+  const colClues=[[6],[2,2,2],[2,2,2],[1,5,1],[1,1,2,1],[1,4,1,1],[1,5,1],[2,2,2],[2,2,2],[6]];
+  const rowClues=[[6],[2,2],[2,3,2],[1,1,2,1],[4,5],[4,5],[1,2,1,1],[2,3,2],[2,2],[6]];
+  const solStr=["..######..",".##....##.","##.###..##","#..#.##..#","####.#####",
+                "####.#####","#..##.#..#","##..###.##",".##....##.","..######.."];
+  const solution=solStr.map(r=>r.split('').map(c=>c==='#'?1:0));
+  const givenFill=[[0,2],[4,0],[5,9],[9,7]];
+  const givenEmpty=[[1,4],[3,1],[6,8],[8,6]];
+  const givenFillSet=new Set(givenFill.map(p=>p.join(',')));
+  const givenEmptySet=new Set(givenEmpty.map(p=>p.join(',')));
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const errorsEl=document.getElementById('errors');
+  const fillBtn=document.getElementById('fillBtn');
+  const markBtn=document.getElementById('markBtn');
+
+  let state;
+  function initState(){
+    state={rows:N,cols:N,mode:'fill',errors:0,status:'playing',
+      cells:Array.from({length:N},()=>Array(N).fill('empty'))};
+    for(const [r,c] of givenFill) state.cells[r][c]='given-fill';
+    for(const [r,c] of givenEmpty) state.cells[r][c]='given-empty';
+  }
+
+  function buildBoard(){
+    board.innerHTML='';
+    const corner=document.createElement('div');corner.className='corner';board.appendChild(corner);
+    for(let c=0;c<N;c++){
+      const d=document.createElement('div');d.className='colclue';
+      d.style.gridColumn=(c+2);d.style.gridRow=1;
+      colClues[c].forEach(n=>{const s=document.createElement('span');s.textContent=n;d.appendChild(s);});
+      board.appendChild(d);
+    }
+    for(let r=0;r<N;r++){
+      const d=document.createElement('div');d.className='rowclue';
+      d.style.gridColumn=1;d.style.gridRow=(r+2);
+      rowClues[r].forEach(n=>{const s=document.createElement('span');s.textContent=n;d.appendChild(s);});
+      board.appendChild(d);
+    }
+    const grid=document.createElement('div');grid.className='grid';grid.id='grid';
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=document.createElement('div');
+      cell.className='cell';cell.dataset.row=r;cell.dataset.col=c;
+      cell.addEventListener('click',()=>onCellClick(r,c));
+      grid.appendChild(cell);
+    }
+    board.appendChild(grid);
+  }
+
+  function isLocked(){return state.status!=='playing';}
+
+  function onCellClick(r,c){
+    if(isLocked()) return;
+    const cur=state.cells[r][c];
+    if(cur==='given-fill'||cur==='given-empty'||cur==='error') return;
+    if(state.mode==='fill'){
+      if(cur==='fill'){ state.cells[r][c]='empty'; }
+      else if(cur==='xmark'||cur==='empty'){
+        if(solution[r][c]===1){ state.cells[r][c]='fill'; }
+        else { state.cells[r][c]='error'; state.errors++; }
+      }
+    } else { // mark empty
+      if(cur==='xmark') state.cells[r][c]='empty';
+      else if(cur==='empty'||cur==='fill') state.cells[r][c]='xmark';
+    }
+    evaluate();
+    render();
+  }
+
+  function evaluate(){
+    if(state.errors>=MAX_ERR){ state.status='gameover'; return; }
+    let solved=true;
+    for(let r=0;r<N&&solved;r++)for(let c=0;c<N;c++){
+      if(solution[r][c]===1){
+        const v=state.cells[r][c];
+        if(v!=='fill'&&v!=='given-fill'){ solved=false; break; }
+      }
+    }
+    if(solved) state.status='solved';
+  }
+
+  function setMode(m){
+    if(isLocked()) return;
+    state.mode=m; render();
+  }
+
+  function render(){
+    const grid=document.getElementById('grid');
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=grid.children[r*N+c];
+      const v=state.cells[r][c];
+      cell.className='cell'+
+        (v==='fill'?' fill':v==='error'?' error':v==='xmark'?' xmark':
+         v==='given-fill'?' given-fill':v==='given-empty'?' given-empty':'')+
+        (isLocked()?' locked':'');
+    }
+    statusEl.textContent = state.status==='solved'?'Solved':state.status==='gameover'?'Game Over':'Playing';
+    errorsEl.textContent = 'Errors: '+state.errors+' / '+MAX_ERR;
+    fillBtn.classList.toggle('active', state.mode==='fill');
+    markBtn.classList.toggle('active', state.mode==='mark');
+    updateGlobalState();
+  }
+
+  function updateGlobalState(){
+    window.__GAME_STATE__={
+      rows:N, cols:N, mode:state.mode, errors:state.errors, maxErrors:MAX_ERR,
+      status:state.status,
+      won:state.status==='solved', gameOver:state.status==='gameover',
+      colClues:colClues, rowClues:rowClues,
+      cells:state.cells.map(row=>row.slice()),
+      givenFill:givenFill.map(p=>({row:p[0],col:p[1]})),
+      givenEmpty:givenEmpty.map(p=>({row:p[0],col:p[1]}))
+    };
+  }
+
+  fillBtn.addEventListener('click',()=>setMode('fill'));
+  markBtn.addEventListener('click',()=>setMode('mark'));
+  document.getElementById('restart').addEventListener('click',()=>{ initState(); render(); });
+
+  initState();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

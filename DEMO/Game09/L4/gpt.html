@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pipe Network Replica</title>
+<style>
+  :root{
+    --page:#080b11;
+    --panel:#0d1119;
+    --board:#161b26;
+    --pipe:#64748b;
+    --pipe-dim:#59657a;
+    --pipe-on:#3b82f6;
+    --text:#cbd5e1;
+    --muted:#8b97aa;
+  }
+  html,body{height:100%;margin:0;background:var(--page);font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--text);overflow:hidden;}
+  .stage{width:1280px;height:720px;position:relative;margin:0 auto;background:radial-gradient(circle at 50% 30%,#0c1018 0,#080b11 62%);}
+  .top-card{position:absolute;left:555px;top:29px;width:170px;height:62px;border-radius:12px;background:#161b26;box-shadow:0 0 0 1px rgba(100,116,139,.22) inset;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.05;}
+  .top-card .title{font-weight:800;font-size:22px;letter-spacing:.16em;color:#e5e7eb;text-indent:.16em;}
+  .top-card .sub{margin-top:7px;font-size:11px;font-weight:700;letter-spacing:.18em;color:#7f8ca3;text-indent:.18em;}
+  .status{position:absolute;left:525px;top:80px;width:230px;text-align:center;color:#718096;font-size:12px;font-weight:650;letter-spacing:.12em;}
+  .panel{position:absolute;left:363px;top:51px;width:554px;height:604px;border-radius:0;background:linear-gradient(#111722,#0d121b);box-shadow:0 0 0 1px rgba(100,116,139,.23) inset;}
+  .board{position:absolute;left:380px;top:118px;width:518px;height:518px;background:#161b26;}
+  .tile{position:absolute;width:74px;height:74px;background:#161b26;border:0;padding:0;box-sizing:border-box;cursor:pointer;outline:none;}
+  .tile.pipe:hover{background:#1a2130;}
+  .tile.pipe::after{content:"";position:absolute;left:25px;top:25px;width:24px;height:24px;border-radius:8px;background:var(--pipe-color);box-shadow:0 0 0 1px rgba(255,255,255,.04) inset;}
+  .tile.connected{--pipe-color:var(--pipe-on);}
+  .tile.unconnected{--pipe-color:var(--pipe);}
+  .tile.block{cursor:default;}
+  .tile.block:hover{background:#161b26;}
+  .solid{position:absolute;left:9px;top:9px;width:56px;height:56px;border-radius:10px;background:#59657a;opacity:.72;box-shadow:0 0 0 1px rgba(255,255,255,.035) inset;}
+  .arm{position:absolute;background:var(--pipe-color);border-radius:8px;box-shadow:0 0 0 1px rgba(255,255,255,.025) inset;}
+  .arm.n{left:29px;top:0;width:16px;height:37px;}
+  .arm.s{left:29px;top:37px;width:16px;height:37px;}
+  .arm.w{left:0;top:29px;width:37px;height:16px;}
+  .arm.e{left:37px;top:29px;width:37px;height:16px;}
+  .tile.end::after{border-radius:7px;}
+  .tile.source .arm,.tile.source::after{filter:saturate(1.08);}
+  .footer-note{position:absolute;left:380px;top:638px;width:518px;text-align:center;font-size:11px;font-weight:700;color:#43506a;letter-spacing:.12em;}
+  .complete{position:absolute;left:482px;top:320px;width:316px;padding:22px 18px;border-radius:16px;background:rgba(8,11,17,.88);border:1px solid rgba(59,130,246,.55);box-shadow:0 18px 50px rgba(0,0,0,.45);text-align:center;display:none;z-index:5;}
+  .complete.show{display:block;}
+  .complete strong{display:block;font-size:24px;color:#dbeafe;letter-spacing:.1em;margin-bottom:8px;}
+  .complete span{font-size:12px;color:#93a4bd;letter-spacing:.08em;}
+</style>
+</head>
+<body>
+<div class="stage" id="game-root">
+  <div class="panel" aria-hidden="true"></div>
+  <div class="top-card"><div class="title">NET</div><div class="sub">LEVEL 9-4</div></div>
+  <div class="status" id="status">MOVES 0 · CONNECTED 1</div>
+  <div class="board" id="board" role="application" aria-label="pipe rotation board"></div>
+  <div class="footer-note">CLICK A PIPE TO ROTATE</div>
+  <div class="complete" id="complete"><strong>COMPLETE</strong><span>all visible pipes are connected</span></div>
+</div>
+<script>
+(function(){
+  const ROWS = 7, COLS = 7;
+  const source = {row:3,col:3};
+  const initial = [
+    [ {t:'pipe', d:['W','S']}, {t:'block'},             {t:'pipe', d:['E','W']}, {t:'pipe', d:['N','S']}, {t:'pipe', d:['N','S']}, {t:'pipe', d:['N','S']}, {t:'pipe', d:['N','E']} ],
+    [ {t:'pipe', d:['E','W']}, {t:'pipe', d:['N','S','E','W']}, {t:'pipe', d:['N','S']}, {t:'pipe', d:['N','E']}, {t:'pipe', d:['E','S']}, {t:'pipe', d:['S','W']}, {t:'pipe', d:['N','W']} ],
+    [ {t:'pipe', d:['N','S','E']}, {t:'pipe', d:['N','S','W']}, {t:'pipe', d:['N','S']}, {t:'pipe', d:['N','E']}, {t:'pipe', d:['E','W']}, {t:'pipe', d:['N','E','W']}, {t:'pipe', d:['E','W']} ],
+    [ {t:'pipe', d:['N','E']}, {t:'pipe', d:['E','S']}, {t:'pipe', d:['E','S']}, {t:'pipe', d:['N','S']}, {t:'block'},             {t:'block'},             {t:'pipe', d:['E','S']} ],
+    [ {t:'pipe', d:['N','E']}, {t:'pipe', d:['E','S']}, {t:'pipe', d:['E','S']}, {t:'block'},             {t:'pipe', d:['N','S']}, {t:'pipe', d:['N','W']}, {t:'block'} ],
+    [ {t:'pipe', d:['N','S','E']}, {t:'pipe', d:['N','S']}, {t:'pipe', d:['N','S']}, {t:'pipe', d:['E','W']}, {t:'block'},             {t:'pipe', d:['N','S']}, {t:'pipe', d:['N','E','W']} ],
+    [ {t:'pipe', d:['S','W']}, {t:'pipe', d:['N','S']}, {t:'pipe', d:['E','W']}, {t:'pipe', d:['N','S','E','W']}, {t:'pipe', d:['S']}, {t:'block'},             {t:'pipe', d:['S']} ]
+  ];
+  let grid, moves, connected, won;
+  const board = document.getElementById('board');
+  const status = document.getElementById('status');
+  const complete = document.getElementById('complete');
+  const dirs = ['N','E','S','W'];
+  const opposite = {N:'S',S:'N',E:'W',W:'E'};
+  const delta = {N:[-1,0],S:[1,0],E:[0,1],W:[0,-1]};
+
+  function cloneInitial(){
+    return initial.map(row => row.map(cell => ({t:cell.t, d:cell.d ? cell.d.slice() : []})));
+  }
+  function rotateDir(d){ return dirs[(dirs.indexOf(d)+1)%4]; }
+  function key(r,c){ return r+','+c; }
+  function isPipe(r,c){ return r>=0 && r<ROWS && c>=0 && c<COLS && grid[r][c].t === 'pipe'; }
+  function rotateCell(cell){ cell.d = cell.d.map(rotateDir); }
+  function computeConnected(){
+    const seen = new Set();
+    const q = [];
+    if(isPipe(source.row, source.col)){ seen.add(key(source.row, source.col)); q.push([source.row,source.col]); }
+    while(q.length){
+      const [r,c] = q.shift();
+      for(const d of grid[r][c].d){
+        const [dr,dc] = delta[d];
+        const nr = r+dr, nc = c+dc;
+        if(!isPipe(nr,nc)) continue;
+        if(!grid[nr][nc].d.includes(opposite[d])) continue;
+        const k = key(nr,nc);
+        if(!seen.has(k)){ seen.add(k); q.push([nr,nc]); }
+      }
+    }
+    connected = seen;
+    const pipeCount = grid.flat().filter(c => c.t === 'pipe').length;
+    won = connected.size === pipeCount;
+  }
+  function render(){
+    board.innerHTML = '';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell = grid[r][c];
+        const el = document.createElement('button');
+        el.className = 'tile ' + cell.t;
+        el.type = 'button';
+        el.style.left = (c*74)+'px';
+        el.style.top = (r*74)+'px';
+        el.dataset.row = String(r);
+        el.dataset.col = String(c);
+        el.dataset.type = cell.t;
+        if(cell.t === 'block'){
+          el.dataset.state = 'fixed';
+          const solid = document.createElement('div');
+          solid.className = 'solid';
+          el.appendChild(solid);
+        } else {
+          const conn = connected.has(key(r,c));
+          el.classList.add(conn ? 'connected' : 'unconnected');
+          if(r===source.row && c===source.col) el.classList.add('source');
+          if(cell.d.length === 1) el.classList.add('end');
+          el.dataset.dirs = cell.d.slice().sort().join('');
+          el.dataset.connected = conn ? 'true' : 'false';
+          el.dataset.state = conn ? 'connected' : 'unconnected';
+          for(const d of cell.d){
+            const arm = document.createElement('div');
+            arm.className = 'arm ' + d.toLowerCase();
+            arm.dataset.dir = d;
+            el.appendChild(arm);
+          }
+          el.addEventListener('click', () => {
+            if(won) return;
+            rotateCell(cell);
+            moves++;
+            computeConnected();
+            render();
+            updateState();
+          });
+        }
+        board.appendChild(el);
+      }
+    }
+    status.textContent = 'MOVES ' + moves + ' · CONNECTED ' + connected.size;
+    complete.classList.toggle('show', won);
+  }
+  function updateState(){
+    const pipes = [];
+    const blocks = [];
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell = grid[r][c];
+        if(cell.t === 'block') blocks.push({row:r,col:c,type:'block',fixed:true});
+        else pipes.push({row:r,col:c,dirs:cell.d.slice().sort(),connected:connected.has(key(r,c)),source:r===source.row&&c===source.col});
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      tileSize: 74,
+      source: {row:source.row,col:source.col},
+      moves,
+      connectedCount: connected.size,
+      pipeCount: pipes.length,
+      won,
+      locked: won,
+      pipes,
+      blocks
+    };
+  }
+  function reset(){
+    grid = cloneInitial();
+    moves = 0;
+    connected = new Set();
+    won = false;
+    computeConnected();
+    render();
+    updateState();
+  }
+  window.resetReplicaGame = reset;
+  reset();
+})();
+</script>
+</body>
+</html>

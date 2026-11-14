@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game3-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef1f4;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: #26384d;
+  }
+  #title {
+    position: absolute; left: 64px; top: 40px;
+    font-size: 30px; font-weight: 600; color: #33404d;
+  }
+  #restart {
+    position: absolute; right: 64px; top: 42px;
+    background: #26384d; color: #eef1f4;
+    border: none; border-radius: 8px;
+    font-size: 15px; padding: 10px 22px; cursor: pointer;
+    font-family: inherit;
+  }
+  #restart:hover { background: #2f425a; }
+
+  #board-wrap {
+    position: absolute; left: 64px; top: 118px;
+    display: grid;
+    grid-template-columns: 90px repeat(10, 47px);
+    grid-template-rows: 68px repeat(10, 47px);
+  }
+  .corner { }
+  .col-clue, .row-clue {
+    background: #33465b; color: #b9c4cf;
+    display: flex; align-items: center; justify-content: center;
+    margin: 1px; border-radius: 5px;
+    font-size: 12px; line-height: 1.15; font-variant-numeric: tabular-nums;
+  }
+  .col-clue { flex-direction: column; }
+  .row-clue { flex-direction: row; gap: 6px; padding-right: 8px; justify-content: flex-end; }
+
+  .cell {
+    border: 1px solid #cdd7e3;
+    background: #fbfdff;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    position: relative;
+  }
+  .cell.filled { background: #22303f; border-color: #22303f; }
+  .cell.error  { background: #e8443b; border-color: #e8443b; }
+  .cell.error::after { content: "!"; color: #fff; font-weight: 700; font-size: 18px; }
+  .cell.marked::after {
+    content: "";
+    width: 20px; height: 20px;
+    border: 2px solid #cbd6e2;
+    border-radius: 2px;
+    background: transparent;
+  }
+  .cell.locked { cursor: default; }
+
+  #panel {
+    position: absolute; left: 968px; top: 96px;
+    width: 168px;
+    border-left: 1px solid #d3dae1; padding-left: 18px;
+  }
+  #panel .label { font-size: 11px; letter-spacing: 1px; color: #8b97a4; font-weight: 600; }
+  #status-text { font-size: 26px; font-weight: 600; margin: 8px 0 6px; color: #26384d; }
+  #errors-text { font-size: 15px; color: #6a7683; margin-bottom: 16px; }
+  .mode-btn {
+    display: block; width: 100%;
+    background: #26384d; color: #eef1f4;
+    border: 2px solid transparent; border-radius: 8px;
+    font-size: 15px; padding: 11px 0; margin-bottom: 12px; cursor: pointer;
+    font-family: inherit; text-align: center;
+  }
+  .mode-btn.active { border-color: #5b9bd5; box-shadow: 0 0 0 1px #5b9bd5; }
+</style>
+</head>
+<body>
+  <div id="title">Game3-3</div>
+  <button id="restart">Restart</button>
+  <div id="board-wrap"></div>
+  <div id="panel">
+    <div class="label">STATUS</div>
+    <div id="status-text">Playing</div>
+    <div id="errors-text">Errors: 0 / 8</div>
+    <button class="mode-btn active" id="btn-fill" data-mode="fill">Fill</button>
+    <button class="mode-btn" id="btn-mark" data-mode="mark">Mark Empty</button>
+  </div>
+
+<script>
+(function () {
+  const ROWS = 10, COLS = 10, MAX_ERRORS = 8;
+
+  const colClues = [[6],[2,2,2],[2,2,2],[1,5,1],[1,1,2,1],[1,4,1,1],[1,5,1],[2,2,2],[2,2,2],[6]];
+  const rowClues = [[6],[2,2],[2,3,2],[1,1,2,1],[4,5],[4,5],[1,2,1,1],[2,3,2],[2,2],[6]];
+
+  // Solution: 1 = filled, 0 = empty (derived by observation of the original)
+  const solStr = [
+    "0011111100",
+    "0110000110",
+    "1101110011",
+    "1001011001",
+    "1111011111",
+    "1111011111",
+    "1001101001",
+    "1100111011",
+    "0110000110",
+    "0011111100"
+  ];
+  const solution = solStr.map(r => r.split('').map(Number));
+
+  // Given hints present at start
+  const givenFilled = [[0,2],[4,0],[5,9],[9,7]];
+  const givenMarked = [[1,4],[3,1],[6,8],[8,5]];
+
+  // cell state per grid: 'empty' | 'filled' | 'marked' | 'error'
+  let cells = [];        // DOM refs
+  let cellState = [];    // string states
+  let mode = 'fill';
+  let errors = 0;
+  let status = 'Playing'; // Playing | Solved | Game Over
+
+  const wrap = document.getElementById('board-wrap');
+  const statusText = document.getElementById('status-text');
+  const errorsText = document.getElementById('errors-text');
+  const btnFill = document.getElementById('btn-fill');
+  const btnMark = document.getElementById('btn-mark');
+
+  function buildBoard() {
+    wrap.innerHTML = '';
+    // top-left corner
+    const corner = document.createElement('div');
+    corner.className = 'corner';
+    wrap.appendChild(corner);
+    // column clue headers
+    for (let c = 0; c < COLS; c++) {
+      const d = document.createElement('div');
+      d.className = 'col-clue';
+      d.dataset.col = c;
+      colClues[c].forEach(n => {
+        const s = document.createElement('span');
+        s.textContent = n;
+        d.appendChild(s);
+      });
+      wrap.appendChild(d);
+    }
+    // rows: row clue + 10 cells
+    cells = [];
+    for (let r = 0; r < ROWS; r++) {
+      const rc = document.createElement('div');
+      rc.className = 'row-clue';
+      rc.dataset.row = r;
+      rowClues[r].forEach(n => {
+        const s = document.createElement('span');
+        s.textContent = n;
+        rc.appendChild(s);
+      });
+      wrap.appendChild(rc);
+      const rowRefs = [];
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        cell.addEventListener('click', () => onCellClick(r, c));
+        wrap.appendChild(cell);
+        rowRefs.push(cell);
+      }
+      cells.push(rowRefs);
+    }
+  }
+
+  function resetState() {
+    cellState = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) row.push('empty');
+      cellState.push(row);
+    }
+    givenFilled.forEach(([r,c]) => cellState[r][c] = 'filled');
+    givenMarked.forEach(([r,c]) => cellState[r][c] = 'marked');
+    errors = 0;
+    status = 'Playing';
+    mode = 'fill';
+    render();
+  }
+
+  function isLocked() { return status === 'Solved' || status === 'Game Over'; }
+
+  function onCellClick(r, c) {
+    if (isLocked()) return;
+    const st = cellState[r][c];
+    if (st === 'error') return; // error cells are locked
+
+    if (mode === 'fill') {
+      if (st === 'filled') {
+        cellState[r][c] = 'empty';      // toggle off correct fill
+      } else if (st === 'empty' || st === 'marked') {
+        if (solution[r][c] === 1) {
+          cellState[r][c] = 'filled';
+        } else {
+          cellState[r][c] = 'error';
+          errors++;
+          if (errors >= MAX_ERRORS) status = 'Game Over';
+        }
+      }
+    } else { // mark mode
+      if (st === 'marked') {
+        cellState[r][c] = 'empty';
+      } else if (st === 'empty' || st === 'filled') {
+        cellState[r][c] = 'marked';     // annotation only, no validation
+      }
+    }
+    checkSolved();
+    render();
+  }
+
+  function checkSolved() {
+    if (status !== 'Playing') return;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (solution[r][c] === 1 && cellState[r][c] !== 'filled') return;
+      }
+    }
+    status = 'Solved';
+  }
+
+  function setMode(m) {
+    if (isLocked()) { /* mode buttons still visually toggle */ }
+    mode = m;
+    render();
+  }
+
+  function render() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = cells[r][c];
+        cell.className = 'cell';
+        const st = cellState[r][c];
+        if (st === 'filled') cell.classList.add('filled');
+        else if (st === 'marked') cell.classList.add('marked');
+        else if (st === 'error') cell.classList.add('error');
+        if (isLocked()) cell.classList.add('locked');
+        cell.dataset.state = st;
+      }
+    }
+    statusText.textContent = status;
+    errorsText.textContent = 'Errors: ' + errors + ' / ' + MAX_ERRORS;
+    btnFill.classList.toggle('active', mode === 'fill');
+    btnMark.classList.toggle('active', mode === 'mark');
+    updateGameState();
+  }
+
+  function updateGameState() {
+    const filled = [], marked = [], errs = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const st = cellState[r][c];
+        if (st === 'filled') filled.push({row:r, col:c});
+        else if (st === 'marked') marked.push({row:r, col:c});
+        else if (st === 'error') errs.push({row:r, col:c});
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      mode: mode,
+      status: status,
+      errors: errors,
+      maxErrors: MAX_ERRORS,
+      won: status === 'Solved',
+      gameOver: status === 'Game Over',
+      rowClues: rowClues,
+      colClues: colClues,
+      filled: filled,
+      marked: marked,
+      errorCells: errs,
+      givenFilled: givenFilled.map(([r,c]) => ({row:r, col:c})),
+      givenMarked: givenMarked.map(([r,c]) => ({row:r, col:c})),
+      cellStates: cellState.map(row => row.slice())
+    };
+  }
+
+  btnFill.addEventListener('click', () => setMode('fill'));
+  btnMark.addEventListener('click', () => setMode('mark'));
+  document.getElementById('restart').addEventListener('click', resetState);
+
+  buildBoard();
+  resetState();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sokoban</title>
+<style>
+  :root{
+    --bg:#e7ede4;
+    --floor:#f4ecd8;
+    --wall-top:#41776a;
+    --wall-bot:#3d7062;
+    --frame:#24493f;
+    --box:#f0bd47;
+    --box-border:#a96524;
+    --box-plus:#8c5721;
+    --player:#f7faf6;
+    --player-ring:#26364a;
+    --goal:#f1ab96;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;flex-direction:column;align-items:center;
+    padding-top:56px;color:#22312b;
+  }
+  /* ---- top bar ---- */
+  #topbar{display:flex;align-items:center;gap:10px;margin-bottom:20px;}
+  #status{
+    width:560px;height:48px;line-height:26px;
+    background:#fffaf0;border:1px solid #ece4cf;border-radius:10px;
+    display:flex;align-items:center;padding:0 20px;font-size:16px;color:#2a2a2a;
+  }
+  #status.win{background:#ffe0d8;border-color:#f4c4b8;color:#c0392b;}
+  .btn{
+    height:48px;padding:0 18px;border:none;border-radius:10px;
+    font-size:16px;cursor:pointer;font-family:inherit;
+  }
+  #undo{background:#4e625d;color:#fff;}
+  #undo:disabled{background:#a1afa9;color:#eef3ef;cursor:default;}
+  #restart{background:#26332f;color:#fff;}
+
+  /* ---- board ---- */
+  #board{
+    position:relative;
+    background:var(--frame);
+    border-radius:16px;
+    padding:8px;
+    box-shadow:0 22px 40px -12px rgba(30,60,45,.45);
+  }
+  .cell{
+    position:absolute;border-radius:7px;
+  }
+  .cell.wall{
+    background:linear-gradient(180deg,var(--wall-top),var(--wall-bot));
+  }
+  .cell.floor{background:var(--floor);}
+  .cell .goal-ring{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:30px;height:30px;border-radius:50%;
+    border:2px dashed var(--goal);
+  }
+  /* ---- pieces ---- */
+  #player{
+    position:absolute;border-radius:50%;
+    background:var(--player);border:3px solid var(--player-ring);
+    z-index:3;
+  }
+  .box{
+    position:absolute;border-radius:9px;z-index:2;
+    background:var(--box);
+    border:2px solid var(--box-border);
+    border-bottom-width:5px;
+    display:flex;align-items:center;justify-content:center;
+    font-weight:700;color:var(--box-plus);
+  }
+  .box.on-goal{
+    box-shadow:0 0 0 3px #fff6b0, 0 0 8px 2px rgba(255,240,160,.7);
+  }
+
+  /* ---- controls ---- */
+  #controls{margin-top:20px;display:flex;flex-direction:column;align-items:center;gap:14px;}
+  #controls .row{display:flex;gap:20px;}
+  .ctrl{
+    width:56px;height:48px;border-radius:9px;background:#fff;
+    border:1px solid #e3e9e3;box-shadow:0 2px 4px rgba(0,0,0,.06);
+    font-size:20px;cursor:pointer;color:#22312b;display:flex;align-items:center;justify-content:center;
+  }
+  .ctrl:active{background:#f2f5f1;}
+</style>
+</head>
+<body>
+  <div id="topbar">
+    <div id="status">Playing · moves 0 · pushes 0</div>
+    <button id="undo" class="btn" disabled>Undo</button>
+    <button id="restart" class="btn">Restart</button>
+  </div>
+
+  <div id="board"></div>
+
+  <div id="controls">
+    <div class="row"><button class="ctrl" data-dir="up">↑</button></div>
+    <div class="row">
+      <button class="ctrl" data-dir="left">←</button>
+      <button class="ctrl" data-dir="down">↓</button>
+      <button class="ctrl" data-dir="right">→</button>
+    </div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  const ROWS=7, COLS=7, CELL=56, GAP=4, PAD=8;
+
+  // Floor layout (row,col). Everything else is wall/void.
+  const FLOOR = new Set([
+    [1,1],[1,2],[1,3],[1,4],[1,5],
+    [2,1],[2,2],[2,3],[2,4],
+    [3,2],[3,3],[3,4],[3,5],
+    [4,1],[4,2],[4,3],[4,5],
+    [5,1],[5,2],[5,3],[5,4]
+  ].map(a=>a[0]+","+a[1]));
+  const GOALS = [[1,3],[1,4]];
+  const INIT_PLAYER = [4,5];
+  const INIT_BOXES  = [[3,4],[4,2]];
+
+  const isFloor=(r,c)=>FLOOR.has(r+","+c);
+  const isGoal=(r,c)=>GOALS.some(g=>g[0]===r&&g[1]===c);
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const undoBtn=document.getElementById('undo');
+  const restartBtn=document.getElementById('restart');
+
+  const boardSize = COLS*CELL + (COLS-1)*GAP + PAD*2;
+  board.style.width=boardSize+'px';
+  board.style.height=(ROWS*CELL+(ROWS-1)*GAP+PAD*2)+'px';
+
+  function cellLeft(c){return PAD + c*(CELL+GAP);}
+  function cellTop(r){return PAD + r*(CELL+GAP);}
+
+  // ---- static cells ----
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const d=document.createElement('div');
+      d.className='cell '+(isFloor(r,c)?'floor':'wall');
+      d.style.left=cellLeft(c)+'px';
+      d.style.top=cellTop(r)+'px';
+      d.style.width=CELL+'px';d.style.height=CELL+'px';
+      d.dataset.row=r;d.dataset.col=c;
+      if(isGoal(r,c)){
+        d.classList.add('goal');
+        const g=document.createElement('div');
+        g.className='goal-ring';
+        d.appendChild(g);
+      }
+      board.appendChild(d);
+    }
+  }
+
+  // ---- dynamic pieces ----
+  const playerEl=document.createElement('div');
+  playerEl.id='player';
+  const psize=40;
+  playerEl.style.width=psize+'px';playerEl.style.height=psize+'px';
+  board.appendChild(playerEl);
+
+  const boxEls=INIT_BOXES.map(()=>{
+    const b=document.createElement('div');
+    b.className='box';
+    const bs=46;
+    b.style.width=bs+'px';b.style.height=bs+'px';
+    b.style.fontSize='20px';
+    board.appendChild(b);
+    return b;
+  });
+
+  // ---- state ----
+  let state;
+  function initState(){
+    state={
+      player:{row:INIT_PLAYER[0],col:INIT_PLAYER[1]},
+      boxes:INIT_BOXES.map(b=>({row:b[0],col:b[1]})),
+      moves:0,pushes:0,won:false
+    };
+    history=[];
+  }
+  let history=[];
+
+  function boxAt(r,c){
+    return state.boxes.find(b=>b.row===r&&b.col===c);
+  }
+
+  function place(el,r,c,size){
+    el.style.left=(cellLeft(c)+(CELL-size)/2)+'px';
+    el.style.top =(cellTop(r)+(CELL-size)/2)+'px';
+  }
+
+  function render(){
+    place(playerEl,state.player.row,state.player.col,40);
+    playerEl.dataset.row=state.player.row;
+    playerEl.dataset.col=state.player.col;
+    state.boxes.forEach((b,i)=>{
+      const el=boxEls[i];
+      place(el,b.row,b.col,46);
+      el.dataset.row=b.row;el.dataset.col=b.col;
+      const on=isGoal(b.row,b.col);
+      el.classList.toggle('on-goal',on);
+      el.textContent=on?'✓':'+';
+    });
+    if(state.won){
+      statusEl.classList.add('win');
+      statusEl.textContent='You win! · moves '+state.moves+' · pushes '+state.pushes;
+    }else{
+      statusEl.classList.remove('win');
+      statusEl.textContent='Playing · moves '+state.moves+' · pushes '+state.pushes;
+    }
+    undoBtn.disabled = history.length===0 || state.won;
+    exposeState();
+  }
+
+  function exposeState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      player:{row:state.player.row,col:state.player.col},
+      boxes:state.boxes.map(b=>({row:b.row,col:b.col,onGoal:isGoal(b.row,b.col)})),
+      goals:GOALS.map(g=>({row:g[0],col:g[1]})),
+      walls:(function(){const w=[];for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)if(!isFloor(r,c))w.push([r,c]);return w;})(),
+      moves:state.moves, pushes:state.pushes, won:state.won
+    };
+  }
+
+  const DIRS={up:[-1,0],down:[1,0],left:[0,-1],right:[0,1]};
+
+  function move(dir){
+    if(state.won) return;
+    const d=DIRS[dir]; if(!d) return;
+    const nr=state.player.row+d[0], nc=state.player.col+d[1];
+    if(!isFloor(nr,nc)) return;                 // into wall -> invalid
+    const box=boxAt(nr,nc);
+    let pushed=false;
+    if(box){
+      const br=nr+d[0], bc=nc+d[1];
+      if(!isFloor(br,bc) || boxAt(br,bc)) return; // box blocked -> invalid
+      // snapshot for undo
+      pushHistory();
+      box.row=br;box.col=bc;
+      pushed=true;
+    }else{
+      pushHistory();
+    }
+    state.player.row=nr;state.player.col=nc;
+    state.moves++;
+    if(pushed) state.pushes++;
+    checkWin();
+    render();
+  }
+
+  function pushHistory(){
+    history.push({
+      player:{row:state.player.row,col:state.player.col},
+      boxes:state.boxes.map(b=>({row:b.row,col:b.col})),
+      moves:state.moves,pushes:state.pushes
+    });
+  }
+
+  function checkWin(){
+    const allOn=state.boxes.every(b=>isGoal(b.row,b.col));
+    if(allOn) state.won=true;
+  }
+
+  function undo(){
+    if(history.length===0 || state.won) return;
+    const prev=history.pop();
+    state.player={row:prev.player.row,col:prev.player.col};
+    state.boxes=prev.boxes.map(b=>({row:b.row,col:b.col}));
+    state.moves=prev.moves;state.pushes=prev.pushes;
+    state.won=false;
+    render();
+  }
+
+  function restart(){
+    initState();
+    render();
+  }
+
+  // ---- events ----
+  const KEYMAP={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'};
+  window.addEventListener('keydown',e=>{
+    if(KEYMAP[e.key]){e.preventDefault();move(KEYMAP[e.key]);}
+  });
+  document.querySelectorAll('.ctrl').forEach(b=>{
+    b.addEventListener('click',()=>move(b.dataset.dir));
+  });
+  undoBtn.addEventListener('click',undo);
+  restartBtn.addEventListener('click',restart);
+
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

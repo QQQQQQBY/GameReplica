@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 4-1</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: linear-gradient(135deg, #0f1620 0%, #131b27 45%, #1b2331 100%);
+    color: #e8eaee;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  .wrap {
+    width: 540px;
+    max-width: calc(100vw - 24px);
+    margin: 0 auto;
+    padding-top: 24px;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 20px;
+  }
+  h1 {
+    font-size: 46px;
+    font-weight: 400;
+    color: #e9ebef;
+    letter-spacing: 0.5px;
+  }
+  .btns { display: flex; gap: 12px; }
+  button.act {
+    background: #1e2632;
+    color: #dfe3ea;
+    border: 1px solid #39424f;
+    border-radius: 8px;
+    padding: 12px 20px;
+    font-size: 16px;
+    cursor: pointer;
+    font-family: inherit;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  button.act:hover:not(:disabled) { background: #27303d; border-color: #4a5563; }
+  button.act:disabled {
+    color: #5a6472;
+    cursor: default;
+    border-color: #2c333f;
+  }
+
+  .board {
+    background: #141b26;
+    border: 1px solid #262f3b;
+    border-radius: 14px;
+    padding: 18px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    grid-template-rows: repeat(4, 1fr);
+    gap: 20px;
+  }
+  .tile {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    border-radius: 11px;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: filter 0.1s;
+    font-family: inherit;
+  }
+  .tile.off {
+    background: linear-gradient(155deg, #313a46 0%, #262d38 100%);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.03);
+  }
+  .tile.lit {
+    background: linear-gradient(155deg, #e0a520 0%, #d0921a 100%);
+    box-shadow: 0 0 14px rgba(224,165,32,0.35);
+  }
+  .tile.lit .disc {
+    width: 64%;
+    height: 64%;
+    border-radius: 50%;
+    background: #f5c83f;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .tile.lit .dot {
+    width: 34%;
+    height: 34%;
+    border-radius: 50%;
+    background: #f8efb4;
+  }
+  .tile:not(:disabled):hover { filter: brightness(1.12); }
+  .tile:disabled { cursor: default; }
+
+  .status {
+    margin-top: 20px;
+    background: #141b26;
+    border: 1px solid #262f3b;
+    border-radius: 12px;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 17px;
+    color: #8b97a5;
+  }
+  .status .val { color: #e9ebef; font-weight: 600; margin-left: 4px; }
+  .status .movesval { color: #d6dae1; margin-left: 4px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Game 4-1</h1>
+      <div class="btns">
+        <button class="act" id="undoBtn">Undo</button>
+        <button class="act" id="restartBtn">Restart</button>
+      </div>
+    </header>
+    <div class="board" id="board"></div>
+    <div class="status">
+      <div>Status:<span class="val" id="statusVal">Playing</span></div>
+      <div>Moves:<span class="movesval" id="movesVal">0 / 14</span></div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  const ROWS = 4, COLS = 4, MAX_MOVES = 14;
+  // Fixed initial layout (1 = lit, 0 = off), observed from original.
+  const INITIAL = [
+    [1, 1, 1, 1],
+    [1, 1, 0, 1],
+    [1, 1, 1, 0],
+    [0, 1, 0, 0]
+  ];
+
+  let grid, moves, status, history;
+
+  const boardEl = document.getElementById('board');
+  const undoBtn = document.getElementById('undoBtn');
+  const restartBtn = document.getElementById('restartBtn');
+  const statusVal = document.getElementById('statusVal');
+  const movesVal = document.getElementById('movesVal');
+
+  // build tile DOM once
+  const tiles = [];
+  for (let r = 0; r < ROWS; r++) {
+    tiles[r] = [];
+    for (let c = 0; c < COLS; c++) {
+      const t = document.createElement('button');
+      t.className = 'tile';
+      t.dataset.row = r;
+      t.dataset.col = c;
+      const disc = document.createElement('span');
+      disc.className = 'disc';
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      disc.appendChild(dot);
+      t.appendChild(disc);
+      t.addEventListener('click', () => onTileClick(r, c));
+      boardEl.appendChild(t);
+      tiles[r][c] = t;
+    }
+  }
+
+  function cloneGrid(g) { return g.map(row => row.slice()); }
+
+  function reset() {
+    grid = cloneGrid(INITIAL);
+    moves = 0;
+    status = 'playing';
+    history = [];
+    render();
+  }
+
+  function isAllOff() {
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (grid[r][c]) return false;
+    return true;
+  }
+
+  function toggle(r, c) {
+    const dirs = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (const [dr, dc] of dirs) {
+      const nr = r + dr, nc = c + dc;
+      if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS) grid[nr][nc] ^= 1;
+    }
+  }
+
+  function onTileClick(r, c) {
+    if (status !== 'playing') return;         // locked after win/fail
+    history.push({ grid: cloneGrid(grid), moves });
+    toggle(r, c);
+    moves++;
+    if (isAllOff()) {
+      status = 'won';
+    } else if (moves >= MAX_MOVES) {
+      status = 'failed';
+    }
+    render();
+  }
+
+  function onUndo() {
+    if (status !== 'playing') return;         // undo disabled after win/fail
+    if (history.length === 0) return;
+    const prev = history.pop();
+    grid = prev.grid;
+    moves = prev.moves;
+    render();
+  }
+
+  function render() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const t = tiles[r][c];
+        const lit = !!grid[r][c];
+        t.className = 'tile ' + (lit ? 'lit' : 'off');
+        t.dataset.lit = lit ? '1' : '0';
+        t.disabled = (status !== 'playing');
+      }
+    }
+    const statusText = status === 'won' ? 'You win!' : status === 'failed' ? 'Failed' : 'Playing';
+    statusVal.textContent = ' ' + statusText;
+    movesVal.textContent = ' ' + moves + ' / ' + MAX_MOVES;
+    undoBtn.disabled = (status !== 'playing') || history.length === 0;
+
+    updateState();
+  }
+
+  function updateState() {
+    const lit = [];
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (grid[r][c]) lit.push({ row: r, col: c });
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      tiles: cloneGrid(grid),           // grid[row][col], 1 = lit, 0 = off
+      lit: lit,                         // list of lit positions (0-based)
+      moves: moves,
+      maxMoves: MAX_MOVES,
+      status: status,                   // 'playing' | 'won' | 'failed'
+      won: status === 'won',
+      failed: status === 'failed',
+      gameOver: status !== 'playing',
+      canUndo: (status === 'playing') && history.length > 0
+    };
+  }
+
+  undoBtn.addEventListener('click', onUndo);
+  restartBtn.addEventListener('click', reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

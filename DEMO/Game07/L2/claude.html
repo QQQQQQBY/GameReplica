@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game7_2</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef1f4;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", Arial, sans-serif;
+  }
+  #title {
+    text-align: center;
+    color: #2b6cb0;
+    font-weight: 700;
+    font-size: 24px;
+    margin: 13px 0 6px;
+  }
+  #reset-wrap { text-align: center; margin-bottom: 8px; }
+  #reset-btn {
+    background: #ffffff;
+    border: 1px solid #cfd4da;
+    border-radius: 6px;
+    color: #333;
+    font-size: 14px;
+    padding: 6px 14px;
+    cursor: pointer;
+  }
+  #reset-btn:hover { background: #f6f7f9; }
+  #status {
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  .pill {
+    background: #fbfcfd;
+    border: 1px solid #d3d8de;
+    border-radius: 6px;
+    color: #4a4f57;
+    font-size: 13px;
+    padding: 5px 12px;
+    white-space: nowrap;
+  }
+  #board-card {
+    width: 588px;
+    height: 588px;
+    margin: 0 auto;
+    background: #ffffff;
+    border-radius: 22px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    padding: 14px;
+  }
+  #board {
+    position: relative;
+    width: 560px;
+    height: 560px;
+    background: #dfe4ea;
+    border-radius: 16px;
+  }
+  /* bridges drawn as absolutely positioned divs under the nodes */
+  .bridge {
+    position: absolute;
+    background: #33383f;
+    z-index: 1;
+  }
+  .node {
+    position: absolute;
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 3px solid #2b2f36;
+    color: #1a1d22;
+    font-weight: 700;
+    font-size: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 2;
+    user-select: none;
+  }
+  /* golden node: amber ring always */
+  .node.golden { border-color: #f5b942; }
+  /* selected: blue ring (golden node keeps amber via inset shadow) */
+  .node.selected { border-color: #2b6cb0; }
+  .node.golden.selected {
+    border-color: #f5b942;
+    box-shadow: inset 0 0 0 3px #2b6cb0;
+  }
+  /* satisfied: green */
+  .node.satisfied { border-color: #1f9d55; color: #1f9d55; }
+  .node.golden.satisfied { border-color: #f5b942; color: #1f9d55; }
+  /* impossible/over: red */
+  .node.impossible { border-color: #e24d3b; color: #e24d3b; }
+  .node.golden.impossible { border-color: #f5b942; color: #e24d3b; }
+</style>
+</head>
+<body>
+  <div id="title">Game7_2</div>
+  <div id="reset-wrap"><button id="reset-btn">重置</button></div>
+  <div id="status">
+    <span class="pill" id="pill-ops">操作：0</span>
+    <span class="pill" id="pill-illegal">非法：0</span>
+    <span class="pill" id="pill-golden">金桥：未完成</span>
+  </div>
+  <div id="board-card">
+    <div id="board"></div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ---- fixed level layout (row, col, value, golden) ----
+  var NODE_DEFS = [
+    { row: 0, col: 1, value: 1, golden: true },
+    { row: 0, col: 3, value: 2, golden: true },
+    { row: 1, col: 0, value: 2 },
+    { row: 1, col: 2, value: 1 },
+    { row: 1, col: 4, value: 1 },
+    { row: 3, col: 0, value: 3 },
+    { row: 3, col: 3, value: 2 },
+    { row: 5, col: 0, value: 2 },
+    { row: 5, col: 4, value: 2 }
+  ];
+
+  var ROWS = 6, COLS = 5;
+  // board-inner geometry: node (row,col) center = (BX + col*CELL, BY + row*CELL)
+  var CELL = 93.5;
+  var BX = 46;   // node (0,0) center x within board
+  var BY = 46;   // node (0,0) center y within board
+  var R = 36;    // node radius (px)
+  var BRIDGE_W = 3;
+
+  var board = document.getElementById("board");
+  var pillOps = document.getElementById("pill-ops");
+  var pillIllegal = document.getElementById("pill-illegal");
+  var pillGolden = document.getElementById("pill-golden");
+
+  var state = null;
+  var nodeEls = [];   // parallel to state.nodes
+
+  function centerX(col) { return BX + col * CELL; }
+  function centerY(row) { return BY + row * CELL; }
+
+  function initState() {
+    state = {
+      rows: ROWS,
+      cols: COLS,
+      operations: 0,
+      illegal: 0,
+      goldenBridge: false,
+      selected: null,          // index into nodes, or null
+      nodes: NODE_DEFS.map(function (d) {
+        return {
+          row: d.row, col: d.col, value: d.value,
+          golden: !!d.golden,
+          degree: 0,
+          status: "normal"      // normal | satisfied | impossible
+        };
+      }),
+      bridges: []               // [{a, b}] indices into nodes, a<b
+    };
+    window.__GAME_STATE__ = state;
+  }
+
+  function nodeAt(row, col) {
+    for (var i = 0; i < state.nodes.length; i++) {
+      if (state.nodes[i].row === row && state.nodes[i].col === col) return i;
+    }
+    return -1;
+  }
+
+  function bridgeIndex(a, b) {
+    var lo = Math.min(a, b), hi = Math.max(a, b);
+    for (var i = 0; i < state.bridges.length; i++) {
+      if (state.bridges[i].a === lo && state.bridges[i].b === hi) return i;
+    }
+    return -1;
+  }
+
+  // is there any node strictly between two aligned nodes?
+  function nodeBetween(a, b) {
+    var na = state.nodes[a], nb = state.nodes[b];
+    if (na.row === nb.row) {
+      var lo = Math.min(na.col, nb.col), hi = Math.max(na.col, nb.col);
+      for (var i = 0; i < state.nodes.length; i++) {
+        var n = state.nodes[i];
+        if (n.row === na.row && n.col > lo && n.col < hi) return true;
+      }
+    } else if (na.col === nb.col) {
+      var lo2 = Math.min(na.row, nb.row), hi2 = Math.max(na.row, nb.row);
+      for (var j = 0; j < state.nodes.length; j++) {
+        var m = state.nodes[j];
+        if (m.col === na.col && m.row > lo2 && m.row < hi2) return true;
+      }
+    }
+    return false;
+  }
+
+  // does segment a-b cross any existing bridge (perpendicular interior crossing)?
+  // ignoreIdx: bridge index to skip (used when testing an existing bridge itself)
+  function crossesExisting(a, b, ignoreIdx) {
+    var na = state.nodes[a], nb = state.nodes[b];
+    var newHoriz = (na.row === nb.row);
+    for (var i = 0; i < state.bridges.length; i++) {
+      if (i === ignoreIdx) continue;
+      var br = state.bridges[i];
+      var pa = state.nodes[br.a], pb = state.nodes[br.b];
+      var exHoriz = (pa.row === pb.row);
+      if (newHoriz === exHoriz) continue; // parallel -> no perpendicular crossing
+      var h, v;
+      if (newHoriz) { h = { na: na, nb: nb }; v = { na: pa, nb: pb }; }
+      else { h = { na: pa, nb: pb }; v = { na: na, nb: nb }; }
+      var hy = h.na.row;
+      var hloc = Math.min(h.na.col, h.nb.col), hhic = Math.max(h.na.col, h.nb.col);
+      var vx = v.na.col;
+      var vlor = Math.min(v.na.row, v.nb.row), vhir = Math.max(v.na.row, v.nb.row);
+      // interior crossing
+      if (vx > hloc && vx < hhic && hy > vlor && hy < vhir) return true;
+    }
+    return false;
+  }
+
+  // legality of building a bridge a-b (a,b distinct node indices), given current bridges
+  function isLegalConnect(a, b) {
+    if (a === b) return false;
+    var na = state.nodes[a], nb = state.nodes[b];
+    if (na.row !== nb.row && na.col !== nb.col) return false; // not aligned
+    if (nodeBetween(a, b)) return false;                      // blocked by a node
+    if (crossesExisting(a, b, -1)) return false;              // crosses a bridge
+    return true;
+  }
+
+  // nearest existing node in a direction from node idx (dr,dc unit step); -1 none
+  function nearestNode(idx, dr, dc) {
+    var n = state.nodes[idx];
+    var best = -1, bestDist = Infinity;
+    for (var i = 0; i < state.nodes.length; i++) {
+      if (i === idx) continue;
+      var m = state.nodes[i];
+      var dist;
+      if (dr !== 0) {
+        if (m.col !== n.col) continue;
+        if (Math.sign(m.row - n.row) !== dr) continue;
+        dist = Math.abs(m.row - n.row);
+      } else {
+        if (m.row !== n.row) continue;
+        if (Math.sign(m.col - n.col) !== dc) continue;
+        dist = Math.abs(m.col - n.col);
+      }
+      if (dist < bestDist) { bestDist = dist; best = i; }
+    }
+    return best;
+  }
+
+  // max bridges the node could still end up with (current + still-addable candidates)
+  function maxReachable(idx) {
+    var dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+    var reach = 0;
+    for (var d = 0; d < dirs.length; d++) {
+      var m = nearestNode(idx, dirs[d][0], dirs[d][1]);
+      if (m < 0) continue;
+      if (bridgeIndex(idx, m) >= 0) { reach++; continue; }      // already bridged
+      if (!nodeBetween(idx, m) && !crossesExisting(idx, m, -1)) reach++; // addable now
+    }
+    return reach;
+  }
+
+  function recomputeStatus() {
+    // degrees
+    for (var i = 0; i < state.nodes.length; i++) state.nodes[i].degree = 0;
+    for (var b = 0; b < state.bridges.length; b++) {
+      state.nodes[state.bridges[b].a].degree++;
+      state.nodes[state.bridges[b].b].degree++;
+    }
+    for (var k = 0; k < state.nodes.length; k++) {
+      var n = state.nodes[k];
+      if (n.degree > n.value) n.status = "impossible";
+      else if (n.degree === n.value) n.status = "satisfied";
+      else if (maxReachable(k) < n.value) n.status = "impossible";
+      else n.status = "normal";
+    }
+    // golden bridge: direct bridge between the two golden nodes
+    var g = [];
+    for (var j = 0; j < state.nodes.length; j++) if (state.nodes[j].golden) g.push(j);
+    state.goldenBridge = (g.length === 2 && bridgeIndex(g[0], g[1]) >= 0);
+  }
+
+  function attemptConnect(a, b) {
+    var existing = bridgeIndex(a, b);
+    if (existing >= 0) {
+      // remove (toggle off) -> legal operation
+      state.bridges.splice(existing, 1);
+      state.operations++;
+      return true;
+    }
+    if (isLegalConnect(a, b)) {
+      var lo = Math.min(a, b), hi = Math.max(a, b);
+      state.bridges.push({ a: lo, b: hi });
+      state.operations++;
+      return true;
+    }
+    // illegal
+    state.illegal++;
+    return false;
+  }
+
+  function onNodeClick(idx) {
+    if (state.selected === null) {
+      state.selected = idx;
+    } else if (state.selected === idx) {
+      // click same selected node: keep selected
+    } else {
+      attemptConnect(state.selected, idx);
+      state.selected = null; // resolved (legal or illegal) -> clear selection
+    }
+    recomputeStatus();
+    render();
+  }
+
+  function doReset() {
+    initState();
+    recomputeStatus();
+    render();
+  }
+
+  // ---- rendering ----
+  function buildNodes() {
+    board.innerHTML = "";
+    nodeEls = [];
+    for (var i = 0; i < state.nodes.length; i++) {
+      var n = state.nodes[i];
+      var el = document.createElement("div");
+      el.className = "node";
+      el.style.left = (centerX(n.col) - R) + "px";
+      el.style.top = (centerY(n.row) - R) + "px";
+      el.textContent = String(n.value);
+      el.setAttribute("data-row", n.row);
+      el.setAttribute("data-col", n.col);
+      (function (ix) {
+        el.addEventListener("click", function (e) {
+          e.stopPropagation();
+          onNodeClick(ix);
+        });
+      })(i);
+      board.appendChild(el);
+      nodeEls.push(el);
+    }
+  }
+
+  function render() {
+    // remove old bridge elements
+    var olds = board.querySelectorAll(".bridge");
+    for (var o = 0; o < olds.length; o++) olds[o].remove();
+    // draw bridges
+    for (var b = 0; b < state.bridges.length; b++) {
+      var na = state.nodes[state.bridges[b].a];
+      var nb = state.nodes[state.bridges[b].b];
+      var x1 = centerX(na.col), y1 = centerY(na.row);
+      var x2 = centerX(nb.col), y2 = centerY(nb.row);
+      var div = document.createElement("div");
+      div.className = "bridge";
+      if (na.row === nb.row) {
+        var left = Math.min(x1, x2) + R;
+        var right = Math.max(x1, x2) - R;
+        div.style.left = left + "px";
+        div.style.top = (y1 - BRIDGE_W / 2) + "px";
+        div.style.width = Math.max(0, right - left) + "px";
+        div.style.height = BRIDGE_W + "px";
+      } else {
+        var top = Math.min(y1, y2) + R;
+        var bot = Math.max(y1, y2) - R;
+        div.style.left = (x1 - BRIDGE_W / 2) + "px";
+        div.style.top = top + "px";
+        div.style.width = BRIDGE_W + "px";
+        div.style.height = Math.max(0, bot - top) + "px";
+      }
+      board.appendChild(div);
+    }
+    // node states
+    for (var i = 0; i < state.nodes.length; i++) {
+      var n = state.nodes[i];
+      var cls = "node";
+      if (n.golden) cls += " golden";
+      if (state.selected === i) cls += " selected";
+      if (n.status === "satisfied") cls += " satisfied";
+      else if (n.status === "impossible") cls += " impossible";
+      nodeEls[i].className = cls;
+      nodeEls[i].setAttribute("data-status", n.status);
+      nodeEls[i].setAttribute("data-degree", n.degree);
+      nodeEls[i].setAttribute("data-selected", state.selected === i ? "true" : "false");
+    }
+    // status pills
+    pillOps.textContent = "操作：" + state.operations;
+    pillIllegal.textContent = "非法：" + state.illegal;
+    pillGolden.textContent = "金桥：" + (state.goldenBridge ? "已完成" : "未完成");
+  }
+
+  // clicking empty board space: no effect, selection persists (do nothing)
+  board.addEventListener("click", function () { /* no-op */ });
+
+  document.getElementById("reset-btn").addEventListener("click", function (e) {
+    e.stopPropagation();
+    doReset();
+  });
+
+  // init
+  initState();
+  buildNodes();
+  recomputeStatus();
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_1</title>
+<style>
+  :root{
+    --outer:#0e1420;
+    --panel:#16202f;
+    --board:#0a0f18;
+    --cell-hover:#0c131e;
+    --pipe:#38bdf8;
+    --pipe-solved:#34d399;
+    --btn:#1f2c3f;
+    --text:#9aa8bd;
+    --text-strong:#c7d0de;
+    --pill:#76abdf;
+    --done:#34d399;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--outer);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",Arial,sans-serif;
+    display:flex;align-items:center;justify-content:center;
+    min-height:100vh;
+    color:var(--text);
+  }
+  .wrap{position:relative;display:flex;flex-direction:column;align-items:center;transform:translateY(-31px);}
+  .pill{
+    position:relative;
+    background:#1b2942;
+    color:var(--pill);
+    font-size:13px;
+    padding:3px 14px;
+    border-radius:999px;
+    margin-bottom:6px;
+    letter-spacing:.5px;
+  }
+  .panel{
+    background:var(--panel);
+    border:1px solid #24344a;
+    border-radius:18px;
+    padding:16px 22px 18px 22px;
+    box-shadow:0 10px 40px rgba(0,0,0,.4);
+  }
+  .bar{
+    display:flex;align-items:center;gap:16px;
+    margin-bottom:12px;
+    height:30px;
+  }
+  #reset-btn{
+    background:var(--btn);
+    color:var(--text-strong);
+    border:1px solid #34455c;
+    border-radius:9px;
+    padding:7px 16px;
+    font-size:14px;
+    cursor:pointer;
+  }
+  #reset-btn:hover{background:#26364c;}
+  #status{
+    font-size:14px;
+    color:var(--text);
+    white-space:nowrap;
+  }
+  #status.done{color:var(--done);font-weight:600;}
+  #board{
+    background:var(--board);
+    border-radius:14px;
+    display:grid;
+    grid-template-columns:repeat(4,125px);
+    grid-template-rows:repeat(4,125px);
+    padding:0;
+  }
+  .cell{
+    position:relative;
+    width:125px;height:125px;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .cell[data-pipe="1"]{cursor:pointer;}
+  .cell[data-pipe="1"]:hover{background:var(--cell-hover);border-radius:10px;}
+  .cell svg{display:block;}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="pill">Game8_1</div>
+    <div class="panel">
+      <div class="bar">
+        <button id="reset-btn">重置</button>
+        <span id="status">0/0 · Playing</span>
+      </div>
+      <div id="board"></div>
+    </div>
+  </div>
+
+<script>
+"use strict";
+// ---- Level definition (fixed puzzle, observed) ----
+// type: 'endpoint' | 'straight' | 'elbow' ; dirs are the base (initial) connection directions.
+// dir bits: U,D,L,R
+const ROWS=4, COLS=4;
+// Base layout = the initial scrambled state (matches original after reset)
+const LEVEL = {
+  "0,0":{type:"endpoint", dirs:["D"]},
+  "0,1":{type:"endpoint", dirs:["D"]},
+  "0,2":{type:"elbow",    dirs:["D","R"]},
+  // (0,3) empty
+  "1,0":{type:"straight", dirs:["U","D"]},
+  "1,1":{type:"endpoint", dirs:["D"]},
+  "1,2":{type:"elbow",    dirs:["U","R"]},
+  "1,3":{type:"elbow",    dirs:["U","R"]},
+  "2,0":{type:"endpoint", dirs:["R"]},
+  "2,1":{type:"endpoint", dirs:["U"]},
+  "2,2":{type:"endpoint", dirs:["L"]},
+  "2,3":{type:"straight", dirs:["U","D"]},
+  "3,0":{type:"endpoint", dirs:["L"]},
+  "3,1":{type:"straight", dirs:["U","D"]},
+  "3,2":{type:"elbow",    dirs:["D","L"]},
+  "3,3":{type:"endpoint", dirs:["U"]},
+};
+
+const DIRS=["U","R","D","L"]; // clockwise order for rotation
+const OPP={U:"D",D:"U",L:"R",R:"L"};
+const DELTA={U:[-1,0],D:[1,0],L:[0,-1],R:[0,1]};
+
+// cells: map key "r,c" -> {row,col,type,dirs:[current dirs]}
+let cells={};
+
+function rotateCW(dirs){
+  // rotate each dir 90deg clockwise: U->R->D->L->U
+  return dirs.map(d=>DIRS[(DIRS.indexOf(d)+1)%4]);
+}
+
+function totalArms(){
+  let t=0;
+  for(const k in LEVEL){ t+=LEVEL[k].dirs.length; }
+  return t;
+}
+const TOTAL = totalArms();
+
+// count matched arms: for each cell arm pointing to a neighbor that has an arm pointing back
+function countMatched(){
+  let matched=0;
+  for(const k in cells){
+    const cell=cells[k];
+    for(const d of cell.dirs){
+      const [dr,dc]=DELTA[d];
+      const nr=cell.row+dr, nc=cell.col+dc;
+      const nk=nr+","+nc;
+      const nb=cells[nk];
+      if(nb && nb.dirs.includes(OPP[d])){ matched++; }
+    }
+  }
+  return matched; // each matched arm counted once
+}
+
+function isSolved(){ return countMatched()===TOTAL; }
+
+// ---- SVG rendering of a pipe given current dirs ----
+const SZ=125, C=SZ/2, STROKE=17, NODE=16;
+function pipeSVG(type, dirs, color){
+  const ns="http://www.w3.org/2000/svg";
+  const svg=document.createElementNS(ns,"svg");
+  svg.setAttribute("width",SZ); svg.setAttribute("height",SZ);
+  svg.setAttribute("viewBox","0 0 "+SZ+" "+SZ);
+  const edge={U:[C,4],D:[C,SZ-4],L:[4,C],R:[SZ-4,C]};
+  function line(x1,y1,x2,y2){
+    const l=document.createElementNS(ns,"line");
+    l.setAttribute("x1",x1);l.setAttribute("y1",y1);l.setAttribute("x2",x2);l.setAttribute("y2",y2);
+    l.setAttribute("stroke",color);l.setAttribute("stroke-width",STROKE);
+    l.setAttribute("stroke-linecap","round");
+    svg.appendChild(l);
+  }
+  function dot(x,y){
+    const c=document.createElementNS(ns,"circle");
+    c.setAttribute("cx",x);c.setAttribute("cy",y);c.setAttribute("r",NODE);
+    c.setAttribute("fill",color);
+    svg.appendChild(c);
+  }
+  // draw each arm from center to its edge
+  for(const d of dirs){
+    const [ex,ey]=edge[d];
+    line(C,C,ex,ey);
+  }
+  if(type==="endpoint"){
+    // node at the center (the "closed" end)
+    dot(C,C);
+  } else if(type==="straight"){
+    dot(edge[dirs[0]][0],edge[dirs[0]][1]);
+    dot(edge[dirs[1]][0],edge[dirs[1]][1]);
+  } else if(type==="elbow"){
+    dot(C,C);
+    for(const d of dirs){ dot(edge[d][0],edge[d][1]); }
+  }
+  return svg;
+}
+
+// ---- DOM build ----
+const board=document.getElementById("board");
+const statusEl=document.getElementById("status");
+
+function buildBoard(){
+  board.innerHTML="";
+  cells={};
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const key=r+","+c;
+      const div=document.createElement("div");
+      div.className="cell";
+      div.dataset.row=r; div.dataset.col=c;
+      const def=LEVEL[key];
+      if(def){
+        div.dataset.pipe="1";
+        div.dataset.type=def.type;
+        cells[key]={row:r,col:c,type:def.type,dirs:def.dirs.slice()};
+        div.dataset.dirs=cells[key].dirs.join("");
+        div.addEventListener("click",()=>onCellClick(key,div));
+        renderCell(div,key);
+      } else {
+        div.dataset.pipe="0";
+        div.dataset.type="empty";
+      }
+      board.appendChild(div);
+    }
+  }
+}
+
+function renderCell(div,key){
+  const cell=cells[key];
+  const solved=isSolved();
+  const color=solved?getComputedStyle(document.documentElement).getPropertyValue("--pipe-solved").trim()
+                     :getComputedStyle(document.documentElement).getPropertyValue("--pipe").trim();
+  div.innerHTML="";
+  div.appendChild(pipeSVG(cell.type,cell.dirs,color));
+  div.dataset.dirs=cell.dirs.join("");
+  div.dataset.solved=solved?"1":"0";
+}
+
+function renderAll(){
+  for(const key in cells){
+    const [r,c]=key.split(",").map(Number);
+    const div=board.children[r*COLS+c];
+    renderCell(div,key);
+  }
+  updateStatus();
+  updateState();
+}
+
+function onCellClick(key,div){
+  const cell=cells[key];
+  cell.dirs=rotateCW(cell.dirs);
+  renderAll();
+}
+
+function updateStatus(){
+  const matched=countMatched();
+  if(matched===TOTAL){
+    statusEl.textContent="🎉 完成!";
+    statusEl.classList.add("done");
+  } else {
+    statusEl.textContent=matched+"/"+TOTAL+" · Playing";
+    statusEl.classList.remove("done");
+  }
+}
+
+function resetGame(){
+  buildBoard();
+  updateStatus();
+  updateState();
+}
+
+document.getElementById("reset-btn").addEventListener("click",resetGame);
+
+// ---- global machine-readable state ----
+function updateState(){
+  const pipes=[];
+  for(const key in cells){
+    const cell=cells[key];
+    pipes.push({
+      row:cell.row, col:cell.col, type:cell.type,
+      dirs:cell.dirs.slice()
+    });
+  }
+  const empties=[];
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    if(!LEVEL[r+","+c]) empties.push({row:r,col:c});
+  }
+  const matched=countMatched();
+  window.__GAME_STATE__={
+    rows:ROWS, cols:COLS,
+    pipes:pipes,
+    empty:empties,
+    total:TOTAL,
+    matched:matched,
+    solved:matched===TOTAL,
+    status: matched===TOTAL ? "done" : "playing"
+  };
+}
+
+// init
+buildBoard();
+updateStatus();
+updateState();
+</script>
+</body>
+</html>

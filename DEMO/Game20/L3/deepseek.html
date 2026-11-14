@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280, initial-scale=1.0">
+<title>Connect the Dots</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 1280px; height: 720px; background: #000; overflow: hidden; }
+body { position: relative; }
+
+.dot {
+  position: absolute;
+  width: 5px; height: 5px;
+  border-radius: 50%;
+  cursor: pointer;
+  z-index: 100;
+  transform: translate(-50%, -50%);
+}
+.dot:hover { transform: translate(-50%, -50%) scale(1.4); }
+.dot.selected { box-shadow: 0 0 14px rgba(255,255,255,0.9); transform: translate(-50%, -50%) scale(1.5); }
+.dot.completed { box-shadow: 0 0 8px currentColor; }
+
+.yellow  { background: #ffff00; color: #ffff00; }
+.cyan    { background: #00ffff; color: #00ffff; }
+.red     { background: #ff0000; color: #ff0000; }
+.magenta { background: #ff00ff; color: #ff00ff; }
+.green   { background: #00ff00; color: #00ff00; }
+.blue    { background: #0000ff; color: #0000ff; }
+
+#lines-cvs {
+  position: absolute; top: 0; left: 0;
+  width: 1280px; height: 720px;
+  pointer-events: none; z-index: 90;
+}
+
+#letter-box {
+  position: absolute; top: 135px; left: 985px; width: 85px; height: 45px;
+  border: 3px solid #888; border-radius: 8px;
+  background: rgba(20,20,20,0.8);
+  z-index: 5; pointer-events: none;
+  display: flex; align-items: center; justify-content: center;
+}
+#letter-box .letter {
+  color: #ccc; font-size: 80px; font-weight: bold;
+  font-family: 'Times New Roman', Georgia, serif;
+  line-height: 1; text-align: center;
+}
+
+.answer-block {
+  position: absolute; top: 555px; width: 65px; height: 20px;
+  z-index: 5; pointer-events: none;
+  font-family: 'Times New Roman', Georgia, serif;
+  font-size: 50px; font-weight: bold;
+  color: #c0c0c0; text-align: center;
+  opacity: 0.25; transition: opacity 0.5s;
+}
+.answer-block.revealed { opacity: 1; }
+
+#win-msg {
+  position: absolute; top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  color: #ffff00; font-size: 40px; font-weight: bold;
+  display: none; z-index: 200;
+  text-shadow: 0 0 20px rgba(255,255,0,0.5);
+  font-family: 'Times New Roman', Georgia, serif;
+  pointer-events: none;
+}
+</style>
+</head>
+<body>
+<canvas id="lines-cvs"></canvas>
+<div id="letter-box"><span class="letter">G</span></div>
+<div class="answer-block" id="ans1" style="left:310px;">G</div>
+<div class="answer-block" id="ans2" style="left:375px;">A</div>
+<div class="answer-block" id="ans3" style="left:438px;">P</div>
+<div id="win-msg">You Win!</div>
+
+<script>
+const CHEX = {yellow:'#ffff00',cyan:'#00ffff',red:'#ff0000',magenta:'#ff00ff',green:'#00ff00',blue:'#0000ff'};
+
+const DOTS = {
+  yellow: [[245,161],[1024,160],[345,209],[531,209],[464,211],[470,211],[342,217],[528,217],[911,208],[931,208],[917,217],[899,240],[926,248],[915,307],[921,307],[229,259],[583,268],[583,323],[234,390],[945,390],[234,452],[580,508],[345,557],[407,557],[469,557],[342,565],[404,565],[466,565]],
+  cyan: [[1004,154],[938,236],[895,306],[236,323],[471,384],[950,391],[351,459],[411,508],[1023,490],[1029,495],[1023,501]],
+  red: [[907,216],[923,242],[895,311],[471,385],[950,389],[918,392],[1040,488],[1030,495],[1039,502],[234,509],[584,508]],
+  magenta: [[910,386],[895,388],[895,394],[949,396],[476,397],[584,509]],
+  green: [[1042,161],[916,308],[951,392]],
+  blue: [[925,209],[942,392],[918,393],[1037,501],[1024,503]]
+};
+
+let state = { dots:[], connections:[], completed:{}, selected:null, won:false };
+
+const body = document.body;
+let nextId = 0;
+
+for (const [color, positions] of Object.entries(DOTS)) {
+  for (const [x, y] of positions) {
+    const el = document.createElement('div');
+    el.className = `dot ${color}`;
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+    el.dataset.id = nextId;
+    el.dataset.color = color;
+    el.addEventListener('click', function(e) { e.stopPropagation(); onDotClick(nextId); });
+    el.addEventListener('mousedown', function(e) { e.preventDefault(); e.stopPropagation(); });
+    body.appendChild(el);
+    state.dots.push({id: nextId, color, x, y});
+    nextId++;
+  }
+}
+
+function onDotClick(id) {
+  if (state.won) return;
+  const dot = state.dots[id];
+  if (state.completed[dot.color]) return;
+
+  document.querySelectorAll('.dot.selected').forEach(d => d.classList.remove('selected'));
+
+  if (state.selected === null) {
+    state.selected = id;
+    document.querySelector(`.dot[data-id="${id}"]`).classList.add('selected');
+  } else {
+    const from = state.dots[state.selected];
+    if (from.color === dot.color && id !== state.selected) {
+      const exists = state.connections.some(c =>
+        (c[0]===state.selected&&c[1]===id) || (c[0]===id&&c[1]===state.selected));
+      if (!exists) {
+        state.connections.push([state.selected, id]);
+        checkComplete(dot.color);
+      }
+    }
+    state.selected = null;
+  }
+  drawLines();
+  syncState();
+}
+
+function checkComplete(color) {
+  const cdots = state.dots.filter(d => d.color === color);
+  const ids = new Set(cdots.map(d => d.id));
+  const adj = {};
+  for (const id of ids) adj[id] = [];
+  for (const [a, b] of state.connections) {
+    if (ids.has(a) && ids.has(b)) { adj[a].push(b); adj[b].push(a); }
+  }
+  const visited = new Set();
+  const q = [cdots[0].id];
+  visited.add(cdots[0].id);
+  while (q.length) {
+    const cur = q.shift();
+    for (const nxt of (adj[cur] || [])) {
+      if (!visited.has(nxt)) { visited.add(nxt); q.push(nxt); }
+    }
+  }
+  if (visited.size === cdots.length) {
+    state.completed[color] = true;
+    document.querySelectorAll(`.dot.${color}`).forEach(d => d.classList.add('completed'));
+    const done = Object.values(state.completed).filter(Boolean).length;
+    if (done <= 3) {
+      document.getElementById('ans' + done).classList.add('revealed');
+    }
+    if (done >= 3) {
+      state.won = true;
+      document.getElementById('win-msg').style.display = 'block';
+    }
+  }
+}
+
+function drawLines() {
+  const cvs = document.getElementById('lines-cvs');
+  const ctx = cvs.getContext('2d');
+  ctx.clearRect(0, 0, 1280, 720);
+  for (const [a, b] of state.connections) {
+    const da = state.dots[a], db = state.dots[b];
+    if (!da || !db) continue;
+    ctx.strokeStyle = CHEX[da.color];
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(da.x, da.y);
+    ctx.lineTo(db.x, db.y);
+    ctx.stroke();
+  }
+  for (const [color, done] of Object.entries(state.completed)) {
+    if (!done) continue;
+    for (const dot of state.dots.filter(d => d.color === color)) {
+      ctx.strokeStyle = CHEX[color];
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(dot.x, dot.y, 9, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+}
+
+function syncState() {
+  const done = Object.values(state.completed).filter(Boolean).length;
+  window.__GAME_STATE__ = {
+    dots: state.dots.map(d => ({id: d.id, color: d.color, x: d.x, y: d.y})),
+    connections: state.connections.map(c => [...c]),
+    completedColors: {...state.completed},
+    colorsCompleted: done,
+    selectedDot: state.selected,
+    answersRevealed: [done>=1, done>=2, done>=3],
+    won: state.won
+  };
+}
+
+syncState();
+</script>
+</body>
+</html>

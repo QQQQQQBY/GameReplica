@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dungeon Crawler</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  width: 100%; height: 100%;
+  background: #000;
+  display: flex; justify-content: center; align-items: center;
+  font-family: 'Courier New', 'Consolas', 'Liberation Mono', monospace;
+  font-size: 16px; line-height: 16px; color: #ccc;
+  overflow: hidden;
+}
+#game-area {
+  display: inline-block;
+  outline: none;
+  cursor: default;
+  padding: 20px 0;
+}
+#game-area:focus { outline: none; }
+#game-title {
+  color: #c0c0c0; font-size: 16px; line-height: 16px;
+  text-align: center; padding: 2px 0 4px; margin-bottom: 2px;
+}
+#game-map {
+  white-space: pre; line-height: 16px; font-size: 16px;
+  position: relative;
+}
+#game-map .row { height: 16px; line-height: 16px; }
+#game-map .cell {
+  display: inline-block; width: 8px; height: 16px; line-height: 16px;
+  text-align: center; vertical-align: top;
+}
+#game-map .cell-w { color: #888888; }
+#game-map .cell-f { color: #444444; }
+#game-map .cell-p { color: #ffffff; font-weight: bold; }
+#game-map .cell-m { color: #ff4444; }
+#game-map .cell-i { color: #ffff00; }
+#game-map .cell-s { color: #00ffff; }
+#status-line {
+  color: #c0c0c0; font-size: 16px; line-height: 16px;
+  padding: 4px 0 0; margin-top: 2px;
+}
+#status-line .st { color: #888; }
+#status-line .sv { color: #fff; }
+#game-overlay {
+  display: none; position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.75); z-index: 10;
+  justify-content: center; align-items: center;
+}
+#game-overlay.show { display: flex; }
+#game-overlay .msg {
+  text-align: center; padding: 16px 32px; font-size: 20px; font-weight: bold;
+  background: rgba(0,0,0,0.95);
+}
+.msg-win { color: #ffff00; border: 2px solid #ffff00; }
+.msg-dead { color: #ff5555; border: 2px solid #ff5555; }
+</style>
+</head>
+<body>
+<div id="game-area" tabindex="0">
+  <div id="game-title">-= Dungeon Crawler =-</div>
+  <div id="game-map" style="position:relative;"></div>
+  <div id="status-line">
+    <span class="st">HP:</span><span class="sv" id="hp">100</span>
+    <span class="st"> Lvl:</span><span class="sv" id="lvl">1</span>
+    <span class="st"> Gold:</span><span class="sv" id="gld">0</span>
+    <span class="st"> Moves:</span><span class="sv" id="mvs">0</span>
+  </div>
+  <div id="game-overlay"><div class="msg" id="game-msg"></div></div>
+</div>
+<script>
+const COLS=80, ROWS=25;
+const T={WALL:'#',FLOOR:'.',PLAYER:'@',MONSTER:'M',ITEM:'$',STAIRS:'>'};
+
+var GS={
+  cols:COLS,rows:ROWS,
+  player:{row:0,col:0},
+  grid:[],monsters:[],items:[],
+  stairs:{row:0,col:0},
+  hp:100,level:1,gold:0,moves:0,
+  won:false,dead:false
+};
+
+function mkDungeon(){
+  var g=[], rooms=[];
+  for(var r=0;r<ROWS;r++){g[r]=[];for(var c=0;c<COLS;c++)g[r][c]={c:T.WALL,cl:'w'};}
+  var n=7+Math.floor(Math.random()*6);
+  for(var a=0;a<200&&rooms.length<n;a++){
+    var w=4+Math.floor(Math.random()*8),h=3+Math.floor(Math.random()*5);
+    var rr=1+Math.floor(Math.random()*(ROWS-h-2)),cc=1+Math.floor(Math.random()*(COLS-w-2));
+    var ok=true;
+    for(var i=0;i<rooms.length;i++){
+      var rm=rooms[i];
+      if(rr-1<rm.r+rm.h&&rr+h+1>rm.r&&cc-1<rm.c+rm.w&&cc+w+1>rm.c){ok=false;break;}
+    }
+    if(!ok)continue;
+    var cx=Math.floor(cc+w/2),cy=Math.floor(rr+h/2);
+    rooms.push({r:rr,c:cc,w:w,h:h,cx:cx,cy:cy});
+    for(var y=rr;y<rr+h;y++)for(var x=cc;x<cc+w;x++)g[y][x]={c:T.FLOOR,cl:'f'};
+  }
+  for(var i=1;i<rooms.length;i++){
+    var a=rooms[i-1],b=rooms[i];
+    var sx=Math.min(a.cx,b.cx),ex=Math.max(a.cx,b.cx);
+    for(var x=sx;x<=ex;x++)if(g[a.cy][x].c===T.WALL)g[a.cy][x]={c:T.FLOOR,cl:'f'};
+    var sy=Math.min(a.cy,b.cy),ey=Math.max(a.cy,b.cy);
+    for(var y=sy;y<=ey;y++)if(g[y][b.cx].c===T.WALL)g[y][b.cx]={c:T.FLOOR,cl:'f'};
+  }
+  return {grid:g,rooms:rooms};
+}
+
+function placeEntities(rooms){
+  GS.monsters=[];GS.items=[];
+  if(rooms.length>0){GS.player={row:rooms[0].cy,col:rooms[0].cx};}
+  if(rooms.length>0){var lr=rooms[rooms.length-1];GS.stairs={row:lr.cy,col:lr.cx};}
+  var nm=3+Math.floor(Math.random()*5);
+  for(var i=0;i<nm;i++){
+    var rm=rooms[1+Math.floor(Math.random()*(rooms.length-1))]||rooms[0];
+    for(var t=0;t<50;t++){
+      var mr=rm.r+1+Math.floor(Math.random()*Math.max(1,rm.h-2));
+      var mc=rm.c+1+Math.floor(Math.random()*Math.max(1,rm.w-2));
+      if((mr===GS.stairs.row&&mc===GS.stairs.col)||(mr===GS.player.row&&mc===GS.player.col))continue;
+      if(GS.monsters.some(function(m){return m.row===mr&&m.col===mc;}))continue;
+      GS.monsters.push({row:mr,col:mc});break;
+    }
+  }
+  var ni=3+Math.floor(Math.random()*6);
+  for(var i=0;i<ni;i++){
+    var rm=rooms[Math.floor(Math.random()*rooms.length)];
+    for(var t=0;t<50;t++){
+      var ir=rm.r+1+Math.floor(Math.random()*Math.max(1,rm.h-2));
+      var ic=rm.c+1+Math.floor(Math.random()*Math.max(1,rm.w-2));
+      if((ir===GS.stairs.row&&ic===GS.stairs.col)||(ir===GS.player.row&&ic===GS.player.col))continue;
+      if(GS.monsters.some(function(m){return m.row===ir&&m.col===ic;}))continue;
+      if(GS.items.some(function(it){return it.row===ir&&it.col===ic;}))continue;
+      GS.items.push({row:ir,col:ic});break;
+    }
+  }
+}
+
+function render(){
+  var el=document.getElementById('game-map');
+  var h='';
+  for(var r=0;r<ROWS;r++){
+    h+='<div class="row">';
+    for(var c=0;c<COLS;c++){
+      var ch,cl,dt;
+      if(r===GS.player.row&&c===GS.player.col){ch=T.PLAYER;cl='p';dt='player';}
+      else if(GS.monsters.some(function(m){return m.row===r&&m.col===c;})){ch=T.MONSTER;cl='m';dt='monster';}
+      else if(GS.items.some(function(it){return it.row===r&&it.col===c;})){ch=T.ITEM;cl='i';dt='item';}
+      else if(r===GS.stairs.row&&c===GS.stairs.col){ch=T.STAIRS;cl='s';dt='stairs';}
+      else{ch=GS.grid[r][c].c;cl=GS.grid[r][c].cl;dt=ch==='#'?'wall':'floor';}
+      h+='<span class="cell cell-'+cl+'" data-type="'+dt+'" data-row="'+r+'" data-col="'+c+'">'+ch+'</span>';
+    }
+    h+='</div>';
+  }
+  el.innerHTML=h;
+  var ov=document.getElementById('game-overlay');
+  var gm=document.getElementById('game-msg');
+  if(GS.won){ov.className='show';gm.textContent='You Win! Press R to restart.';gm.className='msg msg-win';}
+  else if(GS.dead){ov.className='show';gm.textContent='You Died! Press R to restart.';gm.className='msg msg-dead';}
+  else{ov.className='';}
+}
+
+function updStatus(){
+  document.getElementById('hp').textContent=GS.hp;
+  document.getElementById('lvl').textContent=GS.level;
+  document.getElementById('gld').textContent=GS.gold;
+  document.getElementById('mvs').textContent=GS.moves;
+}
+
+function updState(){
+  window.__GAME_STATE__={
+    cols:GS.cols,rows:GS.rows,
+    player:{row:GS.player.row,col:GS.player.col},
+    monsters:GS.monsters.map(function(m){return{row:m.row,col:m.col};}),
+    items:GS.items.map(function(it){return{row:it.row,col:it.col};}),
+    stairs:{row:GS.stairs.row,col:GS.stairs.col},
+    hp:GS.hp,level:GS.level,gold:GS.gold,moves:GS.moves,
+    won:GS.won,dead:GS.dead
+  };
+}
+
+function move(dr,dc){
+  if(GS.won||GS.dead)return;
+  var nr=GS.player.row+dr,nc=GS.player.col+dc;
+  if(nr<0||nr>=ROWS||nc<0||nc>=COLS)return;
+  if(GS.grid[nr][nc].c===T.WALL)return;
+  var mi=GS.monsters.findIndex(function(m){return m.row===nr&&m.col===nc;});
+  if(mi>=0){GS.monsters.splice(mi,1);GS.hp-=10+Math.floor(Math.random()*15);GS.moves++;if(GS.hp<=0){GS.hp=0;GS.dead=true;}render();updStatus();updState();return;}
+  GS.player.row=nr;GS.player.col=nc;GS.moves++;
+  var ii=GS.items.findIndex(function(it){return it.row===nr&&it.col===nc;});
+  if(ii>=0){GS.items.splice(ii,1);GS.gold+=10+Math.floor(Math.random()*40);}
+  if(nr===GS.stairs.row&&nc===GS.stairs.col)GS.won=true;
+  render();updStatus();updState();
+}
+
+function init(){
+  var d=mkDungeon();
+  GS.grid=d.grid;GS.hp=100;GS.level=1;GS.gold=0;GS.moves=0;GS.won=false;GS.dead=false;
+  placeEntities(d.rooms);
+  render();updStatus();updState();
+}
+
+document.getElementById('game-area').addEventListener('keydown',function(e){
+  var k=e.key.toLowerCase();
+  if(k==='r'){init();e.preventDefault();}
+  else if(k==='w'||k==='arrowup'){move(-1,0);e.preventDefault();}
+  else if(k==='s'||k==='arrowdown'){move(1,0);e.preventDefault();}
+  else if(k==='a'||k==='arrowleft'){move(0,-1);e.preventDefault();}
+  else if(k==='d'||k==='arrowright'){move(0,1);e.preventDefault();}
+});
+document.getElementById('game-area').addEventListener('click',function(){this.focus();});
+init();
+document.getElementById('game-area').focus();
+</script>
+</body>
+</html>

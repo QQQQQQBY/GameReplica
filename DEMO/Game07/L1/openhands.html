@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Galaxy</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;}
+  body{
+    background:#eef1f4;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;flex-direction:column;align-items:center;
+    color:#2b2f36;
+  }
+  #title{
+    color:#2b6cb0;
+    font-size:34px;font-weight:800;letter-spacing:1px;
+    margin-top:16px;margin-bottom:8px;
+  }
+  .pill{
+    background:#ffffff;
+    border-radius:20px;
+    padding:6px 16px;
+    display:inline-flex;align-items:center;gap:8px;
+    box-shadow:0 1px 2px rgba(0,0,0,0.06);
+    font-size:15px;color:#4a5568;font-weight:600;
+    margin:3px 0;
+  }
+  #badge{font-size:16px;}
+  #board-wrap{margin-top:7px;}
+  #board{
+    position:relative;
+    background:#dfe4ea;
+    border-radius:24px;
+    box-sizing:border-box;
+  }
+  .island{
+    position:absolute;
+    background:#ffffff;
+    border-style:solid;
+    border-color:#2b2f36;
+    border-radius:50%;
+    box-sizing:border-box;
+    display:flex;align-items:center;justify-content:center;
+    color:#956032;
+    font-weight:800;
+    cursor:pointer;
+    user-select:none;
+    z-index:2;
+  }
+  .island.selected{border-color:#2b6cb0;}
+  .island.satisfied{border-color:#1f9d55;}
+  .bridge{
+    position:absolute;
+    background:#33383f;
+    z-index:1;
+  }
+</style>
+</head>
+<body>
+  <div id="title">Galaxy</div>
+  <div class="pill" id="pill-top"><span id="badge">&#127756;&nbsp;&#9873;</span></div>
+  <div class="pill" id="pill-count"><span>&#128279;</span><span id="count">0</span></div>
+  <div id="board-wrap">
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  // ---- Level definition (fixed puzzle) ----
+  // grid 5x5, 0-based col/row. islands: {col,row,need}
+  var GRID = 5;
+  var ISLANDS = [
+    {id:'A', col:0, row:1, need:2},
+    {id:'B', col:3, row:1, need:2},
+    {id:'C', col:1, row:2, need:1},
+    {id:'D', col:0, row:3, need:1},
+    {id:'E', col:1, row:4, need:2},
+    {id:'F', col:3, row:4, need:2}
+  ];
+
+  // ---- Geometry (match original ~112px cell, ~90px island, 560px board) ----
+  var CELL = 112;
+  var PAD  = 56;                 // half-cell margin so first center = PAD
+  var BOARD = CELL * GRID;       // 560
+  var ISLAND = 90;
+  var RING = 3;
+
+  var board = document.getElementById('board');
+  board.style.width  = BOARD + 'px';
+  board.style.height = BOARD + 'px';
+
+  function cx(col){ return PAD + col*CELL; }
+  function cy(row){ return PAD + row*CELL; }
+
+  // bridges: list of {a:idxIslandId,b:idxIslandId} unordered pairs (single bridge each)
+  var bridges = [];       // each {u:'A', v:'D'}
+  var selected = null;    // island id or null
+  var locked = false;
+
+  function islandById(id){ for(var i=0;i<ISLANDS.length;i++) if(ISLANDS[i].id===id) return ISLANDS[i]; return null; }
+
+  function pairKey(u,v){ return u<v ? u+'|'+v : v+'|'+u; }
+
+  function bridgeIndex(u,v){
+    var k = pairKey(u,v);
+    for(var i=0;i<bridges.length;i++){ if(pairKey(bridges[i].u,bridges[i].v)===k) return i; }
+    return -1;
+  }
+
+  // aligned & clear-path check: same col or same row, no island strictly between
+  function canConnect(u,v){
+    var a=islandById(u), b=islandById(v);
+    if(!a||!b||a.id===b.id) return false;
+    if(a.col!==b.col && a.row!==b.row) return false; // must share row or column
+    // check no island strictly between along the line
+    if(a.col===b.col){
+      var lo=Math.min(a.row,b.row), hi=Math.max(a.row,b.row);
+      for(var i=0;i<ISLANDS.length;i++){
+        var s=ISLANDS[i];
+        if(s.col===a.col && s.row>lo && s.row<hi) return false;
+      }
+    } else {
+      var lo2=Math.min(a.col,b.col), hi2=Math.max(a.col,b.col);
+      for(var j=0;j<ISLANDS.length;j++){
+        var s2=ISLANDS[j];
+        if(s2.row===a.row && s2.col>lo2 && s2.col<hi2) return false;
+      }
+    }
+    return true;
+  }
+
+  function degree(id){
+    var d=0;
+    for(var i=0;i<bridges.length;i++){ if(bridges[i].u===id||bridges[i].v===id) d++; }
+    return d;
+  }
+
+  function allSatisfied(){
+    for(var i=0;i<ISLANDS.length;i++){ if(degree(ISLANDS[i].id)!==ISLANDS[i].need) return false; }
+    return true;
+  }
+
+  // ---- Rendering ----
+  var islandEls = {};
+
+  function buildIslands(){
+    ISLANDS.forEach(function(isl){
+      var el=document.createElement('div');
+      el.className='island';
+      el.style.width=ISLAND+'px';
+      el.style.height=ISLAND+'px';
+      el.style.borderWidth=RING+'px';
+      el.style.left=(cx(isl.col)-ISLAND/2)+'px';
+      el.style.top =(cy(isl.row)-ISLAND/2)+'px';
+      el.style.fontSize='40px';
+      el.textContent=isl.need;
+      el.setAttribute('data-id',isl.id);
+      el.setAttribute('data-col',isl.col);
+      el.setAttribute('data-row',isl.row);
+      el.setAttribute('data-need',isl.need);
+      el.addEventListener('click',function(){ onIslandClick(isl.id); });
+      board.appendChild(el);
+      islandEls[isl.id]=el;
+    });
+  }
+
+  function renderBridges(){
+    // remove old bridge els
+    var old=board.querySelectorAll('.bridge');
+    for(var i=0;i<old.length;i++) old[i].parentNode.removeChild(old[i]);
+    bridges.forEach(function(br){
+      var a=islandById(br.u), b=islandById(br.v);
+      var el=document.createElement('div');
+      el.className='bridge';
+      el.setAttribute('data-u',br.u);
+      el.setAttribute('data-v',br.v);
+      var thick=2;
+      if(a.col===b.col){
+        var x=cx(a.col);
+        var y1=cy(Math.min(a.row,b.row)), y2=cy(Math.max(a.row,b.row));
+        el.style.left=(x-thick/2)+'px';
+        el.style.top=y1+'px';
+        el.style.width=thick+'px';
+        el.style.height=(y2-y1)+'px';
+        el.setAttribute('data-orientation','vertical');
+      } else {
+        var y=cy(a.row);
+        var x1=cx(Math.min(a.col,b.col)), x2=cx(Math.max(a.col,b.col));
+        el.style.left=x1+'px';
+        el.style.top=(y-thick/2)+'px';
+        el.style.width=(x2-x1)+'px';
+        el.style.height=thick+'px';
+        el.setAttribute('data-orientation','horizontal');
+      }
+      board.appendChild(el);
+    });
+  }
+
+  function renderIslands(){
+    ISLANDS.forEach(function(isl){
+      var el=islandEls[isl.id];
+      el.classList.remove('selected','satisfied');
+      if(selected===isl.id){ el.classList.add('selected'); }
+      else if(degree(isl.id)===isl.need){ el.classList.add('satisfied'); }
+    });
+  }
+
+  function render(){
+    renderBridges();
+    renderIslands();
+    document.getElementById('count').textContent = bridges.length;
+    updateState();
+  }
+
+  function updateState(){
+    window.__GAME_STATE__ = {
+      rows: GRID,
+      cols: GRID,
+      islands: ISLANDS.map(function(isl){
+        return {
+          id: isl.id,
+          col: isl.col,
+          row: isl.row,
+          need: isl.need,
+          degree: degree(isl.id),
+          satisfied: degree(isl.id)===isl.need,
+          selected: selected===isl.id
+        };
+      }),
+      bridges: bridges.map(function(br){
+        var a=islandById(br.u), b=islandById(br.v);
+        return {
+          u: br.u, v: br.v,
+          orientation: a.col===b.col ? 'vertical' : 'horizontal'
+        };
+      }),
+      bridgeCount: bridges.length,
+      selected: selected,
+      won: allSatisfied(),
+      locked: locked
+    };
+  }
+
+  // ---- Interaction ----
+  function onIslandClick(id){
+    if(locked) return;                 // board locked after win
+    if(selected===null){
+      selected=id;                     // select
+      render();
+      return;
+    }
+    if(selected===id){                 // click same -> deselect
+      selected=null;
+      render();
+      return;
+    }
+    // second island chosen
+    if(canConnect(selected,id)){
+      var idx=bridgeIndex(selected,id);
+      if(idx>=0){ bridges.splice(idx,1); }        // toggle off
+      else { bridges.push({u:selected,v:id}); }   // add bridge
+      selected=null;
+      // check win -> lock
+      if(allSatisfied()){ locked=true; }
+      render();
+    } else {
+      // invalid target: just clear selection, no bridge
+      selected=null;
+      render();
+    }
+  }
+
+  // ---- Reset support (also usable programmatically) ----
+  function resetGame(){
+    bridges=[]; selected=null; locked=false;
+    render();
+  }
+  window.__resetGame__ = resetGame;
+
+  buildIslands();
+  render();
+})();
+</script>
+</body>
+</html>

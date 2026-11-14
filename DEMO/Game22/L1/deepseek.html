@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+* { margin:0; padding:0; }
+body { background:#000; }
+#game {
+  position:relative; width:1280px; height:720px;
+  background:#000; overflow:hidden;
+}
+#game::before {
+  content:''; position:absolute; left:0; top:0; bottom:0;
+  width:4px; background:#eef2f6;
+}
+.sep { position:absolute; height:1px; background:#3a3a3f; left:204px; }
+.sep1{top:239px;width:295px;} .sep2{top:313px;width:295px;}
+.sep3{top:387px;width:295px;} .sep4{top:459px;width:295px;}
+.sep5{top:532px;width:295px;}
+
+.pointer {
+  position:absolute; width:10px; height:8px;
+  background:#90a0b0; border-radius:2px; pointer-events:none;
+}
+#ptrL { top:313px; left:351px; }
+#ptrR { top:313px; left:422px; }
+
+.wheel-dot {
+  position:absolute; width:6px; height:6px; border-radius:50%;
+  pointer-events:none; border:1px solid rgba(0,0,0,0.4);
+}
+.dot-red{background:#f00;} .dot-grn{background:#0f0;} .dot-blu{background:#00f;}
+.dot-cya{background:#0ff;} .dot-mag{background:#f0f;} .dot-yel{background:#ff0;}
+.dot-wht{background:#fff;}
+
+.ball {
+  position:absolute; width:50px; height:50px; border-radius:50%;
+  cursor:pointer; border:2px solid #707880;
+  background:radial-gradient(circle at 40% 35%,#e0e0e8,#a8b0b8 55%,#788088);
+}
+.ball:hover { box-shadow:0 0 10px rgba(200,210,220,0.5); }
+.ball.sel { box-shadow:0 0 16px rgba(255,255,200,0.7); }
+#bL{top:465px;left:229px;} #bC{top:465px;left:332px;} #bR{top:465px;left:437px;}
+
+.bdot {
+  position:absolute; width:5px; height:5px; border-radius:50%;
+  pointer-events:none; border:1px solid rgba(0,0,0,0.25);
+}
+
+#spawn {
+  position:absolute; top:252px; left:233px; width:48px; height:48px;
+  border-radius:50%; cursor:pointer; display:none; z-index:5;
+  background:radial-gradient(circle at 40% 35%,#e0e0e8,#a8b0b8 55%,#788088);
+  border:2px solid #707880;
+}
+#spawn.vis { display:block; }
+#spawn:hover { box-shadow:0 0 10px rgba(200,210,220,0.5); }
+#spawn.sel { box-shadow:0 0 16px rgba(255,255,200,0.7); }
+
+.help { position:absolute; top:188px; left:1000px; width:72px; height:36px;
+  background:#1a1a20; border:1.5px solid #c0c8d0; border-radius:18px;
+  color:#c0c8d0; font-size:12px; cursor:pointer; font-family:sans-serif; }
+
+.win { display:none; position:absolute; top:50%; left:50%;
+  transform:translate(-50%,-50%); background:#1a1a28; border:2px solid #8090a0;
+  border-radius:12px; padding:30px 40px; text-align:center; z-index:100;
+  font-family:sans-serif; }
+.win.show { display:block; }
+.win h2 { color:#e0e8f0; font-size:22px; margin-bottom:12px; }
+.win p { color:#a0b0c0; margin-bottom:12px; }
+.win button { background:#2a3a50; border:1px solid #8090a0; color:#c0c8d0;
+  padding:8px 20px; border-radius:6px; cursor:pointer; font-size:13px; }
+</style>
+</head>
+<body>
+<div id="game">
+<div class="sep sep1"></div><div class="sep sep2"></div>
+<div class="sep sep3"></div><div class="sep sep4"></div><div class="sep sep5"></div>
+<div class="pointer" id="ptrL"></div><div class="pointer" id="ptrR"></div>
+
+<div id="spawn"><div class="sbdot"></div></div>
+<div class="ball" id="bL"><div class="bdot"></div></div>
+<div class="ball" id="bC"></div>
+<div class="ball" id="bR"><div class="bdot"></div></div>
+
+<button class="help" id="helpBtn">?</button>
+<div class="win" id="winModal"><h2>You Win!</h2><p>All colors matched!</p><button id="rstBtn">Play Again</button></div>
+</div>
+<script>
+// === Colors ===
+const COL = ['red','green','blue','cyan','magenta','yellow','white'];
+const CM = {red:'#f00',green:'#0f0',blue:'#00f',cyan:'#0ff',magenta:'#f0f',yellow:'#ff0',white:'#fff'};
+const CC = {red:'dot-red',green:'dot-grn',blue:'dot-blu',cyan:'dot-cya',magenta:'dot-mag',yellow:'dot-yel',white:'dot-wht'};
+
+// Dot positions on wheel (angle deg, dist from center 25px)
+const WD = [
+  {c:'red',a:0},{c:'green',a:25},{c:'yellow',a:50},{c:'magenta',a:75},
+  {c:'red',a:100},{c:'cyan',a:125},{c:'yellow',a:150},{c:'green',a:175},
+  {c:'cyan',a:200},{c:'blue',a:225},{c:'yellow',a:250},{c:'white',a:275},
+  {c:'magenta',a:300},{c:'green',a:325}
+];
+const BD = [
+  {c:'white',a:0},{c:'red',a:25},{c:'green',a:50},{c:'yellow',a:75},
+  {c:'magenta',a:100},{c:'red',a:125},{c:'cyan',a:150},{c:'yellow',a:175},
+  {c:'green',a:200},{c:'cyan',a:225},{c:'blue',a:250},{c:'yellow',a:275},
+  {c:'white',a:300},{c:'magenta',a:325}
+];
+
+let S = {
+  wR:0, lR:0, rR:0, sR:0,
+  sW:false, sL:false, sR:false, sS:false, sC:false,
+  sV:false, fills:[], won:false, moves:0
+};
+
+const gc = document.getElementById('game');
+const wEl = document.createElement('div');
+wEl.style.cssText = 'position:absolute;top:325px;left:360px;width:56px;height:56px;border-radius:50%;cursor:pointer;background:radial-gradient(circle at 50% 50%,#e8e8ec,#c0c4cc 45%,#9098a4);border:2px solid #808890;';
+gc.appendChild(wEl);
+wEl.addEventListener('mouseenter',()=>{if(!S.won)wEl.style.boxShadow='0 0 10px rgba(200,210,220,0.4)';});
+wEl.addEventListener('mouseleave',()=>{if(!S.sW)wEl.style.boxShadow='';});
+
+const spawn = document.getElementById('spawn');
+const bL = document.getElementById('bL');
+const bC = document.getElementById('bC');
+const bR = document.getElementById('bR');
+const pL = document.getElementById('ptrL');
+const pR = document.getElementById('ptrR');
+const winEl = document.getElementById('winModal');
+const helpBtn = document.getElementById('helpBtn');
+const rstBtn = document.getElementById('rstBtn');
+
+// Build wheel dots
+function buildWheelDots() {
+  wEl.querySelectorAll('.wheel-dot').forEach(d=>d.remove());
+  WD.forEach(d=>{
+    const el = document.createElement('div');
+    el.className = 'wheel-dot ' + CC[d.c];
+    const rad = (d.a+S.wR)*Math.PI/180;
+    el.style.left = (25+Math.cos(rad)*20-3)+'px';
+    el.style.top = (25+Math.sin(rad)*20-3)+'px';
+    wEl.appendChild(el);
+  });
+}
+
+// Build ball dots
+function buildBallDots(ball, rotation) {
+  ball.querySelectorAll('.bdot').forEach(d=>d.remove());
+  BD.forEach(d=>{
+    const el = document.createElement('div');
+    el.className = 'bdot ' + CC[d.c];
+    const rad = (d.a+rotation)*Math.PI/180;
+    el.style.left = (22+Math.cos(rad)*17-2.5)+'px';
+    el.style.top = (22+Math.sin(rad)*17-2.5)+'px';
+    ball.appendChild(el);
+  });
+}
+
+// Build spawn ball dots
+function buildSpawnDots() {
+  spawn.querySelectorAll('.sbdot').forEach(d=>d.remove());
+  BD.forEach(d=>{
+    const el = document.createElement('div');
+    el.className = 'sbdot ' + CC[d.c];
+    el.style.cssText = 'position:absolute;width:5px;height:5px;border-radius:50%;pointer-events:none;border:1px solid rgba(0,0,0,0.25);';
+    const rad = (d.a+S.sR)*Math.PI/180;
+    el.style.left = (21+Math.cos(rad)*17-2.5)+'px';
+    el.style.top = (21+Math.sin(rad)*17-2.5)+'px';
+    spawn.appendChild(el);
+  });
+}
+
+function cls() {
+  S.sW=S.sL=S.sR=S.sS=S.sC=false;
+  wEl.classList.remove('sel'); bL.classList.remove('sel');
+  bR.classList.remove('sel'); spawn.classList.remove('sel');
+  bC.classList.remove('sel');
+  wEl.style.boxShadow='';
+}
+
+function getTopColor(rot) {
+  let n = ((rot%360)+360)%360;
+  let best=null, min=360;
+  BD.forEach(d=>{
+    let a=(d.a+rot)%360; if(a<0)a+=360;
+    let diff=a; if(diff>180)diff=360-diff;
+    if(diff<min){min=diff;best=d.c;}
+  });
+  return min<15?best:null;
+}
+
+function getWheelTop() {
+  let n = ((S.wR%360)+360)%360;
+  let best=null, min=360;
+  WD.forEach(d=>{
+    let a=(d.a+S.wR)%360; if(a<0)a+=360;
+    let diff=a; if(diff>180)diff=360-diff;
+    if(diff<min){min=diff;best=d.c;}
+  });
+  return min<15?best:null;
+}
+
+function tryMatch() {
+  if(!S.sW) return;
+  const wc = getWheelTop();
+  if(!wc) return;
+  const lc = getTopColor(S.lR);
+  const rc = getTopColor(S.rR);
+  const sc = S.sV?getTopColor(S.sR):null;
+  if((lc===wc||rc===wc||sc===wc) && !S.fills.includes(wc)) {
+    S.fills.push(wc); updateCenter(); S.moves++; checkWin();
+  }
+}
+
+function updateCenter() {
+  if(S.fills.length===0) {
+    bC.style.background='radial-gradient(circle at 40% 35%,#f0f0f4,#c8ccd4 55%,#989ca8)';
+  } else {
+    let segs = [];
+    S.fills.forEach((c,i)=>{
+      let p = (i/S.fills.length)*100;
+      let np = ((i+1)/S.fills.length)*100;
+      segs.push(CM[c]+' '+p+'%,'+CM[c]+' '+np+'%');
+    });
+    bC.style.background='conic-gradient('+segs.join(',')+')';
+  }
+}
+
+function checkWin() {
+  if(S.fills.length>=7) { S.won=true; winEl.classList.add('show'); }
+  updateState();
+}
+
+function updateState() {
+  window.__GAME_STATE__ = {
+    wheelRotation:S.wR, leftBallRotation:S.lR, rightBallRotation:S.rR,
+    spawnedBallRotation:S.sR, spawnedBallVisible:S.sV,
+    selectedWheel:S.sW, selectedLeftBall:S.sL, selectedRightBall:S.sR,
+    selectedSpawnedBall:S.sS, selectedCenterBall:S.sC,
+    centerBallColors:[...S.fills], moves:S.moves, won:S.won
+  };
+}
+
+function reset() {
+  S={wR:0,lR:0,rR:0,sR:0,sW:false,sL:false,sR:false,sS:false,sC:false,sV:false,fills:[],won:false,moves:0};
+  cls(); buildWheelDots(); buildBallDots(bL,0); buildBallDots(bR,0);
+  buildSpawnDots(); updateCenter(); spawn.classList.remove('vis');
+  winEl.classList.remove('show'); updateState();
+}
+
+// Events
+wEl.addEventListener('click',e=>{e.stopPropagation();if(S.won)return;cls();S.sW=true;wEl.classList.add('sel');S.moves++;updateState();});
+bL.addEventListener('click',e=>{e.stopPropagation();if(S.won)return;cls();S.sL=true;bL.classList.add('sel');S.moves++;updateState();});
+bC.addEventListener('click',e=>{e.stopPropagation();if(S.won)return;cls();S.sC=true;bC.classList.add('sel');S.moves++;updateState();});
+bR.addEventListener('click',e=>{e.stopPropagation();if(S.won)return;cls();S.sR=true;bR.classList.add('sel');S.moves++;updateState();});
+spawn.addEventListener('click',e=>{e.stopPropagation();if(S.won)return;cls();S.sS=true;spawn.classList.add('sel');S.moves++;updateState();});
+
+gc.addEventListener('click',e=>{
+  if(S.won) return;
+  const r = gc.getBoundingClientRect();
+  const x = e.clientX-r.left, y = e.clientY-r.top;
+  if(x>=215&&x<=280&&y>=239&&y<=260) {
+    cls();
+    if(!S.sV){S.sV=true;spawn.classList.add('vis');S.sR=0;buildSpawnDots();}
+    S.sS=true;spawn.classList.add('sel');S.moves++;updateState();
+  }
+});
+
+document.addEventListener('keydown',e=>{
+  if(S.won)return;
+  const d = e.key==='ArrowRight'?25:(e.key==='ArrowLeft'?-25:0);
+  if(!d) return;
+  if(S.sW){S.wR=(S.wR+d)%360;buildWheelDots();S.moves++;tryMatch();updateState();}
+  else if(S.sL){S.lR=(S.lR+d)%360;buildBallDots(bL,S.lR);S.moves++;tryMatch();updateState();}
+  else if(S.sR){S.rR=(S.rR+d)%360;buildBallDots(bR,S.rR);S.moves++;tryMatch();updateState();}
+  else if(S.sS){S.sR=(S.sR+d)%360;buildSpawnDots();S.moves++;tryMatch();updateState();}
+});
+
+helpBtn.addEventListener('click',reset);
+rstBtn.addEventListener('click',reset);
+
+// Init
+buildWheelDots(); buildBallDots(bL,0); buildBallDots(bR,0); buildSpawnDots(); updateState();
+</script>
+</body>
+</html>

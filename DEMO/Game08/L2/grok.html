@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pipe Puzzle</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #0e1420;
+    color: #c5cdd8;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+  .app {
+    width: 1280px;
+    height: 720px;
+    margin: 0 auto;
+    position: relative;
+    background: #0e1420;
+  }
+  .title {
+    position: absolute;
+    top: 28px;
+    left: 0; right: 0;
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: #9aa6b8;
+    text-align: center;
+    line-height: 1.2;
+  }
+  .subtitle {
+    position: absolute;
+    top: 56px;
+    left: 0; right: 0;
+    font-size: 13px;
+    color: #6b7a90;
+    text-align: center;
+  }
+  .board {
+    position: absolute;
+    left: 390px;
+    top: 118px;
+    display: grid;
+    grid-template-columns: repeat(5, 100px);
+    grid-template-rows: repeat(5, 100px);
+    width: 500px;
+    height: 500px;
+  }
+  .cell {
+    width: 100px;
+    height: 100px;
+    position: relative;
+    cursor: pointer;
+    background: transparent;
+  }
+  .cell.locked {
+    cursor: default;
+  }
+  .cell.locked::after {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    border: 5px solid #f59e0b;
+    border-radius: 2px;
+    pointer-events: none;
+    z-index: 5;
+  }
+  .pipe {
+    position: absolute;
+    left: 0; top: 0; right: 0; bottom: 0;
+    pointer-events: none;
+  }
+  .seg {
+    position: absolute;
+    background: var(--pipe, #38bdf8);
+    border-radius: 3px;
+  }
+  /* vertical arm half-thickness ~10px => 20px wide, from center */
+  .seg.n {
+    left: 40px; width: 20px;
+    top: 0; height: 60px;
+  }
+  .seg.s {
+    left: 40px; width: 20px;
+    top: 40px; height: 60px;
+  }
+  .seg.w {
+    top: 40px; height: 20px;
+    left: 0; width: 60px;
+  }
+  .seg.e {
+    top: 40px; height: 20px;
+    left: 40px; width: 60px;
+  }
+  /* center hub */
+  .hub {
+    position: absolute;
+    left: 40px; top: 40px;
+    width: 20px; height: 20px;
+    background: var(--pipe, #38bdf8);
+    border-radius: 3px;
+  }
+  /* end-cap bulb for arity-1 pieces */
+  .endcap {
+    position: absolute;
+    width: 28px; height: 28px;
+    left: 36px; top: 36px;
+    background: var(--pipe, #38bdf8);
+    border-radius: 4px;
+  }
+  .board.won {
+    --pipe: #33d298;
+  }
+  .board.won .seg,
+  .board.won .hub,
+  .board.won .endcap {
+    background: #33d298;
+  }
+</style>
+</head>
+<body>
+  <div class="app">
+    <div class="title">Pipe Puzzle</div>
+    <div class="subtitle">Rotate pipes to connect every opening</div>
+    <div id="board" class="board" aria-label="pipe board"></div>
+  </div>
+<script>
+(function () {
+  const ROWS = 5, COLS = 5;
+  const DIRS = ['N', 'E', 'S', 'W'];
+  const OPP = { N: 'S', S: 'N', E: 'W', W: 'E' };
+  const CW = { N: 'E', E: 'S', S: 'W', W: 'N' };
+
+  // Initial layout: openings as NESW strings; locked flags
+  const INITIAL = [
+    [
+      { opens: 'NW', locked: false },
+      { opens: 'NSW', locked: false },
+      { opens: 'E', locked: false },
+      { opens: 'N', locked: false },
+      { opens: 'NE', locked: false },
+    ],
+    [
+      { opens: 'E', locked: false },
+      { opens: 'E', locked: false },
+      { opens: 'NE', locked: false },
+      { opens: 'NW', locked: false },
+      { opens: 'EW', locked: false },
+    ],
+    [
+      { opens: 'E', locked: true },
+      { opens: 'W', locked: false },
+      { opens: 'E', locked: false },
+      { opens: 'SW', locked: false },
+      { opens: 'SW', locked: false },
+    ],
+    [
+      { opens: 'N', locked: false },
+      { opens: 'NS', locked: false },
+      { opens: 'EW', locked: true },
+      { opens: 'NES', locked: false },
+      { opens: 'SW', locked: false },
+    ],
+    [
+      { opens: 'S', locked: false },
+      { opens: 'NS', locked: false },
+      { opens: 'EW', locked: false },
+      { opens: 'NW', locked: false },
+      { opens: 'N', locked: true },
+    ],
+  ];
+
+  function parseOpens(s) {
+    return DIRS.filter((d) => s.includes(d));
+  }
+
+  function rotateOpens(opens) {
+    return opens.map((d) => CW[d]);
+  }
+
+  function normalizeKey(opens) {
+    return DIRS.filter((d) => opens.includes(d)).join('');
+  }
+
+  const boardEl = document.getElementById('board');
+  /** @type {{opens:string[], locked:boolean, el:HTMLElement}[][]} */
+  let grid = [];
+
+  function build() {
+    boardEl.innerHTML = '';
+    grid = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) {
+        const src = INITIAL[r][c];
+        const cell = document.createElement('div');
+        cell.className = 'cell' + (src.locked ? ' locked' : '');
+        cell.dataset.row = String(r);
+        cell.dataset.col = String(c);
+        cell.dataset.locked = src.locked ? '1' : '0';
+        const opens = parseOpens(src.opens);
+        cell.dataset.opens = normalizeKey(opens);
+        cell.addEventListener('click', onCellClick);
+        boardEl.appendChild(cell);
+        row.push({ opens, locked: src.locked, el: cell });
+        renderCell(row[c]);
+      }
+      grid.push(row);
+    }
+    updateWin();
+    syncState();
+  }
+
+  function renderCell(cell) {
+    const { opens, el } = cell;
+    el.dataset.opens = normalizeKey(opens);
+    el.innerHTML = '';
+    const pipe = document.createElement('div');
+    pipe.className = 'pipe';
+    const set = new Set(opens);
+    for (const d of opens) {
+      const seg = document.createElement('div');
+      seg.className = 'seg ' + d.toLowerCase();
+      pipe.appendChild(seg);
+    }
+    if (opens.length === 1) {
+      const cap = document.createElement('div');
+      cap.className = 'endcap';
+      pipe.appendChild(cap);
+    } else {
+      const hub = document.createElement('div');
+      hub.className = 'hub';
+      pipe.appendChild(hub);
+    }
+    el.appendChild(pipe);
+  }
+
+  function onCellClick(ev) {
+    const el = ev.currentTarget;
+    const r = +el.dataset.row;
+    const c = +el.dataset.col;
+    const cell = grid[r][c];
+    if (cell.locked) {
+      syncState();
+      return;
+    }
+    cell.opens = rotateOpens(cell.opens);
+    renderCell(cell);
+    updateWin();
+    syncState();
+  }
+
+  function isFullyConnected() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        for (const d of grid[r][c].opens) {
+          let nr = r, nc = c;
+          if (d === 'N') nr--;
+          else if (d === 'S') nr++;
+          else if (d === 'W') nc--;
+          else if (d === 'E') nc++;
+          if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) return false;
+          if (!grid[nr][nc].opens.includes(OPP[d])) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function updateWin() {
+    const won = isFullyConnected();
+    boardEl.classList.toggle('won', won);
+    return won;
+  }
+
+  function syncState() {
+    const cells = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = grid[r][c];
+        cells.push({
+          row: r,
+          col: c,
+          opens: normalizeKey(cell.opens),
+          locked: cell.locked,
+        });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      cells,
+      won: boardEl.classList.contains('won'),
+    };
+  }
+
+  build();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game23_2</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    width:1280px;height:720px;overflow:hidden;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:linear-gradient(120deg,#efe7dd 0%,#e7ebdd 45%,#dde7d4 100%);
+    position:relative;
+  }
+  /* ---- Left panel ---- */
+  #panel{position:absolute;left:192px;top:150px;width:300px;}
+  #title{font-size:52px;font-weight:800;color:#1c1c1a;letter-spacing:1px;margin:0 0 22px 0;line-height:1;}
+  #statusBox{
+    background:#fbf7e6;border-radius:12px;height:34px;padding:9px 18px;
+    display:flex;align-items:center;font-size:18px;font-weight:700;color:#2a2a26;
+    box-shadow:0 1px 2px rgba(0,0,0,.05);
+  }
+  .info{font-size:14px;font-weight:700;color:#5a5a52;margin-top:16px;line-height:1.35;}
+  #btnRestart{
+    margin-top:26px;background:#d35c42;color:#fff;border:none;border-radius:8px;
+    font-size:16px;font-weight:700;padding:12px 22px;cursor:pointer;
+    box-shadow:0 2px 4px rgba(0,0,0,.15);
+  }
+  #btnRestart:hover{background:#c8543b;}
+  /* ---- Board ---- */
+  #boardFrame{
+    position:absolute;left:507px;top:56px;
+    padding:8px;background:#2d3f33;border-radius:14px;
+    box-shadow:0 12px 34px rgba(0,0,0,.28);
+  }
+  #board{
+    display:grid;grid-template-columns:repeat(6,96px);grid-template-rows:repeat(6,96px);
+    gap:4px;
+  }
+  .cell{
+    width:96px;height:96px;position:relative;box-sizing:border-box;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .cell.light{background:#e8d8aa;}
+  .cell.dark{background:#476650;}
+  .cell.selectable{cursor:pointer;}
+  .cell.selected{box-shadow:inset 0 0 0 4px #e4b94e;}
+  .piece{
+    width:72px;height:72px;border-radius:50%;box-sizing:border-box;
+  }
+  .piece.black{
+    background:radial-gradient(circle at 38% 32%,#3a3a36 0%,#232320 55%,#151513 100%);
+    border:2px solid #0f0f0e;
+    box-shadow:inset 0 3px 5px rgba(255,255,255,.10), 0 2px 3px rgba(0,0,0,.4);
+  }
+  .piece.white{
+    background:radial-gradient(circle at 38% 32%,#ffffff 0%,#f3eede 55%,#e2dcc8 100%);
+    border:2px solid #cfc8b2;
+    box-shadow:inset 0 3px 5px rgba(255,255,255,.5), 0 2px 3px rgba(0,0,0,.28);
+  }
+  .dot{
+    width:28px;height:28px;border-radius:50%;
+    background:rgba(117,162,100,.85);
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    pointer-events:none;
+  }
+  .cell.recess::after{
+    /* subtle recessed socket on dark squares (decorative) */
+    content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:76px;height:76px;border-radius:50%;
+    box-shadow:inset 0 2px 4px rgba(0,0,0,.35);pointer-events:none;
+  }
+</style>
+</head>
+<body>
+  <div id="panel">
+    <h1 id="title">Game23_2</h1>
+    <div id="statusBox"><span id="statusText">Playing</span></div>
+    <div class="info" id="infoPlayer">Current player: black</div>
+    <div class="info">Rules: Mandatory capture · continuous jumps · no kings</div>
+    <div class="info" id="infoCapture">Capture required: no · Chain: none</div>
+    <div class="info">No promotion and no independent failure condition</div>
+    <button id="btnRestart">Restart</button>
+  </div>
+
+  <div id="boardFrame">
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  const N = 6;
+  let board, current, winner, selected, chainPiece;
+
+  const boardEl = document.getElementById('board');
+  const statusText = document.getElementById('statusText');
+  const infoPlayer = document.getElementById('infoPlayer');
+  const infoCapture = document.getElementById('infoCapture');
+
+  function isDark(r,c){ return (r+c)%2 === 1; }
+  function inb(r,c){ return r>=0 && r<N && c>=0 && c<N; }
+
+  function initState(){
+    board = Array.from({length:N},()=>Array(N).fill(null));
+    // Black on top two rows; ids 1..6 in reading order (top->bottom, left->right)
+    let bid=0;
+    for(let r=0;r<2;r++) for(let c=0;c<N;c++) if(isDark(r,c)){ bid++; board[r][c]={color:'black',id:bid}; }
+    // White on bottom two rows; ids 1..6 in reading order
+    let wid=0;
+    for(let r=4;r<6;r++) for(let c=0;c<N;c++) if(isDark(r,c)){ wid++; board[r][c]={color:'white',id:wid}; }
+    current='black'; winner=null; selected=null; chainPiece=null;
+  }
+
+  function dirOf(color){ return color==='black' ? 1 : -1; }
+
+  // capture moves available for the piece at (r,c) — forward diagonal jumps only
+  function capturesFor(r,c){
+    const p = board[r][c]; if(!p) return [];
+    const d = dirOf(p.color); const res=[];
+    for(const dc of [-1,1]){
+      const mr=r+d, mc=c+dc, lr=r+2*d, lc=c+2*dc;
+      if(inb(lr,lc) && board[mr][mc] && board[mr][mc].color!==p.color && board[lr][lc]===null){
+        res.push({r:lr,c:lc,capture:true,cr:mr,cc:mc});
+      }
+    }
+    return res;
+  }
+
+  // simple forward diagonal moves
+  function simpleMovesFor(r,c){
+    const p = board[r][c]; if(!p) return [];
+    const d = dirOf(p.color); const res=[];
+    for(const dc of [-1,1]){
+      const nr=r+d, nc=c+dc;
+      if(inb(nr,nc) && board[nr][nc]===null) res.push({r:nr,c:nc,capture:false});
+    }
+    return res;
+  }
+
+  function playerHasCapture(color){
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const p=board[r][c];
+      if(p && p.color===color && capturesFor(r,c).length) return true;
+    }
+    return false;
+  }
+
+  // Legal targets for a given piece, honouring mandatory-capture and chain rules
+  function legalTargetsFor(r,c){
+    const p=board[r][c]; if(!p || p.color!==current) return [];
+    if(chainPiece){
+      if(chainPiece.r===r && chainPiece.c===c) return capturesFor(r,c);
+      return [];
+    }
+    if(playerHasCapture(current)){
+      return capturesFor(r,c);
+    }
+    return simpleMovesFor(r,c);
+  }
+
+  function countPieces(color){
+    let n=0;
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){ const p=board[r][c]; if(p&&p.color===color) n++; }
+    return n;
+  }
+
+  function playerHasAnyMove(color){
+    const cap = playerHasCapture(color);
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const p=board[r][c];
+      if(p && p.color===color){
+        if(cap){ if(capturesFor(r,c).length) return true; }
+        else { if(simpleMovesFor(r,c).length) return true; }
+      }
+    }
+    return false;
+  }
+
+  function other(color){ return color==='black'?'white':'black'; }
+
+  function chainLabel(){
+    if(!chainPiece) return 'none';
+    const p=board[chainPiece.r][chainPiece.c];
+    if(!p) return 'none';
+    return (p.color==='black'?'B':'W')+p.id;
+  }
+
+  function applyMove(fr,fc,tgt){
+    const p=board[fr][fc];
+    board[tgt.r][tgt.c]=p;
+    board[fr][fc]=null;
+    if(tgt.capture){ board[tgt.cr][tgt.cc]=null; }
+
+    // Win by elimination
+    if(countPieces(other(current))===0){
+      winner=current; current=winner; chainPiece=null; selected=null; render(); return;
+    }
+
+    // Continue chain with same piece if further captures exist
+    if(tgt.capture && capturesFor(tgt.r,tgt.c).length){
+      chainPiece={r:tgt.r,c:tgt.c};
+      selected=null;
+      render(); return;
+    }
+
+    // Turn passes
+    chainPiece=null; selected=null;
+    current=other(current);
+
+    // If new mover has no legal move at all -> opponent wins (inferred, keeps game playable)
+    if(!playerHasAnyMove(current)){
+      winner=other(current); current=winner;
+    }
+    render();
+  }
+
+  function onCellClick(r,c){
+    if(winner) return;
+    const p=board[r][c];
+
+    if(chainPiece){
+      // Only the chaining piece can act; clicking a continuation target moves it
+      const tgts=legalTargetsFor(chainPiece.r,chainPiece.c);
+      const hit=tgts.find(t=>t.r===r && t.c===c);
+      if(hit){ applyMove(chainPiece.r,chainPiece.c,hit); return; }
+      // clicking the chaining piece itself just (re)selects it visually
+      return;
+    }
+
+    // If a piece is selected and clicked square is a legal target -> move
+    if(selected){
+      const tgts=legalTargetsFor(selected.r,selected.c);
+      const hit=tgts.find(t=>t.r===r && t.c===c);
+      if(hit){ applyMove(selected.r,selected.c,hit); return; }
+    }
+
+    // Clicking own piece -> select (only if it has legal moves)
+    if(p && p.color===current){
+      if(legalTargetsFor(r,c).length){ selected={r,c}; render(); }
+      return;
+    }
+    // otherwise: no-op (invalid target / empty / opponent piece) — keep selection
+  }
+
+  function activePiece(){
+    if(chainPiece) return chainPiece;
+    return selected;
+  }
+
+  function render(){
+    // status texts
+    statusText.textContent = winner ? (winner+' wins') : 'Playing';
+    infoPlayer.textContent = 'Current player: '+current;
+    const capReq = (!winner && playerHasCapture(current)) ? 'yes' : 'no';
+    infoCapture.textContent = 'Capture required: '+capReq+' · Chain: '+chainLabel();
+
+    // targets for highlight
+    const ap = activePiece();
+    let targets=[];
+    if(ap && !winner) targets=legalTargetsFor(ap.r,ap.c);
+    const tset=new Set(targets.map(t=>t.r+','+t.c));
+
+    boardEl.innerHTML='';
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const cell=document.createElement('div');
+        cell.className='cell '+(isDark(r,c)?'dark':'light');
+        cell.dataset.row=r; cell.dataset.col=c;
+        const p=board[r][c];
+        if(isDark(r,c)) cell.classList.add('recess');
+
+        // selectable cursor for own movable pieces (when not locked / not chaining others)
+        if(!winner && p && p.color===current){
+          if(chainPiece){ if(chainPiece.r===r && chainPiece.c===c) cell.classList.add('selectable'); }
+          else if(legalTargetsFor(r,c).length) cell.classList.add('selectable');
+        }
+
+        // selected / chaining highlight
+        if(ap && ap.r===r && ap.c===c && !winner) cell.classList.add('selected');
+
+        if(p){
+          const pc=document.createElement('div');
+          pc.className='piece '+p.color;
+          pc.dataset.pid=(p.color==='black'?'B':'W')+p.id;
+          cell.appendChild(pc);
+        }
+        if(tset.has(r+','+c)){
+          const dot=document.createElement('div');
+          dot.className='dot';
+          cell.appendChild(dot);
+        }
+        cell.addEventListener('click',()=>onCellClick(r,c));
+        boardEl.appendChild(cell);
+      }
+    }
+    updateGlobalState(targets);
+  }
+
+  function updateGlobalState(targets){
+    const pieces=[];
+    const grid=[];
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){
+        const p=board[r][c];
+        row.push(p?p.color:null);
+        if(p) pieces.push({id:p.id,color:p.color,row:r,col:c});
+      }
+      grid.push(row);
+    }
+    const ap=activePiece();
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      currentPlayer:current,
+      winner:winner,
+      status: winner ? (winner+' wins') : 'Playing',
+      mustCapture: (!winner && playerHasCapture(current)),
+      chain: chainLabel(),
+      chainPiece: chainPiece ? {row:chainPiece.r,col:chainPiece.c} : null,
+      selected: selected ? {row:selected.r,col:selected.c} : null,
+      activePiece: ap ? {row:ap.r,col:ap.c} : null,
+      legalTargets: (ap && !winner ? targets : []).map(t=>({row:t.r,col:t.c,capture:!!t.capture})),
+      board: grid,
+      pieces: pieces
+    };
+  }
+
+  document.getElementById('btnRestart').addEventListener('click',()=>{ initState(); render(); });
+
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

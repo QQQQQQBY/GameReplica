@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game6_1</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #0a0e16;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+    color: #e8ebf0;
+  }
+  #stage { position: relative; width: 1280px; height: 720px; margin: 0 auto; }
+
+  .title-badge {
+    position: absolute; top: 30px; left: 50%; transform: translateX(-50%);
+    background: #263149; color: #93a4c9;
+    font-size: 13px; font-weight: 700; letter-spacing: .5px;
+    padding: 3px 12px; border-radius: 6px;
+    border: 1px solid #313d57;
+  }
+
+  .panel {
+    position: absolute; top: 52px; left: 50%; transform: translateX(-50%);
+    width: 464px;
+    background: #141924;
+    border: 1px solid #232a38;
+    border-radius: 14px;
+    padding: 20px;
+  }
+
+  .header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 4px 6px 20px 6px;
+  }
+  #reset-btn {
+    background: #202634; color: #e8ebf0;
+    border: 1px solid #333c4d; border-radius: 8px;
+    font-size: 15px; padding: 9px 20px; cursor: pointer;
+    font-family: inherit;
+  }
+  #reset-btn:hover { background: #29303f; }
+  #status {
+    font-size: 15px; color: #cbd2dc; flex: 1; text-align: center;
+  }
+  #status.done { color: #e5484d; font-weight: 700; }
+  #counts { font-size: 14px; color: #8b95a3; }
+
+  .board {
+    background: #10141c;
+    border: 1px solid #232a38;
+    border-radius: 12px;
+    padding: 0;
+  }
+  #grid {
+    display: grid;
+    grid-template-columns: repeat(5, 81px);
+    grid-template-rows: repeat(5, 78px);
+    margin: 0 auto;
+  }
+  .cell {
+    position: relative;
+    border: 1px solid #232833;
+    cursor: pointer;
+  }
+
+  /* path graphics */
+  .core, .arm, .dot { position: absolute; pointer-events: none; }
+  .core {
+    left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 28px; height: 28px; border-radius: 5px;
+  }
+  .arm { }
+  .arm.up    { left: 50%; transform: translateX(-50%); top: 0;    width: 28px; height: 52%; }
+  .arm.down  { left: 50%; transform: translateX(-50%); bottom: 0; width: 28px; height: 52%; }
+  .arm.left  { top: 50%; transform: translateY(-50%); left: 0;    height: 28px; width: 52%; }
+  .arm.right { top: 50%; transform: translateY(-50%); right: 0;   height: 28px; width: 52%; }
+  .dot {
+    left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 46px; height: 46px; border-radius: 50%;
+    z-index: 2;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="title-badge">Game6_1</div>
+  <div class="panel">
+    <div class="header">
+      <button id="reset-btn">重置</button>
+      <div id="status">Playing</div>
+      <div id="counts">连通 0/3 · 覆盖 6/25</div>
+    </div>
+    <div class="board">
+      <div id="grid"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var ROWS = 5, COLS = 5;
+  var COLORS = {
+    red:   '#e5484d',
+    green: '#2ea043',
+    blue:  '#3b82f6'
+  };
+  // fixed level endpoints: color -> [ {row,col}, {row,col} ]
+  var ENDPOINTS = {
+    red:   [ {row:0, col:3}, {row:4, col:0} ],
+    green: [ {row:0, col:4}, {row:3, col:2} ],
+    blue:  [ {row:3, col:1}, {row:3, col:3} ]
+  };
+  var COLOR_LIST = ['red', 'green', 'blue'];
+
+  // state
+  var paths;        // color -> array of {row,col}
+  var active;       // current color or null
+
+  function initState() {
+    paths = { red: [], green: [], blue: [] };
+    active = null;
+  }
+
+  function key(r, c) { return r + ',' + c; }
+
+  function isEndpoint(r, c) {
+    for (var ci = 0; ci < COLOR_LIST.length; ci++) {
+      var col = COLOR_LIST[ci];
+      var eps = ENDPOINTS[col];
+      if ((eps[0].row === r && eps[0].col === c) || (eps[1].row === r && eps[1].col === c)) {
+        return col;
+      }
+    }
+    return null;
+  }
+
+  function indexInPath(color, r, c) {
+    var p = paths[color];
+    for (var i = 0; i < p.length; i++) {
+      if (p[i].row === r && p[i].col === c) return i;
+    }
+    return -1;
+  }
+
+  // which color path occupies a cell (path cells only), else null
+  function pathColorAt(r, c) {
+    for (var ci = 0; ci < COLOR_LIST.length; ci++) {
+      if (indexInPath(COLOR_LIST[ci], r, c) >= 0) return COLOR_LIST[ci];
+    }
+    return null;
+  }
+
+  // occupied by anything other than "being empty": endpoint OR path cell
+  function isOccupied(r, c) {
+    return isEndpoint(r, c) !== null || pathColorAt(r, c) !== null;
+  }
+
+  function otherEndpoint(color, r, c) {
+    var eps = ENDPOINTS[color];
+    if (eps[0].row === r && eps[0].col === c) return eps[1];
+    return eps[0];
+  }
+
+  function isConnected(color) {
+    var p = paths[color];
+    if (p.length < 2) return false;
+    var last = p[p.length - 1];
+    var oe = otherEndpoint(color, p[0].row, p[0].col);
+    return last.row === oe.row && last.col === oe.col;
+  }
+
+  function adjacent(a, r, c) {
+    var d = Math.abs(a.row - r) + Math.abs(a.col - c);
+    return d === 1;
+  }
+
+  function coverageCount() {
+    var set = {};
+    // all endpoints always occupied
+    for (var ci = 0; ci < COLOR_LIST.length; ci++) {
+      var eps = ENDPOINTS[COLOR_LIST[ci]];
+      set[key(eps[0].row, eps[0].col)] = 1;
+      set[key(eps[1].row, eps[1].col)] = 1;
+    }
+    for (var cj = 0; cj < COLOR_LIST.length; cj++) {
+      var p = paths[COLOR_LIST[cj]];
+      for (var i = 0; i < p.length; i++) set[key(p[i].row, p[i].col)] = 1;
+    }
+    var n = 0; for (var k in set) if (set.hasOwnProperty(k)) n++;
+    return n;
+  }
+
+  function connectedCount() {
+    var n = 0;
+    for (var ci = 0; ci < COLOR_LIST.length; ci++) if (isConnected(COLOR_LIST[ci])) n++;
+    return n;
+  }
+
+  function isWon() {
+    return connectedCount() === 3 && coverageCount() === 25;
+  }
+
+  // ---- interaction ----
+  function handleClick(r, c) {
+    // Case: currently drawing an incomplete active path
+    if (active && paths[active].length > 0 && !isConnected(active)) {
+      var p = paths[active];
+      var last = p[p.length - 1];
+
+      if (adjacent(last, r, c)) {
+        var ownIdx = indexInPath(active, r, c);
+        if (ownIdx >= 0) {                 // click own cell adjacent -> truncate
+          p.length = ownIdx + 1;
+          render();
+          return;
+        }
+        var oe = otherEndpoint(active, p[0].row, p[0].col);
+        if (oe.row === r && oe.col === c) { // reached other endpoint -> complete
+          p.push({ row: r, col: c });
+          render();
+          return;
+        }
+        if (!isOccupied(r, c)) {           // empty adjacent -> extend
+          p.push({ row: r, col: c });
+          render();
+          return;
+        }
+        return;                            // occupied by other color -> blocked
+      }
+
+      // not adjacent: clicking somewhere else in own path -> truncate
+      var idx = indexInPath(active, r, c);
+      if (idx >= 0) {
+        p.length = idx + 1;
+        render();
+        return;
+      }
+      // otherwise fall through to endpoint handling / no-op
+    }
+
+    // Case: click a dot -> select that color and (re)start its path from this endpoint
+    var ep = isEndpoint(r, c);
+    if (ep) {
+      active = ep;
+      paths[ep] = [{ row: r, col: c }];
+      render();
+      return;
+    }
+
+    // click on empty cell with nothing valid -> no-op
+  }
+
+  // ---- rendering ----
+  var grid = document.getElementById('grid');
+  var statusEl = document.getElementById('status');
+  var countsEl = document.getElementById('counts');
+  var cellEls = [];
+
+  function buildGrid() {
+    grid.innerHTML = '';
+    cellEls = [];
+    for (var r = 0; r < ROWS; r++) {
+      cellEls[r] = [];
+      for (var c = 0; c < COLS; c++) {
+        var cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.setAttribute('data-row', r);
+        cell.setAttribute('data-col', c);
+        (function (rr, cc) {
+          cell.addEventListener('click', function () { handleClick(rr, cc); });
+        })(r, c);
+        grid.appendChild(cell);
+        cellEls[r][c] = cell;
+      }
+    }
+  }
+
+  function clearCell(cell) {
+    while (cell.firstChild) cell.removeChild(cell.firstChild);
+  }
+
+  function addPiece(cell, cls, color) {
+    var d = document.createElement('div');
+    d.className = cls;
+    d.style.background = color;
+    cell.appendChild(d);
+    return d;
+  }
+
+  function render() {
+    // reset all cells
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var cell = cellEls[r][c];
+        clearCell(cell);
+        cell.removeAttribute('data-fill');
+        cell.removeAttribute('data-endpoint');
+      }
+    }
+
+    // draw each color's path (core + arms)
+    for (var ci = 0; ci < COLOR_LIST.length; ci++) {
+      var color = COLOR_LIST[ci];
+      var col = COLORS[color];
+      var p = paths[color];
+      for (var i = 0; i < p.length; i++) {
+        var node = p[i];
+        var cell = cellEls[node.row][node.col];
+        cell.setAttribute('data-fill', color);
+        addPiece(cell, 'core', col);
+        // connections to prev / next
+        var neighbors = [];
+        if (i > 0) neighbors.push(p[i - 1]);
+        if (i < p.length - 1) neighbors.push(p[i + 1]);
+        for (var n = 0; n < neighbors.length; n++) {
+          var nb = neighbors[n];
+          if (nb.row === node.row - 1) addPiece(cell, 'arm up', col);
+          else if (nb.row === node.row + 1) addPiece(cell, 'arm down', col);
+          else if (nb.col === node.col - 1) addPiece(cell, 'arm left', col);
+          else if (nb.col === node.col + 1) addPiece(cell, 'arm right', col);
+        }
+      }
+    }
+
+    // draw endpoint dots (always on top)
+    for (var cj = 0; cj < COLOR_LIST.length; cj++) {
+      var color2 = COLOR_LIST[cj];
+      var eps = ENDPOINTS[color2];
+      for (var e = 0; e < 2; e++) {
+        var cell2 = cellEls[eps[e].row][eps[e].col];
+        addPiece(cell2, 'dot', COLORS[color2]);
+        cell2.setAttribute('data-endpoint', color2);
+      }
+    }
+
+    // header status + counts
+    var conn = connectedCount();
+    var cov = coverageCount();
+    var won = isWon();
+    if (won) {
+      statusEl.textContent = '🎉 完成!';
+      statusEl.classList.add('done');
+    } else {
+      statusEl.textContent = 'Playing';
+      statusEl.classList.remove('done');
+    }
+    countsEl.textContent = '连通 ' + conn + '/3 · 覆盖 ' + cov + '/25';
+
+    updateGameState(conn, cov, won);
+  }
+
+  function updateGameState(conn, cov, won) {
+    var endpointsArr = [];
+    var cells = [];
+    for (var r = 0; r < ROWS; r++) {
+      cells[r] = [];
+      for (var c = 0; c < COLS; c++) cells[r][c] = null;
+    }
+    var pathsOut = {};
+    for (var ci = 0; ci < COLOR_LIST.length; ci++) {
+      var color = COLOR_LIST[ci];
+      var eps = ENDPOINTS[color];
+      endpointsArr.push({ color: color, row: eps[0].row, col: eps[0].col });
+      endpointsArr.push({ color: color, row: eps[1].row, col: eps[1].col });
+      var p = paths[color];
+      var outp = [];
+      for (var i = 0; i < p.length; i++) {
+        outp.push({ row: p[i].row, col: p[i].col });
+        cells[p[i].row][p[i].col] = color;
+      }
+      // ensure both endpoints reflected in cells even if no path
+      cells[eps[0].row][eps[0].col] = cells[eps[0].row][eps[0].col] || color;
+      cells[eps[1].row][eps[1].col] = cells[eps[1].row][eps[1].col] || color;
+      pathsOut[color] = outp;
+    }
+    var connected = {};
+    for (var cj = 0; cj < COLOR_LIST.length; cj++) connected[COLOR_LIST[cj]] = isConnected(COLOR_LIST[cj]);
+
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      total: ROWS * COLS,
+      pairs: 3,
+      colors: COLOR_LIST.slice(),
+      endpoints: endpointsArr,
+      paths: pathsOut,
+      cells: cells,
+      connectedByColor: connected,
+      connected: conn,
+      coverage: cov,
+      activeColor: active,
+      won: won,
+      status: won ? 'done' : 'playing'
+    };
+  }
+
+  function resetGame() {
+    initState();
+    render();
+  }
+
+  document.getElementById('reset-btn').addEventListener('click', resetGame);
+
+  // init
+  initState();
+  buildGrid();
+  render();
+})();
+</script>
+</body>
+</html>

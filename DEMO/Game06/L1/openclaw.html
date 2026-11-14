@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game6_1</title>
+<style>
+  :root{
+    --bg:#111318;
+    --panel:#1a1d24;
+    --panel-border:#2c303a;
+    --gridbg:#12151a;
+    --line:#2a2d35;
+    --text:#c9cdd6;
+    --muted:#8a909c;
+    --red:#f03636;
+    --green:#22c344;
+    --blue:#3f86ee;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    color:var(--text);
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    min-height:100vh;
+    padding-top:22px;
+    user-select:none;
+    -webkit-user-select:none;
+  }
+  .title-chip{
+    background:#20242e;
+    border:1px solid #343a47;
+    color:#8fb7ff;
+    font-weight:700;
+    font-size:13px;
+    padding:4px 12px;
+    border-radius:8px;
+    margin-bottom:14px;
+    letter-spacing:.3px;
+  }
+  .panel{
+    background:var(--panel);
+    border:1px solid var(--panel-border);
+    border-radius:16px;
+    padding:20px 22px 26px;
+    width:440px;
+    box-shadow:0 10px 40px rgba(0,0,0,.5);
+  }
+  .header{
+    display:flex;
+    align-items:center;
+    gap:18px;
+    margin-bottom:16px;
+  }
+  #resetBtn{
+    background:#262b36;
+    border:1px solid #3a4150;
+    color:var(--text);
+    font-size:14px;
+    padding:8px 16px;
+    border-radius:9px;
+    cursor:pointer;
+  }
+  #resetBtn:hover{background:#2f3644;}
+  #resetBtn:active{background:#232833;}
+  .status{
+    font-size:14px;
+    color:var(--muted);
+  }
+  #statusText{color:#9aa0ac;}
+  .counters{
+    margin-left:auto;
+    font-size:13px;
+    color:var(--muted);
+  }
+  .counters b{color:#c9cdd6;font-weight:600;}
+  #board{
+    position:relative;
+    background:var(--gridbg);
+    border:1px solid var(--line);
+    display:grid;
+    width:390px;
+    height:390px;
+    grid-template-columns:repeat(5,1fr);
+    grid-template-rows:repeat(5,1fr);
+    touch-action:none;
+  }
+  .cell{
+    position:relative;
+    border-right:1px solid var(--line);
+    border-bottom:1px solid var(--line);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+  .cell:nth-child(5n){border-right:none;}
+  .cell:nth-child(n+21){border-bottom:none;}
+  /* path fill (background tint of the cell when a colored path passes through) */
+  .cell .fill{
+    position:absolute;
+    inset:0;
+    opacity:.35;
+    display:none;
+  }
+  .cell[data-fill]:not([data-fill=""]) .fill{display:block;}
+  .cell[data-fill="red"] .fill{background:var(--red);}
+  .cell[data-fill="green"] .fill{background:var(--green);}
+  .cell[data-fill="blue"] .fill{background:var(--blue);}
+  /* endpoint dots */
+  .dot{
+    position:relative;
+    width:56%;
+    height:56%;
+    border-radius:50%;
+    z-index:2;
+  }
+  .dot.red{background:var(--red);}
+  .dot.green{background:var(--green);}
+  .dot.blue{background:var(--blue);}
+  /* path node marker (smaller square glow indicating path segment) */
+  .cell .node{
+    position:absolute;
+    width:38%;
+    height:38%;
+    border-radius:6px;
+    z-index:1;
+    display:none;
+  }
+  .cell[data-fill="red"] .node{background:var(--red);display:block;}
+  .cell[data-fill="green"] .node{background:var(--green);display:block;}
+  .cell[data-fill="blue"] .node{background:var(--blue);display:block;}
+  .cell[data-endpoint] .node{display:none;}
+  #winBanner{
+    margin-top:14px;
+    font-size:16px;
+    font-weight:700;
+    color:#7ee08a;
+    min-height:20px;
+    text-align:center;
+  }
+</style>
+</head>
+<body>
+  <div class="title-chip">Game6_1</div>
+  <div class="panel">
+    <div class="header">
+      <button id="resetBtn">重置</button>
+      <span class="status" id="statusText">Playing</span>
+      <span class="counters">连通 <b id="connCount">0</b>/<b id="connTotal">3</b> · 覆盖 <b id="covCount">6</b>/<b id="covTotal">25</b></span>
+    </div>
+    <div id="board"></div>
+    <div id="winBanner"></div>
+  </div>
+
+<script>
+(function(){
+  const ROWS = 5, COLS = 5;
+  // Endpoint definitions: color -> two cells {row,col} (0-based, (0,0) top-left)
+  const ENDPOINTS = {
+    red:   [{row:0,col:3},{row:4,col:0}],
+    green: [{row:0,col:4},{row:3,col:2}],
+    blue:  [{row:3,col:1},{row:3,col:3}]
+  };
+  const COLORS = Object.keys(ENDPOINTS);
+
+  const board = document.getElementById('board');
+  const cells = []; // cells[row][col] = DOM element
+
+  // paths: color -> ordered array of {row,col}
+  let paths = {};
+
+  function endpointColorAt(row,col){
+    for(const c of COLORS){
+      for(const e of ENDPOINTS[c]){
+        if(e.row===row && e.col===col) return c;
+      }
+    }
+    return null;
+  }
+
+  function buildBoard(){
+    board.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      cells[r]=[];
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.dataset.row=r;
+        cell.dataset.col=c;
+        cell.dataset.fill='';
+        const fill=document.createElement('div'); fill.className='fill';
+        const node=document.createElement('div'); node.className='node';
+        cell.appendChild(fill);
+        cell.appendChild(node);
+        const ec=endpointColorAt(r,c);
+        if(ec){
+          cell.dataset.endpoint=ec;
+          const dot=document.createElement('div');
+          dot.className='dot '+ec;
+          cell.appendChild(dot);
+        }
+        board.appendChild(cell);
+        cells[r][c]=cell;
+      }
+    }
+  }
+
+  function resetPaths(){
+    paths={};
+    for(const c of COLORS) paths[c]=[];
+  }
+
+  function isEndpoint(row,col,color){
+    return ENDPOINTS[color].some(e=>e.row===row&&e.col===col);
+  }
+
+  // which color currently occupies a cell as part of a drawn path
+  function pathColorAt(row,col){
+    for(const c of COLORS){
+      if(paths[c].some(p=>p.row===row&&p.col===col)) return c;
+    }
+    return null;
+  }
+
+  function adjacent(a,b){
+    const dr=Math.abs(a.row-b.row), dc=Math.abs(a.col-b.col);
+    return (dr+dc)===1;
+  }
+
+  function render(){
+    // clear fills
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      cells[r][c].dataset.fill='';
+    }
+    for(const c of COLORS){
+      for(const p of paths[c]){
+        cells[p.row][p.col].dataset.fill=c;
+      }
+    }
+    updateStatus();
+    exposeState();
+  }
+
+  function pairConnected(color){
+    const path=paths[color];
+    if(path.length<2) return false;
+    const [a,b]=ENDPOINTS[color];
+    const first=path[0], last=path[path.length-1];
+    const okEnds = (first.row===a.row&&first.col===a.col&&last.row===b.row&&last.col===b.col) ||
+                   (first.row===b.row&&first.col===b.col&&last.row===a.row&&last.col===a.col);
+    return okEnds;
+  }
+
+  function coveredCount(){
+    const set=new Set();
+    for(const c of COLORS){
+      for(const p of paths[c]) set.add(p.row+','+p.col);
+    }
+    // endpoints always count as covered even if no path yet
+    for(const c of COLORS) for(const e of ENDPOINTS[c]) set.add(e.row+','+e.col);
+    return set.size;
+  }
+
+  function connectedCount(){
+    let n=0;
+    for(const c of COLORS) if(pairConnected(c)) n++;
+    return n;
+  }
+
+  function updateStatus(){
+    const conn=connectedCount();
+    const cov=coveredCount();
+    document.getElementById('connCount').textContent=conn;
+    document.getElementById('covCount').textContent=cov;
+    const won = (conn===COLORS.length && cov===ROWS*COLS);
+    document.getElementById('statusText').textContent = won ? 'Solved' : 'Playing';
+    document.getElementById('winBanner').textContent = won ? 'You Win!' : '';
+    window.__WON__=won;
+  }
+
+  function exposeState(){
+    const endpoints=[];
+    for(const c of COLORS){
+      for(const e of ENDPOINTS[c]) endpoints.push({color:c,row:e.row,col:e.col});
+    }
+    const pathsOut={};
+    for(const c of COLORS) pathsOut[c]=paths[c].map(p=>({row:p.row,col:p.col}));
+    const conn=connectedCount(), cov=coveredCount();
+    window.__GAME_STATE__={
+      rows:ROWS,
+      cols:COLS,
+      endpoints:endpoints,
+      paths:pathsOut,
+      connected:conn,
+      connectedTotal:COLORS.length,
+      covered:cov,
+      coveredTotal:ROWS*COLS,
+      status: (conn===COLORS.length && cov===ROWS*COLS)?'solved':'playing',
+      won: (conn===COLORS.length && cov===ROWS*COLS)
+    };
+
+  }
+
+  // ---- Interaction: drag to draw a path from an endpoint ----
+  let drawing=null; // {color, ...}
+
+  function cellFromPoint(clientX,clientY){
+    const rect=board.getBoundingClientRect();
+    const x=clientX-rect.left, y=clientY-rect.top;
+    if(x<0||y<0||x>=rect.width||y>=rect.height) return null;
+    const col=Math.floor(x/(rect.width/COLS));
+    const row=Math.floor(y/(rect.height/ROWS));
+    if(row<0||row>=ROWS||col<0||col>=COLS) return null;
+    return {row,col};
+  }
+
+  function startAt(row,col){
+    // Start drawing only if starting on an endpoint OR on an existing path cell of a color.
+    const ep=endpointColorAt(row,col);
+    let color=null;
+    if(ep){
+      color=ep;
+      // clear existing path for that color, begin fresh from this endpoint
+      paths[color]=[{row,col}];
+    } else {
+      const pc=pathColorAt(row,col);
+      if(pc){
+        color=pc;
+        // truncate path up to this cell (allow continuing/retracing)
+        const idx=paths[color].findIndex(p=>p.row===row&&p.col===col);
+        if(idx>=0) paths[color]=paths[color].slice(0,idx+1);
+      }
+    }
+    if(color){
+      drawing={color};
+      render();
+    }
+  }
+
+  // Whether (row,col) may be occupied/entered by `color` given current paths.
+  function canOccupy(row,col,color){
+    if(row<0||row>=ROWS||col<0||col>=COLS) return false;
+    const epc=endpointColorAt(row,col);
+    if(epc && epc!==color) return false;
+    const occ=pathColorAt(row,col);
+    if(occ && occ!==color) return false;
+    return true;
+  }
+
+  // BFS shortest open route from `head` to (tr,tc) using only free cells
+  // (not already on this color's path) and not passing through the 2nd endpoint
+  // except as the final cell. Returns array of cells (excluding head) or null.
+  function routeTo(color, head, tr, tc){
+    const path=paths[color];
+    const onPath=new Set(path.map(p=>p.row+','+p.col));
+    const secondEnd = ENDPOINTS[color].find(e=>!(e.row===path[0].row&&e.col===path[0].col));
+    const key=(r,c)=>r+','+c;
+    const q=[[head.row,head.col]];
+    const prev={}; prev[key(head.row,head.col)]=null;
+    while(q.length){
+      const [r,c]=q.shift();
+      if(r===tr && c===tc) break;
+      for(const [dr,dc] of [[1,0],[-1,0],[0,1],[0,-1]]){
+        const nr=r+dr, nc=c+dc;
+        const k=key(nr,nc);
+        if(k in prev) continue;
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS) continue;
+        if(onPath.has(k)) continue;              // don't cross own existing path
+        if(!canOccupy(nr,nc,color)) continue;    // free or own-color only
+        // may only END on the second endpoint; never pass through it
+        const isSecond = (nr===secondEnd.row && nc===secondEnd.col);
+        if(isSecond && !(nr===tr && nc===tc)) continue;
+        prev[k]=[r,c];
+        q.push([nr,nc]);
+      }
+    }
+    if(!(key(tr,tc) in prev)) return null;
+    const out=[]; let cur=[tr,tc];
+    while(cur && !(cur[0]===head.row && cur[1]===head.col)){
+      out.push({row:cur[0],col:cur[1]});
+      cur=prev[key(cur[0],cur[1])];
+    }
+    out.reverse();
+    return out;
+  }
+
+  // Try to advance the head of the current path by exactly one orthogonal step
+  // toward (tr,tc). Returns true if a step was taken.
+  function stepToward(tr,tc){
+    const color=drawing.color;
+    const path=paths[color];
+    const head=path[path.length-1];
+    if(head.row===tr && head.col===tc) return false;
+
+    // Retract if stepping back onto the previous cell
+    if(path.length>=2){
+      const prev=path[path.length-2];
+      if(prev.row===tr && prev.col===tc){ path.pop(); return true; }
+    }
+
+    // Decide a single orthogonal step: prefer the axis with larger remaining distance
+    const dr=tr-head.row, dc=tc-head.col;
+    const steps=[];
+    if(Math.abs(dr)>=Math.abs(dc)){
+      if(dr!==0) steps.push({row:head.row+Math.sign(dr),col:head.col});
+      if(dc!==0) steps.push({row:head.row,col:head.col+Math.sign(dc)});
+    } else {
+      if(dc!==0) steps.push({row:head.row,col:head.col+Math.sign(dc)});
+      if(dr!==0) steps.push({row:head.row+Math.sign(dr),col:head.col});
+    }
+
+    for(const s of steps){
+      const {row,col}=s;
+      if(row<0||row>=ROWS||col<0||col>=COLS) continue;
+      // cannot step onto another color's endpoint
+      const epc=endpointColorAt(row,col);
+      if(epc && epc!==color) continue;
+      // cannot step onto another color's path
+      const occ=pathColorAt(row,col);
+      if(occ && occ!==color) continue;
+      // cannot revisit own path (no loops)
+      if(path.some(p=>p.row===row&&p.col===col)) continue;
+      // cannot grow past the second endpoint once reached
+      const secondEnd = ENDPOINTS[color].find(e=>!(e.row===path[0].row&&e.col===path[0].col));
+      const lastCell = path[path.length-1];
+      if(lastCell.row===secondEnd.row && lastCell.col===secondEnd.col) return false;
+      path.push({row,col});
+      return true;
+    }
+    return false;
+  }
+
+  function extendTo(row,col){
+    if(!drawing) return;
+    const color=drawing.color;
+    let path=paths[color];
+    let head=path[path.length-1];
+    if(head.row===row && head.col===col) return;
+
+    // Retract if the target is the previous cell on the path.
+    if(path.length>=2){
+      const prev=path[path.length-2];
+      if(prev.row===row && prev.col===col){ path.pop(); render(); return; }
+    }
+    // If target is already on our own path, truncate back to it (retrace).
+    const idxOwn=path.findIndex(p=>p.row===row&&p.col===col);
+    if(idxOwn>=0){
+      if(idxOwn<path.length-1){ paths[color]=path.slice(0,idxOwn+1); render(); }
+      return;
+    }
+    // Do not enter cells blocked by another color.
+    if(!canOccupy(row,col,color)) return;
+    // Never grow past the second endpoint once it is already the head.
+    const secondEnd = ENDPOINTS[color].find(e=>!(e.row===path[0].row&&e.col===path[0].col));
+    if(head.row===secondEnd.row && head.col===secondEnd.col) return;
+
+    // Find an open route from head to target and append it (fills intermediate
+    // cells, so sparse/synthetic drags still draw a valid connected path).
+    const route=routeTo(color, head, row, col);
+    if(route && route.length){
+      for(const c of route) path.push(c);
+      render();
+      return;
+    }
+    // Fallback: single greedy step toward target.
+    if(stepToward(row,col)) render();
+  }
+
+  function endDraw(){ drawing=null; }
+
+  // Pointer events on board
+  board.addEventListener('pointerdown',(e)=>{
+    if(window.__WON__) return;
+    const cp=cellFromPoint(e.clientX,e.clientY);
+    if(cp){ startAt(cp.row,cp.col); render(); }
+    e.preventDefault();
+  });
+  board.addEventListener('pointermove',(e)=>{
+    if(!drawing) return;
+    const cp=cellFromPoint(e.clientX,e.clientY);
+    if(cp){ extendTo(cp.row,cp.col); }
+  });
+  window.addEventListener('pointerup',()=>{ endDraw(); });
+  // Mouse fallback (in case pointer events unsupported)
+  board.addEventListener('mousedown',(e)=>{
+    if(e.pointerType!==undefined) return;
+    if(window.__WON__) return;
+    const cp=cellFromPoint(e.clientX,e.clientY);
+    if(cp) startAt(cp.row,cp.col);
+  });
+  board.addEventListener('mousemove',(e)=>{
+    if(e.pointerType!==undefined) return;
+    if(!drawing) return;
+    const cp=cellFromPoint(e.clientX,e.clientY);
+    if(cp) extendTo(cp.row,cp.col);
+  });
+  window.addEventListener('mouseup',()=>endDraw());
+
+  document.getElementById('resetBtn').addEventListener('click',()=>{
+    resetPaths();
+    render();
+  });
+
+  // init
+  buildBoard();
+  resetPaths();
+  render();
+})();
+</script>
+</body>
+</html>

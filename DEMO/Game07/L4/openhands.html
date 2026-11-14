@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game7_4</title>
+<style>
+  html,body{margin:0;padding:0;background:#eef1f5;font-family:-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;}
+  #title{text-align:center;color:#4a6ff0;font-weight:700;font-size:26px;margin:16px 0 8px;}
+  #reset-wrap{text-align:center;margin-bottom:14px;}
+  #reset-btn{background:#fff;border:1px solid #cfd6e0;border-radius:8px;padding:6px 16px;font-size:15px;color:#333;cursor:pointer;}
+  #reset-btn:hover{background:#f5f7fa;}
+  #statusbar{display:flex;justify-content:center;gap:12px;margin-bottom:16px;}
+  .stat{background:#fff;border:1px solid #e3e8ef;border-radius:8px;padding:6px 14px;font-size:15px;color:#555;}
+  #board-wrap{display:flex;justify-content:center;}
+  #board{position:relative;background:#dfe3ec;border-radius:16px;}
+  svg#wires{position:absolute;left:0;top:0;pointer-events:none;}
+  .node{position:absolute;width:56px;height:56px;border-radius:50%;background:#fff;border:2px solid #2b2f3a;
+        display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;color:#1e293b;
+        cursor:pointer;box-sizing:border-box;user-select:none;z-index:3;}
+  .node.purple{border:3px solid #8b5cf6;}
+  .node.selected{border-color:#3b82f6 !important;}
+  .node.satisfied{color:#16a34a;}
+  .spark{position:absolute;top:-6px;right:-2px;font-size:14px;pointer-events:none;}
+  .gate{position:absolute;width:52px;height:52px;border:2px dashed #e08a2b;border-radius:6px;box-sizing:border-box;
+        display:flex;align-items:center;justify-content:center;font-size:18px;z-index:2;}
+  .gate.open{border-color:#16a34a;}
+  #footer{text-align:center;color:#334155;font-weight:600;margin:14px 0 30px;}
+</style>
+</head>
+<body>
+  <div id="title">Game7_4</div>
+  <div id="reset-wrap"><button id="reset-btn">重置</button></div>
+  <div id="statusbar">
+    <div class="stat" id="stat-ops">操作：0</div>
+    <div class="stat" id="stat-illegal">非法：0</div>
+    <div class="stat" id="stat-relay">继电器：0/2</div>
+    <div class="stat" id="stat-gate">闸门：锁定</div>
+  </div>
+  <div id="board-wrap">
+    <div id="board">
+      <svg id="wires"></svg>
+    </div>
+  </div>
+  <div id="footer">进行中</div>
+
+<script>
+(function(){
+  "use strict";
+  // ---- Layout constants ----
+  const CELL = 70;              // grid spacing (px)
+  const PAD  = 60;              // board inner padding
+  const R    = 28;              // node radius
+  const COLS = 8, ROWS = 6;
+  const boardW = PAD*2 + (COLS-1)*CELL + 0;  // width based on max col=7
+  const boardH = PAD*2 + (ROWS-1)*CELL + 0;  // height based on max row=5
+
+  // node definitions: {c,r,value,purple,source}
+  const NODEDEF = [
+    {c:0,r:0,v:4,purple:true,source:true},
+    {c:2,r:0,v:5,purple:true},
+    {c:4,r:0,v:3,purple:true},
+    {c:7,r:0,v:4,purple:true},
+    {c:3,r:2,v:2},
+    {c:5,r:2,v:4},
+    {c:7,r:2,v:6},
+    {c:0,r:3,v:5},
+    {c:2,r:3,v:7},
+    {c:6,r:3,v:2},
+    {c:0,r:5,v:4},
+    {c:2,r:5,v:5},
+    {c:5,r:5,v:3},
+    {c:7,r:5,v:4},
+  ];
+  const GATE = {c:4,r:2};
+
+  // relay edges (initially the only doublable edges): src-node(2,0) and (4,0)-(7,0)
+  const RELAY_EDGE_KEYS = new Set();
+
+  // ---- helpers ----
+  function px(c){ return PAD + c*CELL; }        // center x for col
+  function py(r){ return PAD + r*CELL; }        // center y for row
+  function keyOf(i,j){ return i<j ? i+"_"+j : j+"_"+i; }
+
+  // ---- build adjacency: nearest node in each of 4 directions, clear path, not blocked by gate ----
+  const cellMap = {};   // "c,r" -> node index
+  NODEDEF.forEach((n,i)=>{ cellMap[n.c+","+n.r]=i; });
+  function isGate(c,r){ return c===GATE.c && r===GATE.r; }
+
+  const edges = [];               // {a,b,c,dir} where dir 'h' or 'v'
+  const edgeIndexByKey = {};
+  function clearBetween(a,b){
+    const na=NODEDEF[a], nb=NODEDEF[b];
+    if(na.r===nb.r){
+      const lo=Math.min(na.c,nb.c), hi=Math.max(na.c,nb.c);
+      for(let c=lo+1;c<hi;c++){ if(cellMap[c+","+na.r]!==undefined) return false; if(isGate(c,na.r)) return "gate"; }
+      return true;
+    }
+    if(na.c===nb.c){
+      const lo=Math.min(na.r,nb.r), hi=Math.max(na.r,nb.r);
+      for(let r=lo+1;r<hi;r++){ if(cellMap[na.c+","+r]!==undefined) return false; if(isGate(na.c,r)) return "gate"; }
+      return true;
+    }
+    return false;
+  }
+  for(let i=0;i<NODEDEF.length;i++){
+    for(let j=i+1;j<NODEDEF.length;j++){
+      const na=NODEDEF[i], nb=NODEDEF[j];
+      if(na.r===nb.r || na.c===nb.c){
+        const cb = clearBetween(i,j);
+        if(cb===true || cb==="gate"){
+          const e={a:i,b:j,dir:(na.r===nb.r?'h':'v'),blocked:(cb==="gate")};
+          edgeIndexByKey[keyOf(i,j)] = edges.length;
+          edges.push(e);
+        }
+      }
+    }
+  }
+  // identify relay edges: (0,0)-(2,0) and (4,0)-(7,0)
+  function findNode(c,r){ return cellMap[c+","+r]; }
+  [[findNode(0,0),findNode(2,0)],[findNode(4,0),findNode(7,0)]].forEach(pair=>{
+    const k=keyOf(pair[0],pair[1]);
+    if(edgeIndexByKey[k]!==undefined) RELAY_EDGE_KEYS.add(k);
+  });
+
+  // ---- state ----
+  let state; // rebuilt on reset
+  function initState(){
+    state = {
+      bridges:{},      // key -> 0/1/2
+      selected:null,   // node index or null
+      ops:0,
+      illegal:0,
+      relay:0,
+      gateOpen:false,
+      won:false,
+    };
+    edges.forEach(e=>{ state.bridges[keyOf(e.a,e.b)] = 0; });
+  }
+
+  // an edge is currently doublable if it's a relay edge, OR relay==2 (grid powered)
+  function maxCap(key){
+    if(RELAY_EDGE_KEYS.has(key)) return 2;
+    return state.relay>=2 ? 2 : 1;
+  }
+  // count bridges (double counts as 2) at a node
+  function nodeDegree(idx){
+    let d=0;
+    edges.forEach(e=>{
+      if(e.a===idx||e.b===idx){ d += state.bridges[keyOf(e.a,e.b)]; }
+    });
+    return d;
+  }
+
+  // ---- DOM refs ----
+  const board = document.getElementById('board');
+  const svg = document.getElementById('wires');
+  const footer = document.getElementById('footer');
+  const elOps = document.getElementById('stat-ops');
+  const elIllegal = document.getElementById('stat-illegal');
+  const elRelay = document.getElementById('stat-relay');
+  const elGate = document.getElementById('stat-gate');
+  const nodeEls = [];
+  let gateEl;
+
+  function buildBoard(){
+    board.style.width = boardW+'px';
+    board.style.height = boardH+'px';
+    svg.setAttribute('width', boardW);
+    svg.setAttribute('height', boardH);
+    // gate element
+    gateEl = document.createElement('div');
+    gateEl.className='gate';
+    gateEl.id='gate';
+    gateEl.style.left=(px(GATE.c)-26)+'px';
+    gateEl.style.top=(py(GATE.r)-26)+'px';
+    gateEl.textContent='🔒';
+    board.appendChild(gateEl);
+    // nodes
+    NODEDEF.forEach((n,i)=>{
+      const el=document.createElement('div');
+      el.className='node'+(n.purple?' purple':'');
+      el.style.left=(px(n.c)-R)+'px';
+      el.style.top=(py(n.r)-R)+'px';
+      el.dataset.index=i;
+      el.dataset.col=n.c;
+      el.dataset.row=n.r;
+      el.dataset.value=n.v;
+      const num=document.createElement('span');
+      num.className='num';
+      num.textContent=n.v;
+      el.appendChild(num);
+      if(n.source){
+        const sp=document.createElement('span');
+        sp.className='spark';
+        sp.textContent='⚡';
+        el.appendChild(sp);
+      }
+      el.addEventListener('click', ()=>onNodeClick(i));
+      board.appendChild(el);
+      nodeEls.push(el);
+    });
+  }
+
+  // ---- interaction ----
+  function onNodeClick(idx){
+    if(state.won){ return; }
+    if(state.selected===null){
+      state.selected=idx;
+      render();
+      return;
+    }
+    if(state.selected===idx){
+      // deselect
+      state.selected=null;
+      render();
+      return;
+    }
+    const a=state.selected, b=idx;
+    state.selected=null;
+    attemptConnect(a,b);
+    render();
+  }
+
+  function attemptConnect(a,b){
+    const k=keyOf(a,b);
+    const ei=edgeIndexByKey[k];
+    // not aligned/adjacent/clear -> invalid (no illegal count per E1/E2), just no-op
+    if(ei===undefined){
+      // If they ARE aligned & clear but blocked by gate, that's counted illegal (handled below);
+      // otherwise (diagonal / node in between / non-adjacent) -> no-op, no illegal.
+      // Determine gate-blocked case for aligned pairs even if not in edges:
+      // (edges array excludes truly-non-adjacent; gate-blocked edges ARE in edges with blocked=true)
+      return;
+    }
+    const e=edges[ei];
+    if(e.blocked){
+      // gate blocks this connection -> illegal
+      state.illegal++;
+      return;
+    }
+    const cap=maxCap(k);
+    const cur=state.bridges[k];
+    if(cur < cap){
+      // add one bridge
+      state.bridges[k]=cur+1;
+      state.ops++;
+      afterChange(k);
+    } else {
+      // cur===cap
+      if(cap===2){
+        // doublable pair, wrap to 0 (remove) -- toggle cycle 1->2->0
+        state.bridges[k]=0;
+        state.ops++;
+        afterChange(k);
+      } else {
+        // single-only edge, cannot double -> illegal, stays at 1
+        state.illegal++;
+      }
+    }
+  }
+
+  function afterChange(k){
+    // recompute relay count = number of relay edges currently at 2
+    let relay=0;
+    RELAY_EDGE_KEYS.forEach(rk=>{ if(state.bridges[rk]===2) relay++; });
+    state.relay=relay;
+    checkWin();
+  }
+
+  function checkWin(){
+    // Inferred win condition (not hard-confirmed): all nodes satisfied (degree==value).
+    // Gate is considered open once every OTHER node is satisfiable; we model gateOpen as
+    // relay>=2 (grid powered) AND all non-gate-dependent nodes satisfied. Kept as inferred.
+    const allSat = NODEDEF.every((n,i)=> nodeDegree(i)===n.v );
+    if(allSat){
+      state.gateOpen=true;
+      state.won=true;
+    }
+  }
+
+  // ---- rendering ----
+  function drawWire(x1,y1,x2,y2,count){
+    // returns array of line elements (1 or 2 parallel lines)
+    const lines=[];
+    if(count<=0) return lines;
+    if(count===1){
+      lines.push(makeLine(x1,y1,x2,y2));
+    } else {
+      // two parallel lines offset perpendicular
+      const dx=x2-x1, dy=y2-y1, len=Math.hypot(dx,dy)||1;
+      const ox=-dy/len*4, oy=dx/len*4;
+      lines.push(makeLine(x1+ox,y1+oy,x2+ox,y2+oy));
+      lines.push(makeLine(x1-ox,y1-oy,x2-ox,y2-oy));
+    }
+    return lines;
+  }
+  function makeLine(x1,y1,x2,y2){
+    const l=document.createElementNS('http://www.w3.org/2000/svg','line');
+    l.setAttribute('x1',x1); l.setAttribute('y1',y1);
+    l.setAttribute('x2',x2); l.setAttribute('y2',y2);
+    l.setAttribute('stroke','#2b2f3a'); l.setAttribute('stroke-width','2');
+    return l;
+  }
+
+  function render(){
+    // wires
+    while(svg.firstChild) svg.removeChild(svg.firstChild);
+    edges.forEach(e=>{
+      const k=keyOf(e.a,e.b);
+      const cnt=state.bridges[k];
+      if(cnt>0){
+        const na=NODEDEF[e.a], nb=NODEDEF[e.b];
+        // shorten line to node borders
+        const x1=px(na.c), y1=py(na.r), x2=px(nb.c), y2=py(nb.r);
+        const dx=x2-x1, dy=y2-y1, len=Math.hypot(dx,dy)||1;
+        const ux=dx/len, uy=dy/len;
+        const sx1=x1+ux*R, sy1=y1+uy*R, sx2=x2-ux*R, sy2=y2-uy*R;
+        drawWire(sx1,sy1,sx2,sy2,cnt).forEach(l=>svg.appendChild(l));
+      }
+    });
+    // nodes
+    NODEDEF.forEach((n,i)=>{
+      const el=nodeEls[i];
+      el.classList.toggle('selected', state.selected===i);
+      el.classList.toggle('satisfied', nodeDegree(i)===n.v);
+    });
+    // gate
+    gateEl.classList.toggle('open', state.gateOpen);
+    gateEl.textContent = state.gateOpen ? '🔓' : '🔒';
+    // status
+    elOps.textContent='操作：'+state.ops;
+    elIllegal.textContent='非法：'+state.illegal;
+    elRelay.textContent='继电器：'+state.relay+'/2';
+    elGate.textContent='闸门：'+(state.gateOpen?'开启':'锁定');
+    footer.textContent = state.won ? '成功' : '进行中';
+    syncGameState();
+  }
+
+  // ---- window.__GAME_STATE__ ----
+  function syncGameState(){
+    const nodes = NODEDEF.map((n,i)=>({
+      index:i, col:n.c, row:n.r, value:n.v,
+      purple:!!n.purple, source:!!n.source,
+      degree:nodeDegree(i),
+      satisfied: nodeDegree(i)===n.v,
+      selected: state.selected===i,
+    }));
+    const bridges = edges.map(e=>({
+      a:e.a, b:e.b,
+      a_pos:{col:NODEDEF[e.a].c,row:NODEDEF[e.a].r},
+      b_pos:{col:NODEDEF[e.b].c,row:NODEDEF[e.b].r},
+      dir:e.dir, blocked:!!e.blocked,
+      count:state.bridges[keyOf(e.a,e.b)],
+      relayEdge:RELAY_EDGE_KEYS.has(keyOf(e.a,e.b)),
+      maxCap:maxCap(keyOf(e.a,e.b)),
+    }));
+    window.__GAME_STATE__ = {
+      cols:COLS, rows:ROWS,
+      gate:{col:GATE.c, row:GATE.r, open:state.gateOpen, locked:!state.gateOpen},
+      nodes:nodes,
+      bridges:bridges,
+      ops:state.ops,
+      illegal:state.illegal,
+      relay:state.relay,
+      relayTarget:2,
+      selected:state.selected,
+      won:state.won,
+      status: state.won ? 'won' : 'playing',
+    };
+  }
+
+  function resetGame(){
+    initState();
+    render();
+  }
+  document.getElementById('reset-btn').addEventListener('click', resetGame);
+
+  // ---- init ----
+  buildBoard();
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

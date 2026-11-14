@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Maze 3 x 3</title>
+<style>
+  :root{
+    --bg:#f4f6f8;
+    --ink:#2f3b55;
+    --edge:#93a4b8;
+    --ring:#2f3b55;
+    --fill-even:#111827;   /* dark navy: visit order 0,2,4 */
+    --fill-odd:#2563eb;    /* bright blue: visit order 1,3,5 */
+    --panel-muted:#64748b;
+    --btn-bg:#1e293b;
+    --btn-text:#3b82f6;
+    --warn:#dc2626;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--ink);}
+  #app{position:relative;width:1280px;height:720px;}
+
+  #title{position:absolute;left:215px;top:56px;font-size:30px;font-weight:800;letter-spacing:.5px;color:var(--ink);}
+
+  /* Board */
+  #board{position:absolute;left:271px;top:166px;width:400px;height:400px;}
+  .node,.edge{position:absolute;}
+  /* edges are thick bars connecting node centers */
+  .edge{background:var(--edge);transform-origin:0 50%;z-index:1;height:26px;border-radius:2px;}
+  .node{
+    width:90px;height:90px;border-radius:50%;
+    background:#ffffff;border:5px solid var(--ring);
+    transform:translate(-50%,-50%);z-index:2;cursor:pointer;
+  }
+  .node.visited{border-color:var(--ring);}
+  .node.even{background:var(--fill-even);}
+  .node.odd{background:var(--fill-odd);}
+
+  /* Right panel */
+  #panel{position:absolute;left:745px;top:104px;width:400px;}
+  #statusLabel{font-size:14px;color:var(--panel-muted);margin:0 0 4px 0;}
+  #statusText{font-size:34px;font-weight:800;margin:0 0 26px 0;color:var(--ink);}
+  #panel .info{font-size:15px;color:var(--ink);margin:10px 0;}
+  #panel .info .k{color:var(--panel-muted);}
+  #message{min-height:20px;font-size:15px;font-weight:700;color:var(--warn);margin-top:24px;}
+
+  #resetBtn{position:absolute;left:948px;top:56px;width:112px;height:38px;
+    background:var(--btn-bg);color:var(--btn-text);border:none;border-radius:8px;
+    font-size:16px;font-weight:700;cursor:pointer;}
+  #resetBtn:hover{filter:brightness(1.1);}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Maze 3 x 3</div>
+  <button id="resetBtn">Reset</button>
+
+  <div id="board"></div>
+
+  <div id="panel">
+    <div id="statusLabel">Status</div>
+    <div id="statusText">Playing</div>
+    <div class="info"><span class="k">Cursor:</span> <span id="cursorVal">—</span></div>
+    <div class="info"><span class="k">Path:</span> <span id="pathVal">6</span></div>
+    <div class="info">Click a cell to visit it.</div>
+    <div class="info">Click Reset to start over.</div>
+    <div id="message"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const ROWS=3, COLS=3, TARGET=6;
+  const CELL=178;                 // spacing between node centers (px)
+  const OX=58, OY=45;             // offset of node(0,0) center inside #board (board at 271,166 -> node0 at ~316,211 page)
+  const board=document.getElementById('board');
+  const statusText=document.getElementById('statusText');
+  const cursorVal=document.getElementById('cursorVal');
+  const messageEl=document.getElementById('message');
+
+  // state
+  let state;
+  function freshState(){
+    return {
+      rows:ROWS, cols:COLS, target:TARGET,
+      nodes:[],            // per node: {col,row,visited,order}
+      order:[],            // sequence of {col,row}
+      cursor:null,         // {col,row} last visited
+      visitedCount:0,
+      done:false,
+      status:'Playing'
+    };
+  }
+
+  function centerPx(col,row){ return {x:OX+col*CELL, y:OY+row*CELL}; }
+
+  // build static edges (between all 8-neighbours) once
+  function buildEdges(){
+    const seen=new Set();
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        for(let dr=-1;dr<=1;dr++){
+          for(let dc=-1;dc<=1;dc++){
+            if(dr===0&&dc===0) continue;
+            const nr=r+dr, nc=c+dc;
+            if(nr<0||nr>=ROWS||nc<0||nc>=COLS) continue;
+            const a=r*COLS+c, b=nr*COLS+nc;
+            const key=Math.min(a,b)+'-'+Math.max(a,b);
+            if(seen.has(key)) continue; seen.add(key);
+            const p1=centerPx(c,r), p2=centerPx(nc,nr);
+            const dx=p2.x-p1.x, dy=p2.y-p1.y;
+            const len=Math.sqrt(dx*dx+dy*dy);
+            const ang=Math.atan2(dy,dx)*180/Math.PI;
+            const e=document.createElement('div');
+            e.className='edge';
+            e.style.left=p1.x+'px';
+            e.style.top=(p1.y-13)+'px';
+            e.style.width=len+'px';
+            e.style.transform='rotate('+ang+'deg)';
+            board.appendChild(e);
+          }
+        }
+      }
+    }
+  }
+
+  // build nodes
+  const nodeEls=[];
+  function buildNodes(){
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const p=centerPx(c,r);
+        const n=document.createElement('div');
+        n.className='node';
+        n.style.left=p.x+'px';
+        n.style.top=p.y+'px';
+        n.dataset.col=c; n.dataset.row=r;
+        n.addEventListener('click',()=>onNodeClick(c,r));
+        board.appendChild(n);
+        nodeEls[r*COLS+c]=n;
+      }
+    }
+  }
+
+  function nodeState(c,r){
+    return state.nodes.find(n=>n.col===c&&n.row===r);
+  }
+
+  function onNodeClick(c,r){
+    if(state.done){ return; }          // locked after Done
+    const ns=nodeState(c,r);
+    if(ns && ns.visited){
+      showMessage('!!! Already visited!');
+      return;
+    }
+    // visit
+    const order=state.visitedCount;    // 0-based index in path
+    const rec={col:c,row:r,visited:true,order:order};
+    if(ns){ Object.assign(ns,rec); } else { state.nodes.push(rec); }
+    state.order.push({col:c,row:r});
+    state.cursor={col:c,row:r};
+    state.visitedCount++;
+    clearMessage();
+    if(state.visitedCount>=TARGET){
+      state.done=true;
+      state.status='Done';
+    }
+    render();
+  }
+
+  function showMessage(m){ state.message=m; messageEl.textContent=m; }
+  function clearMessage(){ state.message=''; messageEl.textContent=''; }
+
+  function render(){
+    // nodes
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const el=nodeEls[r*COLS+c];
+        const ns=nodeState(c,r);
+        el.classList.remove('visited','even','odd');
+        el.removeAttribute('data-order');
+        if(ns && ns.visited){
+          el.classList.add('visited', ns.order%2===0?'even':'odd');
+          el.dataset.order=ns.order;
+        }
+      }
+    }
+    // panel
+    statusText.textContent=state.status;
+    cursorVal.textContent=state.cursor?('('+state.cursor.col+','+state.cursor.row+')'):'—';
+    syncGlobal();
+  }
+
+  function syncGlobal(){
+    window.__GAME_STATE__={
+      title:'Maze 3 x 3',
+      rows:state.rows, cols:state.cols,
+      target:state.target,
+      nodes:Array.from({length:ROWS},(_,r)=>Array.from({length:COLS},(_,c)=>{
+        const ns=nodeState(c,r);
+        return ns&&ns.visited
+          ? {col:c,row:r,visited:true,order:ns.order,color:ns.order%2===0?'dark':'blue'}
+          : {col:c,row:r,visited:false,order:null,color:null};
+      })).flat(),
+      order:state.order.map(o=>({col:o.col,row:o.row})),
+      cursor:state.cursor?{col:state.cursor.col,row:state.cursor.row}:null,
+      visitedCount:state.visitedCount,
+      done:state.done,
+      status:state.status,
+      message:state.message||''
+    };
+  }
+
+  function resetGame(){
+    state=freshState();
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)
+      state.nodes.push({col:c,row:r,visited:false,order:null});
+    clearMessage();
+    render();
+  }
+
+  document.getElementById('resetBtn').addEventListener('click',resetGame);
+
+  // init
+  buildEdges();
+  buildNodes();
+  resetGame();
+})();
+</script>
+</body>
+</html>

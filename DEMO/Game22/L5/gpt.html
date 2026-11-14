@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game22 Replica</title>
+<style>
+  :root{
+    --page:#eef2f6;
+    --cell:#f4f7fb;
+    --grid:#64748b;
+    --ink:#111827;
+    --muted:#475569;
+    --wrong:#dc2626;
+    --button:#8b98a4;
+  }
+  html, body {
+    margin:0;
+    width:100%;
+    height:100%;
+    overflow:hidden;
+    background:var(--page);
+    font-family: Arial, Helvetica, sans-serif;
+    color:var(--ink);
+  }
+  #game {
+    position:relative;
+    width:1280px;
+    height:720px;
+    background:var(--page);
+    user-select:none;
+  }
+  .title {
+    position:absolute;
+    left:205px;
+    top:104px;
+    font-size:31px;
+    line-height:38px;
+    font-weight:900;
+    letter-spacing:-1px;
+    color:var(--ink);
+  }
+  #board {
+    position:absolute;
+    left:204px;
+    top:150px;
+    width:472px;
+    height:472px;
+    display:grid;
+    grid-template-columns:repeat(10, 47px);
+    grid-template-rows:repeat(10, 47px);
+    border-left:2px solid var(--grid);
+    border-top:2px solid var(--grid);
+    background:var(--grid);
+    outline:none;
+  }
+  .cell {
+    position:relative;
+    width:47px;
+    height:47px;
+    box-sizing:border-box;
+    border-right:2px solid var(--grid);
+    border-bottom:2px solid var(--grid);
+    background:var(--cell);
+  }
+  .cell.fixed { cursor:default; }
+  .cell.editable { cursor:pointer; }
+  .cell.focused::before {
+    content:"";
+    position:absolute;
+    left:0;
+    top:0;
+    right:-2px;
+    bottom:-2px;
+    border:3px solid var(--ink);
+    box-sizing:border-box;
+    pointer-events:none;
+    z-index:3;
+  }
+  .piece {
+    position:absolute;
+    left:50%;
+    top:50%;
+    transform:translate(-50%, -50%);
+    box-sizing:border-box;
+    border-radius:50%;
+    width:34px;
+    height:34px;
+  }
+  .cell.value-O .piece {
+    border:7px solid var(--ink);
+    background:transparent;
+  }
+  .cell.value-B .piece {
+    background:var(--ink);
+  }
+  .cell.wrong::after {
+    content:"";
+    position:absolute;
+    left:2px;
+    top:2px;
+    right:2px;
+    bottom:2px;
+    border:6px solid var(--wrong);
+    box-sizing:border-box;
+    pointer-events:none;
+    z-index:2;
+  }
+  #restart {
+    position:absolute;
+    left:997px;
+    top:97px;
+    width:78px;
+    height:40px;
+    border:0;
+    border-radius:21px;
+    background:var(--button);
+    color:white;
+    font-size:17px;
+    font-weight:800;
+    cursor:pointer;
+    box-shadow:none;
+  }
+  #panel {
+    position:absolute;
+    left:925px;
+    top:149px;
+    width:220px;
+    color:var(--muted);
+    font-weight:900;
+  }
+  .label {
+    font-size:17px;
+    letter-spacing:1px;
+    line-height:20px;
+    text-transform:uppercase;
+    margin-bottom:9px;
+  }
+  .statusValue {
+    font-size:30px;
+    line-height:36px;
+    margin-bottom:12px;
+    color:var(--muted);
+    font-weight:900;
+  }
+  .errorsLabel {
+    font-size:17px;
+    line-height:20px;
+    text-transform:uppercase;
+    letter-spacing:1px;
+    margin-bottom:7px;
+  }
+  .errorsValue {
+    font-size:30px;
+    line-height:36px;
+    font-weight:900;
+    color:var(--muted);
+  }
+</style>
+</head>
+<body>
+<div id="game">
+  <div class="title">Game22</div>
+  <button id="restart" type="button">Restart</button>
+  <div id="panel" aria-live="polite">
+    <div class="label">Status</div>
+    <div id="statusText" class="statusValue">Playing</div>
+    <div class="errorsLabel">Errors</div>
+    <div id="errorsText" class="errorsValue">0 / 5</div>
+  </div>
+  <div id="board" tabindex="0" role="grid" aria-label="Game22 board"></div>
+</div>
+<script>
+(function(){
+  const initialRows = [
+    '.......O.B',
+    'OO..O...BO',
+    '...O...BO.',
+    '....B.O.B.',
+    '.OO.O...B.',
+    'O..B....OO',
+    '.B.O.B...O',
+    'B.OB.B.OB.',
+    '...B......',
+    'B.......B.'
+  ];
+  const solutionRows = [
+    'BOBOOBBOOB',
+    'OOBBOBBOBO',
+    'BBOOBOOBOB',
+    'OBBOBBOOBO',
+    'BOOBOOBOBB',
+    'OBOBBOBBOO',
+    'OBBOBBOBOO',
+    'BOOBOBOOBB',
+    'OBOBOOBBOB',
+    'BOBOBOOBBO'
+  ];
+  const boardEl = document.getElementById('board');
+  const statusText = document.getElementById('statusText');
+  const errorsText = document.getElementById('errorsText');
+  const restart = document.getElementById('restart');
+  const rows = 10, cols = 10;
+  let cells = [];
+  let focused = null;
+  let status = 'Playing';
+
+  function initialCell(row, col){
+    const given = initialRows[row][col];
+    return {
+      row, col,
+      fixed: given !== '.',
+      initial: given === '.' ? null : given,
+      value: given === '.' ? null : given,
+      solution: solutionRows[row][col],
+      wrong: false,
+      focused: false
+    };
+  }
+
+  function resetState(){
+    cells = [];
+    for (let r=0; r<rows; r++) {
+      const line = [];
+      for (let c=0; c<cols; c++) line.push(initialCell(r,c));
+      cells.push(line);
+    }
+    focused = null;
+    status = 'Playing';
+    render();
+  }
+
+  function countErrors(){
+    let errors = 0;
+    for (const row of cells) for (const cell of row) if (cell.wrong) errors++;
+    return errors;
+  }
+
+  function isSolved(){
+    for (let r=0; r<rows; r++) for (let c=0; c<cols; c++) {
+      if (cells[r][c].value !== cells[r][c].solution) return false;
+      if (cells[r][c].wrong) return false;
+    }
+    return true;
+  }
+
+  function updateDerived(){
+    for (const row of cells) for (const cell of row) {
+      cell.focused = focused && focused.row === cell.row && focused.col === cell.col;
+      cell.wrong = !cell.fixed && cell.value !== null && cell.value !== cell.solution;
+    }
+    if (status !== 'Solved' && isSolved()) status = 'Solved';
+  }
+
+  function stateObject(){
+    return {
+      rows,
+      cols,
+      status,
+      solved: status === 'Solved',
+      errors: countErrors(),
+      errorLimit: 5,
+      focusedCell: focused ? {row: focused.row, col: focused.col} : null,
+      initialRows: initialRows.slice(),
+      solutionRows: solutionRows.slice(),
+      cells: cells.flat().map(cell => ({
+        row: cell.row,
+        col: cell.col,
+        fixed: cell.fixed,
+        initial: cell.initial,
+        value: cell.value,
+        solution: cell.solution,
+        wrong: cell.wrong,
+        focused: cell.focused
+      }))
+    };
+  }
+
+  function render(){
+    updateDerived();
+    boardEl.innerHTML = '';
+    for (let r=0; r<rows; r++) {
+      for (let c=0; c<cols; c++) {
+        const cell = cells[r][c];
+        const div = document.createElement('div');
+        div.className = [
+          'cell',
+          cell.fixed ? 'fixed' : 'editable',
+          cell.value ? 'value-' + cell.value : 'value-empty',
+          cell.wrong ? 'wrong' : '',
+          cell.focused ? 'focused' : ''
+        ].filter(Boolean).join(' ');
+        div.setAttribute('role','gridcell');
+        div.dataset.row = String(r);
+        div.dataset.col = String(c);
+        div.dataset.fixed = String(cell.fixed);
+        div.dataset.value = cell.value || '';
+        div.dataset.wrong = String(cell.wrong);
+        div.dataset.focused = String(cell.focused);
+        if (cell.value) div.appendChild(document.createElement('span')).className = 'piece';
+        div.addEventListener('click', (event) => {
+          event.stopPropagation();
+          clickCell(r,c);
+        });
+        div.addEventListener('contextmenu', (event) => event.preventDefault());
+        boardEl.appendChild(div);
+      }
+    }
+    statusText.textContent = status;
+    errorsText.textContent = countErrors() + ' / 5';
+    window.__GAME_STATE__ = stateObject();
+  }
+
+  function clickCell(r,c){
+    const cell = cells[r][c];
+    focused = null;
+    if (status === 'Solved' || cell.fixed) { render(); return; }
+    if (cell.value === null) cell.value = 'O';
+    else if (cell.value === 'O') cell.value = 'B';
+    else cell.value = null;
+    render();
+  }
+
+  function moveFocus(key){
+    if (!focused) focused = {row:0, col:0};
+    else {
+      if (key === 'ArrowLeft') focused.col = Math.max(0, focused.col - 1);
+      if (key === 'ArrowRight') focused.col = Math.min(cols - 1, focused.col + 1);
+      if (key === 'ArrowUp') focused.row = Math.max(0, focused.row - 1);
+      if (key === 'ArrowDown') focused.row = Math.min(rows - 1, focused.row + 1);
+    }
+    render();
+  }
+
+  restart.addEventListener('click', (event) => { event.stopPropagation(); resetState(); });
+  document.getElementById('game').addEventListener('click', () => { focused = null; render(); });
+  document.addEventListener('contextmenu', event => event.preventDefault());
+  document.addEventListener('keydown', event => {
+    if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) {
+      event.preventDefault();
+      moveFocus(event.key);
+    }
+  });
+
+  resetState();
+})();
+</script>
+</body>
+</html>

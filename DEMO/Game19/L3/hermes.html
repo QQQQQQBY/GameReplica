@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game19-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: #eef2f6;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #24384f;
+    width: 1280px; height: 720px;
+    overflow: hidden;
+    position: relative;
+  }
+  #title {
+    position: absolute; left: 40px; top: 34px;
+    font-size: 34px; font-weight: 700; color: #24384f;
+  }
+  #restart {
+    position: absolute; right: 40px; top: 132px;
+    transform: translateY(-50%);
+    background: #24384f; color: #fff; border: none;
+    padding: 12px 26px; border-radius: 8px; font-size: 18px;
+    cursor: pointer; font-weight: 600;
+  }
+  #board {
+    position: absolute; left: 215px; top: 193px;
+    width: 394px; height: 394px;
+  }
+  .cell {
+    position: absolute; width: 66px; height: 66px;
+    background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 30px; font-weight: 600; color: #1f2937;
+    cursor: pointer; user-select: none;
+  }
+  .cell.prefill {
+    background: #d7e0ec; color: #0f172a; cursor: default;
+  }
+  .cell.selected {
+    border: 2px solid #f59e0b; background: #fff7ed;
+  }
+  .cell.locked { cursor: default; }
+  .ineq {
+    position: absolute; color: #b45309; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: none;
+  }
+  .ineq.h { width: 16px; height: 66px; font-size: 22px; }
+  .ineq.v { width: 66px; height: 16px; font-size: 18px; }
+  #divider {
+    position: absolute; left: 820px; top: 60px;
+    width: 1px; height: 520px; background: #cbd5e1;
+  }
+  #panel { position: absolute; left: 860px; top: 150px; width: 340px; }
+  .label { font-size: 13px; letter-spacing: 1px; color: #94a3b8; font-weight: 600; }
+  #status-val { font-size: 40px; font-weight: 700; color: #24384f; margin: 4px 0 34px; }
+  #keypad { display: grid; grid-template-columns: repeat(4, 48px); gap: 8px; margin-top: 8px; }
+  .key {
+    width: 48px; height: 42px; border: none; border-radius: 8px;
+    background: #24384f; color: #fff; font-size: 20px; font-weight: 600;
+    cursor: pointer;
+  }
+  .key.del { background: #b91c1c; }
+  #msg { color: #c44848; font-size: 15px; height: 20px; margin-top: 14px; }
+</style>
+</head>
+<body>
+  <div id="title">Game19-3</div>
+  <button id="restart">Restart</button>
+  <div id="board"></div>
+  <div id="divider"></div>
+  <div id="panel">
+    <div class="label">STATUS</div>
+    <div id="status-val">Playing</div>
+    <div class="label">KEYPAD</div>
+    <div id="keypad"></div>
+    <div id="msg"></div>
+  </div>
+
+<script>
+(function(){
+  const ROWS = 5, COLS = 5;
+  // 0-based prefilled clues
+  const PREFILL = { "1,2":1, "1,3":3, "2,0":4, "2,1":1, "4,0":3 };
+  // horizontal inequalities: [r,c] OP [r,c+1]  ('<' means left<right)
+  const HINEQ = [
+    {r:0,c:1,op:'<'}, {r:0,c:3,op:'<'},
+    {r:3,c:2,op:'>'}, {r:4,c:2,op:'>'}, {r:4,c:3,op:'<'}
+  ];
+  // vertical inequalities: top [r,c] OP bottom [r+1,c] ('>' means top>bottom, shown ∨; '<' shown ∧)
+  const VINEQ = [
+    {r:0,c:4,op:'>'}, {r:1,c:1,op:'>'}, {r:3,c:1,op:'<'}
+  ];
+  const CELL = 66, GAP = 16, STEP = CELL + GAP; // 82
+
+  const board = document.getElementById('board');
+  const statusVal = document.getElementById('status-val');
+  const msgEl = document.getElementById('msg');
+
+  let grid;      // grid[r][c] = 0 or 1..5
+  let selected = null; // {r,c} or null
+  let solved = false;
+
+  function initGrid(){
+    grid = [];
+    for(let r=0;r<ROWS;r++){
+      grid.push([]);
+      for(let c=0;c<COLS;c++){
+        const key = r+','+c;
+        grid[r].push(PREFILL[key] !== undefined ? PREFILL[key] : 0);
+      }
+    }
+    selected = null;
+    solved = false;
+  }
+
+  function isPrefill(r,c){ return PREFILL[(r+','+c)] !== undefined; }
+
+  function buildBoard(){
+    board.innerHTML = '';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const div = document.createElement('div');
+        div.className = 'cell';
+        div.style.left = (c*STEP)+'px';
+        div.style.top = (r*STEP)+'px';
+        div.dataset.row = r; div.dataset.col = c;
+        if(isPrefill(r,c)) div.classList.add('prefill');
+        div.addEventListener('click', ()=>onCellClick(r,c));
+        board.appendChild(div);
+      }
+    }
+    // horizontal inequalities in gaps
+    HINEQ.forEach(q=>{
+      const el = document.createElement('div');
+      el.className = 'ineq h';
+      el.textContent = q.op;
+      el.style.left = (q.c*STEP + CELL)+'px';
+      el.style.top = (q.r*STEP)+'px';
+      board.appendChild(el);
+    });
+    // vertical inequalities in gaps: '>' top>bottom -> ∨ ; '<' -> ∧
+    VINEQ.forEach(q=>{
+      const el = document.createElement('div');
+      el.className = 'ineq v';
+      el.textContent = (q.op === '>') ? '∨' : '∧';
+      el.style.left = (q.c*STEP)+'px';
+      el.style.top = (q.r*STEP + CELL)+'px';
+      board.appendChild(el);
+    });
+  }
+
+  function render(){
+    const cells = board.querySelectorAll('.cell');
+    cells.forEach(div=>{
+      const r = +div.dataset.row, c = +div.dataset.col;
+      const v = grid[r][c];
+      if(!isPrefill(r,c)) div.textContent = v ? String(v) : '';
+      else div.textContent = String(v);
+      div.classList.toggle('selected', !!(selected && selected.r===r && selected.c===c));
+      div.classList.toggle('locked', solved);
+    });
+    statusVal.textContent = solved ? 'Solved' : 'Playing';
+    updateState();
+  }
+
+  function clearMsg(){ msgEl.textContent = ''; }
+
+  function onCellClick(r,c){
+    if(solved){ return; }
+    if(isPrefill(r,c)){
+      selected = null;
+      msgEl.textContent = 'Invalid move';
+      render();
+      return;
+    }
+    clearMsg();
+    selected = {r,c};
+    render();
+  }
+
+  function enterNumber(n){
+    if(solved) return;
+    if(!selected) return; // silently ignored
+    clearMsg();
+    grid[selected.r][selected.c] = n;
+    checkSolved();
+    render();
+  }
+
+  function eraseNumber(){
+    if(solved) return;
+    if(!selected) return;
+    clearMsg();
+    grid[selected.r][selected.c] = 0;
+    render();
+  }
+
+  function checkSolved(){
+    // all filled
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) if(!grid[r][c]) return;
+    // rows
+    for(let r=0;r<ROWS;r++){
+      const s = new Set(grid[r]); if(s.size!==COLS) return;
+    }
+    // cols
+    for(let c=0;c<COLS;c++){
+      const s = new Set(); for(let r=0;r<ROWS;r++) s.add(grid[r][c]); if(s.size!==ROWS) return;
+    }
+    // horizontal ineq
+    for(const q of HINEQ){
+      const a=grid[q.r][q.c], b=grid[q.r][q.c+1];
+      if(q.op==='<' && !(a<b)) return;
+      if(q.op==='>' && !(a>b)) return;
+    }
+    // vertical ineq
+    for(const q of VINEQ){
+      const a=grid[q.r][q.c], b=grid[q.r+1][q.c];
+      if(q.op==='>' && !(a>b)) return;
+      if(q.op==='<' && !(a<b)) return;
+    }
+    solved = true;
+    selected = null;
+  }
+
+  function updateState(){
+    const cells = [];
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      cells.push({row:r, col:c, value:grid[r][c], prefilled:isPrefill(r,c)});
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS, cols: COLS,
+      grid: grid.map(row=>row.slice()),
+      cells: cells,
+      prefilled: Object.keys(PREFILL).map(k=>{const p=k.split(',');return {row:+p[0],col:+p[1],value:PREFILL[k]};}),
+      hIneq: HINEQ.map(q=>({row:q.r,col:q.c,op:q.op})),
+      vIneq: VINEQ.map(q=>({row:q.r,col:q.c,op:q.op})),
+      selected: selected ? {row:selected.r, col:selected.c} : null,
+      status: solved ? 'Solved' : 'Playing',
+      solved: solved
+    };
+  }
+
+  // keypad
+  const keypad = document.getElementById('keypad');
+  [1,2,3,4,5].forEach((n,i)=>{
+    const b = document.createElement('button');
+    b.className='key'; b.textContent=n;
+    b.addEventListener('click', ()=>enterNumber(n));
+    keypad.appendChild(b);
+  });
+  const del = document.createElement('button');
+  del.className='key del'; del.textContent='X';
+  del.addEventListener('click', eraseNumber);
+  keypad.appendChild(del);
+
+  document.getElementById('restart').addEventListener('click', ()=>{
+    initGrid(); clearMsg(); render();
+  });
+
+  // init
+  initGrid();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Loop Puzzle</title>
+<style>
+  :root{
+    --bg:#f0f0f0;
+    --dot:#626262;
+    --fixed:#1a6fd0;
+    --drawn:#111111;
+    --gold:#e8c0a0;
+    --gold-d:#8a5a2a;
+    --piece-b:#1d70d0;
+    --teal:#99aaaa;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{width:100%;height:100%;background:var(--bg);font-family:Georgia,serif;overflow:hidden;}
+  body{position:relative;width:1280px;height:720px;margin:0 auto;}
+  /* Title */
+  #title{
+    position:absolute;left:560px;top:25px;width:150px;height:30px;text-align:center;
+    font-family:'UnifrakturMaguntia','Old English Text MT',serif;
+    font-size:24px;color:#222;letter-spacing:1px;
+    user-select:none;
+  }
+  /* Board container: origin at (476,95) so dots land on original pixel coords */
+  #boardWrap{
+    position:absolute;left:476px;top:95px;
+    width:322px;height:322px;
+  }
+  #dots{
+    position:absolute;inset:0;pointer-events:none;
+  }
+  .dot{
+    position:absolute;width:6px;height:6px;border-radius:50%;
+    background:var(--dot);transform:translate(-50%,-50%);
+  }
+  #edges{position:absolute;inset:0;}
+  .edge{
+    position:absolute;background:transparent;cursor:pointer;
+    z-index:8;
+  }
+  .edge.h{height:10px;width:40px;transform:translate(-50%,-50%);}
+  .edge.v{width:10px;height:40px;transform:translate(-50%,-50%);}
+  .edge.on{background:var(--drawn);}
+  .edge.on.h{height:4px;}
+  .edge.on.v{width:4px;}
+  .edge.fixed{background:var(--fixed) !important;cursor:default !important;}
+  .edge.fixed.h{height:6px;}
+  .edge.fixed.v{width:6px;}
+  #pieces{position:absolute;inset:0;pointer-events:none;z-index:3;}
+  .cell{
+    position:absolute;width:46px;height:46px;
+    transform:translate(-50%,-50%);
+    display:flex;align-items:center;justify-content:center;
+    font-size:30px;line-height:1;
+    user-select:none;pointer-events:none;
+  }
+  .pc,.pc span,.teal-shape{pointer-events:none;}
+  /* Chess piece rendering: gold fill with dark outline + blue highlight, using text-shadow */
+  .pc{
+    font-family:'Segoe UI Symbol','Apple Symbols','Noto Sans Symbols2',sans-serif;
+    position:relative;
+    filter:drop-shadow(0.5px 0.5px 0 #111) drop-shadow(-0.5px -0.5px 0 #111);
+    color:var(--gold-d);
+    text-shadow:0 0 0 var(--gold);
+  }
+  .pc span{
+    color:var(--gold);
+    position:absolute;inset:0;
+    text-align:center;
+    -webkit-text-stroke:1.2px #1a1a1a;
+    text-shadow:0 0 1px var(--piece-b);
+  }
+  .teal-shape{
+    position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+  }
+  /* Decorative band */
+  #band{
+    position:absolute;left:590px;top:483px;width:100px;height:14px;
+    display:flex;align-items:center;justify-content:center;
+    color:#888;font-size:13px;font-style:italic;
+  }
+  /* Button */
+  #clearBtn{
+    position:absolute;left:602px;top:515px;
+    width:78px;height:40px;border-radius:50%;
+    border:1.5px solid #aaa;background:#e2e2e2;
+    cursor:pointer;display:flex;align-items:center;justify-content:center;
+    color:#555;font-size:11px;font-family:Georgia,serif;
+    box-shadow:0 1px 2px rgba(0,0,0,.12);
+  }
+  #clearBtn:active{background:#d2d2d2;}
+  #clearBtn .emblem{font-size:18px;line-height:1;}
+  #msg{
+    position:fixed;top:8px;right:8px;font-size:12px;color:#888;
+  }
+</style>
+</head>
+<body>
+<div id="title">&#x2776;&#x2777; Loo&#x378;</div>
+<div id="boardWrap">
+  <div id="dots"></div>
+  <div id="edges"></div>
+  <div id="pieces"></div>
+</div>
+<div id="band">&#x2767; &#x2740; &#x2767;</div>
+<button id="clearBtn"><span class="emblem">&#x269b;</span></button>
+<div id="msg"></div>
+
+<script>
+(function(){
+  const DOT_X=[476,522,568,614,660,706,752,798];
+  const DOT_Y=[95,141,187,233,279,325,371,417];
+  // board origin offset: place board so that dot(0,0) is at local (0,0)
+  const ORIGIN_X=DOT_X[0], ORIGIN_Y=DOT_Y[0];
+  const COLS=8, ROWS=8;
+  const STEP=46;
+
+  // cell pieces: cell(c,r) for c,r in 0..6. Uses unicode chess glyphs.
+  // R=Rook, P=Pawn, N=Knight, B=Bishop, W=teal wide, V=teal vert, K=big
+  const board=[
+   ['.','R','P','.','.','.','P'],
+   ['.','P','N','.','R','W','.'],
+   ['P','P','P','.','V','N','R'],
+   ['.','B','P','R','.','N','R'],
+   ['N','.','R','W','R','B','.'],
+   ['N','.','P','P','K','N','.'],
+   ['.','P','P','N','B','.','R'],
+  ];
+  const GLYPH={R:'♜',P:'♟',N:'♞',B:'♝'};
+
+  // fixed blue edges: H(c,r) between dot(c,r)-(c+1,r); V(c,r) between dot(c,r)-(c,r+1)
+  // from observation: H(3,1), V(2,2), V(1,5), H(2,6)
+  const fixed=new Set(['H,3,1','V,2,2','V,1,5','H,2,6']);
+
+  // edge state: drawn or not (fixed are always on)
+  const edgeOn={};
+  for(const k of fixed)edgeOn[k]=true;
+
+  function edgeKey(type,c,r){return type+','+c+','+r;}
+  // local coordinates of a dot
+  function dotLocal(c,r){return {x:(DOT_X[c]-ORIGIN_X), y:(DOT_Y[r]-ORIGIN_Y)};}
+
+  // Build dots
+  const dotsEl=document.getElementById('dots');
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const d=document.createElement('div');d.className='dot';
+    const p=dotLocal(c,r);d.style.left=p.x+'px';d.style.top=p.y+'px';
+    dotsEl.appendChild(d);
+  }
+
+  // Build edges
+  const edgesEl=document.getElementById('edges');
+  function createEdge(type,c,r){
+    const key=edgeKey(type,c,r);
+    const el=document.createElement('div');
+    el.className='edge '+type.toLowerCase();
+    const a=dotLocal(c,r);
+    let cx,cy;
+    if(type==='H'){const b=dotLocal(c+1,r);cx=(a.x+b.x)/2;cy=a.y;}
+    else{const b=dotLocal(c,r+1);cx=a.x;cy=(a.y+b.y)/2;}
+    el.style.left=cx+'px';el.style.top=cy+'px';
+    el.dataset.key=key;
+    if(fixed.has(key)){el.classList.add('on','fixed');}
+    else if(edgeOn[key]){el.classList.add('on');}
+    el.addEventListener('click',function(){
+      if(fixed.has(key))return;
+      edgeOn[key]=!edgeOn[key];
+      if(edgeOn[key])el.classList.add('on');else el.classList.remove('on');
+      updateState();
+      checkWin();
+    });
+    edgesEl.appendChild(el);
+    return el;
+  }
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS-1;c++)createEdge('H',c,r);
+  for(let r=0;r<ROWS-1;r++)for(let c=0;c<COLS;c++)createEdge('V',c,r);
+
+  // Build pieces
+  const piecesEl=document.getElementById('pieces');
+  for(let r=0;r<7;r++)for(let c=0;c<7;c++){
+    const t=board[r][c];if(t==='.')continue;
+    const cell=document.createElement('div');cell.className='cell';
+    const p=dotLocal(c,r);
+    const cx=(p.x+dotLocal(c+1,r).x)/2;
+    const cy=(p.y+dotLocal(c,r+1).y)/2;
+    cell.style.left=cx+'px';cell.style.top=cy+'px';
+    if(t==='W'){
+      // teal wide diamond
+      const s=document.createElement('div');s.className='teal-shape';
+      s.style.cssText='width:26px;height:10px;background:var(--teal);transform:translate(-50%,-50%) rotate(0deg);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);';
+      cell.appendChild(s);
+    }else if(t==='V'){
+      const s=document.createElement('div');s.className='teal-shape';
+      s.style.cssText='width:10px;height:26px;background:var(--teal);transform:translate(-50%,-50%);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);';
+      cell.appendChild(s);
+    }else if(t==='K'){
+      const s=document.createElement('div');s.className='teal-shape';
+      s.style.cssText='width:30px;height:14px;background:var(--teal);transform:translate(-50%,-50%);border-radius:6px;';
+      cell.appendChild(s);
+    }else{
+      const pc=document.createElement('div');pc.className='pc';
+      const inner=document.createElement('span');
+      inner.textContent=GLYPH[t];
+      pc.appendChild(inner);
+      pc.textContent=GLYPH[t];
+      const sp=document.createElement('span');sp.textContent=GLYPH[t];
+      pc.innerHTML='';pc.appendChild(sp);
+      cell.appendChild(pc);
+    }
+    piecesEl.appendChild(cell);
+  }
+
+  // clear button
+  document.getElementById('clearBtn').addEventListener('click',function(){
+    for(const k in edgeOn){if(!fixed.has(k)){edgeOn[k]=false;}}
+    document.querySelectorAll('.edge').forEach(e=>{if(!e.classList.contains('fixed'))e.classList.remove('on');});
+    updateState();
+    document.getElementById('msg').textContent='';
+  });
+
+  function cellEdges(c,r){
+    return ['H,'+c+','+r,'H,'+c+','+(r+1),'V,'+c+','+r,'V,'+(c+1)+','+r];
+  }
+
+  function updateState(){
+    // build edge list and pieces list
+    const edges=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS-1;c++){const k='H,'+c+','+r;edges.push({type:'H',c,r,on:!!edgeOn[k],fixed:fixed.has(k)});}
+    for(let r=0;r<ROWS-1;r++)for(let c=0;c<COLS;c++){const k='V,'+c+','+r;edges.push({type:'V',c,r,on:!!edgeOn[k],fixed:fixed.has(k)});}
+    const pieces=[];
+    for(let r=0;r<7;r++)for(let c=0;c<7;c++){if(board[r][c]!=='.')pieces.push({c,r,type:board[r][c]});}
+    // compute loop info
+    const loopInfo=detectLoop();
+    window.__GAME_STATE__={
+      rows:7,cols:7,
+      dotsRows:8,dotsCols:8,
+      edges:edges,
+      pieces:pieces,
+      fixedEdges:Array.from(fixed),
+      loopClosed:loopInfo.closed,
+      loopLength:loopInfo.length,
+      won:false
+    };
+  }
+
+  // detect a single closed loop among ON edges (player + fixed)
+  function detectLoop(){
+    const adj={};
+    function addDot(c,r){const k=c+','+r;if(!adj[k])adj[k]=[];}
+    function link(c1,r1,c2,r2){const a=c1+','+r1,b=c2+','+r2;addDot(c1,r1);addDot(c2,r2);adj[a].push(b);adj[b].push(a);}
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS-1;c++){if(edgeOn['H,'+c+','+r])link(c,r,c+1,r);}
+    for(let r=0;r<ROWS-1;r++)for(let c=0;c<COLS;c++){if(edgeOn['V,'+c+','+r])link(c,r,c,r+1);}
+    // find cycle: any node degree 2, traverse
+    const keys=Object.keys(adj);
+    let onDots=0;for(const k of keys)if(adj[k].length===2)onDots++;
+    let anyDeg2=false,start=null;
+    for(const k of keys){if(adj[k].length===2){anyDeg2=true;start=k;break;}}
+    if(!anyDeg2)return{closed:false,length:0};
+    let cur=start,prev=null,cnt=0;const seen=new Set();let ok=true;
+    do{
+      seen.add(cur);cnt++;
+      const ns=adj[cur];const nx=ns.filter(n=>n!==prev);
+      if(nx.length===0){ok=false;break;}
+      prev=cur;cur=nx[0];
+      if(cnt>onDots+2){ok=false;break;}
+    }while(cur!==start);
+    return{closed:ok&&seen.size===onDots&&onDots>0,length:cnt};
+  }
+
+  function checkWin(){
+    // INFERRED win condition (not confirmed from original): a single closed loop
+    // formed by the drawn edges. The real original win condition is unknown (see spec F1/F2).
+    const info=detectLoop();
+    if(info.closed){
+      document.getElementById('msg').textContent='Loop complete! ('+info.length+')';
+      window.__GAME_STATE__.won=true;
+    }else{
+      document.getElementById('msg').textContent='';
+    }
+  }
+
+  updateState();
+})();
+</script>
+</body>
+</html>

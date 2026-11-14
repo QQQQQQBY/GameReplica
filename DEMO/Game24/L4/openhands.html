@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>24 Connect</title>
+<style>
+  :root{
+    --page-bg:#101316;
+    --panel-bg:#11181e;
+    --hole:#35444f;
+    --hole-shadow:#0d1216;
+    --obstacle:#2c333c;
+    --obstacle-line:#4a5563;
+    --yellow:#fbe78e;
+    --red:#f9948b;
+    --teal:#58c2a5;
+    --title:#808687;
+    --subtitle:#3a8f7c;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{width:100%;height:100%;background:var(--page-bg);font-family:"Segoe UI",Arial,Helvetica,sans-serif;color:#c7ccd0;}
+  #app{position:relative;width:1280px;height:720px;margin:0 auto;background:var(--page-bg);overflow:hidden;}
+
+  /* ---- header ---- */
+  #header{position:absolute;left:262px;top:6px;width:744px;height:170px;}
+  #title{position:absolute;left:0;top:8px;font-size:30px;font-weight:800;letter-spacing:1px;color:var(--title);}
+  #title b{color:#e6e9ea;}
+  #restart{position:absolute;right:0;top:6px;height:34px;padding:0 18px;border:none;border-radius:18px;
+    background:#f3f6f8;color:#1b2126;font-size:15px;font-weight:700;cursor:pointer;line-height:34px;}
+  #restart:hover{background:#e4e9ee;}
+  #restart:active{background:#d4dbe1;}
+  #subtitle{position:absolute;left:2px;top:56px;font-size:16px;font-weight:600;color:var(--subtitle);}
+  #subtitle .sep{display:inline-block;width:1px;height:16px;background:#3a4750;margin:0 10px;vertical-align:middle;}
+  #subtitle .red{color:var(--red);}
+  #subtitle .yellow{color:var(--yellow);}
+
+  /* ---- drop buttons row ---- */
+  #dropRow{position:absolute;left:262px;top:118px;width:744px;height:44px;}
+  #score{position:absolute;left:20px;top:8px;height:28px;line-height:28px;padding:0 10px;border:1px solid #2f3b44;border-radius:8px;
+    font-size:14px;color:#9aa4ab;background:#161d23;}
+  .dropBtn{position:absolute;top:2px;width:40px;height:40px;transform:translateX(-50%);
+    display:flex;align-items:center;justify-content:center;background:transparent;border:none;cursor:pointer;padding:0;}
+  .dropBtn .arrow{width:0;height:0;border-left:12px solid transparent;border-right:12px solid transparent;
+    border-top:16px solid #eef2f5;transition:opacity .15s;}
+  .dropBtn:hover .arrow{border-top-color:#ffffff;filter:drop-shadow(0 0 4px rgba(255,255,255,.5));}
+  #app.gameover .dropBtn{cursor:default;}
+  #app.gameover .dropBtn .arrow{border-top-color:#3c4650;filter:none;}
+  #app.gameover #score{opacity:.6;}
+
+  /* ---- board ---- */
+  #board{position:absolute;left:262px;top:190px;width:744px;height:530px;background:var(--panel-bg);border-radius:22px;}
+  .cell{position:absolute;width:92px;height:92px;border-radius:50%;
+    background:var(--hole);
+    box-shadow:inset 4px 5px 8px rgba(0,0,0,.55), inset -3px -3px 6px rgba(255,255,255,.03);}
+  .cell.obstacle{
+    background:
+      repeating-linear-gradient(45deg, var(--obstacle-line) 0 3px, transparent 3px 10px),
+      var(--obstacle);
+    box-shadow:inset 0 0 0 1px #3a444d;}
+  .cell.target{box-shadow:inset 4px 5px 8px rgba(0,0,0,.55), 0 0 0 3px var(--teal);}
+  .disc{position:absolute;width:78px;height:78px;border-radius:50%;left:7px;top:7px;}
+  .disc.yellow{background:radial-gradient(circle at 38% 34%, #ffffff 0%, var(--yellow) 34%, #e7c766 100%);
+    box-shadow:0 4px 6px rgba(0,0,0,.45);}
+  .disc.red{background:radial-gradient(circle at 38% 34%, #ffd6cf 0%, var(--red) 34%, #d96f66 100%);
+    box-shadow:0 4px 6px rgba(0,0,0,.45);}
+  @keyframes drop{from{transform:translateY(var(--fromY));}to{transform:translateY(0);}}
+  .disc.dropping{animation:drop .5s cubic-bezier(.4,.05,.6,1);}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <div id="title"><b>24</b> Connect</div>
+    <button id="restart">Restart</button>
+    <div id="subtitle"><span class="yellow">Yellow</span><span class="sep"></span><span class="red">Red</span></div>
+  </div>
+  <div id="dropRow">
+    <div id="score">0 : 0</div>
+  </div>
+  <div id="board"></div>
+</div>
+
+<script>
+(function(){
+  const ROWS=5, COLS=7;
+  const CELL=106;            // spacing between hole centers
+  const HOLE=92;             // hole diameter
+  // hole center within the board panel (#board starts at page y=190, x=262)
+  // page column centers: 313,419,... ; board left in page = 262 => local x = center-262
+  const originX = 313-262;   // local x of col0 center = 51
+  const originY = 238-190;   // local y of row0 center = 48
+  const OBSTACLES = [[3,3],[4,1],[4,5]];
+  const TARGETS   = [[2,3],[3,4]];
+
+  const app   = document.getElementById('app');
+  const board = document.getElementById('board');
+  const dropRow=document.getElementById('dropRow');
+  const scoreEl=document.getElementById('score');
+  const restartBtn=document.getElementById('restart');
+
+  let cells;        // grid[r][c] = 'Y' | 'R' | 'obstacle' | null
+  let cellEls;      // DOM cell element grid
+  let moves;        // number of discs placed
+  let gameOver;
+  let winner;       // 'Y' | 'R' | null
+
+  function isObstacle(r,c){return OBSTACLES.some(o=>o[0]===r&&o[1]===c);}
+  function isTarget(r,c){return TARGETS.some(t=>t[0]===r&&t[1]===c);}
+
+  function buildBoard(){
+    board.innerHTML='';
+    cellEls=[];
+    for(let r=0;r<ROWS;r++){
+      cellEls[r]=[];
+      for(let c=0;c<COLS;c++){
+        const el=document.createElement('div');
+        el.className='cell';
+        el.style.left=(originX + c*CELL - HOLE/2)+'px';
+        el.style.top =(originY + r*CELL - HOLE/2)+'px';
+        el.dataset.row=r;el.dataset.col=c;
+        if(isObstacle(r,c)) el.classList.add('obstacle');
+        if(isTarget(r,c))   el.classList.add('target');
+        board.appendChild(el);
+        cellEls[r][c]=el;
+      }
+    }
+    // drop buttons (one per column)
+    dropRow.querySelectorAll('.dropBtn').forEach(b=>b.remove());
+    for(let c=0;c<COLS;c++){
+      const b=document.createElement('button');
+      b.className='dropBtn';
+      b.style.left=(originX + c*CELL)+'px';
+      b.dataset.col=c;
+      b.innerHTML='<span class="arrow"></span>';
+      b.addEventListener('click',()=>dropInColumn(c));
+      dropRow.appendChild(b);
+    }
+  }
+
+  function reset(){
+    cells=[];
+    for(let r=0;r<ROWS;r++){
+      cells[r]=[];
+      for(let c=0;c<COLS;c++) cells[r][c]=isObstacle(r,c)?'obstacle':null;
+    }
+    moves=0;gameOver=false;winner=null;
+    app.classList.remove('gameover');
+    buildBoard();
+    updateScore();
+    updateState();
+  }
+
+  function nextColor(){ return (moves%2===0)?'Y':'R'; }  // yellow first
+
+  function lowestEmptyRow(c){
+    // Gravity: a disc entering from the top stops on the first support (a disc, an
+    // obstacle, or the floor). Because obstacles are fixed and gravity fills bottom-up,
+    // the empty cells of a column are always contiguous from the top down to the first
+    // occupied cell; the landing cell is the last empty cell before that support.
+    let landing=-1;
+    for(let r=0;r<ROWS;r++){
+      if(cells[r][c]===null){ landing=r; }
+      else { break; }
+    }
+    return landing; // -1 means column blocked/full at the top
+  }
+
+  function dropInColumn(c){
+    if(gameOver) return;
+    const r=lowestEmptyRow(c);
+    if(r<0) return;                 // column full / blocked
+    const color=nextColor();
+    cells[r][c]=color;
+    moves++;
+    placeDisc(r,c,color,true);
+    updateScore();
+    if(checkWin(r,c,color)){
+      gameOver=true;winner=color;
+      app.classList.add('gameover');
+    }
+    updateState();
+  }
+
+  function placeDisc(r,c,color,animate){
+    const cell=cellEls[r][c];
+    // remove any existing disc
+    const old=cell.querySelector('.disc'); if(old) old.remove();
+    const d=document.createElement('div');
+    d.className='disc '+(color==='Y'?'yellow':'red');
+    if(animate){
+      const fromY = -(originY + r*CELL); // fall from above the board
+      d.style.setProperty('--fromY', fromY+'px');
+      d.classList.add('dropping');
+    }
+    cell.appendChild(d);
+  }
+
+  function checkWin(r,c,color){
+    const dirs=[[0,1],[1,0],[1,1],[1,-1]];
+    for(const [dr,dc] of dirs){
+      let count=1;
+      for(const s of [1,-1]){
+        let rr=r+dr*s, cc=c+dc*s;
+        while(rr>=0&&rr<ROWS&&cc>=0&&cc<COLS&&cells[rr][cc]===color){
+          count++; rr+=dr*s; cc+=dc*s;
+        }
+      }
+      if(count>=4) return true;
+    }
+    return false;
+  }
+
+  function updateScore(){
+    scoreEl.textContent = moves + ' : ' + moves;
+  }
+
+  function updateState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      cells:cells.map(row=>row.slice()),
+      obstacles:OBSTACLES.map(o=>({row:o[0],col:o[1]})),
+      targets:TARGETS.map(t=>({row:t[0],col:t[1]})),
+      moves:moves,
+      nextColor: gameOver?null:nextColor(),
+      gameOver:gameOver,
+      winner:winner
+    };
+  }
+
+  restartBtn.addEventListener('click',reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

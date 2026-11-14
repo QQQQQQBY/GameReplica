@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hex Grid Connector</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#000;font-family:'Courier New',monospace;color:#ccc;width:1280px;height:720px;overflow:hidden}
+#lp{position:absolute;left:220px;top:228px;width:180px;color:#aaa;font-size:13px;line-height:1.5;user-select:none}
+#lp .t{color:#ddd;font-weight:bold;font-size:14px;margin-bottom:4px}
+#lp .pi{cursor:pointer;padding:0;color:#aaa;display:flex;align-items:center;gap:5px;font-size:13px}
+#lp .pi:hover{color:#fff}
+#lp .pi.sel{color:#0ff}
+#lp .pi .d{width:8px;height:8px;border-radius:50%;background:#ff0;display:inline-block;flex-shrink:0}
+#lp .pi.ok .d{background:#0f0}
+#rp{position:absolute;left:980px;top:228px;width:90px;color:#aaa;font-size:13px;line-height:1.5;user-select:none}
+#rp .t{color:#ddd;font-weight:bold;font-size:13px;margin-bottom:4px}
+#rp .pd{display:inline-block;width:6px;height:6px;border-radius:50%;margin:1px}
+canvas{position:absolute;left:830px;top:274px}
+</style>
+</head>
+<body>
+<div id="lp"><div class="t">Puzzles</div><div id="pl"></div></div>
+<div id="rp"><div class="t">Preview</div><div id="pa"></div></div>
+<canvas id="c" width="90" height="90"></canvas>
+
+<script>
+const R=8,C=6,DX=9,DY=11,OX=4,OY=4;
+function np(r,c){return{x:OX+c*DX+(r%2)*(DX/2),y:OY+r*DY}}
+function adj(r1,c1,r2,c2){
+  if(r1===r2&&Math.abs(c1-c2)===1)return true;
+  if(Math.abs(r1-r2)===1)return r1%2===0?(c1===c2||c1===c2+1):(c1===c2||c1+1===c2);
+  return false;
+}
+
+const PZ=[
+  {n:"Puzzle 1",ep:[
+    {r:0,c:0,cl:'#f00'},{r:1,c:0,cl:'#f00'},
+    {r:0,c:3,cl:'#00f'},{r:6,c:1,cl:'#00f'},
+    {r:0,c:5,cl:'#0ff'},{r:2,c:5,cl:'#0ff'},
+    {r:1,c:5,cl:'#0f0'},{r:6,c:4,cl:'#0f0'}
+  ],ys:[
+    {r:0,c:1},{r:0,c:4},{r:1,c:3},{r:2,c:0},{r:2,c:1},{r:2,c:3},
+    {r:3,c:0},{r:3,c:1},{r:3,c:3},{r:4,c:0},{r:4,c:1},
+    {r:5,c:0},{r:5,c:1},{r:5,c:3},{r:6,c:0},{r:6,c:3},{r:7,c:0},{r:7,c:1}
+  ]}
+];
+for(let i=1;i<8;i++)PZ.push({n:`Puzzle ${i+1}`,ep:PZ[0].ep.map(e=>({...e})),ys:PZ[0].ys.map(y=>({...y}))});
+
+let ci=0,ps=[],dr=null,ok=false,mv=0;
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+
+function ep(r,c){return PZ[ci].ep.find(e=>e.r===r&&e.c===c)}
+function fp(cl){return ps.find(p=>p.cl===cl)}
+function isOc(r,c,ex){
+  for(const p of ps){if(p.cl===ex)continue;if(p.cs.some(c=>c.r===r&&c.c===c))return true}
+  return false
+}
+function chk(){
+  const clrs=new Set(PZ[ci].ep.map(e=>e.cl));
+  const conn=new Set(ps.map(p=>p.cl));
+  return clrs.size===conn.size&&ps.length===clrs.size;
+}
+function upd(){
+  const pz=PZ[ci];
+  window.__GAME_STATE__={
+    rows:R,cols:C,puzzleIndex:ci,puzzleName:pz.n,
+    endpoints:pz.ep.map(e=>({row:e.r,col:e.c,color:e.cl})),
+    yellows:pz.ys.map(y=>({row:y.r,col:y.c})),
+    paths:ps.map(p=>({color:p.cl,cells:p.cs.map(c=>({row:c.r,col:c.c}))})),
+    dragging:dr?{color:dr.cl,path:dr.path.map(c=>({row:c.r,col:c.c}))}:null,
+    moves:mv,completed:ok
+  };
+}
+
+function render(){
+  ctx.clearRect(0,0,90,90);
+  const pz=PZ[ci],es=new Set(pz.ep.map(e=>`${e.r},${e.c}`)),ys=new Set(pz.ys.map(y=>`${y.r},${y.c}`));
+
+  // Draw regular nodes
+  for(let r=0;r<R;r++)for(let c=0;c<C;c++){
+    const p=np(r,c);
+    const e=ep(r,c);
+    if(e){
+      ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);
+      ctx.fillStyle=e.cl;ctx.fill();
+      ctx.strokeStyle='#333';ctx.lineWidth=1;ctx.stroke();
+    }else if(ys.has(`${r},${c}`)){
+      ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);
+      ctx.fillStyle='#ff0';ctx.fill();
+    }else{
+      ctx.beginPath();ctx.arc(p.x,p.y,2,0,Math.PI*2);
+      ctx.fillStyle='#555';ctx.fill();
+    }
+  }
+
+  // Draw paths
+  for(const p of ps){
+    if(p.cs.length<2)continue;
+    ctx.beginPath();const a=np(p.cs[0].r,p.cs[0].c);ctx.moveTo(a.x,a.y);
+    for(let i=1;i<p.cs.length;i++){const b=np(p.cs[i].r,p.cs[i].c);ctx.lineTo(b.x,b.y)}
+    ctx.strokeStyle=p.cl;ctx.lineWidth=3;ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke();
+  }
+  // Redraw endpoints on top of paths
+  for(let r=0;r<R;r++)for(let c=0;c<C;c++){
+    const e=ep(r,c);if(!e)continue;
+    const p=np(r,c);
+    ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);
+    ctx.fillStyle=e.cl;ctx.fill();
+    ctx.strokeStyle='#333';ctx.lineWidth=1;ctx.stroke();
+  }
+  // Draw dragging path
+  if(dr&&dr.path.length>=2){
+    ctx.beginPath();const a=np(dr.path[0].r,dr.path[0].c);ctx.moveTo(a.x,a.y);
+    for(let i=1;i<dr.path.length;i++){const b=np(dr.path[i].r,dr.path[i].c);ctx.lineTo(b.x,b.y)}
+    ctx.strokeStyle=dr.cl;ctx.lineWidth=3;ctx.lineCap='round';ctx.lineJoin='round';
+    ctx.setLineDash([4,4]);ctx.stroke();ctx.setLineDash([]);
+  }
+  upd();
+}
+
+function sd(r,c){if(ok)return;const e=ep(r,c);if(!e)return;if(fp(e.cl))return;dr={cl:e.cl,path:[{r,c}]};render()}
+function cd(r,c){
+  if(!dr)return;const l=dr.path[dr.path.length-1];
+  if(l.r===r&&l.c===c)return;if(!adj(l.r,l.c,r,c))return;
+  const e=ep(r,c);
+  if(e&&e.cl===dr.cl&&dr.path.length>1){dr.path.push({r,c});fn();return}
+  if(isOc(r,c,dr.cl))return;
+  const idx=dr.path.findIndex(x=>x.r===r&&x.c===c);
+  if(idx>=0){dr.path=dr.path.slice(0,idx+1);render();return}
+  if(e&&e.cl!==dr.cl)return;
+  dr.path.push({r,c});render();
+}
+function fn(){if(!dr)return;ps.push({cl:dr.cl,cs:[...dr.path]});mv++;dr=null;ok=chk();if(ok)PZ[ci].ok=true;render();rl()}
+function cx(){dr=null;render()}
+
+cv.addEventListener('mousedown',e=>{
+  const r=cv.getBoundingClientRect(),sx=90/r.width,sy=90/r.height;
+  const px=(e.clientX-r.left)*sx,py=(e.clientY-r.top)*sy;
+  let b=null,bd=Infinity;
+  for(let rr=0;rr<R;rr++)for(let cc=0;cc<C;cc++){const p=np(rr,cc);const d=Math.sqrt((px-p.x)**2+(py-p.y)**2);if(d<8&&d<bd){bd=d;b={r:rr,c:cc}}}
+  if(b)sd(b.r,b.c);
+});
+cv.addEventListener('mousemove',e=>{
+  if(!dr)return;const r=cv.getBoundingClientRect(),sx=90/r.width,sy=90/r.height;
+  const px=(e.clientX-r.left)*sx,py=(e.clientY-r.top)*sy;
+  let b=null,bd=Infinity;
+  for(let rr=0;rr<R;rr++)for(let cc=0;cc<C;cc++){const p=np(rr,cc);const d=Math.sqrt((px-p.x)**2+(py-p.y)**2);if(d<8&&d<bd){bd=d;b={r:rr,c:cc}}}
+  if(b)cd(b.r,b.c);
+});
+cv.addEventListener('mouseup',()=>{if(dr)cx()});
+cv.addEventListener('mouseleave',()=>{if(dr)cx()});
+cv.addEventListener('touchstart',e=>{
+  e.preventDefault();const r=cv.getBoundingClientRect(),sx=90/r.width,sy=90/r.height;
+  const px=(e.touches[0].clientX-r.left)*sx,py=(e.touches[0].clientY-r.top)*sy;
+  let b=null,bd=Infinity;
+  for(let rr=0;rr<R;rr++)for(let cc=0;cc<C;cc++){const p=np(rr,cc);const d=Math.sqrt((px-p.x)**2+(py-p.y)**2);if(d<12&&d<bd){bd=d;b={r:rr,c:cc}}}
+  if(b)sd(b.r,b.c);
+});
+cv.addEventListener('touchmove',e=>{
+  e.preventDefault();if(!dr)return;const r=cv.getBoundingClientRect(),sx=90/r.width,sy=90/r.height;
+  const px=(e.touches[0].clientX-r.left)*sx,py=(e.touches[0].clientY-r.top)*sy;
+  let b=null,bd=Infinity;
+  for(let rr=0;rr<R;rr++)for(let cc=0;cc<C;cc++){const p=np(rr,cc);const d=Math.sqrt((px-p.x)**2+(py-p.y)**2);if(d<12&&d<bd){bd=d;b={r:rr,c:cc}}}
+  if(b)cd(b.r,b.c);
+});
+cv.addEventListener('touchend',e=>{e.preventDefault();if(dr)cx()});
+
+function rl(){
+  const l=document.getElementById('pl');l.innerHTML='';
+  for(let i=0;i<PZ.length;i++){
+    const it=document.createElement('div');
+    it.className='pi'+(i===ci?' sel':'')+(PZ[i].ok?' ok':'');
+    const d=document.createElement('span');d.className='d';
+    it.appendChild(d);it.appendChild(document.createTextNode(PZ[i].n));
+    it.addEventListener('click',()=>sl(i));l.appendChild(it);
+  }
+}
+function rp(){
+  document.getElementById('pa').innerHTML='<div>'+[...new Set(PZ[ci].ep.map(e=>e.cl))].map(c=>`<span class="pd" style="background:${c}"></span>`).join('')+'</div>';
+}
+function sl(i){ci=i;ps=[];dr=null;ok=false;mv=0;rl();rp();render()}
+function init(){rl();rp();render()}
+init();
+</script>
+</body>
+</html>

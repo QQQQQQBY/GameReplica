@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Water Sort Puzzle</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #000000;
+  width: 1280px;
+  height: 720px;
+  font-family: Arial, sans-serif;
+  overflow: hidden;
+  position: relative;
+}
+#game {
+  width: 1280px;
+  height: 720px;
+  background: #000000;
+  position: relative;
+}
+/* Header - goal display */
+#header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1280px;
+  height: 140px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 60px;
+}
+.goal-tube {
+  width: 50px;
+  height: 100px;
+  border: 3px solid rgba(100,100,100,0.5);
+  border-radius: 5px 5px 18px 18px;
+  position: relative;
+  overflow: hidden;
+  background: rgba(30,30,30,0.5);
+}
+.goal-tube .g-liquid {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+}
+/* Tube area */
+.tube {
+  position: absolute;
+  width: 70px;
+  border: 3px solid rgba(120,120,120,0.6);
+  border-radius: 8px 8px 25px 25px;
+  overflow: hidden;
+  background: rgba(20,20,20,0.3);
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.15s;
+}
+.tube.selected {
+  border-color: rgba(255,255,255,0.9);
+  transform: translateY(-8px);
+  box-shadow: 0 0 15px rgba(255,255,255,0.3);
+}
+.tube .liquid-layer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-bottom: 1px solid rgba(0,0,0,0.4);
+}
+/* Bottom area */
+#bottom {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 1280px;
+  height: 200px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 40px;
+  color: #aaa;
+  font-size: 22px;
+  font-weight: bold;
+  letter-spacing: 2px;
+}
+#bottom button {
+  background: rgba(50,50,50,0.5);
+  color: #ccc;
+  border: 2px solid rgba(100,100,100,0.5);
+  border-radius: 8px;
+  padding: 10px 28px;
+  font-size: 16px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+#bottom button:hover {
+  background: rgba(70,70,70,0.7);
+}
+#win-overlay {
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.85);
+  display: none;
+  justify-content: center;
+  align-items: center;
+  z-index: 10;
+}
+#win-overlay.show { display: flex; }
+#win-message {
+  color: #fff;
+  font-size: 42px;
+  font-weight: bold;
+  text-align: center;
+}
+</style>
+</head>
+<body>
+<div id="game">
+  <div id="header"></div>
+  <div id="tubes-container"></div>
+  <div id="bottom">
+    <span id="move-counter">Moves: 0</span>
+    <button id="reset-btn">Reset</button>
+    <button id="undo-btn">Undo</button>
+  </div>
+  <div id="win-overlay"><div id="win-message">You Win!</div></div>
+</div>
+
+<script>
+// ========== Game State ==========
+const COLORS = {
+  R: '#ff0000',
+  G: '#00ff00',
+  B: '#0000ff',
+  Y: '#ffff00',
+  M: '#ff00ff',
+  C: '#00ffff',
+  W: '#ffffff',
+};
+
+// Tube positions (x, y-top, height) - matching original game layout
+const TUBE_POSITIONS = [
+  { x: 340, top: 200, height: 260 },  // Tube 1
+  { x: 430, top: 200, height: 260 },  // Tube 2
+  { x: 560, top: 200, height: 260 },  // Tube 3
+  { x: 780, top: 200, height: 260 },  // Tube 4
+];
+
+// Initial tube data (layer 0 = bottom of tube, last = top)
+const INITIAL_TUBES = [
+  // Tube 1: red on top, green middle, cyan/blue bottom
+  ['B','B','B','B','B','B','B','B','B','B',
+   'C',
+   'C','C','C','C','C','C','C','C','C','C','C','C','C',
+   'C','G','C','G','C','G','C','G','C','G','C','G','C',
+   'G','G','G','G','G','G','G','G','G','G','G',
+   'R','R','R','R','R','R','R','R','R','R','R','R','R','R','R','R','R','R','R','R','R','R','R'],
+  // Tube 2: mixed colors
+  ['C','B','G','C','C','G','C','C','B','C','W','M','G','M','W','Y','W','W','W','W','R','W','R','Y','W','R','W','M','W','W','Y','G',
+   'G','M','G','B','C','G','?','?','B','C','G','C','C','B','C','W','C','Y','C','M','W','M','Y','W','Y','W','W','Y','W','Y','W'],
+  // Tube 3: white, cyan, red alternating
+  ['W','W','G','W','W','W','W','W','W','R','W','C','W','R','W','W','C','C','W','W','C','W','W','R','C','W','R','W','C','W','W','C',
+   'W','W','W','W','R','W','C','W','R','W','W','C','R','W','C','W','R','W','W','C','R','W','C','W','W','R','C','W','W','C','W','W',
+   'W','R','W','C','W','R','W','C','W','W','W','W'],
+  // Tube 4: mixed
+  ['W','M','C','W','W','W','W','R','W','W','G','Y','C','W','Y','W','W','C','W','W','C','W','R','W','W','W','Y','C','W','G','W','W',
+   'Y','Y','W','W','W','W','W','W','Y','R','C','W','C','G','M','C','W','W','Y','Y','W','C','W','Y','G','W','W','Y','R'],
+];
+
+const MAX_TUBE_CAPACITY = 100;
+
+let tubes = [];
+let selectedTube = -1;
+let moves = 0;
+let won = false;
+let moveHistory = [];
+
+function initTubes() {
+  return INITIAL_TUBES.map(t => [...t]);
+}
+
+function resetGame() {
+  tubes = initTubes();
+  selectedTube = -1;
+  moves = 0;
+  won = false;
+  moveHistory = [];
+  document.getElementById('win-overlay').classList.remove('show');
+  updateUI();
+  updateGameState();
+}
+
+function isTubeComplete(tube) {
+  if (tube.length === 0) return true;
+  const first = tube[0];
+  return tube.every(c => c === first);
+}
+
+function allTubesComplete() {
+  return tubes.filter(t => t.length > 0).every(t => isTubeComplete(t));
+}
+
+function canPour(fromIdx, toIdx) {
+  if (fromIdx === toIdx) return false;
+  const from = tubes[fromIdx];
+  const to = tubes[toIdx];
+  if (from.length === 0) return false;
+  if (to.length >= MAX_TUBE_CAPACITY) return false;
+  // Top of source is the last element
+  const topColor = from[from.length - 1];
+  // Count consecutive same-colored layers at top of source
+  let count = 0;
+  for (let i = from.length - 1; i >= 0; i--) {
+    if (from[i] === topColor) count++;
+    else break;
+  }
+  // Can pour if destination is empty or top color matches
+  if (to.length === 0) return true;
+  if (to[to.length - 1] === topColor) return true;
+  return false;
+}
+
+function pour(fromIdx, toIdx) {
+  if (!canPour(fromIdx, toIdx)) return false;
+
+  const from = tubes[fromIdx];
+  const to = tubes[toIdx];
+  const topColor = from[from.length - 1];
+
+  // Count consecutive same-colored layers at top of source
+  let count = 0;
+  for (let i = from.length - 1; i >= 0; i--) {
+    if (from[i] === topColor) count++;
+    else break;
+  }
+
+  // Remove from source (from top)
+  const poured = from.splice(from.length - count, count);
+  // Add to destination (at top)
+  to.push(...poured);
+
+  moveHistory.push({ from: fromIdx, to: toIdx, count: count, color: topColor });
+  moves++;
+
+  return true;
+}
+
+function undoMove() {
+  if (moveHistory.length === 0) return;
+  const lastMove = moveHistory.pop();
+  const from = tubes[lastMove.from];
+  const to = tubes[lastMove.to];
+  const poured = to.splice(to.length - lastMove.count, lastMove.count);
+  from.push(...poured);
+  moves--;
+  if (won) {
+    won = false;
+    document.getElementById('win-overlay').classList.remove('show');
+  }
+  updateUI();
+  updateGameState();
+}
+
+function selectTube(idx) {
+  if (won) return;
+  if (selectedTube === -1) {
+    selectedTube = idx;
+  } else if (selectedTube === idx) {
+    selectedTube = -1;
+  } else {
+    if (pour(selectedTube, idx)) {
+      selectedTube = -1;
+      if (allTubesComplete()) {
+        won = true;
+        document.getElementById('win-overlay').classList.add('show');
+      }
+    } else {
+      selectedTube = idx;
+    }
+  }
+  updateUI();
+  updateGameState();
+}
+
+function updateUI() {
+  const container = document.getElementById('tubes-container');
+  container.innerHTML = '';
+
+  tubes.forEach((tube, idx) => {
+    const pos = TUBE_POSITIONS[idx];
+    const tubeEl = document.createElement('div');
+    tubeEl.className = 'tube' + (idx === selectedTube ? ' selected' : '');
+    tubeEl.style.cssText = `
+      left: ${pos.x}px;
+      top: ${pos.top}px;
+      width: ${pos.width || 70}px;
+      height: ${pos.height}px;
+    `;
+    tubeEl.onclick = () => selectTube(idx);
+    tubeEl.setAttribute('data-tube', idx);
+    tubeEl.setAttribute('data-layer-count', tube.length);
+
+    // Render liquid layers from bottom to top
+    const layerHeight = 4;
+    let yFromBottom = 0;
+    let i = 0;
+    while (i < tube.length) {
+      const color = tube[i];
+      let count = 1;
+      while (i + count < tube.length && tube[i + count] === color) {
+        count++;
+      }
+      const layer = document.createElement('div');
+      layer.className = 'liquid-layer';
+      layer.style.cssText = `
+        bottom: ${yFromBottom}px;
+        height: ${count * layerHeight}px;
+        background: ${COLORS[color] || '#888'};
+      `;
+      layer.setAttribute('data-color', color);
+      layer.setAttribute('data-count', count);
+      layer.setAttribute('data-layer', i);
+      tubeEl.appendChild(layer);
+      yFromBottom += count * layerHeight;
+      i += count;
+    }
+
+    container.appendChild(tubeEl);
+  });
+
+  document.getElementById('move-counter').textContent = 'Moves: ' + moves;
+}
+
+function updateGameState() {
+  window.__GAME_STATE__ = {
+    tubes: tubes.map((t, idx) => ({
+      index: idx,
+      layers: [...t],
+      layerCount: t.length,
+      isComplete: isTubeComplete(t),
+      isEmpty: t.length === 0,
+      position: TUBE_POSITIONS[idx],
+    })),
+    selectedTube: selectedTube,
+    moves: moves,
+    won: won,
+    totalTubes: tubes.length,
+  };
+}
+
+// Keyboard controls
+document.addEventListener('keydown', (e) => {
+  if (won) return;
+  switch (e.key) {
+    case 'ArrowLeft':
+      if (selectedTube === -1) selectedTube = 0;
+      else selectedTube = Math.max(0, selectedTube - 1);
+      updateUI();
+      updateGameState();
+      break;
+    case 'ArrowRight':
+      if (selectedTube === -1) selectedTube = 0;
+      else selectedTube = Math.min(tubes.length - 1, selectedTube + 1);
+      updateUI();
+      updateGameState();
+      break;
+    case 'Enter':
+      if (selectedTube >= 0) selectTube(selectedTube);
+      break;
+    case 'Escape':
+      selectedTube = -1;
+      updateUI();
+      updateGameState();
+      break;
+  }
+});
+
+// Button handlers
+document.getElementById('reset-btn').onclick = resetGame;
+document.getElementById('undo-btn').onclick = undoMove;
+
+// Initialize
+tubes = initTubes();
+updateUI();
+updateGameState();
+</script>
+</body>
+</html>

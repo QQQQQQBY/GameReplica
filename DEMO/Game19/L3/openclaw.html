@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game19-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef1f4;
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: #33373b;
+  }
+  #app {
+    position: relative;
+    padding: 120px 0 40px 200px;
+  }
+  #title {
+    font-size: 30px;
+    font-weight: 600;
+    margin: 0 0 24px 0;
+    color: #2f3438;
+  }
+  #restart {
+    position: absolute;
+    top: 118px;
+    left: 928px;
+    background: #2b3a4f;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 11px 20px;
+    font-size: 16px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  #layout { display: flex; align-items: flex-start; }
+
+  /* Board */
+  #board {
+    display: grid;
+    grid-template-columns: repeat(5, 56px);
+    grid-template-rows: repeat(5, 56px);
+    /* gap holds room for inequality signs */
+    column-gap: 20px;
+    row-gap: 20px;
+    position: relative;
+  }
+  .cell {
+    width: 56px; height: 56px;
+    background: #ffffff;
+    border: 1px solid #d5dbe1;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+    font-weight: 500;
+    color: #2f3438;
+    cursor: pointer;
+    user-select: none;
+    position: relative;
+  }
+  .cell.given {
+    background: #ccd4de;
+    border-color: #c2cad4;
+    cursor: default;
+    font-weight: 600;
+  }
+  .cell.selected {
+    border: 2px solid #d1600f;
+    background: #fdf3e3;
+  }
+  .cell.locked { cursor: default; }
+
+  /* Inequality signs between cells */
+  .ineq {
+    position: absolute;
+    color: #b5651d;
+    font-weight: 700;
+    font-size: 18px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .ineq.h { width: 20px; height: 56px; }
+  .ineq.v { width: 56px; height: 20px; }
+
+  /* Right panel */
+  #panel {
+    margin-left: 80px;
+    padding-left: 40px;
+    border-left: 1px solid #d5dbe1;
+    min-width: 220px;
+  }
+  .label {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: #8a939c;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+  #status {
+    font-size: 24px;
+    font-weight: 700;
+    color: #2f3438;
+    margin-bottom: 24px;
+  }
+  #keypad {
+    display: grid;
+    grid-template-columns: repeat(4, 44px);
+    gap: 10px;
+  }
+  .key {
+    width: 44px; height: 44px;
+    background: #2b3a4f;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    font-size: 18px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .key.clear { background: #8b2e2e; }
+  #invalid {
+    color: #b5342f;
+    font-size: 15px;
+    margin-top: 14px;
+    min-height: 18px;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <h1 id="title">Game19-3</h1>
+  <button id="restart">Restart</button>
+  <div id="layout">
+    <div id="board"></div>
+    <div id="panel">
+      <div class="label">STATUS</div>
+      <div id="status">Playing</div>
+      <div class="label">KEYPAD</div>
+      <div id="keypad">
+        <button class="key" data-num="1">1</button>
+        <button class="key" data-num="2">2</button>
+        <button class="key" data-num="3">3</button>
+        <button class="key" data-num="4">4</button>
+        <button class="key" data-num="5">5</button>
+        <button class="key clear" data-num="clear">×</button>
+      </div>
+      <div id="invalid"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const N = 5;
+
+  // Given (pre-filled) cells: keyed "r,c" -> value
+  const GIVENS = {
+    "1,2": 1, "1,3": 3,
+    "2,0": 4, "2,1": 1,
+    "4,0": 3
+  };
+
+  // Inequalities. type 'h' = horizontal (between (r,c) and (r,c+1)),
+  //               'v' = vertical  (between (r,c) and (r+1,c)).
+  // 'less' array [a, b] means value at a < value at b.
+  // symbol is the visual glyph.
+  const INEQS = [
+    { type:'h', r:0, c:1, less:[[0,1],[0,2]], symbol:'<' },
+    { type:'h', r:0, c:3, less:[[0,3],[0,4]], symbol:'<' },
+    { type:'v', r:0, c:4, less:[[1,4],[0,4]], symbol:'v' },  // (0,4) > (1,4)
+    { type:'v', r:1, c:1, less:[[2,1],[1,1]], symbol:'v' },  // (1,1) > (2,1)
+    { type:'h', r:3, c:2, less:[[3,3],[3,2]], symbol:'>' },  // (3,2) > (3,3)
+    { type:'v', r:3, c:1, less:[[3,1],[4,1]], symbol:'^' },  // (3,1) < (4,1)
+    { type:'h', r:4, c:2, less:[[4,3],[4,2]], symbol:'>' },  // (4,2) > (4,3)
+    { type:'h', r:4, c:3, less:[[4,3],[4,4]], symbol:'<' }   // (4,3) < (4,4)
+  ];
+
+  const CELL = 56, GAP = 20;
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const invalidEl = document.getElementById('invalid');
+
+  // state
+  let grid = [];      // grid[r][c] = 0 (empty) or 1..5
+  let given = [];     // boolean
+  let selected = null; // {r,c} or null
+  let solved = false;
+
+  const cellEls = [];
+
+  function isGiven(r,c){ return GIVENS.hasOwnProperty(r+","+c); }
+
+  function initState(){
+    grid = [];
+    given = [];
+    for(let r=0;r<N;r++){
+      grid.push(new Array(N).fill(0));
+      given.push(new Array(N).fill(false));
+      for(let c=0;c<N;c++){
+        if(isGiven(r,c)){ grid[r][c] = GIVENS[r+","+c]; given[r][c] = true; }
+      }
+    }
+    selected = null;
+    solved = false;
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML = '';
+    cellEls.length = 0;
+    for(let r=0;r<N;r++){
+      cellEls.push([]);
+      for(let c=0;c<N;c++){
+        const el = document.createElement('div');
+        el.className = 'cell';
+        el.dataset.row = r;
+        el.dataset.col = c;
+        el.style.gridColumn = (c+1);
+        el.style.gridRow = (r+1);
+        el.addEventListener('click', function(){ onCellClick(r,c); });
+        boardEl.appendChild(el);
+        cellEls[r].push(el);
+      }
+    }
+    // inequality glyph overlays
+    INEQS.forEach(function(iq){
+      const g = document.createElement('div');
+      g.className = 'ineq ' + iq.type;
+      g.textContent = iq.symbol;
+      if(iq.type === 'h'){
+        // between (r,c) and (r,c+1): sits in the column-gap to the right of column c
+        g.style.left = (iq.c*(CELL+GAP) + CELL) + 'px';
+        g.style.top  = (iq.r*(CELL+GAP)) + 'px';
+      } else {
+        // between (r,c) and (r+1,c): sits in the row-gap below row r
+        g.style.left = (iq.c*(CELL+GAP)) + 'px';
+        g.style.top  = (iq.r*(CELL+GAP) + CELL) + 'px';
+      }
+      boardEl.appendChild(g);
+    });
+  }
+
+  function render(){
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const el = cellEls[r][c];
+        const v = grid[r][c];
+        el.textContent = v ? String(v) : '';
+        el.className = 'cell';
+        if(given[r][c]) el.classList.add('given');
+        if(selected && selected.r===r && selected.c===c) el.classList.add('selected');
+        if(solved) el.classList.add('locked');
+        el.dataset.value = v ? String(v) : '';
+        el.dataset.given = given[r][c] ? 'true' : 'false';
+        el.dataset.selected = (selected && selected.r===r && selected.c===c) ? 'true':'false';
+      }
+    }
+    statusEl.textContent = solved ? 'Solved' : 'Playing';
+    updateState();
+  }
+
+  function clearInvalid(){ invalidEl.textContent = ''; }
+  function showInvalid(){ invalidEl.textContent = 'Invalid move'; }
+
+  function onCellClick(r,c){
+    if(solved) return;              // locked after solve
+    if(given[r][c]){                // clicking a given cell => Invalid move
+      selected = null;
+      showInvalid();
+      render();
+      return;
+    }
+    clearInvalid();
+    selected = { r:r, c:c };
+    render();
+  }
+
+  function onKey(num){
+    if(solved) return;
+    if(!selected) return;
+    const {r,c} = selected;
+    if(given[r][c]) return;
+    clearInvalid();
+    if(num === 'clear'){
+      grid[r][c] = 0;
+    } else {
+      grid[r][c] = num;
+    }
+    checkSolved();
+    render();
+  }
+
+  function checkSolved(){
+    // all filled?
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++) if(!grid[r][c]) return;
+    // rows unique 1..5
+    for(let r=0;r<N;r++){
+      const s = new Set(grid[r]);
+      if(s.size !== N) return;
+    }
+    // cols unique
+    for(let c=0;c<N;c++){
+      const s = new Set();
+      for(let r=0;r<N;r++) s.add(grid[r][c]);
+      if(s.size !== N) return;
+    }
+    // inequalities
+    for(const iq of INEQS){
+      const a = iq.less[0], b = iq.less[1];
+      if(!(grid[a[0]][a[1]] < grid[b[0]][b[1]])) return;
+    }
+    solved = true;
+    selected = null;
+  }
+
+  function restart(){
+    initState();
+    clearInvalid();
+    render();
+  }
+
+  // wire keypad
+  document.querySelectorAll('.key').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      const num = btn.dataset.num;
+      onKey(num === 'clear' ? 'clear' : parseInt(num,10));
+    });
+  });
+  document.getElementById('restart').addEventListener('click', restart);
+
+  // expose machine-readable state
+  function updateState(){
+    const cells = [];
+    const givenList = [];
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        cells.push({ row:r, col:c, value: grid[r][c] || null, given: given[r][c] });
+        if(given[r][c]) givenList.push({ row:r, col:c, value: grid[r][c] });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: N,
+      cols: N,
+      cells: cells,
+      grid: grid.map(function(row){ return row.map(function(v){ return v||0; }); }),
+      givens: givenList,
+      inequalities: INEQS.map(function(iq){
+        return { type: iq.type, symbol: iq.symbol,
+                 lessCell: { row: iq.less[0][0], col: iq.less[0][1] },
+                 greaterCell: { row: iq.less[1][0], col: iq.less[1][1] } };
+      }),
+      selected: selected ? { row: selected.r, col: selected.c } : null,
+      status: solved ? 'Solved' : 'Playing',
+      solved: solved,
+      invalidMove: invalidEl.textContent === 'Invalid move'
+    };
+  }
+
+  // boot
+  initState();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game19-4</title>
+<style>
+  :root{
+    --bg:#eef2f6;
+    --cell:#ffffff;
+    --cell-border:#c4b5fd;
+    --clue-fill:#d7e0ec;
+    --clue-border:#94a3b8;
+    --digit:#0f172a;
+    --ineq:#bc6929;
+    --navy:#243b53;
+    --red:#7f1d1d;
+    --sel-border:#b45309;
+    --sel-fill:#fdf3e3;
+    --label:#94a3b8;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--digit);
+    -webkit-font-smoothing:antialiased;
+  }
+  #app{
+    display:flex;
+    align-items:flex-start;
+    padding:40px 30px 40px 90px;
+    gap:0;
+  }
+  #left{position:relative;}
+  #title{
+    font-size:26px;
+    font-weight:600;
+    color:#0f172a;
+    margin:0 0 18px 4px;
+  }
+  #board{
+    position:relative;
+    display:grid;
+    grid-template-columns:repeat(6,56px);
+    grid-template-rows:repeat(6,56px);
+    column-gap:26px;
+    row-gap:26px;
+  }
+  .cell{
+    width:56px;height:56px;
+    background:var(--cell);
+    border:2px solid var(--cell-border);
+    border-radius:12px;
+    display:flex;align-items:center;justify-content:center;
+    font-size:28px;font-weight:600;color:var(--digit);
+    cursor:pointer;
+    user-select:none;
+    position:relative;
+    z-index:1;
+  }
+  .cell.clue{
+    background:var(--clue-fill);
+    border-color:var(--clue-border);
+    cursor:default;
+  }
+  .cell.selected{
+    background:var(--sel-fill);
+    border-color:var(--sel-border);
+  }
+  /* inequality symbols positioned in the gaps */
+  .ineq{
+    position:absolute;
+    color:var(--ineq);
+    font-weight:700;
+    font-size:24px;
+    line-height:1;
+    z-index:2;
+    display:flex;align-items:center;justify-content:center;
+    pointer-events:none;
+  }
+  .ineq.h{width:26px;height:56px;}
+  .ineq.v{width:56px;height:26px;}
+
+  /* Right panel */
+  #panel{
+    margin-left:40px;
+    padding-left:40px;
+    border-left:1px solid #cbd5e1;
+    width:330px;
+    position:relative;
+    height:490px;
+  }
+  #restart{
+    position:absolute;
+    top:0;right:0;
+    background:var(--navy);
+    color:#fff;
+    border:none;
+    border-radius:10px;
+    padding:10px 20px;
+    font-size:15px;
+    cursor:pointer;
+    z-index:5;
+  }
+  .lbl{
+    font-size:12px;
+    letter-spacing:1px;
+    color:var(--label);
+    text-transform:uppercase;
+    margin-top:70px;
+    margin-bottom:6px;
+  }
+  #status{
+    font-size:28px;
+    font-weight:700;
+    color:#0f172a;
+    margin-bottom:10px;
+  }
+  #status.won{color:#15803d;}
+  #keypad{
+    display:grid;
+    grid-template-columns:repeat(4,48px);
+    gap:10px;
+    margin-top:4px;
+  }
+  .key{
+    width:48px;height:48px;
+    background:var(--navy);
+    color:#fff;
+    border:none;border-radius:10px;
+    font-size:20px;font-weight:600;
+    cursor:pointer;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .key.clear{background:var(--red);}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="left">
+    <h1 id="title">Game19-4</h1>
+    <div id="board"></div>
+  </div>
+  <div id="panel">
+    <button id="restart">Restart</button>
+    <div class="lbl">Status</div>
+    <div id="status">Playing</div>
+    <div class="lbl">Keypad</div>
+    <div id="keypad">
+      <button class="key" data-val="1">1</button>
+      <button class="key" data-val="2">2</button>
+      <button class="key" data-val="3">3</button>
+      <button class="key" data-val="4">4</button>
+      <button class="key" data-val="5">5</button>
+      <button class="key" data-val="6">6</button>
+      <button class="key clear" data-val="0">✕</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const N = 6;
+  // Observed given clues (0-based)
+  const clueList = [
+    {r:1,c:2,v:4},
+    {r:1,c:4,v:6},
+    {r:2,c:3,v:5},
+    {r:3,c:1,v:2},
+    {r:3,c:4,v:5},
+    {r:4,c:3,v:6},
+    {r:5,c:5,v:6}
+  ];
+  // Horizontal inequalities between (r,c) and (r,c+1): sign '<' means left<right, '>' means left>right
+  const hIneq = [
+    {r:0,c:1,sign:'<'}, // (0,1) < (0,2)
+    {r:0,c:3,sign:'<'}, // (0,3) < (0,4)
+    {r:2,c:0,sign:'<'}, // (2,0) < (2,1)
+    {r:3,c:4,sign:'>'}, // (3,4) > (3,5)
+    {r:4,c:4,sign:'<'}  // (4,4) < (4,5)
+  ];
+  // Vertical inequalities between (r,c) top and (r+1,c) bottom:
+  // '∨' (point down) => top>bottom ; '∧' (point up) => top<bottom
+  const vIneq = [
+    {r:0,c:1,sign:'∨'}, // top>bottom
+    {r:2,c:1,sign:'∨'},
+    {r:4,c:1,sign:'∧'}, // top<bottom
+    {r:0,c:2,sign:'∨'},
+    {r:0,c:3,sign:'∧'},
+    {r:3,c:3,sign:'∧'},
+    {r:2,c:5,sign:'∨'}
+  ];
+
+  // state
+  const grid = [];        // values 0=empty
+  const isClue = [];
+  for(let r=0;r<N;r++){grid.push(new Array(N).fill(0));isClue.push(new Array(N).fill(false));}
+  let selected = null;    // {r,c} or null
+  let won = false;
+
+  function applyClues(){
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){grid[r][c]=0;isClue[r][c]=false;}
+    clueList.forEach(cl=>{grid[cl.r][cl.c]=cl.v;isClue[cl.r][cl.c]=true;});
+  }
+
+  const board = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const cellEls = [];
+
+  function buildBoard(){
+    board.innerHTML='';
+    for(let r=0;r<N;r++){
+      cellEls.push([]);
+      for(let c=0;c<N;c++){
+        const d=document.createElement('div');
+        d.className='cell';
+        d.dataset.row=r;
+        d.dataset.col=c;
+        d.addEventListener('click',()=>onCellClick(r,c));
+        board.appendChild(d);
+        cellEls[r].push(d);
+      }
+    }
+    // inequality overlays (positioned absolutely over the board)
+    // cell pitch: cell 56 + gap 26 = 82; cell origin at (c*82, r*82)
+    const PITCH=82, CS=56, GAP=26;
+    hIneq.forEach(h=>{
+      const el=document.createElement('div');
+      el.className='ineq h';
+      el.textContent = h.sign; // '<' or '>'
+      const left = h.c*PITCH + CS; // right edge of left cell
+      const top = h.r*PITCH;
+      el.style.left=left+'px';
+      el.style.top=top+'px';
+      el.dataset.type='h';
+      el.dataset.r=h.r;el.dataset.c=h.c;el.dataset.sign=h.sign;
+      board.appendChild(el);
+    });
+    vIneq.forEach(v=>{
+      const el=document.createElement('div');
+      el.className='ineq v';
+      // render caret up/down; use ∧ / ∨
+      el.textContent = v.sign;
+      const left = v.c*PITCH;
+      const top = v.r*PITCH + CS;
+      el.style.left=left+'px';
+      el.style.top=top+'px';
+      el.dataset.type='v';
+      el.dataset.r=v.r;el.dataset.c=v.c;el.dataset.sign=v.sign;
+      board.appendChild(el);
+    });
+  }
+
+  function render(){
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const d=cellEls[r][c];
+      const v=grid[r][c];
+      d.textContent = v? String(v):'';
+      d.classList.toggle('clue',isClue[r][c]);
+      d.classList.toggle('selected', selected && selected.r===r && selected.c===c && !isClue[r][c]);
+    }
+    statusEl.textContent = won? 'Solved' : 'Playing';
+    statusEl.classList.toggle('won',won);
+    updateState();
+  }
+
+  function onCellClick(r,c){
+    if(won) { updateState(); return; }
+    if(isClue[r][c]){ return; } // clue cells cannot be selected
+    selected={r,c};
+    render();
+  }
+
+  function inputDigit(val){
+    if(won) return;
+    if(!selected) return;
+    const {r,c}=selected;
+    if(isClue[r][c]) return;
+    if(val===0){ grid[r][c]=0; }
+    else { grid[r][c]=val; }
+    checkWin();
+    render();
+  }
+
+  function rowsColsValid(){
+    for(let r=0;r<N;r++){
+      const seen=new Set();
+      for(let c=0;c<N;c++){
+        const v=grid[r][c];
+        if(v<1||v>6) return false;
+        if(seen.has(v)) return false;
+        seen.add(v);
+      }
+    }
+    for(let c=0;c<N;c++){
+      const seen=new Set();
+      for(let r=0;r<N;r++){
+        const v=grid[r][c];
+        if(seen.has(v)) return false;
+        seen.add(v);
+      }
+    }
+    return true;
+  }
+  function ineqValid(){
+    for(const h of hIneq){
+      const a=grid[h.r][h.c], b=grid[h.r][h.c+1];
+      if(a===0||b===0) return false;
+      if(h.sign==='<' && !(a<b)) return false;
+      if(h.sign==='>' && !(a>b)) return false;
+    }
+    for(const v of vIneq){
+      const a=grid[v.r][v.c], b=grid[v.r+1][v.c];
+      if(a===0||b===0) return false;
+      // ∨ : top>bottom ; ∧ : top<bottom
+      if(v.sign==='∨' && !(a>b)) return false;
+      if(v.sign==='∧' && !(a<b)) return false;
+    }
+    return true;
+  }
+  function isFull(){
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++) if(grid[r][c]===0) return false;
+    return true;
+  }
+  function checkWin(){
+    if(isFull() && rowsColsValid() && ineqValid()){ won=true; }
+  }
+
+  function restart(){
+    applyClues();
+    selected=null;
+    won=false;
+    render();
+  }
+
+  // keypad
+  document.querySelectorAll('.key').forEach(k=>{
+    k.addEventListener('click',()=>inputDigit(parseInt(k.dataset.val,10)));
+  });
+  document.getElementById('restart').addEventListener('click',restart);
+
+  // expose machine-readable state
+  function updateState(){
+    const cells=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      cells.push({row:r,col:c,value:grid[r][c]||null,clue:isClue[r][c]});
+    }
+    window.__GAME_STATE__ = {
+      rows:N, cols:N,
+      cells:cells,
+      grid: grid.map(row=>row.map(v=>v||null)),
+      clues: clueList.map(cl=>({row:cl.r,col:cl.c,value:cl.v})),
+      hIneq: hIneq.map(h=>({row:h.r,col:h.c,sign:h.sign})),
+      vIneq: vIneq.map(v=>({row:v.r,col:v.c,sign:v.sign})),
+      selected: selected? {row:selected.r,col:selected.c}:null,
+      status: won? 'solved':'playing',
+      won: won
+    };
+  }
+
+  // init
+  applyClues();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

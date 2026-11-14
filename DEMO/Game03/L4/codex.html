@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game3-4</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: #eef1f6;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1f2b3d;
+  }
+  #app { padding: 28px 40px; }
+  .topbar { display: flex; justify-content: space-between; align-items: flex-start; }
+  h1 { font-size: 30px; font-weight: 700; margin: 0 0 24px 0; color: #1f2b3d; }
+  #restart {
+    background: #1f2b3d; color: #fff; border: none; border-radius: 8px;
+    padding: 12px 26px; font-size: 16px; cursor: pointer;
+  }
+  #restart:hover { background: #27354b; }
+
+  .layout { display: flex; align-items: flex-start; gap: 40px; }
+
+  /* nonogram grid built with grid of divs */
+  #board {
+    display: grid;
+    /* header col + 12 cells ; header row + 12 cells */
+    grid-template-columns: 95px repeat(12, 47px);
+    grid-template-rows: 100px repeat(12, 47px);
+  }
+  .corner { background: transparent; }
+  .clue {
+    background: #2c405c; color: #9fb0c8;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; line-height: 1.15; font-weight: 600;
+    border: 1px solid #223449;
+    cursor: default;
+  }
+  .clue.col { flex-direction: column; }
+  .clue.row { flex-direction: row; gap: 8px; justify-content: flex-end; padding-right: 12px; }
+  .clue.correct { background: #b9f0c8; color: #2c405c; }
+  .clue.wrong { background: #f9c9c9; color: #7a1f1f; }
+  #board.checkmode .clue { cursor: pointer; }
+
+  .cell {
+    background: #f2f6fb; border: 1px solid #c6d2e2;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; user-select: none; font-weight: 700;
+  }
+  .cell.filled { background: #0f172a; border-color: #0f172a; }
+  .cell.empty  { background: #dbe3ef; border-color: #c6d2e2; color: #6b7a90; }
+  .cell.empty::after { content: "X"; font-size: 18px; }
+  .cell.prehint { background: #e4eaf3; border-color: #c6d2e2; }
+  .cell.error  { background: #e8503a; border-color: #d8442f; color: #fff; }
+  .cell.error::after { content: "!"; font-size: 20px; }
+  .board-over .cell { cursor: default; }
+
+  /* status panel */
+  .panel { min-width: 200px; border-left: 1px solid #d6dde8; padding-left: 22px; }
+  .panel .label { color: #8a95a5; font-size: 12px; letter-spacing: 1px; font-weight: 700; }
+  .panel .status { font-size: 26px; font-weight: 700; margin: 8px 0 18px; }
+  .panel .stat { font-size: 17px; margin: 8px 0; color: #3a4759; }
+  .actions { margin-top: 22px; display: flex; flex-direction: column; gap: 16px; }
+  .act {
+    background: #2c405c; color: #fff; border: 2px solid transparent;
+    border-radius: 8px; padding: 12px 0; font-size: 16px; cursor: pointer;
+    width: 172px;
+  }
+  .act.selected { border-color: #5aa0ff; }
+  .act.selected#act-fill { background: #17273c; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="topbar">
+    <h1>Game3-4</h1>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="layout">
+    <div id="board"></div>
+    <div class="panel">
+      <div class="label">STATUS</div>
+      <div class="status" id="status">Playing</div>
+      <div class="stat" id="errors">Errors: 0 / 8</div>
+      <div class="stat" id="checks">Checks: 3</div>
+      <div class="actions">
+        <button class="act selected" id="act-fill">Fill</button>
+        <button class="act" id="act-mark">Mark Empty</button>
+        <button class="act" id="act-check">Check Line</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const SIZE = 12;
+  const MAX_ERRORS = 8;
+  const INIT_CHECKS = 3;
+
+  // Unique solution (1 = filled, 0 = empty)
+  const SOL_STR = [
+    "...######...",
+    "..###..###..",
+    ".##..##..##.",
+    "##..####..##",
+    "#..##......#",
+    "#.####.###.#",
+    "#.####.###.#",
+    "#......##..#",
+    "##..####..##",
+    ".##..##..##.",
+    "..###..###..",
+    "...######..."
+  ];
+  const solution = SOL_STR.map(r => r.split('').map(ch => ch === '#' ? 1 : 0));
+
+  const colClues = [[6],[2,2],[2,2,2],[2,3,2],[2,4,1,2],[1,2,2,2,1],[1,2,2,1],[2,1,4,2],[2,3,2],[2,2,2],[2,2],[6]];
+  const rowClues = [[6],[3,3],[2,2,2],[2,4,2],[1,2,1],[1,4,3,1],[1,4,3,1],[1,2,1],[2,4,2],[2,2,2],[3,3],[6]];
+
+  // Pre-placed hints
+  const preFilled = [[0,3],[3,0],[5,5],[6,8],[11,8]];
+  const preEmpty  = [[1,0],[4,2],[7,5],[8,2],[10,11]];
+
+  // cell state: 0 empty, 1 filled(correct), 2 marked-empty(X), 3 error, 4 prehint-empty(no X)
+  let state, mode, errors, checks, status, checkRow, checkCol;
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const errorsEl = document.getElementById('errors');
+  const checksEl = document.getElementById('checks');
+  const cellEls = [];       // cellEls[r][c]
+  const rowClueEls = [];
+  const colClueEls = [];
+
+  function buildBoard(){
+    boardEl.innerHTML = '';
+    cellEls.length = 0; rowClueEls.length = 0; colClueEls.length = 0;
+
+    // corner
+    const corner = document.createElement('div');
+    corner.className = 'corner';
+    boardEl.appendChild(corner);
+
+    // column clue headers
+    for (let c = 0; c < SIZE; c++){
+      const el = document.createElement('div');
+      el.className = 'clue col';
+      el.dataset.col = c;
+      colClues[c].forEach(n => { const s = document.createElement('span'); s.textContent = n; el.appendChild(s); });
+      el.addEventListener('click', () => onClueClick('col', c));
+      colClueEls.push(el);
+      boardEl.appendChild(el);
+    }
+
+    for (let r = 0; r < SIZE; r++){
+      const rowClue = document.createElement('div');
+      rowClue.className = 'clue row';
+      rowClue.dataset.row = r;
+      rowClues[r].forEach(n => { const s = document.createElement('span'); s.textContent = n; rowClue.appendChild(s); });
+      rowClue.addEventListener('click', () => onClueClick('row', r));
+      rowClueEls.push(rowClue);
+      boardEl.appendChild(rowClue);
+
+      const rowCells = [];
+      for (let c = 0; c < SIZE; c++){
+        const el = document.createElement('div');
+        el.className = 'cell';
+        el.dataset.row = r; el.dataset.col = c;
+        el.addEventListener('click', () => onCellClick(r, c));
+        boardEl.appendChild(el);
+        rowCells.push(el);
+      }
+      cellEls.push(rowCells);
+    }
+  }
+
+  function reset(){
+    state = Array.from({length: SIZE}, () => Array(SIZE).fill(0));
+    preFilled.forEach(([r,c]) => state[r][c] = 1);
+    preEmpty.forEach(([r,c]) => state[r][c] = 4);
+    mode = 'fill';
+    errors = 0; checks = INIT_CHECKS; status = 'playing';
+    checkRow = Array(SIZE).fill(null); // null / 'correct' / 'wrong'
+    checkCol = Array(SIZE).fill(null);
+    render();
+  }
+
+  function isOver(){ return status === 'solved' || status === 'gameover'; }
+
+  function onCellClick(r, c){
+    if (isOver()) return;
+    const s = state[r][c];
+    if (mode === 'fill'){
+      if (s === 1 || s === 3 || s === 4) return; // filled / locked error / prehint locked
+      if (solution[r][c] === 1){ state[r][c] = 1; }
+      else { state[r][c] = 3; errors++; }
+    } else if (mode === 'mark'){
+      if (s === 1 || s === 3 || s === 4) return; // cannot mark filled/error/prehint
+      state[r][c] = (s === 2) ? 0 : 2;
+    } else {
+      return; // check mode: clicking cells does nothing
+    }
+    evaluate();
+    render();
+  }
+
+  function onClueClick(kind, idx){
+    if (isOver()) return;
+    if (mode !== 'check') return;
+    if (checks <= 0) return;
+    checks--;
+    let ok = true;
+    if (kind === 'row'){
+      for (let c = 0; c < SIZE; c++){
+        const filled = state[idx][c] === 1;
+        if (filled !== (solution[idx][c] === 1)) { ok = false; break; }
+      }
+      checkRow[idx] = ok ? 'correct' : 'wrong';
+    } else {
+      for (let r = 0; r < SIZE; r++){
+        const filled = state[r][idx] === 1;
+        if (filled !== (solution[r][idx] === 1)) { ok = false; break; }
+      }
+      checkCol[idx] = ok ? 'correct' : 'wrong';
+    }
+    if (!ok) errors++;
+    evaluate();
+    render();
+  }
+
+  function evaluate(){
+    if (errors >= MAX_ERRORS){ status = 'gameover'; return; }
+    // solved: every solution-filled cell is filled correctly
+    let solved = true;
+    for (let r = 0; r < SIZE && solved; r++){
+      for (let c = 0; c < SIZE; c++){
+        if (solution[r][c] === 1 && state[r][c] !== 1){ solved = false; break; }
+      }
+    }
+    if (solved) status = 'solved';
+  }
+
+  function setMode(m){
+    if (isOver()) { /* still allow mode toggle visual? original locks board; keep togglable */ }
+    mode = m;
+    render();
+  }
+
+  function render(){
+    // cells
+    for (let r = 0; r < SIZE; r++){
+      for (let c = 0; c < SIZE; c++){
+        const el = cellEls[r][c];
+        el.className = 'cell';
+        const s = state[r][c];
+        if (s === 1) el.classList.add('filled');
+        else if (s === 2) el.classList.add('empty');
+        else if (s === 3) el.classList.add('error');
+        else if (s === 4) el.classList.add('prehint');
+      }
+    }
+    // clue highlights
+    for (let r = 0; r < SIZE; r++){
+      rowClueEls[r].className = 'clue row' + (checkRow[r] ? (' ' + (checkRow[r] === 'correct' ? 'correct' : 'wrong')) : '');
+    }
+    for (let c = 0; c < SIZE; c++){
+      colClueEls[c].className = 'clue col' + (checkCol[c] ? (' ' + (checkCol[c] === 'correct' ? 'correct' : 'wrong')) : '');
+    }
+    // status text
+    statusEl.textContent = status === 'solved' ? 'Solved' : (status === 'gameover' ? 'Game Over' : 'Playing');
+    errorsEl.textContent = 'Errors: ' + errors + ' / ' + MAX_ERRORS;
+    checksEl.textContent = 'Checks: ' + checks;
+    // mode button selection
+    document.getElementById('act-fill').classList.toggle('selected', mode === 'fill');
+    document.getElementById('act-mark').classList.toggle('selected', mode === 'mark');
+    document.getElementById('act-check').classList.toggle('selected', mode === 'check');
+    boardEl.classList.toggle('checkmode', mode === 'check');
+    boardEl.classList.toggle('board-over', isOver());
+    updateGameState();
+  }
+
+  function updateGameState(){
+    const cells = [];
+    const filled = [], marked = [], errs = [];
+    for (let r = 0; r < SIZE; r++){
+      for (let c = 0; c < SIZE; c++){
+        const s = state[r][c];
+        cells.push({ row: r, col: c, state: (s===0?'empty':s===1?'filled':s===2?'marked':s===3?'error':'prehint') });
+        if (s === 1) filled.push({row:r,col:c});
+        else if (s === 2) marked.push({row:r,col:c});
+        else if (s === 3) errs.push({row:r,col:c});
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: SIZE, cols: SIZE,
+      mode: mode,
+      status: status,        // playing / solved / gameover
+      errors: errors, maxErrors: MAX_ERRORS,
+      checks: checks,
+      rowClues: rowClues, colClues: colClues,
+      cells: cells,
+      filled: filled, marked: marked, errors_cells: errs,
+      checkedRows: checkRow.map((v,i)=>({index:i,result:v})).filter(x=>x.result),
+      checkedCols: checkCol.map((v,i)=>({index:i,result:v})).filter(x=>x.result),
+      won: status === 'solved',
+      lost: status === 'gameover'
+    };
+  }
+
+  document.getElementById('act-fill').addEventListener('click', () => setMode('fill'));
+  document.getElementById('act-mark').addEventListener('click', () => setMode('mark'));
+  document.getElementById('act-check').addEventListener('click', () => setMode('check'));
+  document.getElementById('restart').addEventListener('click', reset);
+
+  buildBoard();
+  reset();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game7_3</title>
+<style>
+  html,body{margin:0;padding:0;background:#eef1f5;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;}
+  #app{display:flex;flex-direction:column;align-items:center;padding-top:16px;}
+  #title{color:#3b6fd6;font-weight:700;font-size:22px;margin:6px 0;}
+  #reset{background:#fff;border:1px solid #cfd6e2;border-radius:6px;padding:4px 12px;font-size:13px;cursor:pointer;color:#333;}
+  #reset:hover{background:#f4f6fa;}
+  #status{display:flex;gap:10px;margin:12px 0 14px;}
+  .pill{background:#fff;border:1px solid #d7dce6;border-radius:8px;padding:5px 12px;font-size:13px;color:#7a2b2b;}
+  #board{position:relative;background:#dfe3ec;border-radius:14px;box-shadow:0 2px 10px rgba(60,70,90,.12);}
+  .island{position:absolute;width:60px;height:60px;border-radius:50%;background:#fff;border:3px solid #222;
+          display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px;color:#222;
+          transform:translate(-50%,-50%);cursor:pointer;z-index:3;box-sizing:border-box;user-select:none;}
+  .island.relay{border:4px solid #7c4dda;}
+  .island.selected{border-color:#2f7de1 !important;box-shadow:0 0 0 2px rgba(47,125,225,.35);}
+  .island.satisfied{border-color:#2e9e5b !important;color:#2e9e5b;}
+  .bridge{position:absolute;background:#2b2f3a;z-index:1;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game7_3</div>
+  <button id="reset">重置</button>
+  <div id="status">
+    <div class="pill" id="pill-ops">操作：0</div>
+    <div class="pill" id="pill-ill">非法：0</div>
+    <div class="pill" id="pill-relay">继电器：0/2 | 双桥锁定</div>
+  </div>
+  <div id="board"></div>
+</div>
+<script>
+(function(){
+  var CELL=80, PAD=40, DIAM=60;
+  // islands: id,row,col,num,relay
+  var ISLANDS=[
+    {id:'A',row:0,col:0,num:4,relay:true},
+    {id:'B',row:0,col:4,num:4,relay:true},
+    {id:'C',row:3,col:0,num:6,relay:true},
+    {id:'D',row:3,col:4,num:7,relay:true},
+    {id:'E',row:3,col:6,num:3,relay:false},
+    {id:'F',row:5,col:1,num:2,relay:false},
+    {id:'G',row:5,col:4,num:6,relay:false},
+    {id:'H',row:5,col:6,num:4,relay:false},
+    {id:'I',row:6,col:0,num:2,relay:false}
+  ];
+  // relay pairs (unordered) by ids
+  var RELAY_PAIRS=[['A','B'],['C','D']];
+
+  var maxRow=0,maxCol=0;
+  ISLANDS.forEach(function(i){maxRow=Math.max(maxRow,i.row);maxCol=Math.max(maxCol,i.col);});
+  var BW=PAD*2+maxCol*CELL, BH=PAD*2+maxRow*CELL;
+
+  var board=document.getElementById('board');
+  board.style.width=BW+'px';
+  board.style.height=BH+'px';
+
+  var byId={};
+  ISLANDS.forEach(function(i){byId[i.id]=i;});
+
+  function px(i){return {x:PAD+i.col*CELL, y:PAD+i.row*CELL};}
+
+  // state
+  var bridges={};   // key "id1|id2"(sorted) -> count 0/1/2
+  var selected=null;
+  var ops=0, illegal=0;
+  var relaySet={};  // pairKey -> true (latched once double)
+  var relayCount=0;
+  var doubleOpen=false;
+  var locked=false;
+
+  function pairKey(a,b){return [a,b].sort().join('|');}
+  function isRelayPair(a,b){
+    var k=pairKey(a,b);
+    return RELAY_PAIRS.some(function(p){return pairKey(p[0],p[1])===k;});
+  }
+
+  // determine if two islands are orthogonally connectable with no island between
+  function alignment(a,b){
+    var ia=byId[a], ib=byId[b];
+    if(ia.row===ib.row && ia.col!==ib.col) return 'row';
+    if(ia.col===ib.col && ia.row!==ib.row) return 'col';
+    return null;
+  }
+  function islandBetween(a,b){
+    var ia=byId[a], ib=byId[b];
+    if(ia.row===ib.row){
+      var lo=Math.min(ia.col,ib.col), hi=Math.max(ia.col,ib.col);
+      return ISLANDS.some(function(x){return x.row===ia.row && x.col>lo && x.col<hi;});
+    }else{
+      var lo2=Math.min(ia.row,ib.row), hi2=Math.max(ia.row,ib.row);
+      return ISLANDS.some(function(x){return x.col===ia.col && x.row>lo2 && x.row<hi2;});
+    }
+  }
+
+  function degree(id){
+    var d=0;
+    for(var k in bridges){
+      var c=bridges[k]; if(!c) continue;
+      var parts=k.split('|');
+      if(parts[0]===id||parts[1]===id) d+=c;
+    }
+    return d;
+  }
+
+  function allSatisfied(){
+    return ISLANDS.every(function(i){return degree(i.id)===i.num;});
+  }
+  function connectedAll(){
+    // build adjacency from bridges with count>0
+    var adj={}; ISLANDS.forEach(function(i){adj[i.id]=[];});
+    for(var k in bridges){ if(bridges[k]>0){var p=k.split('|');adj[p[0]].push(p[1]);adj[p[1]].push(p[0]);}}
+    var seen={}, stack=[ISLANDS[0].id]; seen[ISLANDS[0].id]=true; var cnt=1;
+    while(stack.length){var cur=stack.pop();adj[cur].forEach(function(n){if(!seen[n]){seen[n]=true;cnt++;stack.push(n);}});}
+    return cnt===ISLANDS.length;
+  }
+
+  function tryToggle(a,b){
+    if(locked) return;
+    var align=alignment(a,b);
+    if(!align){ illegal++; return; }
+    if(islandBetween(a,b)){ illegal++; return; }
+    var k=pairKey(a,b);
+    var cur=bridges[k]||0;
+    var next=(cur+1)%3; // 0->1->2->0
+    if(next===2 && !doubleOpen && !isRelayPair(a,b)){
+      illegal++; return; // double locked for non-relay pairs
+    }
+    bridges[k]=next;
+    ops++;
+    // relay latch
+    if(next===2 && isRelayPair(a,b) && !relaySet[k]){
+      relaySet[k]=true; relayCount++;
+      if(relayCount>=2) doubleOpen=true;
+    }
+  }
+
+  var boardEl=board;
+  function onIslandClick(id){
+    if(locked) return;
+    if(selected===null){ selected=id; render(); return; }
+    if(selected===id){ selected=null; render(); return; }
+    tryToggle(selected,id);
+    selected=null;
+    checkWin();
+    render();
+  }
+
+  function checkWin(){
+    if(allSatisfied() && connectedAll()){ locked=true; selected=null; }
+  }
+
+  function render(){
+    // clear board
+    boardEl.innerHTML='';
+    // bridges
+    for(var k in bridges){
+      var c=bridges[k]; if(!c) continue;
+      var p=k.split('|'); var A=byId[p[0]], B=byId[p[1]];
+      var pa=px(A), pb=px(B);
+      var offsets=(c===1)?[0]:[-4,4];
+      var horizontal=(A.row===B.row);
+      offsets.forEach(function(off){
+        var d=document.createElement('div');
+        d.className='bridge';
+        if(horizontal){
+          var x1=Math.min(pa.x,pb.x)+DIAM/2, x2=Math.max(pa.x,pb.x)-DIAM/2;
+          d.style.left=x1+'px'; d.style.top=(pa.y+off-1)+'px';
+          d.style.width=(x2-x1)+'px'; d.style.height='2px';
+        }else{
+          var y1=Math.min(pa.y,pb.y)+DIAM/2, y2=Math.max(pa.y,pb.y)-DIAM/2;
+          d.style.top=y1+'px'; d.style.left=(pa.x+off-1)+'px';
+          d.style.height=(y2-y1)+'px'; d.style.width='2px';
+        }
+        boardEl.appendChild(d);
+      });
+    }
+    // islands
+    ISLANDS.forEach(function(i){
+      var p=px(i);
+      var el=document.createElement('div');
+      el.className='island'+(i.relay?' relay':'');
+      var deg=degree(i.id);
+      var sat=(deg===i.num);
+      if(sat) el.className+=' satisfied';
+      if(selected===i.id) el.className+=' selected';
+      el.style.left=p.x+'px'; el.style.top=p.y+'px';
+      el.textContent=i.num;
+      el.setAttribute('data-id',i.id);
+      el.setAttribute('data-row',i.row);
+      el.setAttribute('data-col',i.col);
+      el.setAttribute('data-num',i.num);
+      el.setAttribute('data-degree',deg);
+      el.setAttribute('data-relay',i.relay?'1':'0');
+      el.setAttribute('data-selected',selected===i.id?'1':'0');
+      el.setAttribute('data-satisfied',sat?'1':'0');
+      el.addEventListener('click',function(){onIslandClick(i.id);});
+      boardEl.appendChild(el);
+    });
+    // status
+    document.getElementById('pill-ops').textContent='操作：'+ops;
+    document.getElementById('pill-ill').textContent='非法：'+illegal;
+    document.getElementById('pill-relay').textContent='继电器：'+relayCount+'/2 | '+(doubleOpen?'双桥开放':'双桥锁定');
+    updateState();
+  }
+
+  function updateState(){
+    var bridgeList=[];
+    for(var k in bridges){ if(bridges[k]>0){var p=k.split('|');bridgeList.push({a:p[0],b:p[1],count:bridges[k]});}}
+    window.__GAME_STATE__={
+      rows:maxRow+1, cols:maxCol+1,
+      islands:ISLANDS.map(function(i){return {id:i.id,row:i.row,col:i.col,num:i.num,relay:i.relay,degree:degree(i.id),satisfied:degree(i.id)===i.num};}),
+      bridges:bridgeList,
+      selected:selected,
+      ops:ops, illegal:illegal,
+      relayCount:relayCount, doubleOpen:doubleOpen,
+      locked:locked, won:locked
+    };
+  }
+
+  function reset(){
+    bridges={}; selected=null; ops=0; illegal=0; relaySet={}; relayCount=0; doubleOpen=false; locked=false;
+    render();
+  }
+  document.getElementById('reset').addEventListener('click',reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

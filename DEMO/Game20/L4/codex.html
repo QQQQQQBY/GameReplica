@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game20-4</title>
+<style>
+  :root{
+    --page:#eef2f6; --cell:#f4f7fb; --given:#d7dfe9; --line:#647493;
+    --ink:#1f2937; --slate:#64748b; --panel-title:#94a3b8;
+    --btn:#334e68; --btn-hover:#3d5a7f; --restart:#243b53; --restart-hover:#2c4763;
+    --sel:#2563eb; --red-bg:#fde2e2; --red-ink:#b42318; --amber-bg:#fbe2b8;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{background:var(--page);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);}
+  .wrap{max-width:1120px;margin:0 auto;padding:120px 40px 40px;position:relative;}
+  .header{display:flex;justify-content:space-between;align-items:flex-start;}
+  .title{font-size:34px;font-weight:600;margin:0;color:var(--ink);}
+  .restart{background:var(--restart);color:#fff;border:none;border-radius:8px;padding:14px 20px;font-size:16px;cursor:pointer;font-weight:500;}
+  .restart:hover{background:var(--restart-hover);}
+  .layout{display:flex;gap:80px;margin-top:60px;align-items:flex-start;}
+
+  /* board */
+  .board-area{position:relative;}
+  .board-grid{display:grid;grid-template-columns:auto max-content auto;grid-template-rows:auto max-content auto;align-items:center;justify-items:center;}
+  .clue{color:var(--slate);font-size:18px;font-weight:600;width:24px;text-align:center;}
+  .clue.left{grid-column:1;padding-right:16px;justify-self:end;}
+  .clue.right{grid-column:3;padding-left:16px;justify-self:start;}
+  .clue.top{grid-row:1;}
+  .clue.bottom{grid-row:3;}
+  #grid{grid-column:2;grid-row:2;display:grid;grid-template-columns:repeat(6,56px);grid-template-rows:repeat(6,56px);border:2px solid var(--line);}
+  .cell{position:relative;width:56px;height:56px;border:1px solid var(--line);background:var(--cell);display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:24px;color:var(--ink);user-select:none;}
+  .cell.given{background:var(--given);font-weight:700;cursor:default;}
+  .cell.selected{outline:2px solid var(--sel);outline-offset:-2px;z-index:2;}
+  .cell.wrong{background:var(--red-bg);color:var(--red-ink);}
+  .cell.conflict{background:var(--amber-bg);}
+  .cell .notes{position:absolute;top:3px;left:5px;right:3px;font-size:10px;color:var(--slate);line-height:1.1;letter-spacing:2px;font-weight:400;text-align:left;}
+  .cell .val{font-weight:500;}
+
+  /* panel */
+  .panel{width:220px;border-left:1px solid #cbd5e1;padding-left:24px;}
+  .sec-title{font-size:12px;letter-spacing:1px;color:var(--panel-title);font-weight:700;margin-top:22px;}
+  .sec-title:first-child{margin-top:0;}
+  #status{font-size:26px;font-weight:700;color:#4b5563;margin-top:6px;}
+  #status.solved{color:var(--ink);}
+  #well{font-size:14px;color:var(--slate);margin-top:2px;display:none;}
+  .notes-btn{background:var(--btn);color:#fff;border:none;border-radius:8px;padding:12px 20px;font-size:16px;cursor:pointer;margin-top:8px;}
+  .notes-btn:hover{background:var(--btn-hover);}
+  .notes-btn.active{background:var(--sel);outline:2px solid var(--sel);outline-offset:2px;}
+  .keys{display:grid;grid-template-columns:repeat(3,56px);gap:12px;margin-top:8px;}
+  .key{background:var(--btn);color:#fff;border:none;border-radius:8px;height:52px;font-size:20px;cursor:pointer;font-weight:600;}
+  .key:hover{background:var(--btn-hover);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <h1 class="title">Game20-4</h1>
+    <button class="restart" id="restart">Restart</button>
+  </div>
+  <div class="layout">
+    <div class="board-area">
+      <div class="board-grid" id="boardGrid"></div>
+    </div>
+    <div class="panel">
+      <div class="sec-title">STATUS</div>
+      <div id="status">Playing</div>
+      <div id="well">Well done!</div>
+      <div class="sec-title">MODE</div>
+      <button class="notes-btn" id="notesBtn">Notes</button>
+      <div class="sec-title">KEYBOARD</div>
+      <div class="keys" id="keys"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const N=6;
+  // Solution (row-major), 0-based. Observed from the original via probing.
+  const SOLUTION=[
+    [3,4,5,1,6,2],
+    [5,6,4,3,2,1],
+    [2,5,3,6,1,4],
+    [1,2,6,5,4,3],
+    [4,3,1,2,5,6],
+    [6,1,2,4,3,5],
+  ];
+  // Given (fixed) cells: "r,c" -> value
+  const GIVEN={ "0,3":1, "1,3":3, "1,5":1, "3,0":1, "5,4":3 };
+  // Edge clues (skyscraper visibility). Missing entries = no clue shown.
+  const CLUES={
+    left:{0:4,1:2,2:3,4:3},
+    right:{0:2,1:5,2:2,3:4},
+    top:{},
+    bottom:{2:2},
+  };
+
+  let state;
+  function initState(){
+    const cells=[];
+    for(let r=0;r<N;r++){for(let c=0;c<N;c++){
+      const key=r+","+c;
+      const given=GIVEN.hasOwnProperty(key);
+      cells.push({row:r,col:c,given:given,value:given?GIVEN[key]:0,notes:[]});
+    }}
+    state={rows:N,cols:N,cells:cells,selected:null,notesMode:false,solved:false};
+  }
+
+  const boardGrid=document.getElementById('boardGrid');
+  const statusEl=document.getElementById('status');
+  const wellEl=document.getElementById('well');
+  const notesBtn=document.getElementById('notesBtn');
+  const keysEl=document.getElementById('keys');
+  let gridEl, cellEls=[];
+
+  function cellAt(r,c){return state.cells[r*N+c];}
+
+  function buildBoard(){
+    boardGrid.innerHTML='';
+    // top clue row
+    boardGrid.appendChild(mk('div','')); // corner
+    const topGrid=document.createElement('div');
+    topGrid.style.display='grid';topGrid.style.gridTemplateColumns='repeat(6,56px)';topGrid.style.gridColumn='2';topGrid.style.gridRow='1';
+    for(let c=0;c<N;c++){const d=document.createElement('div');d.className='clue top';d.textContent=(c in CLUES.top)?CLUES.top[c]:'';topGrid.appendChild(d);}
+    boardGrid.appendChild(topGrid);
+    boardGrid.appendChild(mk('div',''));
+    // left clues
+    const leftCol=document.createElement('div');
+    leftCol.style.display='grid';leftCol.style.gridTemplateRows='repeat(6,56px)';leftCol.style.gridColumn='1';leftCol.style.gridRow='2';leftCol.style.alignItems='center';
+    for(let r=0;r<N;r++){const d=document.createElement('div');d.className='clue left';d.textContent=(r in CLUES.left)?CLUES.left[r]:'';leftCol.appendChild(d);}
+    boardGrid.appendChild(leftCol);
+    // grid
+    gridEl=document.createElement('div');gridEl.id='grid';
+    cellEls=[];
+    for(let r=0;r<N;r++){for(let c=0;c<N;c++){
+      const el=document.createElement('div');
+      el.className='cell';
+      el.dataset.row=r;el.dataset.col=c;
+      el.addEventListener('click',()=>onCellClick(r,c));
+      gridEl.appendChild(el);
+      cellEls.push(el);
+    }}
+    boardGrid.appendChild(gridEl);
+    // right clues
+    const rightCol=document.createElement('div');
+    rightCol.style.display='grid';rightCol.style.gridTemplateRows='repeat(6,56px)';rightCol.style.gridColumn='3';rightCol.style.gridRow='2';rightCol.style.alignItems='center';
+    for(let r=0;r<N;r++){const d=document.createElement('div');d.className='clue right';d.textContent=(r in CLUES.right)?CLUES.right[r]:'';rightCol.appendChild(d);}
+    boardGrid.appendChild(rightCol);
+    // bottom clues
+    boardGrid.appendChild(mk('div',''));
+    const botGrid=document.createElement('div');
+    botGrid.style.display='grid';botGrid.style.gridTemplateColumns='repeat(6,56px)';botGrid.style.gridColumn='2';botGrid.style.gridRow='3';
+    for(let c=0;c<N;c++){const d=document.createElement('div');d.className='clue bottom';d.textContent=(c in CLUES.bottom)?CLUES.bottom[c]:'';botGrid.appendChild(d);}
+    boardGrid.appendChild(botGrid);
+    boardGrid.appendChild(mk('div',''));
+  }
+  function mk(tag,txt){const e=document.createElement(tag);e.textContent=txt;return e;}
+
+  function buildKeys(){
+    keysEl.innerHTML='';
+    for(let v=1;v<=6;v++){
+      const b=document.createElement('button');b.className='key';b.textContent=v;b.dataset.key=v;
+      b.addEventListener('click',()=>onNumber(v));
+      keysEl.appendChild(b);
+    }
+    const clr=document.createElement('button');clr.className='key';clr.textContent='\u2715';clr.dataset.key='clear';
+    clr.addEventListener('click',onClear);
+    keysEl.appendChild(clr);
+  }
+
+  function onCellClick(r,c){
+    if(state.solved) return;
+    const cell=cellAt(r,c);
+    if(cell.given) return;
+    state.selected={row:r,col:c};
+    render();
+  }
+
+  function onNumber(v){
+    if(state.solved) return;
+    if(!state.selected) return;
+    const cell=cellAt(state.selected.row,state.selected.col);
+    if(cell.given) return;
+    if(state.notesMode){
+      const i=cell.notes.indexOf(v);
+      if(i>=0) cell.notes.splice(i,1); else {cell.notes.push(v);cell.notes.sort();}
+      // entering a note does not set a value
+    } else {
+      cell.value=v;
+      cell.notes=[];
+    }
+    checkSolved();
+    render();
+  }
+
+  function onClear(){
+    if(state.solved) return;
+    if(!state.selected) return;
+    const cell=cellAt(state.selected.row,state.selected.col);
+    if(cell.given) return;
+    cell.value=0;cell.notes=[];
+    render();
+  }
+
+  notesBtn.addEventListener('click',()=>{
+    if(state.solved) return;
+    state.notesMode=!state.notesMode;
+    render();
+  });
+
+  document.getElementById('restart').addEventListener('click',()=>{
+    initState();render();
+  });
+
+  function isWrong(cell){
+    return cell.value!==0 && !cell.given && cell.value!==SOLUTION[cell.row][cell.col];
+  }
+  function hasConflict(cell){
+    // another cell in same row/col with same value
+    if(cell.value===0) return false;
+    for(let c=0;c<N;c++){if(c!==cell.col && cellAt(cell.row,c).value===cell.value) return true;}
+    for(let r=0;r<N;r++){if(r!==cell.row && cellAt(r,cell.col).value===cell.value) return true;}
+    return false;
+  }
+
+  function checkSolved(){
+    for(let r=0;r<N;r++){for(let c=0;c<N;c++){
+      if(cellAt(r,c).value!==SOLUTION[r][c]) {state.solved=false;return;}
+    }}
+    state.solved=true;
+    state.selected=null;
+  }
+
+  function render(){
+    for(let r=0;r<N;r++){for(let c=0;c<N;c++){
+      const cell=cellAt(r,c);
+      const el=cellEls[r*N+c];
+      el.className='cell';
+      el.innerHTML='';
+      if(cell.given){
+        el.classList.add('given');
+        el.textContent=cell.value;
+      } else if(cell.value!==0){
+        const span=document.createElement('span');span.className='val';span.textContent=cell.value;
+        el.appendChild(span);
+        if(isWrong(cell)) el.classList.add('wrong');
+      } else if(cell.notes.length){
+        const nd=document.createElement('div');nd.className='notes';nd.textContent=cell.notes.join(' ');
+        el.appendChild(nd);
+      }
+      // dataset for machine-readability
+      el.dataset.row=r;el.dataset.col=c;
+      el.dataset.value=cell.value;
+      el.dataset.given=cell.given?'1':'0';
+      el.dataset.wrong=isWrong(cell)?'1':'0';
+    }}
+    // conflict highlight: any cell sharing a value with another in row/col -> amber,
+    // but a wrong (red) cell keeps red. Given/correct cell that clashes with a wrong entry -> amber.
+    for(let r=0;r<N;r++){for(let c=0;c<N;c++){
+      const cell=cellAt(r,c);const el=cellEls[r*N+c];
+      if(cell.value!==0 && hasConflict(cell) && !isWrong(cell) && !cell.given){
+        el.classList.add('conflict');
+      }
+      if(cell.value!==0 && hasConflict(cell) && cell.given){
+        el.classList.add('conflict');
+      }
+      el.dataset.conflict=(cell.value!==0 && hasConflict(cell))?'1':'0';
+    }}
+    // selection
+    if(state.selected){
+      const el=cellEls[state.selected.row*N+state.selected.col];
+      el.classList.add('selected');
+    }
+    // notes button
+    notesBtn.classList.toggle('active',state.notesMode);
+    // status
+    if(state.solved){
+      statusEl.textContent='Solved';statusEl.classList.add('solved');wellEl.style.display='block';
+    } else {
+      statusEl.textContent='Playing';statusEl.classList.remove('solved');wellEl.style.display='none';
+    }
+    updateGameState();
+  }
+
+  function updateGameState(){
+    const cells=state.cells.map(c=>({
+      row:c.row,col:c.col,value:c.value,given:c.given,
+      notes:c.notes.slice(),
+      wrong:isWrong(c),
+      conflict:c.value!==0 && hasConflict(c),
+    }));
+    const grid=[];
+    for(let r=0;r<N;r++){const row=[];for(let c=0;c<N;c++)row.push(cellAt(r,c).value);grid.push(row);}
+    window.__GAME_STATE__={
+      rows:N,cols:N,
+      grid:grid,
+      cells:cells,
+      given:Object.assign({},GIVEN),
+      clues:CLUES,
+      selected:state.selected?{row:state.selected.row,col:state.selected.col}:null,
+      notesMode:state.notesMode,
+      status:state.solved?'Solved':'Playing',
+      solved:state.solved,
+    };
+  }
+
+  initState();
+  buildBoard();
+  buildKeys();
+  render();
+})();
+</script>
+</body>
+</html>

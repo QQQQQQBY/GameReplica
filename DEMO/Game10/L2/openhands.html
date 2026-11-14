@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_2</title>
+<style>
+  html,body{margin:0;padding:0;background:#f5f5f5;font-family:Arial,Helvetica,sans-serif;}
+  #wrap{display:flex;flex-direction:column;align-items:center;padding-top:24px;}
+  #title{font-size:24px;font-weight:bold;color:#222;margin:0 0 16px 0;}
+  #card{background:#fff;border-radius:14px;box-shadow:0 1px 6px rgba(0,0,0,0.12);padding:20px;}
+  #board{position:relative;}
+  .dot{position:absolute;width:5px;height:5px;background:#555;border-radius:50%;
+       transform:translate(-50%,-50%);}
+  .num{position:absolute;font-size:17px;font-weight:bold;color:#111;
+       transform:translate(-50%,-50%);user-select:none;}
+  .edge{position:absolute;background:transparent;cursor:pointer;}
+  .edge .line{position:absolute;background:transparent;}
+  .edge.h .line{left:0;right:0;top:50%;height:4px;transform:translateY(-50%);border-radius:2px;}
+  .edge.v .line{top:0;bottom:0;left:50%;width:4px;transform:translateX(-50%);border-radius:2px;}
+  .edge.on .line{background:#111;}
+  .edge.given.on .line{background:#1a73e8;}
+  #status{margin:18px 0 14px 0;font-size:16px;color:#666;}
+  #status.won{color:#1a9c46;font-weight:bold;}
+  #reset{font-size:14px;color:#333;background:#fafafa;border:1px solid #bbb;
+         border-radius:5px;padding:6px 16px;cursor:pointer;}
+  #reset:hover{background:#f0f0f0;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="title">Game10_2</div>
+  <div id="card">
+    <div id="board"></div>
+  </div>
+  <div id="status">Playing</div>
+  <button id="reset">重置</button>
+</div>
+<script>
+(function(){
+  const ROWS=6, COLS=6;
+  const STEP=46;          // 相邻点间距 px
+  const PAD=24;           // 棋盘内边距(点到棋盘容器边)
+  const HIT=18;           // 边点击带的垂直厚度(约 ±9px)
+  const DOT_R=2.5;
+
+  // 数字线索 (null=空)
+  const NUMBERS=[
+    [0,1,2,null,1,null],
+    [1,2,1,null,1,0],
+    [3,null,0,null,1,null],
+    [null,1,0,1,2,null],
+    [1,2,null,0,null,2],
+    [0,1,2,2,null,null]
+  ];
+  // 给定蓝色边: {type:'H'|'V', r, c}
+  //  H(r,c): 点(r,c)-(r,c+1) 之间的水平边
+  //  V(r,c): 点(r,c)-(r+1,c) 之间的竖直边
+  const GIVEN=[
+    {type:'V',r:0,c:2},
+    {type:'H',r:3,c:0},
+    {type:'V',r:4,c:1}
+  ];
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const resetBtn=document.getElementById('reset');
+
+  const W=(COLS)*STEP+2*PAD;
+  const H=(ROWS)*STEP+2*PAD;
+  board.style.width=W+'px';
+  board.style.height=H+'px';
+
+  const dx=c=>PAD+c*STEP;   // 点 col -> x
+  const dy=r=>PAD+r*STEP;   // 点 row -> y
+
+  // 边状态存储
+  const Hstate={}, Vstate={};   // key "r,c" -> bool (用户已画)
+  const givenSet=new Set(GIVEN.map(e=>e.type+e.r+','+e.c));
+  const edgeEls={};             // key -> element
+
+  function keyOf(e){return e.type+e.r+','+e.c;}
+  function isGiven(type,r,c){return givenSet.has(type+r+','+c);}
+
+  function buildDots(){
+    for(let r=0;r<=ROWS;r++){
+      for(let c=0;c<=COLS;c++){
+        const d=document.createElement('div');
+        d.className='dot';
+        d.style.left=dx(c)+'px';
+        d.style.top=dy(r)+'px';
+        board.appendChild(d);
+      }
+    }
+  }
+  function buildNumbers(){
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const n=NUMBERS[r][c];
+        if(n===null) continue;
+        const el=document.createElement('div');
+        el.className='num';
+        el.textContent=n;
+        el.style.left=(dx(c)+STEP/2)+'px';
+        el.style.top=(dy(r)+STEP/2)+'px';
+        board.appendChild(el);
+      }
+    }
+  }
+  function makeEdge(type,r,c){
+    const el=document.createElement('div');
+    el.className='edge '+(type==='H'?'h':'v');
+    if(isGiven(type,r,c)) el.classList.add('given','on');
+    let x,y,w,h;
+    if(type==='H'){
+      // between dot(r,c) and dot(r,c+1)
+      x=dx(c); y=dy(r)-HIT/2; w=STEP; h=HIT;
+    }else{
+      x=dx(c)-HIT/2; y=dy(r); w=HIT; h=STEP;
+    }
+    el.style.left=x+'px';
+    el.style.top=y+'px';
+    el.style.width=w+'px';
+    el.style.height=h+'px';
+    el.dataset.type=type; el.dataset.r=r; el.dataset.c=c;
+    const line=document.createElement('div');
+    line.className='line';
+    el.appendChild(line);
+    if(!isGiven(type,r,c)){
+      el.addEventListener('click',()=>toggleEdge(type,r,c));
+    }
+    board.appendChild(el);
+    edgeEls[type+r+','+c]=el;
+  }
+  function buildEdges(){
+    for(let r=0;r<=ROWS;r++)
+      for(let c=0;c<COLS;c++) makeEdge('H',r,c);
+    for(let r=0;r<ROWS;r++)
+      for(let c=0;c<=COLS;c++) makeEdge('V',r,c);
+  }
+
+  function toggleEdge(type,r,c){
+    if(isGiven(type,r,c)) return;         // 给定边不可改
+    const st=(type==='H')?Hstate:Vstate;
+    const k=r+','+c;
+    st[k]=!st[k];
+    const el=edgeEls[type+r+','+c];
+    if(st[k]) el.classList.add('on'); else el.classList.remove('on');
+    updateState();
+  }
+
+  function edgeOn(type,r,c){
+    if(isGiven(type,r,c)) return true;
+    const st=(type==='H')?Hstate:Vstate;
+    return !!st[r+','+c];
+  }
+
+  // 判胜: 单一闭合回路 + 数字约束满足
+  function checkWin(){
+    // 1) 数字约束
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const n=NUMBERS[r][c];
+        if(n===null) continue;
+        let cnt=0;
+        if(edgeOn('H',r,c)) cnt++;
+        if(edgeOn('H',r+1,c)) cnt++;
+        if(edgeOn('V',r,c)) cnt++;
+        if(edgeOn('V',r,c+1)) cnt++;
+        if(cnt!==n) return false;
+      }
+    }
+    // 2) 收集边, 建立点的度
+    const adj={};
+    let edgeCount=0;
+    function addEdge(a,b){
+      (adj[a]=adj[a]||[]).push(b);
+      (adj[b]=adj[b]||[]).push(a);
+      edgeCount++;
+    }
+    for(let r=0;r<=ROWS;r++)
+      for(let c=0;c<COLS;c++)
+        if(edgeOn('H',r,c)) addEdge(r+'_'+c, r+'_'+(c+1));
+    for(let r=0;r<ROWS;r++)
+      for(let c=0;c<=COLS;c++)
+        if(edgeOn('V',r,c)) addEdge(r+'_'+c, (r+1)+'_'+c);
+    const nodes=Object.keys(adj);
+    if(nodes.length===0) return false;
+    // 每个用到的点度必须为 2
+    for(const k of nodes){ if(adj[k].length!==2) return false; }
+    // 单一环: 从任一点遍历应覆盖所有点
+    const start=nodes[0];
+    let prev=null, cur=start, steps=0;
+    const seen=new Set();
+    do{
+      seen.add(cur);
+      const nb=adj[cur];
+      let nxt=(nb[0]!==prev)?nb[0]:nb[1];
+      if(nxt===undefined) return false;
+      prev=cur; cur=nxt; steps++;
+      if(steps>edgeCount+2) return false;
+    }while(cur!==start);
+    return seen.size===nodes.length && steps===edgeCount;
+  }
+
+  function updateState(){
+    const won=checkWin();
+    if(won){ statusEl.textContent='完成! 🎉'; statusEl.classList.add('won'); }
+    else{ statusEl.textContent='Playing'; statusEl.classList.remove('won'); }
+
+    // 暴露机器可读状态
+    const hEdges=[], vEdges=[];
+    for(let r=0;r<=ROWS;r++)
+      for(let c=0;c<COLS;c++)
+        if(edgeOn('H',r,c)) hEdges.push({r,c,given:isGiven('H',r,c)});
+    for(let r=0;r<ROWS;r++)
+      for(let c=0;c<=COLS;c++)
+        if(edgeOn('V',r,c)) vEdges.push({r,c,given:isGiven('V',r,c)});
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      numbers:NUMBERS,
+      given:GIVEN.map(e=>({type:e.type,r:e.r,c:e.c})),
+      hEdges:hEdges,      // 已画水平边(含给定)
+      vEdges:vEdges,      // 已画竖直边(含给定)
+      status: won?'won':'playing',
+      won: won
+    };
+  }
+
+  function reset(){
+    for(const k in Hstate) delete Hstate[k];
+    for(const k in Vstate) delete Vstate[k];
+    for(const key in edgeEls){
+      const el=edgeEls[key];
+      if(el.classList.contains('given')) continue;
+      el.classList.remove('on');
+    }
+    updateState();
+  }
+
+  resetBtn.addEventListener('click',reset);
+
+  buildEdges();   // 边在下层(点/数字覆盖其上以美观),但点击区仍工作
+  buildDots();
+  buildNumbers();
+  updateState();
+})();
+</script>
+</body>
+</html>

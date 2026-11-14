@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game20-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef2f6;
+    font-family: "Segoe UI", Helvetica, Arial, sans-serif;
+    color: #2b3a4b;
+  }
+  #app {
+    display: flex;
+    align-items: flex-start;
+    padding: 150px 0 0 210px;
+    gap: 320px;
+  }
+  .left { }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 350px;
+    margin-bottom: 30px;
+  }
+  h1 { font-size: 30px; font-weight: 500; margin: 0; color: #2b3a4b; }
+
+  /* board layout: uses a grid with clue rows/cols around 5x5 */
+  .board {
+    display: grid;
+    grid-template-columns: 40px repeat(5, 62px) 40px;
+    grid-template-rows: 30px repeat(5, 62px) 30px;
+  }
+  .clue {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #8896a6;
+    font-size: 17px;
+    font-weight: 500;
+  }
+  .cell {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    position: relative;
+    border: 1px solid #b9c4d2;
+    background: #f4f7fb;
+    cursor: pointer;
+    user-select: none;
+  }
+  .cell .val {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 26px;
+    color: #2b3a4b;
+  }
+  .cell.given {
+    background: #d7dfe9;
+    cursor: default;
+  }
+  .cell.given .val { font-weight: 700; }
+  .cell.conflict { background: #fbe2b8; }
+  .cell.selected {
+    border: 3px solid #2f6df6;
+    z-index: 2;
+  }
+  .cell .notes {
+    position: absolute;
+    top: 3px; left: 0; right: 0;
+    display: flex;
+    justify-content: center;
+    gap: 4px;
+    font-size: 11px;
+    color: #8896a6;
+    pointer-events: none;
+  }
+
+  /* right panel */
+  .panel { width: 220px; }
+  .label { font-size: 12px; letter-spacing: 1px; color: #8896a6; margin-bottom: 8px; }
+  .status-text { font-size: 26px; font-weight: 600; margin: 0 0 4px 0; }
+  .status-sub { font-size: 13px; color: #8896a6; }
+  .section { margin-top: 28px; }
+
+  button.dark {
+    background: #2b3a4b;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    font-size: 15px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .restart-btn { padding: 12px 18px; }
+  .notes-btn { padding: 10px 20px; }
+  .notes-btn.active {
+    outline: 3px solid #6ea0ff;
+    box-shadow: 0 0 0 2px #2f6df6 inset;
+  }
+  .keypad {
+    display: grid;
+    grid-template-columns: repeat(3, 56px);
+    grid-template-rows: repeat(2, 56px);
+    gap: 12px;
+    margin-top: 8px;
+  }
+  .keypad button {
+    width: 56px; height: 56px;
+    font-size: 20px;
+    display: flex; align-items: center; justify-content: center;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="left">
+    <div class="topbar">
+      <h1>Game20-3</h1>
+      <button class="dark restart-btn" id="restartBtn">Restart</button>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+
+  <div class="panel">
+    <div class="label">STATUS</div>
+    <div class="status-text" id="statusText">Playing</div>
+    <div class="status-sub" id="statusSub"></div>
+
+    <div class="section">
+      <div class="label">MODE</div>
+      <button class="dark notes-btn" id="notesBtn">Notes</button>
+    </div>
+
+    <div class="section">
+      <div class="label">KEYBOARD</div>
+      <div class="keypad" id="keypad">
+        <button class="dark" data-k="1">1</button>
+        <button class="dark" data-k="2">2</button>
+        <button class="dark" data-k="3">3</button>
+        <button class="dark" data-k="4">4</button>
+        <button class="dark" data-k="5">5</button>
+        <button class="dark" data-k="x">&#10005;</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const N = 5;
+  const clues = {
+    top:    [5, 2, 1, 3, 2],
+    bottom: [1, 2, 2, 2, 4],
+    left:   [3, 4, 2, 2, 1],
+    right:  [3, 1, 2, 2, 4]
+  };
+  // givens: "r,c" -> value
+  const givens = { "2,3": 1, "3,1": 2, "4,1": 3, "4,2": 4 };
+  // known unique solution (used only for win detection consistency)
+  const solution = [
+    [1, 4, 5, 3, 2],
+    [2, 1, 3, 4, 5],
+    [3, 5, 2, 1, 4],
+    [4, 2, 1, 5, 3],
+    [5, 3, 4, 2, 1]
+  ];
+
+  const state = {
+    rows: N,
+    cols: N,
+    clues: clues,
+    values: [],   // 0 = empty
+    given: [],    // boolean
+    notes: [],    // array of sorted number arrays
+    selected: null, // {row, col} or null
+    notesMode: false,
+    conflicts: [], // boolean grid
+    solved: false
+  };
+
+  function initState() {
+    state.values = [];
+    state.given = [];
+    state.notes = [];
+    state.conflicts = [];
+    for (let r = 0; r < N; r++) {
+      const vrow = [], grow = [], nrow = [], crow = [];
+      for (let c = 0; c < N; c++) {
+        const key = r + "," + c;
+        const isGiven = Object.prototype.hasOwnProperty.call(givens, key);
+        grow.push(isGiven);
+        vrow.push(isGiven ? givens[key] : 0);
+        nrow.push([]);
+        crow.push(false);
+      }
+      state.values.push(vrow);
+      state.given.push(grow);
+      state.notes.push(nrow);
+      state.conflicts.push(crow);
+    }
+    state.selected = null;
+    state.notesMode = false;
+    state.solved = false;
+    computeConflicts();
+  }
+
+  function computeConflicts() {
+    for (let r = 0; r < N; r++)
+      for (let c = 0; c < N; c++)
+        state.conflicts[r][c] = false;
+    // rows
+    for (let r = 0; r < N; r++) {
+      const seen = {};
+      for (let c = 0; c < N; c++) {
+        const v = state.values[r][c];
+        if (v) (seen[v] = seen[v] || []).push(c);
+      }
+      for (const v in seen) if (seen[v].length > 1)
+        seen[v].forEach(c => state.conflicts[r][c] = true);
+    }
+    // cols
+    for (let c = 0; c < N; c++) {
+      const seen = {};
+      for (let r = 0; r < N; r++) {
+        const v = state.values[r][c];
+        if (v) (seen[v] = seen[v] || []).push(r);
+      }
+      for (const v in seen) if (seen[v].length > 1)
+        seen[v].forEach(r => state.conflicts[r][c] = true);
+    }
+  }
+
+  function visible(arr) {
+    let m = 0, count = 0;
+    for (const v of arr) { if (v > m) { m = v; count++; } }
+    return count;
+  }
+
+  function isSolved() {
+    // all filled 1..5
+    for (let r = 0; r < N; r++)
+      for (let c = 0; c < N; c++)
+        if (!state.values[r][c]) return false;
+    // rows unique
+    for (let r = 0; r < N; r++) {
+      const s = new Set(state.values[r]);
+      if (s.size !== N) return false;
+    }
+    // cols unique + visibility
+    for (let c = 0; c < N; c++) {
+      const col = [];
+      for (let r = 0; r < N; r++) col.push(state.values[r][c]);
+      if (new Set(col).size !== N) return false;
+      if (visible(col) !== clues.top[c]) return false;
+      if (visible(col.slice().reverse()) !== clues.bottom[c]) return false;
+    }
+    // row visibility
+    for (let r = 0; r < N; r++) {
+      const row = state.values[r];
+      if (visible(row) !== clues.left[r]) return false;
+      if (visible(row.slice().reverse()) !== clues.right[r]) return false;
+    }
+    return true;
+  }
+
+  // ---- rendering ----
+  const boardEl = document.getElementById("board");
+  const statusText = document.getElementById("statusText");
+  const statusSub = document.getElementById("statusSub");
+  const notesBtn = document.getElementById("notesBtn");
+
+  function buildBoard() {
+    boardEl.innerHTML = "";
+    const addClue = (txt, cls) => {
+      const d = document.createElement("div");
+      d.className = "clue " + cls;
+      d.textContent = txt;
+      boardEl.appendChild(d);
+    };
+    // row 0: corner, top clues, corner
+    addClue("", "corner");
+    for (let c = 0; c < N; c++) addClue(clues.top[c], "top");
+    addClue("", "corner");
+    // middle rows
+    for (let r = 0; r < N; r++) {
+      addClue(clues.left[r], "left");
+      for (let c = 0; c < N; c++) {
+        const cell = document.createElement("div");
+        cell.className = "cell";
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        cell.addEventListener("click", () => onCellClick(r, c));
+        const notes = document.createElement("div");
+        notes.className = "notes";
+        const val = document.createElement("div");
+        val.className = "val";
+        cell.appendChild(notes);
+        cell.appendChild(val);
+        boardEl.appendChild(cell);
+      }
+      addClue(clues.right[r], "right");
+    }
+    // bottom row
+    addClue("", "corner");
+    for (let c = 0; c < N; c++) addClue(clues.bottom[c], "bottom");
+    addClue("", "corner");
+  }
+
+  function render() {
+    const cells = boardEl.querySelectorAll(".cell");
+    cells.forEach(cell => {
+      const r = +cell.dataset.row, c = +cell.dataset.col;
+      cell.classList.toggle("given", state.given[r][c]);
+      cell.classList.toggle("conflict", state.conflicts[r][c]);
+      const sel = state.selected && state.selected.row === r && state.selected.col === c;
+      cell.classList.toggle("selected", !!sel);
+      const valEl = cell.querySelector(".val");
+      const notesEl = cell.querySelector(".notes");
+      const v = state.values[r][c];
+      if (v) {
+        valEl.textContent = v;
+        notesEl.textContent = "";
+      } else {
+        valEl.textContent = "";
+        notesEl.textContent = state.notes[r][c].join(" ");
+      }
+    });
+    statusText.textContent = state.solved ? "Solved" : "Playing";
+    statusSub.textContent = state.solved ? "Well done!" : "";
+    notesBtn.classList.toggle("active", state.notesMode);
+    updateGlobal();
+  }
+
+  function updateGlobal() {
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: state.cols,
+      clues: {
+        top: clues.top.slice(),
+        bottom: clues.bottom.slice(),
+        left: clues.left.slice(),
+        right: clues.right.slice()
+      },
+      cells: state.values.map((row, r) => row.map((v, c) => ({
+        row: r, col: c,
+        value: v || null,
+        given: state.given[r][c],
+        conflict: state.conflicts[r][c],
+        notes: state.notes[r][c].slice()
+      }))),
+      values: state.values.map(row => row.slice()),
+      selected: state.selected ? { row: state.selected.row, col: state.selected.col } : null,
+      notesMode: state.notesMode,
+      solved: state.solved,
+      status: state.solved ? "Solved" : "Playing"
+    };
+  }
+
+  // ---- interactions ----
+  function onCellClick(r, c) {
+    if (state.solved) return;
+    if (state.given[r][c]) return; // given cells not selectable
+    state.selected = { row: r, col: c };
+    render();
+  }
+
+  function pressKey(k) {
+    if (state.solved) return;
+    if (!state.selected) return;
+    const { row: r, col: c } = state.selected;
+    if (state.given[r][c]) return;
+
+    if (k === "x") {
+      state.values[r][c] = 0;
+      state.notes[r][c] = [];
+    } else {
+      const num = +k;
+      if (state.notesMode) {
+        // only note on empty cell
+        if (!state.values[r][c]) {
+          const arr = state.notes[r][c];
+          const idx = arr.indexOf(num);
+          if (idx >= 0) arr.splice(idx, 1);
+          else { arr.push(num); arr.sort((a, b) => a - b); }
+        }
+      } else {
+        state.values[r][c] = num;
+        state.notes[r][c] = [];
+      }
+    }
+    computeConflicts();
+    if (isSolved()) {
+      state.solved = true;
+      state.selected = null;
+    }
+    render();
+  }
+
+  function toggleNotes() {
+    if (state.solved) return;
+    state.notesMode = !state.notesMode;
+    render();
+  }
+
+  function restart() {
+    initState();
+    render();
+  }
+
+  document.getElementById("keypad").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-k]");
+    if (!btn) return;
+    pressKey(btn.dataset.k);
+  });
+  notesBtn.addEventListener("click", toggleNotes);
+  document.getElementById("restartBtn").addEventListener("click", restart);
+
+  buildBoard();
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

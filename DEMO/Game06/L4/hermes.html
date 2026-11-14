@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game6_4</title>
+<style>
+  :root{
+    --bg:#0d0f16; --cell:#0d0f16; --wall:#3a3f52; --line:#232838;
+    --cyan:#06b6d4; --purp:#a855f7; --red:#ef4444; --gold:#eab308; --blue:#3b82f6; --grn:#22c55e;
+  }
+  html,body{margin:0;height:100%;background:var(--bg);color:#c9d1e0;
+    font-family:-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;}
+  #app{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding-top:14px;}
+  #title{background:#1e293b;color:#7dd3fc;font-size:13px;padding:3px 12px;border-radius:8px;margin-bottom:12px;}
+  #bar{display:flex;align-items:center;gap:16px;background:#141824;border:1px solid #222838;
+    border-radius:12px;padding:8px 14px;margin-bottom:14px;font-size:14px;}
+  #reset{background:#233049;color:#cfe0ff;border:none;border-radius:8px;padding:6px 14px;cursor:pointer;font-size:14px;}
+  #reset:hover{background:#2c3c5c;}
+  #status{color:#9fb0c8;}
+  .stat{color:#c9d1e0;}
+  .sep{color:#3a4256;}
+  #board{position:relative;display:grid;gap:0;background:#161b28;
+    border:1px solid #2a3042;padding:0;}
+  .cell{position:relative;box-sizing:border-box;border:1px solid var(--line);background:var(--cell);}
+  .cell.wall{background:var(--wall);border-color:#454b60;}
+  .dot{position:absolute;border-radius:50%;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;}
+  .endpoint{width:64%;height:64%;}
+  .switch .dot{width:26%;height:26%;background:#f59e0b;}
+  .switch.on .dot{background:#4ad768;}
+  .door .lock{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;font-size:22px;}
+  .door{background:repeating-linear-gradient(90deg,#7a3410 0 8px,#b5561e 8px 16px);}
+  .door.open{background:#9b801a;}
+  /* path fill layer */
+  .fill{position:absolute;z-index:2;}
+  .cell .fillbox{position:absolute;inset:22%;border-radius:6px;z-index:2;display:none;}
+  .cell.path .fillbox{display:block;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game6_4</div>
+  <div id="bar">
+    <button id="reset">重置</button>
+    <span id="phase" class="stat">Playing</span>
+    <span id="status">
+      <span class="stat" id="s-conn">连通 0/6</span> ·
+      <span class="stat" id="s-cov">覆盖 12/45</span>
+      <span class="stat" id="s-sw">开关/门 0/2</span>
+    </span>
+  </div>
+  <div id="board"></div>
+</div>
+<script>
+(function(){
+  const ROWS=7, COLS=7, CELL=75;
+  const COLORS={cyan:'#06b6d4',purp:'#a855f7',red:'#ef4444',gold:'#eab308',blue:'#3b82f6',grn:'#22c55e'};
+
+  // ---- level definition (0-based row,col) ----
+  const WALLS=[[0,3],[0,4],[0,5],[0,6]];
+  const ENDPOINTS={
+    cyan:[[0,2],[1,3]], purp:[[1,4],[4,0]], red:[[3,1],[6,5]],
+    gold:[[4,1],[6,0]], blue:[[4,4],[6,1]], grn:[[4,5],[5,5]]
+  };
+  const DOORS=[[1,2],[5,4]];                 // door index -> [r,c]
+  const SWITCHES=[[2,2],[3,3]];              // switch index -> [r,c]
+  const SWITCH_DOOR={0:0,1:1};               // switch i opens door i  (sw(2,2)->door(1,2), sw(3,3)->door(5,4))
+
+  const key=(r,c)=>r+','+c;
+  const wallSet=new Set(WALLS.map(w=>key(w[0],w[1])));
+  const doorAt={}; DOORS.forEach((d,i)=>doorAt[key(d[0],d[1])]=i);
+  const swAt={};   SWITCHES.forEach((s,i)=>swAt[key(s[0],s[1])]=i);
+  const endpointAt={};
+  Object.entries(ENDPOINTS).forEach(([col,pts])=>pts.forEach(p=>endpointAt[key(p[0],p[1])]=col));
+
+  const board=document.getElementById('board');
+  board.style.gridTemplateColumns=`repeat(${COLS},${CELL}px)`;
+  board.style.gridTemplateRows=`repeat(${ROWS},${CELL}px)`;
+
+  // ---- state ----
+  let state, cells=[];
+
+  function freshState(){
+    return {
+      rows:ROWS, cols:COLS,
+      walls:WALLS.map(w=>[w[0],w[1]]),
+      endpoints:JSON.parse(JSON.stringify(ENDPOINTS)),
+      doors:DOORS.map((d,i)=>({row:d[0],col:d[1],open:false,index:i})),
+      switches:SWITCHES.map((s,i)=>({row:s[0],col:s[1],on:false,index:i})),
+      paths:{},          // color -> array of [r,c] from a fixed start endpoint
+      active:null,       // color currently being drawn
+      connected:{},      // color -> bool
+      moves:0,
+      won:false
+    };
+  }
+
+  function buildDOM(){
+    board.innerHTML='';
+    cells=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        const el=document.createElement('div');
+        el.className='cell';
+        el.dataset.row=r; el.dataset.col=c;
+        const k=key(r,c);
+        if(wallSet.has(k)) el.classList.add('wall');
+        if(k in endpointAt){
+          const col=endpointAt[k];
+          const d=document.createElement('div');
+          d.className='dot endpoint';
+          d.style.background=COLORS[col];
+          el.appendChild(d);
+          el.dataset.endpoint=col;
+        }
+        if(k in swAt){
+          el.classList.add('switch'); el.dataset.switch=swAt[k];
+          const d=document.createElement('div'); d.className='dot'; el.appendChild(d);
+        }
+        if(k in doorAt){
+          el.classList.add('door'); el.dataset.door=doorAt[k];
+          const l=document.createElement('div'); l.className='lock'; l.textContent='🔒'; el.appendChild(l);
+        }
+        const fb=document.createElement('div'); fb.className='fillbox'; el.appendChild(fb);
+        el.addEventListener('click',()=>onClick(r,c));
+        board.appendChild(el);
+        row.push(el);
+      }
+      cells.push(row);
+    }
+  }
+
+  // occupancy: returns color occupying (r,c) via path or endpoint, else null
+  function occupant(r,c){
+    const k=key(r,c);
+    if(k in endpointAt) return endpointAt[k];
+    for(const col in state.paths){
+      if(state.paths[col].some(p=>p[0]===r&&p[1]===c)) return col;
+    }
+    return null;
+  }
+  function pathContains(col,r,c){ return (state.paths[col]||[]).some(p=>p[0]===r&&p[1]===c); }
+
+  function doorOpenAt(r,c){
+    const k=key(r,c);
+    if(!(k in doorAt)) return true; // not a door
+    return state.doors[doorAt[k]].open;
+  }
+
+  function adjacent(a,b){ return Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])===1; }
+
+  function onClick(r,c){
+    if(state.won) return;
+    const k=key(r,c);
+    // wall never interactive
+    if(wallSet.has(k)) return;
+
+    const ep=endpointAt[k];
+
+    // If there's an active path and the clicked cell is the active color's partner endpoint
+    // adjacent to the head, treat it as a normal extension (completes the connection).
+    if(ep && state.active===ep && state.paths[ep] && state.paths[ep].length>0){
+      const p=state.paths[ep];
+      const head=p[p.length-1];
+      // clicking start endpoint -> retract entire path
+      if(p[0][0]===r && p[0][1]===c){
+        clearPath(ep); state.paths[ep]=[[r,c]]; state.active=ep; state.connected[ep]=false;
+        render(); return;
+      }
+      // clicking the current head endpoint -> no-op
+      if(head[0]===r && head[1]===c){ render(); return; }
+      // clicking partner endpoint adjacent to head -> extend to complete
+      if(adjacent(head,[r,c]) && !pathContains(ep,r,c)){
+        p.push([r,c]); state.moves++;
+        state.connected[ep]=isConnected(ep); checkWin(); render(); return;
+      }
+      // otherwise ignore
+      render(); return;
+    }
+
+    // Case 1: clicking an endpoint (no active path of that color) -> start that color's path
+    if(ep){
+      clearPath(ep);
+      state.paths[ep]=[[r,c]];
+      state.active=ep;
+      state.connected[ep]=false;
+      render(); return;
+    }
+
+    // Case 2: extend / retract active path
+    const col=state.active;
+    if(!col || !state.paths[col] || state.paths[col].length===0) return;
+    const path=state.paths[col];
+
+    // retract: clicked a cell already in the active path -> truncate to there
+    const idx=path.findIndex(p=>p[0]===r&&p[1]===c);
+    if(idx>=0){
+      state.paths[col]=path.slice(0,idx+1);
+      state.connected[col]=isConnected(col);
+      render(); return;
+    }
+
+    // extend: must be orthogonally adjacent to head
+    const head=path[path.length-1];
+    if(!adjacent(head,[r,c])) return;
+
+    // target rules: must be empty (not occupied by other color), or the matching partner endpoint
+    const occ=occupant(r,c);
+    if(occ && occ!==col) return;                 // occupied by another color -> invalid
+    if(pathContains(col,r,c)) return;            // no self-cross (handled by idx above too)
+
+    // door rule: can only enter a door cell if that door is open
+    if(!doorOpenAt(r,c)) return;
+
+    // valid extension
+    path.push([r,c]);
+    state.moves++;
+
+    // switch activation: if we covered a switch cell
+    if(k in swAt){
+      const si=swAt[k];
+      if(!state.switches[si].on){
+        state.switches[si].on=true;
+        const di=SWITCH_DOOR[si];
+        if(di!=null) state.doors[di].open=true;
+      }
+    }
+
+    state.connected[col]=isConnected(col);
+    checkWin();
+    render();
+  }
+
+  function clearPath(col){
+    // remove path and, if it had covered switches, re-evaluate switch/door states
+    delete state.paths[col];
+    recomputeSwitches();
+  }
+
+  function recomputeSwitches(){
+    // a switch is on iff some path currently covers it
+    state.switches.forEach((sw,i)=>{
+      let covered=false;
+      for(const col in state.paths){
+        if(pathContains(col,sw.row,sw.col)){covered=true;break;}
+      }
+      sw.on=covered;
+      const di=SWITCH_DOOR[i];
+      if(di!=null) state.doors[di].open=covered;
+    });
+    // if a door just closed and a path sits on it, that's allowed to remain (state stays consistent visually)
+  }
+
+  function isConnected(col){
+    const path=state.paths[col];
+    if(!path||path.length<2) {
+      // special: two endpoints adjacent & path length 2 covering both
+      return false;
+    }
+    const eps=ENDPOINTS[col];
+    const start=path[0], end=path[path.length-1];
+    const isEp=(p)=>eps.some(e=>e[0]===p[0]&&e[1]===p[1]);
+    return isEp(start)&&isEp(end)&&(start[0]!==end[0]||start[1]!==end[1]);
+  }
+
+  function connectedCount(){
+    let n=0; for(const col in ENDPOINTS){ if(state.connected[col]) n++; } return n;
+  }
+  function coverageCount(){
+    const covered=new Set();
+    for(const k in endpointAt) covered.add(k);
+    for(const col in state.paths) state.paths[col].forEach(p=>covered.add(key(p[0],p[1])));
+    return covered.size;
+  }
+  function switchCount(){ return state.switches.filter(s=>s.on).length; }
+  const TOTAL_PLAYABLE=ROWS*COLS-WALLS.length; // 45
+
+  function checkWin(){
+    if(connectedCount()===Object.keys(ENDPOINTS).length && coverageCount()===TOTAL_PLAYABLE){
+      state.won=true;
+    }
+  }
+
+  function render(){
+    // clear all path classes/fills
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const el=cells[r][c];
+      el.classList.remove('path');
+      el.removeAttribute('data-fill');
+      const fb=el.querySelector('.fillbox'); if(fb) fb.style.background='';
+      // switches
+      if(el.classList.contains('switch')){
+        const on=state.switches[el.dataset.switch|0].on;
+        el.classList.toggle('on', on);
+        el.dataset.switchOn=on?'1':'0';
+      }
+      // doors
+      if(el.classList.contains('door')){
+        const open=state.doors[el.dataset.door|0].open;
+        el.classList.toggle('open',open);
+        el.dataset.doorOpen=open?'1':'0';
+        const lock=el.querySelector('.lock'); if(lock) lock.style.opacity=open?'0.25':'1';
+      }
+    }
+    // draw paths
+    for(const col in state.paths){
+      state.paths[col].forEach(([r,c])=>{
+        const el=cells[r][c];
+        el.classList.add('path');
+        el.dataset.fill=col;
+        const fb=el.querySelector('.fillbox'); if(fb) fb.style.background=COLORS[col];
+      });
+    }
+    // mark connected endpoints
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const el=cells[r][c]; const col=el.dataset.endpoint;
+      if(col) el.dataset.connected=state.connected[col]?'1':'0';
+    }
+    // status
+    document.getElementById('s-conn').textContent='连通 '+connectedCount()+'/6';
+    document.getElementById('s-cov').textContent='覆盖 '+coverageCount()+'/45';
+    document.getElementById('s-sw').textContent='开关/门 '+switchCount()+'/2';
+    document.getElementById('phase').textContent=state.won?'You Win!':'Playing';
+    updateGlobalState();
+  }
+
+  function updateGlobalState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      walls:WALLS.map(w=>({row:w[0],col:w[1]})),
+      endpoints:Object.entries(ENDPOINTS).map(([color,pts])=>({color,cells:pts.map(p=>({row:p[0],col:p[1]}))})),
+      doors:state.doors.map(d=>({row:d.row,col:d.col,open:d.open})),
+      switches:state.switches.map(s=>({row:s.row,col:s.col,on:s.on})),
+      paths:Object.entries(state.paths).map(([color,cs])=>({color,cells:cs.map(p=>({row:p[0],col:p[1]}))})),
+      connectedCount:connectedCount(),
+      connected:Object.fromEntries(Object.keys(ENDPOINTS).map(c=>[c,!!state.connected[c]])),
+      coverage:coverageCount(),
+      coverageTotal:TOTAL_PLAYABLE,
+      switchesOn:switchCount(),
+      active:state.active,
+      moves:state.moves,
+      won:state.won
+    };
+  }
+
+  function reset(){
+    state=freshState();
+    buildDOM();
+    render();
+  }
+  document.getElementById('reset').addEventListener('click',reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

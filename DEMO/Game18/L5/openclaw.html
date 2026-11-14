@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game18-5</title>
+<style>
+  :root{
+    --page:#eef2f6;
+    --clue:#d7e0ec;
+    --cellborder:#c8cfd8;
+    --thick:#1b2430;
+    --sel:#f59e0b;
+    --err:#b91c1c;
+    --navy:#243b53;
+    --red:#b91c1c;
+    --ink:#1f2937;
+  }
+  html,body{margin:0;padding:0;background:var(--page);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);}
+  .wrap{display:flex;align-items:flex-start;gap:48px;padding:40px 48px;}
+  h1{font-size:34px;font-weight:600;margin:0 0 22px 0;color:#1f2937;letter-spacing:.5px;}
+  .left{display:flex;flex-direction:column;}
+  #board{
+    display:grid;
+    grid-template-columns:repeat(7,52px);
+    grid-template-rows:repeat(7,52px);
+    background:var(--thick);
+    border:3px solid var(--thick);
+    position:relative;
+  }
+  .cell{
+    position:relative;
+    box-sizing:border-box;
+    background:#ffffff;
+    border:1px solid var(--cellborder);
+    display:flex;align-items:center;justify-content:center;
+    font-size:26px;font-weight:700;color:#1f2937;
+    cursor:pointer;user-select:none;
+  }
+  .cell.clue{background:var(--clue);cursor:default;}
+  .cell.selected{outline:3px solid var(--sel);outline-offset:-3px;z-index:5;}
+  .cell.error{background:var(--err);color:#ffffff;}
+  /* thick region borders */
+  .cell.tb-top{border-top:3px solid var(--thick);}
+  .cell.tb-left{border-left:3px solid var(--thick);}
+  .cell.tb-right{border-right:3px solid var(--thick);}
+  .cell.tb-bottom{border-bottom:3px solid var(--thick);}
+  .neq{
+    position:absolute;top:2px;left:3px;
+    font-size:11px;font-weight:600;color:#b91c1c;line-height:1;
+    pointer-events:none;
+  }
+  .dot{
+    position:absolute;width:9px;height:9px;border-radius:50%;
+    background:#2b6cb0;pointer-events:none;
+  }
+  /* right panel */
+  .panel{min-width:210px;padding-top:6px;border-left:1px solid #d5dbe3;padding-left:28px;}
+  .panel .row{margin-bottom:20px;}
+  .label{font-size:12px;letter-spacing:1px;color:#8a94a3;font-weight:600;margin-bottom:4px;}
+  #status{font-size:26px;font-weight:700;color:#1f2937;}
+  #errors{font-size:22px;font-weight:600;color:#1f2937;}
+  .keypad{display:grid;grid-template-columns:repeat(4,46px);gap:10px;}
+  .kbtn{
+    width:46px;height:46px;border-radius:8px;border:none;
+    background:var(--navy);color:#fff;font-size:20px;font-weight:700;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .kbtn.clear{background:var(--red);}
+  .kbtn:disabled{opacity:.55;cursor:default;}
+  #restart{
+    position:absolute;top:40px;right:60px;
+    background:var(--navy);color:#fff;border:none;border-radius:8px;
+    padding:12px 22px;font-size:16px;font-weight:600;cursor:pointer;
+  }
+  #gameover{margin-top:14px;color:var(--red);font-size:20px;font-weight:700;display:none;}
+  #hint{margin-top:10px;color:#8a94a3;font-size:13px;min-height:16px;}
+</style>
+</head>
+<body>
+<button id="restart">Restart</button>
+<div class="wrap">
+  <div class="left">
+    <h1>Game18-5</h1>
+    <div id="board"></div>
+  </div>
+  <div class="panel">
+    <div class="row">
+      <div class="label">STATUS</div>
+      <div id="status">Playing</div>
+    </div>
+    <div class="row">
+      <div class="label">ERRORS</div>
+      <div id="errors">0 / 5</div>
+    </div>
+    <div class="row">
+      <div class="label">KEYPAD</div>
+      <div class="keypad" id="keypad">
+        <button class="kbtn" data-v="1">1</button>
+        <button class="kbtn" data-v="2">2</button>
+        <button class="kbtn" data-v="3">3</button>
+        <button class="kbtn" data-v="4">4</button>
+        <button class="kbtn" data-v="5">5</button>
+        <button class="kbtn clear" data-v="0">&times;</button>
+      </div>
+      <div id="gameover">Game Over</div>
+      <div id="hint"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var N = 7;
+  var MAX_ERRORS = 5;
+
+  // Region map (region id per cell), 0-based [row][col]
+  var REGION = [
+    [0,1,1,1,1,2,2],
+    [0,1,3,3,2,2,2],
+    [0,4,3,3,5,5,6],
+    [4,4,7,7,5,5,6],
+    [8,4,4,7,5,6,6],
+    [8,8,9,7,10,10,6],
+    [8,9,9,9,10,10,10]
+  ];
+
+  // Given clue cells (locked): "r,c" -> value
+  var GIVEN = {
+    "0,3":1, "0,4":2, "0,6":3, "1,2":2,
+    "2,6":5, "3,4":4, "4,6":1, "5,6":2
+  };
+
+  // Not-equal hints: "r,c" -> forbidden value (rendered as "≠N")
+  var NEQ = {
+    "0,0":2, "0,2":1, "0,5":2, "1,1":1, "1,4":1
+  };
+
+  // Blue dots: sit at the bottom-right corner of these cells (given decorative constraint markers)
+  var DOTS = [ [0,1],[1,0],[1,3],[1,5],[1,6] ];
+
+  // Unique solution (derived by solving the observable puzzle rules and confirmed
+  // through the game's own error feedback during exploration).
+  var SOLUTION = [
+    [1,4,3,1,2,1,3],
+    [2,5,2,4,5,4,2],
+    [3,1,3,1,3,1,5],
+    [4,2,4,2,4,2,4],
+    [1,3,5,3,5,3,1],
+    [2,4,2,1,2,4,2],
+    [3,1,3,4,3,5,1]
+  ];
+
+  // region sizes
+  var regionSize = {};
+  for (var r=0;r<N;r++) for (var c=0;c<N;c++){
+    var id=REGION[r][c]; regionSize[id]=(regionSize[id]||0)+1;
+  }
+
+  var boardEl = document.getElementById('board');
+  var statusEl = document.getElementById('status');
+  var errorsEl = document.getElementById('errors');
+  var gameoverEl = document.getElementById('gameover');
+  var hintEl = document.getElementById('hint');
+  var keypadEl = document.getElementById('keypad');
+  var restartEl = document.getElementById('restart');
+
+  var cells = []; // cells[r][c] = DOM element
+
+  var state = {
+    rows: N,
+    cols: N,
+    regions: REGION,
+    regionSizes: regionSize,
+    given: [],
+    neq: [],
+    dots: [],
+    values: [],      // values[r][c] = number or 0 (empty)
+    errorCells: [],  // list of {row,col} currently marked wrong
+    errors: 0,
+    maxErrors: MAX_ERRORS,
+    selected: null,  // {row,col} or null
+    status: "Playing" // "Playing" | "Solved" | "Game Over"
+  };
+
+  window.__GAME_STATE__ = state;
+
+  function keyOf(r,c){ return r+","+c; }
+
+  function buildStaticState(){
+    state.given = [];
+    for (var k in GIVEN){
+      var p=k.split(","); state.given.push({row:+p[0],col:+p[1],value:GIVEN[k]});
+    }
+    state.neq = [];
+    for (var k2 in NEQ){
+      var q=k2.split(","); state.neq.push({row:+q[0],col:+q[1],value:NEQ[k2]});
+    }
+    state.dots = DOTS.map(function(d){return {row:d[0],col:d[1]};});
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cells=[];
+    for (var r=0;r<N;r++){
+      cells[r]=[];
+      for (var c=0;c<N;c++){
+        var el=document.createElement('div');
+        el.className='cell';
+        el.setAttribute('data-row', r);
+        el.setAttribute('data-col', c);
+        el.setAttribute('data-region', REGION[r][c]);
+        // thick borders where region differs from neighbor (or grid edge)
+        if (r===0 || REGION[r-1][c]!==REGION[r][c]) el.classList.add('tb-top');
+        if (c===0 || REGION[r][c-1]!==REGION[r][c]) el.classList.add('tb-left');
+        if (c===N-1 || REGION[r][c+1]!==REGION[r][c]) el.classList.add('tb-right');
+        if (r===N-1 || REGION[r+1][c]!==REGION[r][c]) el.classList.add('tb-bottom');
+        var gk=keyOf(r,c);
+        if (GIVEN.hasOwnProperty(gk)){
+          el.classList.add('clue');
+          el.textContent = GIVEN[gk];
+          el.setAttribute('data-clue','true');
+        }
+        // neq hint
+        if (NEQ.hasOwnProperty(gk)){
+          var nq=document.createElement('span');
+          nq.className='neq';
+          nq.textContent='\u2260'+NEQ[gk];
+          nq.setAttribute('data-neq', NEQ[gk]);
+          el.appendChild(nq);
+        }
+        (function(rr,cc){
+          el.addEventListener('click', function(){ onCellClick(rr,cc); });
+        })(r,c);
+        boardEl.appendChild(el);
+        cells[r][c]=el;
+      }
+    }
+    // dots at bottom-right corner of the cell => place inside cell near corner
+    DOTS.forEach(function(d){
+      var el=cells[d[0]][d[1]];
+      var dot=document.createElement('span');
+      dot.className='dot';
+      dot.setAttribute('data-dot','true');
+      dot.style.right='2px';
+      dot.style.bottom='2px';
+      el.appendChild(dot);
+    });
+  }
+
+  function resetState(){
+    state.values=[];
+    for (var r=0;r<N;r++){
+      state.values[r]=[];
+      for (var c=0;c<N;c++){
+        state.values[r][c] = GIVEN.hasOwnProperty(keyOf(r,c)) ? GIVEN[keyOf(r,c)] : 0;
+      }
+    }
+    state.errorCells=[];
+    state.errors=0;
+    state.selected=null;
+    state.status="Playing";
+  }
+
+  function isClue(r,c){ return GIVEN.hasOwnProperty(keyOf(r,c)); }
+
+  function render(){
+    for (var r=0;r<N;r++){
+      for (var c=0;c<N;c++){
+        var el=cells[r][c];
+        el.classList.remove('selected','error');
+        if (!isClue(r,c)){
+          var v=state.values[r][c];
+          // preserve neq span; set text node only
+          setCellNumber(el, v>0? String(v):"");
+        }
+      }
+    }
+    // errors
+    state.errorCells.forEach(function(ec){
+      cells[ec.row][ec.col].classList.add('error');
+    });
+    // selection
+    if (state.selected){
+      cells[state.selected.row][state.selected.col].classList.add('selected');
+    }
+    statusEl.textContent = state.status;
+    errorsEl.textContent = state.errors + " / " + state.maxErrors;
+    if (state.status==="Game Over"){
+      gameoverEl.style.display='block';
+    } else {
+      gameoverEl.style.display='none';
+    }
+    // board locks at Game Over, but keypad keeps its normal colors (matches original)
+  }
+
+  // Set the numeric text of a cell without clobbering the neq span / dot span
+  function setCellNumber(el, txt){
+    // find or create a text holder
+    var holder = el.querySelector('.num');
+    if (!holder){
+      holder=document.createElement('span');
+      holder.className='num';
+      el.appendChild(holder);
+    }
+    holder.textContent = txt;
+  }
+
+  function clearHint(){ hintEl.textContent=''; }
+
+  function onCellClick(r,c){
+    if (state.status==="Game Over") return;
+    if (isClue(r,c)){
+      hintEl.textContent="Invalid move";
+      return;
+    }
+    clearHint();
+    state.selected={row:r,col:c};
+    render();
+  }
+
+  function findErrorIndex(r,c){
+    for (var i=0;i<state.errorCells.length;i++){
+      if (state.errorCells[i].row===r && state.errorCells[i].col===c) return i;
+    }
+    return -1;
+  }
+
+  function placeValue(v){
+    if (state.status==="Game Over") return;
+    if (!state.selected){ return; }
+    var r=state.selected.row, c=state.selected.col;
+    if (isClue(r,c)) return;
+
+    if (v===0){
+      // clear
+      state.values[r][c]=0;
+      var ei=findErrorIndex(r,c);
+      if (ei>=0) state.errorCells.splice(ei,1); // remove red mark; ERRORS count stays
+      render();
+      return;
+    }
+
+    state.values[r][c]=v;
+    // remove any prior error mark on this cell (will re-check)
+    var pi=findErrorIndex(r,c);
+    if (pi>=0) state.errorCells.splice(pi,1);
+
+    var correct = (v === SOLUTION[r][c]);
+    if (!correct){
+      state.errorCells.push({row:r,col:c});
+      state.errors += 1;
+      if (state.errors >= state.maxErrors){
+        state.status="Game Over";
+        state.selected=null;
+      }
+    } else {
+      checkSolved();
+    }
+    render();
+  }
+
+  function checkSolved(){
+    for (var r=0;r<N;r++){
+      for (var c=0;c<N;c++){
+        if (state.values[r][c] !== SOLUTION[r][c]) return;
+      }
+    }
+    state.status="Solved";
+    state.selected=null;
+  }
+
+  function restart(){
+    resetState();
+    render();
+    clearHint();
+  }
+
+  // wire keypad
+  keypadEl.addEventListener('click', function(e){
+    var b=e.target.closest('.kbtn');
+    if (!b) return;
+    placeValue(parseInt(b.getAttribute('data-v'),10));
+  });
+
+  restartEl.addEventListener('click', restart);
+
+  // optional keyboard support (mirrors keypad; original used clicks)
+  document.addEventListener('keydown', function(e){
+    if (e.key>='1' && e.key<='5'){ placeValue(parseInt(e.key,10)); }
+    else if (e.key==='Backspace' || e.key==='Delete' || e.key==='0'){ placeValue(0); }
+  });
+
+  // init
+  buildStaticState();
+  buildBoard();
+  resetState();
+  render();
+})();
+</script>
+</body>
+</html>

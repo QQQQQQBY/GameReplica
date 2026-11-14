@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game7_4</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    background:#eef1f4;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Helvetica,Arial,sans-serif;
+    color:#1a1d22;
+    -webkit-font-smoothing:antialiased;
+    text-align:center;
+    user-select:none;
+  }
+  #title{
+    font-size:24px;font-weight:700;color:#3b6fd6;
+    margin:14px 0 8px;letter-spacing:.5px;
+  }
+  #resetBtn{
+    display:inline-block;background:#ffffff;border:1px solid #d7dbe0;border-radius:8px;
+    padding:5px 14px;font-size:14px;color:#333;cursor:pointer;
+  }
+  #resetBtn:hover{background:#f6f7f9;}
+  #status{
+    display:flex;justify-content:center;gap:10px;margin:12px 0 10px;flex-wrap:wrap;
+  }
+  .pill{
+    background:#ffffff;border:1px solid #d7dbe0;border-radius:14px;
+    padding:4px 12px;font-size:13px;color:#333;line-height:1.4;
+  }
+  #boardWrap{display:flex;justify-content:center;margin-top:38px;}
+  #board{
+    position:relative;background:#dfe4ea;border:2px solid #ffffff;border-radius:16px;
+    box-shadow:0 1px 3px rgba(0,0,0,.06);
+  }
+  svg#wires{position:absolute;left:0;top:0;pointer-events:none;}
+  .node{
+    position:absolute;width:50px;height:50px;border-radius:50%;
+    background:#ffffff;border:3px solid #2b2f36;box-sizing:border-box;
+    display:flex;align-items:center;justify-content:center;
+    font-size:20px;font-weight:600;color:#1a1d22;cursor:pointer;z-index:3;
+    transition:none;
+  }
+  .node.purple{border-color:#8b5cf6;}
+  .node.selected{box-shadow:0 0 0 4px rgba(59,130,246,.55);}
+  .node.satisfied{border-color:#22c55e;color:#22c55e;}
+  .node.error{border-color:#ef4444;color:#ef4444;}
+  .spark{
+    position:absolute;right:-6px;top:-8px;font-size:15px;color:#fec725;z-index:4;
+    text-shadow:0 0 1px rgba(0,0,0,.25);pointer-events:none;
+  }
+  .gate{
+    position:absolute;box-sizing:border-box;
+    border:2px dashed #d98a1f;border-radius:8px;
+    display:flex;align-items:center;justify-content:center;
+    font-size:22px;color:#8a6a1a;z-index:2;
+  }
+</style>
+</head>
+<body>
+  <div id="title">Game7_4</div>
+  <div><button id="resetBtn">重置</button></div>
+  <div id="status">
+    <span class="pill" id="pillOps">操作：0</span>
+    <span class="pill" id="pillBad">非法：0</span>
+    <span class="pill" id="pillRelay">继电器：0/2</span>
+    <span class="pill" id="pillGate">闸门：锁定</span>
+  </div>
+  <div id="boardWrap">
+    <div id="board">
+      <svg id="wires"></svg>
+    </div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ---- Fixed level layout (0-based row,col on an 8-col x 6-row grid) ----
+  // value = required number of bridges; purple = top-row relay-capable nodes.
+  var LEVEL = [
+    {id:0, row:0, col:0, val:4, purple:true, spark:true},
+    {id:1, row:0, col:2, val:5, purple:true},
+    {id:2, row:0, col:4, val:3, purple:true},
+    {id:3, row:0, col:7, val:4, purple:true},
+    {id:4, row:2, col:3, val:2},
+    {id:5, row:2, col:5, val:4},
+    {id:6, row:2, col:7, val:6},
+    {id:7, row:3, col:0, val:5},
+    {id:8, row:3, col:2, val:7},
+    {id:9, row:3, col:6, val:2},
+    {id:10,row:5, col:0, val:4},
+    {id:11,row:5, col:2, val:5},
+    {id:12,row:5, col:5, val:3},
+    {id:13,row:5, col:7, val:4}
+  ];
+  var GATE = {row:2, col:4}; // locked square, blocks and is not clickable
+  var RELAY_TARGET = 2;
+
+  // ---- Geometry ----
+  var CELL = 70;            // grid spacing (px)
+  var ORIGIN_X = 60;        // x of col 0 center inside board
+  var ORIGIN_Y = 55;        // y of row 0 center inside board
+  var BOARD_W = ORIGIN_X*2 + 7*CELL;   // 8 cols
+  var BOARD_H = ORIGIN_Y*2 + 5*CELL;   // 6 rows
+  var NODE_R = 25;
+
+  function cx(col){ return ORIGIN_X + col*CELL; }
+  function cy(row){ return ORIGIN_Y + row*CELL; }
+
+  var board = document.getElementById('board');
+  var svg = document.getElementById('wires');
+  board.style.width = BOARD_W + 'px';
+  board.style.height = BOARD_H + 'px';
+  svg.setAttribute('width', BOARD_W);
+  svg.setAttribute('height', BOARD_H);
+  svg.setAttribute('viewBox', '0 0 '+BOARD_W+' '+BOARD_H);
+
+  // ---- State ----
+  var nodeEls = {};   // id -> DOM element
+  var edges = [];     // {a,b,count}  (a<b by id)
+  var selected = null; // node id or null
+  var ops = 0, bad = 0;
+
+  function edgeKey(a,b){ return Math.min(a,b)+'-'+Math.max(a,b); }
+  function findEdge(a,b){
+    var k = edgeKey(a,b);
+    for(var i=0;i<edges.length;i++){ if(edgeKey(edges[i].a,edges[i].b)===k) return edges[i]; }
+    return null;
+  }
+  function nodeById(id){ for(var i=0;i<LEVEL.length;i++) if(LEVEL[i].id===id) return LEVEL[i]; return null; }
+  function degree(id){
+    var d=0;
+    for(var i=0;i<edges.length;i++){ if(edges[i].a===id||edges[i].b===id) d+=edges[i].count; }
+    return d;
+  }
+  function isPurple(id){ return !!nodeById(id).purple; }
+
+  // Are two nodes orthogonally adjacent with clear path (no node/gate between)?
+  function adjacent(idA, idB){
+    var A = nodeById(idA), B = nodeById(idB);
+    if(A.row===B.row){
+      var lo=Math.min(A.col,B.col), hi=Math.max(A.col,B.col);
+      if(lo===hi) return false;
+      for(var i=0;i<LEVEL.length;i++){
+        var n=LEVEL[i];
+        if(n.id!==idA && n.id!==idB && n.row===A.row && n.col>lo && n.col<hi) return false;
+      }
+      if(GATE.row===A.row && GATE.col>lo && GATE.col<hi) return false;
+      return true;
+    }
+    if(A.col===B.col){
+      var lo2=Math.min(A.row,B.row), hi2=Math.max(A.row,B.row);
+      if(lo2===hi2) return false;
+      for(var j=0;j<LEVEL.length;j++){
+        var m=LEVEL[j];
+        if(m.id!==idA && m.id!==idB && m.col===A.col && m.row>lo2 && m.row<hi2) return false;
+      }
+      if(GATE.col===A.col && GATE.row>lo2 && GATE.row<hi2) return false;
+      return true;
+    }
+    return false;
+  }
+
+  // Max bridges allowed on a pair (2 only if both purple, else 1)
+  function maxPair(idA, idB){ return (isPurple(idA)&&isPurple(idB)) ? 2 : 1; }
+
+  // Try to add a bridge between two nodes. Returns true if a legal bridge was added.
+  function tryConnect(idA, idB){
+    if(idA===idB) return false;
+    if(!adjacent(idA,idB)) return false;                 // not orthogonally adjacent / blocked
+    var e = findEdge(idA,idB);
+    var cur = e ? e.count : 0;
+    if(cur >= maxPair(idA,idB)) return false;             // pair limit reached
+    // would either endpoint exceed its required number?
+    if(degree(idA)+1 > nodeById(idA).val) return false;
+    if(degree(idB)+1 > nodeById(idB).val) return false;
+    if(e){ e.count++; } else { edges.push({a:Math.min(idA,idB), b:Math.max(idA,idB), count:1}); }
+    return true;
+  }
+
+  function relaysCount(){
+    var c=0;
+    for(var i=0;i<edges.length;i++){
+      var e=edges[i];
+      if(e.count>=2 && isPurple(e.a) && isPurple(e.b)) c++;
+    }
+    return c;
+  }
+
+  // ---- Rendering ----
+  function buildBoard(){
+    // gate
+    var g = document.createElement('div');
+    g.className='gate';
+    g.id='gate';
+    var gsz = 46;
+    g.style.width=gsz+'px'; g.style.height=gsz+'px';
+    g.style.left=(cx(GATE.col)-gsz/2)+'px';
+    g.style.top=(cy(GATE.row)-gsz/2)+'px';
+    g.textContent='🔒';
+    board.appendChild(g);
+
+    // nodes
+    LEVEL.forEach(function(n){
+      var el = document.createElement('div');
+      el.className = 'node' + (n.purple?' purple':'');
+      el.style.left = (cx(n.col)-NODE_R)+'px';
+      el.style.top  = (cy(n.row)-NODE_R)+'px';
+      el.setAttribute('data-id', n.id);
+      el.setAttribute('data-row', n.row);
+      el.setAttribute('data-col', n.col);
+      el.setAttribute('data-value', n.val);
+      el.textContent = n.val;
+      if(n.spark){
+        var s=document.createElement('span');
+        s.className='spark'; s.textContent='⚡';
+        el.appendChild(s);
+      }
+      el.addEventListener('click', function(ev){ ev.stopPropagation(); onNodeClick(n.id); });
+      board.appendChild(el);
+      nodeEls[n.id]=el;
+    });
+  }
+
+  function drawWires(){
+    while(svg.firstChild) svg.removeChild(svg.firstChild);
+    edges.forEach(function(e){
+      var A=nodeById(e.a), B=nodeById(e.b);
+      var x1=cx(A.col), y1=cy(A.row), x2=cx(B.col), y2=cy(B.row);
+      var offsets = e.count>=2 ? [-4,4] : [0];
+      offsets.forEach(function(o){
+        var ln=document.createElementNS('http://www.w3.org/2000/svg','line');
+        if(y1===y2){ ln.setAttribute('x1',x1);ln.setAttribute('y1',y1+o);ln.setAttribute('x2',x2);ln.setAttribute('y2',y2+o); }
+        else { ln.setAttribute('x1',x1+o);ln.setAttribute('y1',y1);ln.setAttribute('x2',x2+o);ln.setAttribute('y2',y2); }
+        ln.setAttribute('stroke','#33383f');
+        ln.setAttribute('stroke-width','3');
+        svg.appendChild(ln);
+      });
+    });
+  }
+
+  function refresh(){
+    drawWires();
+    // node colors
+    LEVEL.forEach(function(n){
+      var el=nodeEls[n.id];
+      var d=degree(n.id);
+      el.classList.remove('satisfied','error','selected');
+      if(d===n.val && d>0) el.classList.add('satisfied');
+      else if(d>n.val) el.classList.add('error');
+      if(selected===n.id) el.classList.add('selected');
+      el.setAttribute('data-degree', d);
+      el.setAttribute('data-satisfied', (d===n.val && d>0)?'1':'0');
+    });
+    // status pills
+    var relays = relaysCount();
+    document.getElementById('pillOps').textContent = '操作：'+ops;
+    document.getElementById('pillBad').textContent = '非法：'+bad;
+    document.getElementById('pillRelay').textContent = '继电器：'+relays+'/'+RELAY_TARGET;
+    // Gate: unlock condition not observed in original -> stays locked (not hardcoded win).
+    document.getElementById('pillGate').textContent = '闸门：锁定';
+    updateGameState(relays);
+  }
+
+  function onNodeClick(id){
+    if(selected===null){
+      selected = id;
+      refresh();
+      return;
+    }
+    if(selected===id){
+      // clicking the same selected node: deselect (no counting)
+      selected = null;
+      refresh();
+      return;
+    }
+    // attempt connection selected -> id
+    if(tryConnect(selected, id)){
+      ops++;
+    } else {
+      bad++;
+    }
+    selected = null;
+    refresh();
+  }
+
+  document.getElementById('resetBtn').addEventListener('click', function(){ doReset(); });
+  // clicking empty board space clears selection, no counting
+  board.addEventListener('click', function(){ if(selected!==null){ selected=null; refresh(); } });
+
+  function doReset(){
+    edges = [];
+    selected = null;
+    ops = 0; bad = 0;
+    refresh();
+  }
+
+  // ---- Machine-readable state ----
+  function updateGameState(relays){
+    var nodes = LEVEL.map(function(n){
+      var d=degree(n.id);
+      return {id:n.id, row:n.row, col:n.col, value:n.val, purple:!!n.purple,
+              spark:!!n.spark, degree:d, satisfied:(d===n.val && d>0), over:(d>n.val)};
+    });
+    var es = edges.map(function(e){ return {a:e.a, b:e.b, count:e.count}; });
+    window.__GAME_STATE__ = {
+      rows:6, cols:8,
+      title:"Game7_4",
+      nodes:nodes,
+      edges:es,
+      gate:{row:GATE.row, col:GATE.col, locked:true},
+      selected:selected,
+      ops:ops,
+      illegal:bad,
+      relays:relays,
+      relayTarget:RELAY_TARGET,
+      gateLocked:true,
+      won:false
+    };
+  }
+
+  // init
+  buildBoard();
+  refresh();
+})();
+</script>
+</body>
+</html>

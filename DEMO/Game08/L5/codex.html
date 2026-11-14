@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_5</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #0e1420;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+    color: #cbd5e1;
+  }
+  body { display: flex; flex-direction: column; align-items: center; min-height: 100vh; }
+  #logo {
+    margin: 18px 0 6px;
+    background: #1e293b; color: #6ba4e0;
+    font-weight: 700; font-size: 13px;
+    padding: 3px 12px; border-radius: 8px;
+    border: 1px solid #2b3a4f;
+  }
+  #panel {
+    background: #141a24;
+    border: 1px solid #223047;
+    border-radius: 16px;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.4);
+    padding: 22px;
+    margin-bottom: 40px;
+  }
+  #statusbar {
+    display: flex; align-items: center; gap: 14px;
+    margin-bottom: 16px; padding: 0 4px;
+    font-size: 14px; color: #94a3b8;
+    min-height: 34px;
+  }
+  #resetBtn {
+    background: #1e2634; color: #cbd5e1;
+    border: 1px solid #33415a; border-radius: 8px;
+    padding: 8px 16px; font-size: 14px; cursor: pointer;
+  }
+  #resetBtn:hover { background: #263141; }
+  #statusText { white-space: nowrap; }
+  #statusbar.failed #statusText { color: #f472b6; font-weight: 600; }
+  #board {
+    position: relative;
+    background: #0a0f18;
+    border-radius: 8px;
+    display: grid;
+    grid-template-columns: repeat(7, 71px);
+    grid-template-rows: repeat(7, 71px);
+  }
+  .cell {
+    position: relative;
+    width: 71px; height: 71px;
+    cursor: pointer;
+  }
+  .cell .inner {
+    position: absolute; inset: 4px;
+    border-radius: 12px;
+    border: 2px solid transparent;
+  }
+  .cell:hover .inner { background: #1c2a38; }
+  /* pipe container rotates */
+  .pipe {
+    position: absolute; inset: 0;
+    transition: transform 90ms linear;
+  }
+  /* arms */
+  .arm {
+    position: absolute;
+    background: #38bdf8;
+    border-radius: 7px;
+  }
+  .arm.N { width: 14px; height: 39px; left: 28.5px; top: 0; }
+  .arm.S { width: 14px; height: 39px; left: 28.5px; bottom: 0; }
+  .arm.E { width: 39px; height: 14px; top: 28.5px; right: 0; }
+  .arm.W { width: 39px; height: 14px; top: 28.5px; left: 0; }
+  .hub {
+    position: absolute; width: 16px; height: 16px; border-radius: 50%;
+    background: #38bdf8; left: 27.5px; top: 27.5px;
+  }
+  /* endpoint node: a bigger dot at the tip of a single-arm tile */
+  .endnode {
+    position: absolute; width: 20px; height: 20px; border-radius: 50%;
+    background: #38bdf8;
+  }
+  .endnode.N { left: 25.5px; top: 2px; }
+  .endnode.S { left: 25.5px; bottom: 2px; }
+  .endnode.E { top: 25.5px; right: 2px; }
+  .endnode.W { top: 25.5px; left: 2px; }
+
+  /* tile types */
+  .cell.locked .inner { border-color: #f59e0b; }
+  .cell.checkpoint .inner { border-color: #a855f7; }
+  .cell.checkpoint.active .inner { border-color: #22c55e; }
+  .cell.gate .inner { border-color: #ef4444; }
+  .cell.gate.open .inner { border-color: #22c55e; }
+  .cell.power .inner { background: #4c4118; }
+  .cell.scan .inner { background: #4c4118; }
+  .cell.doorbody .inner { background: #3a1414; }
+
+  .badge {
+    position: absolute; top: 3px; right: 5px;
+    font-size: 11px; pointer-events: none;
+  }
+  .badge.diamond { color: #a855f7; }
+  .cell.checkpoint.active .badge.diamond { color: #22c55e; }
+  .badge.bolt { color: #facc15; font-size: 13px; }
+  .gatelabel {
+    position: absolute; top: 3px; right: 5px;
+    font-size: 11px; color: #f59e0b; pointer-events: none;
+  }
+  .cell.gate.open .gatelabel { color: #22c55e; }
+  .scanlabel {
+    position: absolute; top: 8px; left: 0; right: 0; text-align: center;
+    font-size: 11px; color: #fde68a; pointer-events: none;
+  }
+  .lockword {
+    position: absolute; bottom: 4px; left: 0; right: 0; text-align: center;
+    font-size: 11px; color: #f87171; pointer-events: none;
+  }
+  .keyword {
+    position: absolute; bottom: -14px; left: 0; right: 0; text-align: center;
+    font-size: 11px; color: #cbd5e1; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+  <div id="logo">Game8_5</div>
+  <div id="panel">
+    <div id="statusbar">
+      <button id="resetBtn">重置</button>
+      <span id="statusText"></span>
+    </div>
+    <div id="board"></div>
+  </div>
+<script>
+(function(){
+  const N = 7;
+  const DIRS = ['N','E','S','W'];
+  const OPP = {N:'S',S:'N',E:'W',W:'E'};
+  const DELTA = {N:[0,-1],E:[1,0],S:[0,1],W:[-1,0]};
+
+  // Initial pipe arms per cell (col,row). Observed from original.
+  const INIT = {
+    "0,0":"ES","1,0":"N","2,0":"W","3,0":"S","4,0":"S","5,0":"ES","6,0":"W",
+    "0,1":"NES","1,1":"ESW","2,1":"NW","3,1":"EW","4,1":"NS","5,1":"NEW","6,1":"W",
+    "0,2":"NS","1,2":"NSW","2,2":"NW","3,2":"NEW","4,2":"NESW","5,2":"NESW","6,2":"S",
+    "0,3":"EW","1,3":"W","2,3":"EW","3,3":"E","4,3":"NES","5,3":"NESW","6,3":"E",
+    "0,4":"W","1,4":"E","2,4":"NESW","3,4":"NES","4,4":"NEW","5,4":"NESW","6,4":"SW",
+    "0,5":"N","1,5":"ES","2,5":"NSW","3,5":"ESW","4,5":"S","5,5":"N","6,5":"W",
+    "0,6":"E","1,6":"NEW","2,6":"NES","3,6":"NW","4,6":"SW","5,6":"EW","6,6":"E"
+  };
+  // Tile types
+  const LOCKED = ["0,0","6,0","2,1","0,2","5,3","4,5","0,6","1,6"];
+  const CHECKPOINT = ["1,0","1,2","4,6"];
+  const GATE = ["3,4","2,5"];
+  const POWER = "0,4";
+  const SCAN = "3,1";
+  const KEY = "0,2";
+  const DOORBODY = "2,6"; // dark red door segment (decorative, locked)
+  const DOORLOCK_LABEL = "2,5"; // "门锁" label on this gate
+
+  const MAX_SCORE = 102;
+  const MAX_MISTAKES = 3;
+
+  let state;
+  const board = document.getElementById('board');
+  const statusText = document.getElementById('statusText');
+  const statusbar = document.getElementById('statusbar');
+  const cellEls = {}; // key -> {el,pipe,badge}
+
+  function key(c,r){ return c+","+r; }
+
+  function baseArms(k){ return (INIT[k]||"").split(''); }
+  // apply rotation: clockwise steps. Map each dir forward rot times.
+  function rotDir(d, times){
+    let i = DIRS.indexOf(d);
+    return DIRS[(i + times) % 4];
+  }
+  function currentArms(k){
+    const cell = state.cells[k];
+    return baseArms(k).map(d => rotDir(d, cell.rot));
+  }
+
+  function initState(){
+    const cells = {};
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const k = key(c,r);
+      let type = 'normal';
+      if(LOCKED.includes(k)) type='locked';
+      else if(CHECKPOINT.includes(k)) type='checkpoint';
+      else if(GATE.includes(k)) type='gate';
+      else if(k===POWER) type='power';
+      else if(k===SCAN) type='scan';
+      cells[k] = { col:c, row:r, type, rot:0, active:false };
+    }
+    state = {
+      rows:N, cols:N,
+      cells,
+      gateOpen:false,
+      keyRevealed:false,
+      scanDone:false,
+      checkpoints:0,
+      mistakes:0,
+      score:0,
+      status:'playing', // 'playing' | 'failed'
+      message:''
+    };
+    computeScore();
+    exposeState();
+  }
+
+  function hasArm(c,r,d){
+    const k = key(c,r);
+    if(!state.cells[k]) return false;
+    return currentArms(k).indexOf(d) !== -1;
+  }
+
+  function computeScore(){
+    let sat=0;
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const k=key(c,r);
+      for(const d of currentArms(k)){
+        const [dx,dy]=DELTA[d];
+        const nc=c+dx, nr=r+dy;
+        if(nc<0||nc>=N||nr<0||nr>=N) continue;
+        if(hasArm(nc,nr,OPP[d])) sat++;
+      }
+    }
+    state.score = sat;
+  }
+
+  // Which target orientation activates each checkpoint: the orientation where
+  // all of its arms are satisfied (connected). Checkpoint activates & latches.
+  function checkCheckpoint(k){
+    const cell = state.cells[k];
+    if(cell.active) return;
+    const arms = currentArms(k);
+    if(arms.length===0) return;
+    let allSat = true;
+    for(const d of arms){
+      const [dx,dy]=DELTA[d];
+      const nc=cell.col+dx, nr=cell.row+dy;
+      if(nc<0||nc>=N||nr<0||nr>=N || !hasArm(nc,nr,OPP[d])){ allSat=false; break; }
+    }
+    if(allSat){
+      cell.active = true;
+      state.checkpoints++;
+    }
+  }
+  // Scan activates (reveals key) when its pipe is connected on all arms.
+  function checkScan(k){
+    if(state.scanDone) return;
+    const cell = state.cells[k];
+    const arms = currentArms(k);
+    if(arms.length===0) return;
+    let allSat=true;
+    for(const d of arms){
+      const [dx,dy]=DELTA[d];
+      const nc=cell.col+dx, nr=cell.row+dy;
+      if(nc<0||nc>=N||nr<0||nr>=N || !hasArm(nc,nr,OPP[d])){ allSat=false; break; }
+    }
+    if(allSat){
+      state.scanDone = true;
+      state.keyRevealed = true;
+    }
+  }
+
+  function addMistake(msg){
+    if(state.status!=='playing') return;
+    state.mistakes++;
+    state.message = msg;
+    if(state.mistakes >= MAX_MISTAKES){
+      state.status = 'failed';
+    }
+  }
+
+  function rotate(k){
+    const cell = state.cells[k];
+    cell.rot = (cell.rot + 1) % 4;
+  }
+
+  function handleClick(c,r){
+    if(state.status!=='playing') return;
+    const k = key(c,r);
+    const cell = state.cells[k];
+    state.message = '';
+    const t = cell.type;
+    if(t==='locked'){
+      addMistake('锁定格不可旋转');
+    } else if(t==='gate'){
+      if(state.gateOpen){
+        rotate(k); postRotate(k);
+      } else {
+        addMistake('闸门关闭');
+      }
+    } else if(t==='power'){
+      rotate(k);
+      state.gateOpen = !state.gateOpen;
+      postRotate(k);
+    } else if(t==='scan'){
+      rotate(k); postRotate(k);
+    } else if(t==='checkpoint'){
+      rotate(k); postRotate(k);
+    } else { // normal
+      rotate(k); postRotate(k);
+    }
+    computeScore();
+    render();
+    exposeState();
+  }
+
+  function postRotate(k){
+    // re-evaluate connectivity-based latches everywhere it might matter
+    computeScore();
+    CHECKPOINT.forEach(checkCheckpoint);
+    checkScan(SCAN);
+  }
+
+  function buildBoard(){
+    board.innerHTML='';
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const k=key(c,r);
+      const cell = document.createElement('div');
+      cell.className='cell';
+      cell.dataset.col=c; cell.dataset.row=r;
+      const inner=document.createElement('div'); inner.className='inner';
+      const pipe=document.createElement('div'); pipe.className='pipe';
+      cell.appendChild(inner);
+      cell.appendChild(pipe);
+      cell.addEventListener('click',()=>handleClick(c,r));
+      board.appendChild(cell);
+      cellEls[k]={el:cell,pipe,inner};
+    }
+  }
+
+  function render(){
+    // status text
+    const gateTxt = state.gateOpen ? '闸门开' : '闸门关';
+    const keyTxt = state.keyRevealed ? '钥匙已揭示' : '钥匙隐藏';
+    if(state.status==='failed'){
+      statusbar.classList.add('failed');
+      statusText.textContent = `失败 · 失误 ${state.mistakes}/${MAX_MISTAKES} · 请重置`;
+    } else {
+      statusbar.classList.remove('failed');
+      let msg = state.message ? state.message + ' · ' : '';
+      statusText.textContent = `${msg}${state.score}/${MAX_SCORE} · 检查点 ${state.checkpoints}/3 · ${gateTxt} · ${keyTxt} · 失误 ${state.mistakes}/${MAX_MISTAKES} · Playing`;
+    }
+    // cells
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const k=key(c,r);
+      const cell=state.cells[k];
+      const {el,pipe}=cellEls[k];
+      el.className='cell';
+      const arms=currentArms(k);
+      el.dataset.arms=arms.join('');
+      el.dataset.type=cell.type;
+      // type classes
+      if(cell.type==='locked') el.classList.add('locked');
+      if(cell.type==='checkpoint'){ el.classList.add('checkpoint'); if(cell.active) el.classList.add('active'); }
+      if(cell.type==='gate'){ el.classList.add('gate'); if(state.gateOpen) el.classList.add('open'); }
+      if(cell.type==='power') el.classList.add('power');
+      if(cell.type==='scan') el.classList.add('scan');
+      if(k===DOORBODY) el.classList.add('doorbody');
+      el.dataset.active = cell.active ? '1':'0';
+      // pipe render
+      pipe.innerHTML='';
+      if(arms.length>0){
+        const hub=document.createElement('div'); hub.className='hub'; pipe.appendChild(hub);
+        for(const d of arms){
+          const a=document.createElement('div'); a.className='arm '+d; pipe.appendChild(a);
+        }
+        if(arms.length===1){
+          const e=document.createElement('div'); e.className='endnode '+arms[0]; pipe.appendChild(e);
+        }
+      }
+      // badges/labels
+      if(cell.type==='checkpoint'){
+        const b=document.createElement('div'); b.className='badge diamond';
+        b.textContent = cell.active ? '✓' : '◇'; pipe.appendChild(b);
+      }
+      if(cell.type==='gate'){
+        const g=document.createElement('div'); g.className='gatelabel';
+        g.textContent = state.gateOpen ? '开' : '关'; pipe.appendChild(g);
+      }
+      if(cell.type==='power'){
+        const b=document.createElement('div'); b.className='badge bolt'; b.textContent='⚡'; pipe.appendChild(b);
+      }
+      if(cell.type==='scan'){
+        const s=document.createElement('div'); s.className='scanlabel';
+        s.textContent = state.scanDone ? '扫描✓' : '扫描'; pipe.appendChild(s);
+      }
+      if(k===DOORLOCK_LABEL){
+        const l=document.createElement('div'); l.className='lockword'; l.textContent='门锁'; pipe.appendChild(l);
+      }
+      if(k===KEY && state.keyRevealed){
+        const kk=document.createElement('div'); kk.className='keyword'; kk.textContent='钥匙'; pipe.appendChild(kk);
+      }
+    }
+  }
+
+  function exposeState(){
+    const cells=[];
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const k=key(c,r);
+      const cell=state.cells[k];
+      cells.push({
+        col:c, row:r, type:cell.type,
+        arms: currentArms(k),
+        rot: cell.rot,
+        active: cell.active
+      });
+    }
+    window.__GAME_STATE__ = {
+      rows:state.rows, cols:state.cols,
+      score:state.score, maxScore:MAX_SCORE,
+      checkpoints:state.checkpoints, checkpointTotal:3,
+      gateOpen:state.gateOpen,
+      keyRevealed:state.keyRevealed,
+      scanDone:state.scanDone,
+      mistakes:state.mistakes, maxMistakes:MAX_MISTAKES,
+      status:state.status,
+      message:state.message,
+      cells
+    };
+  }
+
+  document.getElementById('resetBtn').addEventListener('click',()=>{
+    initState(); render(); exposeState();
+  });
+
+  buildBoard();
+  initState();
+  render();
+  exposeState();
+})();
+</script>
+</body>
+</html>

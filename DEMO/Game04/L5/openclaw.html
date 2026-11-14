@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 4-5</title>
+<style>
+  :root{
+    --bg:#12181c;
+    --panel:#141b21;
+    --panel-border:#2a333c;
+    --text:#e8edf2;
+    --muted:#9aa6b2;
+    --green:#267a42; --green-dot:#d7ffe2; --green-border:#1c5e33;
+    --blue:#225b9a;  --blue-dot:#d5ecff;  --blue-border:#1a4778;
+    --red:#9e3030;   --red-dot:#ffd0d0;   --red-border:#7a2525;
+    --lock:#303740;  --lock-border:#3b444f;
+    --portal:#304d3d; --portal-border:#26402f;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--text);
+    min-height:100vh;
+    padding:24px;
+  }
+  .wrap{max-width:600px;margin:0 auto;}
+  .topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;}
+  h1{font-size:40px;font-weight:600;margin:0;letter-spacing:.5px;}
+  .buttons{display:flex;gap:10px;}
+  button.ctrl{
+    background:#1b232b;color:var(--muted);
+    border:1px solid var(--panel-border);
+    border-radius:8px;padding:9px 18px;font-size:15px;cursor:pointer;
+    transition:background .1s,color .1s;
+  }
+  button.ctrl:hover:not(:disabled){background:#232d36;color:var(--text);}
+  button.ctrl:disabled{opacity:.4;cursor:default;color:#5a6570;}
+  .panel{
+    background:var(--panel);
+    border:1px solid var(--panel-border);
+    border-radius:14px;
+    padding:16px;
+  }
+  .board{
+    display:grid;
+    grid-template-columns:repeat(6,1fr);
+    gap:8px;
+  }
+  .cell{
+    position:relative;
+    aspect-ratio:1/1;
+    border-radius:12px;
+    border:2px solid transparent;
+    cursor:pointer;
+    display:flex;align-items:center;justify-content:center;
+    user-select:none;
+  }
+  .cell .dot{
+    width:34%;height:34%;border-radius:50%;
+  }
+  .cell.red   {background:var(--red);   border-color:var(--red-border);}
+  .cell.red   .dot{background:var(--red-dot);}
+  .cell.blue  {background:var(--blue);  border-color:var(--blue-border);}
+  .cell.blue  .dot{background:var(--blue-dot);}
+  .cell.green {background:var(--green); border-color:var(--green-border);}
+  .cell.green .dot{background:var(--green-dot);}
+
+  /* locked diamond */
+  .cell.locked{
+    cursor:default;
+    background:var(--lock);
+    border-color:var(--lock-border);
+    background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.03) 0 6px,rgba(255,255,255,0) 6px 12px);
+  }
+  .cell.locked .dot{display:none;}
+  .cell.locked .mark{
+    width:30%;height:30%;
+    border:2px solid rgba(220,225,232,.55);
+    transform:rotate(45deg);
+  }
+  /* portal / dark square */
+  .cell.portal{
+    cursor:default;
+    background:var(--portal);
+    border-color:var(--portal-border);
+  }
+  .cell.portal .dot{display:none;}
+  .cell.portal .mark{
+    width:30%;height:30%;
+    border:2px solid rgba(180,190,185,.45);
+    border-radius:3px;
+  }
+  /* portal reflects its underlying advancing color as a subtle tint overlay */
+  .cell.portal.tint-red{box-shadow:inset 0 0 0 999px rgba(158,48,48,.35);}
+  .cell.portal.tint-blue{box-shadow:inset 0 0 0 999px rgba(34,91,154,.30);}
+  .cell.portal.tint-green{box-shadow:inset 0 0 0 999px rgba(38,122,66,.10);}
+
+  .cell.disabled{cursor:default;}
+
+  .statusbar{
+    display:flex;align-items:center;justify-content:space-between;
+    margin-top:16px;
+    background:#10161b;
+    border:1px solid var(--panel-border);
+    border-radius:10px;
+    padding:14px 18px;
+    font-size:16px;color:var(--muted);
+  }
+  .statusbar b{color:var(--text);font-weight:700;}
+  #status.win b{color:#4cd07a;}
+  #status.fail b{color:#e06666;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <h1>Game 4-5</h1>
+    <div class="buttons">
+      <button class="ctrl" id="undoBtn">Undo</button>
+      <button class="ctrl" id="restartBtn">Restart</button>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="board" id="board"></div>
+  </div>
+  <div class="statusbar">
+    <div id="status">Status: <b id="statusVal">Playing</b></div>
+    <div id="moves">Moves: <b id="movesVal">0</b> / <span id="movesMax">24</span></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  // Colors: 0=red,1=blue,2=green. Cycle advance = +1 mod 3 (red->blue->green->red).
+  const RED=0, BLUE=1, GREEN=2;
+  const NAMES=['red','blue','green'];
+  const ROWS=6, COLS=6, MOVE_LIMIT=24;
+
+  // Cell types: 'normal','diamond' (locked), 'portal' (dark square special)
+  // Initial layout observed (G=green,B=blue,R=red,D=diamond,P=portal)
+  const LAYOUT=[
+    ['G','G','G','R','B','G'],
+    ['G','D','G','B','G','R'],
+    ['B','G','B','D','B','G'],
+    ['G','B','B','G','G','D'],
+    ['D','B','G','B','B','P'],
+    ['G','G','B','G','P','B'],
+  ];
+  const COLORMAP={G:GREEN,B:BLUE,R:RED};
+
+  // Wormhole links (confirmed): normal cell (0,0) <-> portal (4,5).
+  // Advancing (0,0) advances portal (4,5) once (single cell).
+  // Advancing portal (4,5) fires a full cross centered at (0,0).
+  const PORTAL_A=[4,5];        // portal linked to (0,0)
+  const PORTAL_A_PARTNER=[0,0];
+  const PORTAL_B=[5,4];        // second portal; no confirmed remote effect
+
+  let cells;   // 2D array of cell objects {type, color}
+  let moves;
+  let status;  // 'Playing','Failed','Solved'
+  let history; // stack of deep snapshots for undo
+
+  const boardEl=document.getElementById('board');
+  const undoBtn=document.getElementById('undoBtn');
+  const restartBtn=document.getElementById('restartBtn');
+  const statusVal=document.getElementById('statusVal');
+  const statusBox=document.getElementById('status');
+  const movesVal=document.getElementById('movesVal');
+
+  function initState(){
+    cells=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        const ch=LAYOUT[r][c];
+        if(ch==='D') row.push({type:'diamond',color:null});
+        else if(ch==='P') row.push({type:'portal',color:GREEN}); // portals start green-ish
+        else row.push({type:'normal',color:COLORMAP[ch]});
+      }
+      cells.push(row);
+    }
+    moves=0;
+    status='Playing';
+    history=[];
+  }
+
+  function snapshot(){
+    return {
+      cells:cells.map(row=>row.map(c=>({type:c.type,color:c.color}))),
+      moves:moves,
+      status:status
+    };
+  }
+  function restore(s){
+    cells=s.cells.map(row=>row.map(c=>({type:c.type,color:c.color})));
+    moves=s.moves;
+    status=s.status;
+  }
+
+  function inBounds(r,c){return r>=0&&r<ROWS&&c>=0&&c<COLS;}
+  function eq(a,r,c){return a[0]===r&&a[1]===c;}
+
+  // Advance a single cell's color (only normal & portal have color)
+  function advanceCell(r,c){
+    const cell=cells[r][c];
+    if(cell.type==='diamond') return;
+    cell.color=(cell.color+1)%3;
+  }
+
+  // Apply a cross (self + 4 orth neighbors) at (r,c).
+  // Diamonds are skipped. Portals advance and trigger their wormhole side-effects.
+  // depth guards against infinite portal loops.
+  function applyCross(r,c,depth){
+    if(depth>4) return;
+    const targets=[[r,c],[r-1,c],[r+1,c],[r,c-1],[r,c+1]];
+    for(const [tr,tc] of targets){
+      if(!inBounds(tr,tc)) continue;
+      const cell=cells[tr][tc];
+      if(cell.type==='diamond') continue; // locked, absorbs nothing/no change
+      advanceCell(tr,tc);
+      // wormhole: advancing normal partner (0,0) -> advance portal A once
+      if(cell.type==='normal' && eq(PORTAL_A_PARTNER,tr,tc)){
+        advanceCell(PORTAL_A[0],PORTAL_A[1]);
+      }
+      // wormhole: advancing portal A -> fire a full cross at its partner (0,0)
+      if(cell.type==='portal' && eq(PORTAL_A,tr,tc)){
+        applyCross(PORTAL_A_PARTNER[0],PORTAL_A_PARTNER[1],depth+1);
+      }
+      // portal B: no confirmed remote effect (advances color only)
+    }
+  }
+
+  function checkWin(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const cell=cells[r][c];
+      if(cell.type==='normal' && cell.color!==GREEN) return false;
+    }
+    return true;
+  }
+
+  function clickCell(r,c){
+    if(status!=='Playing') return;                 // board locked after end
+    const cell=cells[r][c];
+    if(cell.type!=='normal') return;               // diamonds & portals not clickable
+    history.push(snapshot());
+    applyCross(r,c,0);
+    moves++;
+    // win check first, then failure on move exhaustion
+    if(checkWin()){
+      status='Solved';
+    } else if(moves>=MOVE_LIMIT){
+      status='Failed';
+    }
+    render();
+  }
+
+  function undo(){
+    if(history.length===0) return;
+    const s=history.pop();
+    restore(s);
+    render();
+  }
+
+  function restart(){
+    initState();
+    render();
+  }
+
+  function render(){
+    boardEl.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=cells[r][c];
+        const el=document.createElement('div');
+        el.className='cell';
+        el.dataset.row=r;
+        el.dataset.col=c;
+        el.dataset.type=cell.type;
+        if(cell.type==='diamond'){
+          el.classList.add('locked');
+          const m=document.createElement('div');m.className='mark';el.appendChild(m);
+        } else if(cell.type==='portal'){
+          el.classList.add('portal');
+          el.classList.add('tint-'+NAMES[cell.color]);
+          el.dataset.color=NAMES[cell.color];
+          const m=document.createElement('div');m.className='mark';el.appendChild(m);
+        } else {
+          el.classList.add(NAMES[cell.color]);
+          el.dataset.color=NAMES[cell.color];
+          const d=document.createElement('div');d.className='dot';el.appendChild(d);
+        }
+        if(status!=='Playing') el.classList.add('disabled');
+        el.addEventListener('click',()=>clickCell(r,c));
+        boardEl.appendChild(el);
+      }
+    }
+    // status text
+    let label = status==='Solved' ? 'Solved' : status;
+    statusVal.textContent=label;
+    statusBox.className = status==='Solved' ? 'win' : (status==='Failed' ? 'fail' : '');
+    movesVal.textContent=moves;
+    undoBtn.disabled = (history.length===0 || status!=='Playing');
+    restartBtn.disabled=false;
+
+    updateGameState();
+  }
+
+  function updateGameState(){
+    const grid=[];
+    const objs=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        const cell=cells[r][c];
+        let colorName = cell.type==='diamond' ? null : NAMES[cell.color];
+        row.push({row:r,col:c,type:cell.type,color:colorName});
+        objs.push({row:r,col:c,type:cell.type,color:colorName});
+        grid.push(colorName);
+      }
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      moves:moves, movesLimit:MOVE_LIMIT,
+      status:status,               // 'Playing' | 'Failed' | 'Solved'
+      won: status==='Solved',
+      failed: status==='Failed',
+      colorCycle:['red','blue','green'],
+      cells:objs,                  // flat list: {row,col,type,color}
+      grid:cells.map(row=>row.map(cell=>cell.type==='diamond'?'locked':NAMES[cell.color])),
+      diamonds:[], portals:[]
+    };
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      if(cells[r][c].type==='diamond') window.__GAME_STATE__.diamonds.push({row:r,col:c});
+      if(cells[r][c].type==='portal') window.__GAME_STATE__.portals.push({row:r,col:c,color:NAMES[cells[r][c].color]});
+    }
+  }
+
+  undoBtn.addEventListener('click',undo);
+  restartBtn.addEventListener('click',restart);
+
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

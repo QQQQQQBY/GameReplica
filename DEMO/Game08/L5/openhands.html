@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Grid Path Puzzle</title>
+<style>
+  :root{
+    --outer:#0e1420;
+    --panel:#0f1626;
+    --cell:#0a0f18;
+    --cyan:#38bdf8;
+    --orange:#f59e0b;
+    --purple:#a78bfa;
+    --red:#ef4444;
+    --hl:#233248;
+    --line:#37506f;
+    --txt:#cbd5e1;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--outer);
+    color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;align-items:center;justify-content:center;
+    min-height:100vh;
+    user-select:none;-webkit-user-select:none;
+  }
+  #panel{
+    width:534px;
+    background:var(--panel);
+    border:1px solid rgba(56,189,248,.18);
+    border-radius:14px;
+    padding:18px 18px 22px;
+    box-shadow:0 10px 40px rgba(0,0,0,.5);
+  }
+  #topbar{
+    display:flex;align-items:center;gap:10px;
+    margin-bottom:10px;
+  }
+  #title{
+    display:flex;align-items:center;gap:8px;
+    font-size:20px;font-weight:700;color:#e2e8f0;letter-spacing:.5px;
+    flex:1;
+  }
+  #title .ico{
+    width:22px;height:22px;border-radius:5px;
+    background:linear-gradient(135deg,var(--cyan),#0ea5e9);
+    display:inline-block;
+  }
+  .btn{
+    width:38px;height:38px;border-radius:9px;
+    border:1px solid rgba(56,189,248,.35);
+    background:#0c1830;color:#e2e8f0;
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;font-size:16px;line-height:1;
+    transition:background .12s ease, border-color .12s ease;
+  }
+  .btn:hover{background:#122544;border-color:var(--cyan);}
+  .btn.orange{color:var(--orange);border-color:rgba(245,158,11,.5);}
+  .btn.purple{color:var(--purple);border-color:rgba(167,139,250,.5);}
+  #status{
+    display:flex;gap:16px;align-items:center;justify-content:center;
+    font-size:13px;color:#9fb2c8;margin:2px 0 12px;
+  }
+  #status b{color:#e2e8f0;font-weight:700;}
+  #board{
+    position:relative;
+    width:428px;height:428px;margin:0 auto;
+    display:grid;
+    grid-template-columns:repeat(6,1fr);
+    grid-template-rows:repeat(6,1fr);
+    gap:0;
+    touch-action:none;
+  }
+  .cell{
+    position:relative;
+    background:var(--cell);
+    border:2px solid var(--cyan);
+    border-radius:9px;
+    margin:-1px;
+    display:flex;align-items:center;justify-content:center;
+    overflow:hidden;
+  }
+  .cell .track{
+    position:absolute;inset:0;
+    pointer-events:none;
+  }
+  .cell.hl{background:var(--hl);}
+  .cell .dot{
+    width:26px;height:26px;border-radius:50%;
+    z-index:2;
+  }
+  .cell[data-color="O"] .dot{background:var(--orange);box-shadow:0 0 10px rgba(245,158,11,.6);}
+  .cell[data-color="P"] .dot{background:var(--purple);box-shadow:0 0 10px rgba(167,139,250,.6);}
+  .cell[data-color="R"] .dot{background:var(--red);box-shadow:0 0 10px rgba(239,68,68,.6);}
+  .cell[data-color=""] .dot{display:none;}
+  #msg{
+    text-align:center;margin-top:14px;height:20px;font-size:14px;color:var(--cyan);
+    font-weight:600;
+  }
+</style>
+</head>
+<body>
+  <div id="panel">
+    <div id="topbar">
+      <div id="title"><span class="ico"></span><span id="titletext">Grid Path Puzzle</span></div>
+      <div class="btn orange" id="btnNew" title="New puzzle">&#9635;</div>
+      <div class="btn purple" id="btnUndo" title="Undo">&#8630;</div>
+      <div class="btn" id="btnReset" title="Reset">&#8635;</div>
+    </div>
+    <div id="status">
+      <div>Moves: <b id="moves">0</b></div>
+      <div>Filled: <b id="filled">0</b>/<b id="total">36</b></div>
+    </div>
+    <div id="board"></div>
+    <div id="msg"></div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=6, COLS=6;
+
+  // Observed initial color layout of the original board (reset state).
+  // O=orange, P=purple, R=red, ""=empty.
+  const INITIAL = [
+    ["O","P","O","","","O"],
+    ["O","O","O","","",""],
+    ["O","P","","","O","O"],
+    ["","","R","R","O","O"],
+    ["","R","R","R","O",""],
+    ["O","R","R","O","O",""]
+  ];
+
+  const board = document.getElementById('board');
+  const movesEl = document.getElementById('moves');
+  const filledEl = document.getElementById('filled');
+  const totalEl = document.getElementById('total');
+  const msgEl = document.getElementById('msg');
+
+  let state;
+  let cells = [];      // DOM cell refs [r][c]
+  let dragging = false;
+  let currentPath = [];
+  let history = [];
+
+  function deepCopy(m){return m.map(row=>row.slice());}
+
+  function initState(colors){
+    state = {
+      rows:ROWS, cols:COLS,
+      colors: deepCopy(colors),          // fixed color markers per cell
+      path: [],                          // list of {row,col} drawn (highlighted) route
+      highlighted: Array.from({length:ROWS},()=>Array(COLS).fill(false)),
+      moves: 0,
+      total: ROWS*COLS,
+      filled: 0,
+      solved: false
+    };
+    history = [];
+  }
+
+  function buildBoard(){
+    board.innerHTML='';
+    cells=[];
+    for(let r=0;r<ROWS;r++){
+      const rowRefs=[];
+      for(let c=0;c<COLS;c++){
+        const d=document.createElement('div');
+        d.className='cell';
+        d.dataset.row=r; d.dataset.col=c;
+        d.dataset.color=state.colors[r][c];
+        d.dataset.hl='0';
+        const dot=document.createElement('div');
+        dot.className='dot';
+        d.appendChild(dot);
+        board.appendChild(d);
+        rowRefs.push(d);
+      }
+      cells.push(rowRefs);
+    }
+  }
+
+  function render(){
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=cells[r][c];
+        cell.dataset.color=state.colors[r][c];
+        const hl=state.highlighted[r][c];
+        cell.dataset.hl=hl?'1':'0';
+        cell.classList.toggle('hl',hl);
+      }
+    }
+    let filled=0;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++) if(state.highlighted[r][c]) filled++;
+    state.filled=filled;
+    movesEl.textContent=state.moves;
+    filledEl.textContent=filled;
+    totalEl.textContent=state.total;
+    window.__GAME_STATE__=snapshot();
+  }
+
+  function snapshot(){
+    const colorList=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      if(state.colors[r][c]) colorList.push({row:r,col:c,color:state.colors[r][c]});
+    }
+    return {
+      rows:ROWS, cols:COLS,
+      colors: deepCopy(state.colors),
+      markers: colorList,
+      path: state.path.map(p=>({row:p.row,col:p.col})),
+      highlighted: deepCopy(state.highlighted),
+      moves: state.moves,
+      filled: state.filled,
+      total: state.total,
+      solved: state.solved
+    };
+  }
+
+  function cellFromPoint(x,y){
+    const el=document.elementFromPoint(x,y);
+    if(!el) return null;
+    const cell=el.closest('.cell');
+    if(!cell) return null;
+    return {row:+cell.dataset.row, col:+cell.dataset.col};
+  }
+
+  function isAdjacent(a,b){
+    return (Math.abs(a.row-b.row)+Math.abs(a.col-b.col))===1;
+  }
+
+  function startPath(rc){
+    dragging=true;
+    history.push({
+      highlighted:deepCopy(state.highlighted),
+      path:state.path.map(p=>({row:p.row,col:p.col})),
+      moves:state.moves
+    });
+    currentPath=[{row:rc.row,col:rc.col}];
+    applyHighlight();
+  }
+
+  function extendPath(rc){
+    if(!dragging) return;
+    const last=currentPath[currentPath.length-1];
+    if(last.row===rc.row && last.col===rc.col) return;
+    if(!isAdjacent(last,rc)) return;
+    // if revisiting the previous cell -> step back
+    if(currentPath.length>=2){
+      const prev=currentPath[currentPath.length-2];
+      if(prev.row===rc.row && prev.col===rc.col){
+        currentPath.pop();
+        applyHighlight();
+        return;
+      }
+    }
+    // avoid self-crossing
+    if(currentPath.some(p=>p.row===rc.row&&p.col===rc.col)) return;
+    currentPath.push({row:rc.row,col:rc.col});
+    applyHighlight();
+  }
+
+  function applyHighlight(){
+    // clear highlight then set currentPath cells
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++) state.highlighted[r][c]=false;
+    currentPath.forEach(p=>{state.highlighted[p.row][p.col]=true;});
+    render();
+  }
+
+  function endPath(){
+    if(!dragging) return;
+    dragging=false;
+    if(currentPath.length>=2){
+      state.path=currentPath.map(p=>({row:p.row,col:p.col}));
+      state.moves++;
+      checkSolved();
+    } else {
+      // trivial single-cell tap: no path drawn, revert highlight & history
+      if(history.length) history.pop();
+      currentPath=[];
+      for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++) state.highlighted[r][c]=false;
+      // restore last committed path highlight
+      state.path.forEach(p=>{state.highlighted[p.row][p.col]=true;});
+    }
+    render();
+  }
+
+  function checkSolved(){
+    // Win heuristic (INFERRED, not confirmed from original):
+    // all cells highlighted (whole board covered by one route).
+    let all=true;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++) if(!state.highlighted[r][c]) all=false;
+    state.solved=all;
+    msgEl.textContent = all ? 'Solved!' : '';
+  }
+
+  // ---- Pointer handling (works for mouse + synthetic drag) ----
+  board.addEventListener('pointerdown',(e)=>{
+    const rc=cellFromPoint(e.clientX,e.clientY);
+    if(!rc) return;
+    board.setPointerCapture && board.setPointerCapture(e.pointerId);
+    startPath(rc);
+    e.preventDefault();
+  });
+  board.addEventListener('pointermove',(e)=>{
+    if(!dragging) return;
+    const rc=cellFromPoint(e.clientX,e.clientY);
+    if(rc) extendPath(rc);
+  });
+  window.addEventListener('pointerup',()=>{ if(dragging) endPath(); });
+  window.addEventListener('pointercancel',()=>{ if(dragging) endPath(); });
+
+  // Fallback mouse events (in case pointer events aren't dispatched)
+  board.addEventListener('mousedown',(e)=>{
+    if(dragging) return;
+    const rc=cellFromPoint(e.clientX,e.clientY);
+    if(rc){ startPath(rc); e.preventDefault(); }
+  });
+  window.addEventListener('mousemove',(e)=>{
+    if(!dragging) return;
+    const rc=cellFromPoint(e.clientX,e.clientY);
+    if(rc) extendPath(rc);
+  });
+  window.addEventListener('mouseup',()=>{ if(dragging) endPath(); });
+
+  // ---- Buttons ----
+  // New puzzle: rotates the color assignment of the top-left color region
+  // (matches the observed deterministic board-change behavior).
+  document.getElementById('btnNew').addEventListener('click',()=>{
+    // Recolor: swap Orange<->Purple in the top-left 3x2 area (observed change).
+    for(let r=0;r<3;r++){
+      for(let c=0;c<2;c++){
+        if(state.colors[r][c]==='O') state.colors[r][c]='P';
+        else if(state.colors[r][c]==='P') state.colors[r][c]='O';
+      }
+    }
+    // clear any drawn route
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++) state.highlighted[r][c]=false;
+    state.path=[]; state.solved=false; msgEl.textContent='';
+    state.moves++;
+    render();
+  });
+
+  document.getElementById('btnUndo').addEventListener('click',()=>{
+    if(!history.length) return;
+    const h=history.pop();
+    state.highlighted=deepCopy(h.highlighted);
+    state.path=h.path.map(p=>({row:p.row,col:p.col}));
+    state.moves=h.moves;
+    state.solved=false; msgEl.textContent='';
+    render();
+  });
+
+  document.getElementById('btnReset').addEventListener('click',()=>{
+    initState(INITIAL);
+    buildBoard();
+    render();
+  });
+
+  // ---- Init ----
+  initState(INITIAL);
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

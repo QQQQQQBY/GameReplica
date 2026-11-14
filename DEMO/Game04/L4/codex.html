@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 4-4</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: radial-gradient(120% 120% at 20% 10%, #141b24 0%, #0e1116 55%, #0a0d12 100%);
+    color: #e8edf2;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 0 20px 40px; }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 4px 20px;
+  }
+  h1 { font-size: 44px; font-weight: 600; margin: 0; letter-spacing: 0.5px; }
+  .btns { display: flex; gap: 12px; }
+  button.ctrl {
+    background: #1a2028; color: #e8edf2; border: 1px solid #3a4450;
+    border-radius: 8px; padding: 9px 18px; font-size: 16px; cursor: pointer;
+    font-family: inherit;
+  }
+  button.ctrl:hover { background: #232b35; }
+  button.ctrl:disabled { color: #5a6672; border-color: #262d36; cursor: default; background: #141a21; }
+
+  .board {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 10px;
+    background: #10151b;
+    border: 1px solid #222a33;
+    border-radius: 12px;
+    padding: 14px;
+  }
+  .board.locked .cell { cursor: default; }
+  .board.win { box-shadow: 0 0 24px rgba(120, 200, 140, 0.20) inset; }
+
+  .cell {
+    position: relative;
+    aspect-ratio: 1 / 1;
+    border-radius: 10px;
+    background: #2a323c;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: none;
+  }
+  /* normal ON */
+  .cell.on {
+    background: #e8a91e;
+  }
+  .cell.on::after {
+    content: "";
+    width: 42%; height: 42%;
+    border-radius: 50%;
+    background: #f5d76e;
+  }
+  .board.win .cell { background: #313b46; }
+
+  /* wall */
+  .cell.wall {
+    cursor: default;
+    background:
+      repeating-linear-gradient(-45deg, #2b333d 0 8px, #232a33 8px 16px);
+    border: 1px solid #384250;
+  }
+  .cell.wall::after {
+    content: "";
+    width: 30%; height: 30%;
+    border: 2px solid #9aa6b2;
+    transform: rotate(45deg);
+    background: transparent;
+  }
+
+  /* special OFF (square outline) */
+  .cell.special::after {
+    content: "";
+    width: 30%; height: 30%;
+    border: 2px solid #8b95a1;
+    border-radius: 3px;
+    background: transparent;
+  }
+  /* special ON (envelope, muted olive) */
+  .cell.special.on {
+    background: #6b6335;
+  }
+  .cell.special.on::after {
+    content: "";
+    width: 42%; height: 30%;
+    border: 2px solid #d7ddc9;
+    border-radius: 2px;
+    background: transparent;
+    /* envelope flap: two diagonal lines forming a V from top corners to center */
+    background-image:
+      linear-gradient(to bottom right, transparent calc(50% - 1px), #d7ddc9 calc(50% - 1px), #d7ddc9 calc(50% + 1px), transparent calc(50% + 1px)),
+      linear-gradient(to bottom left, transparent calc(50% - 1px), #d7ddc9 calc(50% - 1px), #d7ddc9 calc(50% + 1px), transparent calc(50% + 1px));
+    background-size: 50% 100%, 50% 100%;
+    background-position: left top, right top;
+    background-repeat: no-repeat;
+  }
+
+  .status {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-top: 22px;
+    background: #10151b;
+    border: 1px solid #222a33;
+    border-radius: 10px;
+    padding: 16px 20px;
+    font-size: 17px;
+  }
+  .status .label { color: #8a94a0; }
+  .status .val { color: #e8edf2; font-weight: 600; }
+  .status .val.win { color: #7fd39a; }
+  .status .val.fail { color: #e07a6b; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Game 4-4</h1>
+      <div class="btns">
+        <button class="ctrl" id="undoBtn" onclick="doUndo()" disabled>Undo</button>
+        <button class="ctrl" id="restartBtn" onclick="doRestart()">Restart</button>
+      </div>
+    </header>
+    <div class="board" id="board"></div>
+    <div class="status">
+      <div><span class="label">Status: </span><span class="val" id="statusVal">Playing</span></div>
+      <div><span class="label">Moves: </span><span class="val" id="movesVal">0 / 22</span></div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  const ROWS = 6, COLS = 6, MOVE_LIMIT = 22;
+
+  // Cell types: 'normal', 'wall', 'special'
+  // Initial layout derived from observing the original game.
+  // on: 1 lit / envelope, 0 off / square
+  const WALLS = [[1,1],[2,3],[3,4],[4,2]];
+  const SPECIAL = [[4,4],[5,3]];
+  const INIT_ON = [
+    [1,1,1,0,1,1],
+    [1,0,1,1,0,1],
+    [1,1,1,0,1,1],
+    [1,0,1,1,0,1],
+    [1,1,0,0,1,1],
+    [0,1,1,1,0,0],
+  ];
+
+  function isWall(r,c){ return WALLS.some(w=>w[0]===r&&w[1]===c); }
+  function isSpecial(r,c){ return SPECIAL.some(w=>w[0]===r&&w[1]===c); }
+
+  let grid = [];      // current on/off (wall = null)
+  let moves = 0;
+  let status = "Playing"; // Playing | You win! | Failed
+  let history = [];   // stack of previous grid snapshots
+
+  function cloneGrid(g){ return g.map(row=>row.slice()); }
+
+  function reset() {
+    grid = [];
+    for (let r=0;r<ROWS;r++){
+      const row=[];
+      for (let c=0;c<COLS;c++){
+        row.push(isWall(r,c) ? null : INIT_ON[r][c]);
+      }
+      grid.push(row);
+    }
+    moves = 0;
+    status = "Playing";
+    history = [];
+    render();
+  }
+
+  function checkWin() {
+    for (let r=0;r<ROWS;r++)
+      for (let c=0;c<COLS;c++)
+        if (grid[r][c] === 1) return false;
+    return true;
+  }
+
+  function locked(){ return status === "You win!" || status === "Failed"; }
+
+  function press(r,c) {
+    if (locked()) return;
+    if (isWall(r,c)) return;
+    history.push({grid: cloneGrid(grid), moves, status});
+    const dirs = [[0,0],[-1,0],[1,0],[0,-1],[0,1]];
+    for (const [dr,dc] of dirs) {
+      const nr=r+dr, nc=c+dc;
+      if (nr<0||nr>=ROWS||nc<0||nc>=COLS) continue;
+      if (isWall(nr,nc)) continue;
+      grid[nr][nc] = grid[nr][nc] ? 0 : 1;
+    }
+    moves += 1;
+    if (checkWin()) {
+      status = "You win!";
+    } else if (moves >= MOVE_LIMIT) {
+      status = "Failed";
+    }
+    render();
+  }
+
+  window.doUndo = function () {
+    if (history.length === 0) return;
+    const prev = history.pop();
+    grid = prev.grid;
+    moves = prev.moves;
+    status = prev.status;
+    render();
+  };
+
+  window.doRestart = function () {
+    reset();
+  };
+
+  function render() {
+    const board = document.getElementById("board");
+    board.innerHTML = "";
+    board.className = "board" + (locked()?" locked":"") + (status==="You win!"?" win":"");
+    for (let r=0;r<ROWS;r++){
+      for (let c=0;c<COLS;c++){
+        const el = document.createElement("div");
+        el.className = "cell";
+        el.dataset.row = r;
+        el.dataset.col = c;
+        if (isWall(r,c)) {
+          el.classList.add("wall");
+          el.dataset.type = "wall";
+          el.dataset.state = "wall";
+        } else {
+          const on = grid[r][c] === 1;
+          if (isSpecial(r,c)) {
+            el.classList.add("special");
+            el.dataset.type = "special";
+          } else {
+            el.dataset.type = "normal";
+          }
+          if (on) el.classList.add("on");
+          el.dataset.state = on ? "on" : "off";
+          el.addEventListener("click", () => press(r,c));
+        }
+        board.appendChild(el);
+      }
+    }
+    const statusVal = document.getElementById("statusVal");
+    statusVal.textContent = status;
+    statusVal.className = "val" + (status==="You win!"?" win":"") + (status==="Failed"?" fail":"");
+    document.getElementById("movesVal").textContent = moves + " / " + MOVE_LIMIT;
+    document.getElementById("undoBtn").disabled = (history.length === 0);
+    updateGameState();
+  }
+
+  function updateGameState() {
+    const cells = [];
+    for (let r=0;r<ROWS;r++){
+      for (let c=0;c<COLS;c++){
+        let type = isWall(r,c) ? "wall" : (isSpecial(r,c) ? "special" : "normal");
+        let state;
+        if (type === "wall") state = "wall";
+        else state = grid[r][c] === 1 ? "on" : "off";
+        cells.push({row:r, col:c, type, state, on: type==="wall"?null:(grid[r][c]===1)});
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      moves: moves,
+      moveLimit: MOVE_LIMIT,
+      status: status,
+      won: status === "You win!",
+      failed: status === "Failed",
+      locked: locked(),
+      walls: WALLS.map(w=>({row:w[0],col:w[1]})),
+      special: SPECIAL.map(w=>({row:w[0],col:w[1]})),
+      cells: cells,
+      canUndo: history.length > 0,
+    };
+  }
+
+  reset();
+})();
+</script>
+</body>
+</html>

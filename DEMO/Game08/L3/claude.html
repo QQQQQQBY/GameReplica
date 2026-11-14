@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_3</title>
+<style>
+  :root{
+    --page:#0e1420; --panel:#16202f; --board:#0a0f18;
+    --pipe:#38bdf8; --pipe-won:#34d399;
+    --cp:#a78bfa; --cp-done:#22c55e;
+    --btn:#1f2c3f; --status:#94a3b8;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    width:1280px;height:720px;background:var(--page);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+    position:relative;overflow:hidden;
+  }
+  #title{
+    position:absolute;left:50%;top:30px;transform:translateX(-50%);
+    background:#1c3350;color:#76abdf;font-size:13px;font-weight:600;
+    padding:3px 12px;border-radius:8px;letter-spacing:.5px;
+  }
+  #panel{
+    position:absolute;left:373px;top:52px;width:533px;height:608px;
+    background:var(--panel);border:1px solid #223047;border-radius:14px;
+  }
+  #header{
+    position:absolute;top:16px;left:0;width:533px;height:34px;
+    display:flex;align-items:center;justify-content:center;gap:14px;
+  }
+  #resetBtn{
+    background:var(--btn);color:#cfe6f8;border:1px solid #2b3d55;
+    font-size:15px;padding:8px 18px;border-radius:9px;cursor:pointer;
+  }
+  #resetBtn:hover{background:#26374d;}
+  #status{color:var(--status);font-size:15px;white-space:nowrap;}
+  #status .win{color:#fbbf24;font-weight:600;}
+  #board{
+    position:absolute;left:16px;top:63px;width:504px;height:504px;
+    background:var(--board);border-radius:8px;
+  }
+  .cell{position:absolute;width:84px;height:84px;cursor:pointer;}
+  .arm{position:absolute;background:var(--pipe);border-radius:6px;}
+  .cell.won .arm,.cell.won .hub{background:var(--pipe-won);}
+  .arm.U{left:36px;top:0;width:12px;height:48px;}
+  .arm.D{left:36px;top:36px;width:12px;height:48px;}
+  .arm.L{top:36px;left:0;width:48px;height:12px;}
+  .arm.R{top:36px;left:36px;width:48px;height:12px;}
+  .hub{position:absolute;left:31px;top:31px;width:22px;height:22px;
+    border-radius:50%;background:var(--pipe);}
+  .cpbox{
+    position:absolute;left:3px;top:3px;width:78px;height:78px;
+    border:2px solid var(--cp);border-radius:10px;pointer-events:none;
+  }
+  .cpmark{position:absolute;right:6px;top:5px;width:12px;height:12px;pointer-events:none;}
+  .cpmark .diamond{position:absolute;left:2px;top:2px;width:7px;height:7px;
+    border:1.5px solid var(--cp);transform:rotate(45deg);}
+  .cpmark .check{display:none;color:var(--cp-done);font-size:13px;line-height:12px;font-weight:700;}
+  .cell.cpdone .cpbox{border-color:var(--cp-done);}
+  .cell.cpdone .cpmark .diamond{display:none;}
+  .cell.cpdone .cpmark .check{display:block;}
+</style>
+</head>
+<body>
+  <div id="title">Game8_3</div>
+  <div id="panel">
+    <div id="header">
+      <button id="resetBtn">重置</button>
+      <div id="status"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=6, COLS=6, CELL=84, TOTAL=68;
+  // initial arms per cell (row-major)
+  const INIT=[
+    ["D","D","R","U","ULR","UR"],
+    ["L","L","DL","ULR","UDLR","ULR"],
+    ["U","D","D","D","UD","R"],
+    ["UDL","DLR","UDL","U","L","U"],
+    ["DR","UDR","DLR","DR","UDR","ULR"],
+    ["L","LR","DR","UL","UL","L"]
+  ];
+  // checkpoints: key "r,c" -> target orientation (single direction)
+  const CP={"0,2":"D","3,3":"R","5,5":"U"};
+  const CW={U:"R",R:"D",D:"L",L:"U"};
+  const DELTA={U:[-1,0],D:[1,0],L:[0,-1],R:[0,1]};
+  const OPP={U:"D",D:"U",L:"R",R:"L"};
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const resetBtn=document.getElementById('resetBtn');
+
+  let arms, cpDone;
+  const cells={}; // "r,c" -> {el, armEls:{}, hub}
+
+  function armsToStr(set){ // canonical order UDLR
+    return ["U","D","L","R"].filter(d=>set.has(d)).join("");
+  }
+  function strToSet(s){ return new Set(s.split("")); }
+  function rotate(set){
+    const n=new Set(); set.forEach(d=>n.add(CW[d])); return n;
+  }
+
+  function build(){
+    board.innerHTML="";
+    arms={}; cpDone={};
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const key=r+","+c;
+      arms[key]=strToSet(INIT[r][c]);
+      const el=document.createElement('div');
+      el.className='cell';
+      el.style.left=(c*CELL)+'px';
+      el.style.top=(r*CELL)+'px';
+      el.dataset.row=r; el.dataset.col=c;
+      const armEls={};
+      ["U","D","L","R"].forEach(d=>{
+        const a=document.createElement('div');
+        a.className='arm '+d; a.style.display='none';
+        el.appendChild(a); armEls[d]=a;
+      });
+      const hub=document.createElement('div'); hub.className='hub';
+      el.appendChild(hub);
+      if(CP[key]){
+        cpDone[key]=false;
+        const box=document.createElement('div'); box.className='cpbox'; el.appendChild(box);
+        const mk=document.createElement('div'); mk.className='cpmark';
+        mk.innerHTML='<div class="diamond"></div><div class="check">✓</div>';
+        el.appendChild(mk);
+      }
+      el.addEventListener('click',()=>onCellClick(r,c));
+      board.appendChild(el);
+      cells[key]={el,armEls,hub};
+    }
+    renderAll(); updateStatus();
+  }
+
+  function onCellClick(r,c){
+    const key=r+","+c;
+    arms[key]=rotate(arms[key]);
+    // checkpoint latch check
+    if(CP[key] && !cpDone[key]){
+      const s=armsToStr(arms[key]);
+      if(s===CP[key]) cpDone[key]=true;
+    }
+    renderAll(); updateStatus();
+  }
+
+  function matchedCount(){
+    let m=0;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const key=r+","+c;
+      arms[key].forEach(d=>{
+        const [dr,dc]=DELTA[d]; const nr=r+dr, nc=c+dc;
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS) return;
+        if(arms[nr+","+nc].has(OPP[d])) m++;
+      });
+    }
+    return m; // each connection counted twice already (from both sides)
+  }
+
+  function renderAll(){
+    const won = matchedCount()===TOTAL;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const key=r+","+c; const cell=cells[key];
+      ["U","D","L","R"].forEach(d=>{
+        cell.armEls[d].style.display = arms[key].has(d)?'block':'none';
+      });
+      cell.el.classList.toggle('won',won);
+      cell.el.dataset.arms=armsToStr(arms[key]);
+      if(CP[key]) cell.el.classList.toggle('cpdone',cpDone[key]);
+    }
+  }
+
+  function updateStatus(){
+    const m=matchedCount();
+    const k=Object.keys(CP).filter(key=>cpDone[key]).length;
+    const won = m===TOTAL;
+    if(won){
+      statusEl.innerHTML='<span class="win">🎉 完成!</span>';
+    }else{
+      statusEl.textContent = m+"/"+TOTAL+" · 检查点 "+k+"/3 · Playing";
+    }
+    updateGameState(m,k,won);
+  }
+
+  function updateGameState(m,k,won){
+    const tiles=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const key=r+","+c;
+      const armArr=["U","D","L","R"].filter(d=>arms[key].has(d));
+      tiles.push({
+        row:r, col:c, arms:armArr,
+        isCheckpoint:!!CP[key],
+        checkpointTarget: CP[key]||null,
+        checkpointDone: CP[key]? cpDone[key] : null
+      });
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS, cellSize:CELL,
+      totalPorts:TOTAL, connectedPorts:m,
+      checkpointsDone:k, checkpointsTotal:3,
+      won:won,
+      status: won?"完成":"Playing",
+      checkpoints:Object.keys(CP).map(key=>{
+        const [r,c]=key.split(",").map(Number);
+        return {row:r,col:c,target:CP[key],done:cpDone[key]};
+      }),
+      tiles:tiles
+    };
+  }
+
+  resetBtn.addEventListener('click',build);
+  build();
+})();
+</script>
+</body>
+</html>

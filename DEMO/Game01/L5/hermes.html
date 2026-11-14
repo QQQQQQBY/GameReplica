@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sokoban Keys &amp; Doors</title>
+<style>
+  html,body{
+    margin:0;padding:0;
+    background:#e7efe8;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  #app{
+    display:flex;flex-direction:column;align-items:center;
+    padding:22px 0 0 0;
+  }
+  #topbar{
+    display:flex;align-items:center;gap:10px;
+    width:582px;max-width:96vw;margin-bottom:14px;
+  }
+  #status{
+    flex:1;
+    background:#f4ecd8;
+    border:1px solid #e0d7bf;
+    border-radius:12px;
+    padding:12px 16px;
+    font-size:15px;
+    font-weight:600;
+    color:#2f4a3f;
+    white-space:nowrap;
+  }
+  #status.win{
+    background:#f7dcd2;
+    color:#8a3a28;
+    border-color:#eec3b5;
+  }
+  button.btn{
+    border:none;border-radius:12px;
+    padding:12px 20px;
+    font-size:15px;font-weight:600;
+    cursor:pointer;
+    color:#f3f6f1;
+  }
+  #undo{ background:#a1afa9; }
+  #undo:disabled{ background:#c2cdc7; color:#e3eae5; cursor:default; }
+  #restart{ background:#26332f; }
+
+  #board{
+    position:relative;
+    display:grid;
+    gap:4px;
+    padding:14px;
+    background:#3a7164;
+    border-radius:14px;
+  }
+  .cell{
+    background:#f4ecd8;
+    border-radius:8px;
+    position:relative;
+  }
+  /* object layer piece, absolutely centered inside its cell via grid placement */
+  .piece{
+    position:absolute;
+    inset:5px;
+    border-radius:9px;
+    display:flex;align-items:center;justify-content:center;
+    font-weight:700;
+    box-sizing:border-box;
+    z-index:2;
+  }
+  /* target markers sit under pieces */
+  .target{
+    position:absolute;
+    inset:8px;
+    border-radius:50%;
+    border:3px dashed #000;
+    background:transparent;
+    z-index:1;
+  }
+  .box{
+    color:#fff;
+    font-size:26px;
+    line-height:1;
+  }
+  .box.solved{
+    box-shadow:0 0 0 3px #f2c94c, 0 0 10px 3px rgba(242,201,76,0.85);
+  }
+  .key{
+    border-radius:50%;
+    color:#3a2e0a;
+    font-size:22px;
+    background:#e5b72f;
+    border:2px solid #caa028;
+  }
+  .door{
+    background:#62508f;
+    border:2px solid #52407c;
+    color:#fff;
+    font-size:22px;
+  }
+  .player{
+    border-radius:50%;
+    background:#f7faf6;
+    border:5px solid #26364a;
+    border-bottom-width:7px;
+    box-sizing:border-box;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <div id="status">Playing · moves 0 · pushes 0 · keys 0/2 · doors 0/2</div>
+    <button class="btn" id="undo" disabled>Undo</button>
+    <button class="btn" id="restart">Restart</button>
+  </div>
+  <div id="board"></div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const ROWS=9, COLS=9;
+  const CELL=58; // px
+
+  // ---- Initial level definition (0-based row,col) ----
+  function initialLevel(){
+    return {
+      targets:[
+        {row:0,col:0,color:"red"},
+        {row:0,col:2,color:"blue"},
+        {row:0,col:4,color:"gold"},
+        {row:0,col:6,color:"green"},
+      ],
+      boxes:[
+        {id:"box-red",  row:2,col:0,color:"red",  kind:"target"},
+        {id:"box-blue", row:2,col:2,color:"blue", kind:"target"},
+        {id:"box-gold", row:2,col:4,color:"gold", kind:"target"},
+        {id:"box-green",row:2,col:6,color:"green",kind:"target"},
+        {id:"box-K",    row:5,col:3,color:"brown",kind:"plain",label:"K"},
+      ],
+      keys:[
+        {id:"key-A",row:4,col:0,letter:"A",taken:false},
+        {id:"key-B",row:4,col:7,letter:"B",taken:false},
+      ],
+      doors:[
+        {id:"door-A",row:1,col:3,letter:"A",open:false},
+        {id:"door-B",row:6,col:4,letter:"B",open:false},
+      ],
+      player:{row:5,col:5},
+      moves:0, pushes:0, won:false,
+    };
+  }
+
+  const BOX_COLORS={
+    red:"#98312c", blue:"#3f76c8", gold:"#d49a28", green:"#3f9b6d", brown:"#9b8364"
+  };
+  const TARGET_COLORS={
+    red:"#c0453f", blue:"#3f76c8", gold:"#d49a28", green:"#3f9b6d"
+  };
+
+  let state = initialLevel();
+  let history = []; // stack of snapshots for undo
+
+  const boardEl=document.getElementById("board");
+  const statusEl=document.getElementById("status");
+  const undoBtn=document.getElementById("undo");
+  const restartBtn=document.getElementById("restart");
+
+  boardEl.style.gridTemplateColumns="repeat("+COLS+","+CELL+"px)";
+  boardEl.style.gridTemplateRows="repeat("+ROWS+","+CELL+"px)";
+
+  // build static cells
+  const cellEls=[];
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const d=document.createElement("div");
+      d.className="cell";
+      d.dataset.row=r; d.dataset.col=c;
+      boardEl.appendChild(d);
+      cellEls.push(d);
+    }
+  }
+  function cellAt(r,c){ return cellEls[r*COLS+c]; }
+
+  function clone(o){ return JSON.parse(JSON.stringify(o)); }
+
+  // ---- occupancy helpers ----
+  function boxAt(r,c){ return state.boxes.find(b=>b.row===r&&b.col===c); }
+  function keyAt(r,c){ return state.keys.find(k=>!k.taken&&k.row===r&&k.col===c); }
+  function closedDoorAt(r,c){ return state.doors.find(d=>!d.open&&d.row===r&&d.col===c); }
+  function inBounds(r,c){ return r>=0&&r<ROWS&&c>=0&&c<COLS; }
+
+  function isSolvedBox(b){
+    if(b.kind!=="target") return false;
+    return state.targets.some(t=>t.color===b.color&&t.row===b.row&&t.col===b.col);
+  }
+
+  // ---- collecting a key when an object lands on it ----
+  function collectKeyAt(r,c){
+    const k=keyAt(r,c);
+    if(k){
+      k.taken=true;
+      const door=state.doors.find(d=>d.letter===k.letter&&!d.open);
+      if(door) door.open=true;
+    }
+  }
+
+  function keysTaken(){ return state.keys.filter(k=>k.taken).length; }
+  function doorsOpen(){ return state.doors.filter(d=>d.open).length; }
+
+  function checkWin(){
+    const boxesDone = state.boxes.filter(b=>b.kind==="target").every(b=>isSolvedBox(b));
+    const keysDone  = keysTaken()===state.keys.length;
+    const doorsDone = doorsOpen()===state.doors.length;
+    return boxesDone && keysDone && doorsDone;
+  }
+
+  // ---- movement ----
+  const DIRS={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]};
+  function tryMove(dr,dc){
+    if(state.won) return;
+    const p=state.player;
+    const nr=p.row+dr, nc=p.col+dc;
+    if(!inBounds(nr,nc)) return;
+    if(closedDoorAt(nr,nc)) return; // door blocks
+    const b=boxAt(nr,nc);
+    let pushed=false;
+    if(b){
+      const br=nr+dr, bc=nc+dc;
+      if(!inBounds(br,bc)) return;        // can't push off edge
+      if(boxAt(br,bc)) return;            // box behind box
+      if(closedDoorAt(br,bc)) return;     // can't push into closed door
+      // push box
+      pushBefore();
+      b.row=br; b.col=bc;
+      collectKeyAt(br,bc);
+      pushed=true;
+    } else {
+      pushBefore();
+    }
+    // move player
+    p.row=nr; p.col=nc;
+    collectKeyAt(nr,nc);
+    state.moves+=1;
+    if(pushed) state.pushes+=1;
+    if(checkWin()) state.won=true;
+    render();
+  }
+
+  function pushBefore(){
+    history.push(clone({
+      boxes:state.boxes, keys:state.keys, doors:state.doors,
+      player:state.player, moves:state.moves, pushes:state.pushes, won:state.won
+    }));
+  }
+
+  function undo(){
+    if(history.length===0) return;
+    const snap=history.pop();
+    state.boxes=snap.boxes; state.keys=snap.keys; state.doors=snap.doors;
+    state.player=snap.player; state.moves=snap.moves; state.pushes=snap.pushes;
+    state.won=snap.won;
+    render();
+  }
+
+  function restart(){
+    state=initialLevel();
+    history=[];
+    render();
+  }
+
+  // ---- rendering: rebuild the object layer each frame (per-element DOM) ----
+  function render(){
+    // clear existing pieces/targets
+    boardEl.querySelectorAll(".piece,.target").forEach(e=>e.remove());
+
+    // targets (under boxes)
+    state.targets.forEach(t=>{
+      const el=document.createElement("div");
+      el.className="target";
+      el.style.borderColor=TARGET_COLORS[t.color];
+      el.dataset.type="target";
+      el.dataset.color=t.color;
+      el.dataset.row=t.row; el.dataset.col=t.col;
+      cellAt(t.row,t.col).appendChild(el);
+    });
+
+    // doors (only closed ones are shown)
+    state.doors.forEach(d=>{
+      if(d.open) return;
+      const el=mkPiece(d.row,d.col);
+      el.className="piece door";
+      el.textContent=d.letter;
+      el.dataset.type="door";
+      el.dataset.letter=d.letter;
+      el.dataset.open="false";
+    });
+
+    // keys (only untaken)
+    state.keys.forEach(k=>{
+      if(k.taken) return;
+      const el=mkPiece(k.row,k.col);
+      el.className="piece key";
+      el.textContent=k.letter;
+      el.dataset.type="key";
+      el.dataset.letter=k.letter;
+    });
+
+    // boxes
+    state.boxes.forEach(b=>{
+      const el=mkPiece(b.row,b.col);
+      const solved=isSolvedBox(b);
+      el.className="piece box"+(solved?" solved":"");
+      el.style.background=BOX_COLORS[b.color];
+      el.textContent = b.kind==="plain" ? (b.label||"") : (solved?"✓":"+");
+      el.dataset.type="box";
+      el.dataset.color=b.color;
+      el.dataset.kind=b.kind;
+      el.dataset.solved=solved?"true":"false";
+    });
+
+    // player
+    const pel=mkPiece(state.player.row,state.player.col);
+    pel.className="piece player";
+    pel.dataset.type="player";
+
+    // status
+    if(state.won){
+      statusEl.className="win";
+      statusEl.textContent="You win! · moves "+state.moves+" · pushes "+state.pushes;
+    } else {
+      statusEl.className="";
+      statusEl.textContent="Playing · moves "+state.moves+" · pushes "+state.pushes+
+        " · keys "+keysTaken()+"/"+state.keys.length+
+        " · doors "+doorsOpen()+"/"+state.doors.length;
+    }
+    undoBtn.disabled = history.length===0;
+
+    updateGlobalState();
+  }
+
+  function mkPiece(r,c){
+    const el=document.createElement("div");
+    el.dataset.row=r; el.dataset.col=c;
+    cellAt(r,c).appendChild(el);
+    return el;
+  }
+
+  // ---- expose machine-readable state ----
+  function updateGlobalState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      player:{row:state.player.row,col:state.player.col},
+      boxes:state.boxes.map(b=>({
+        row:b.row,col:b.col,color:b.color,kind:b.kind,
+        label:b.kind==="plain"?(b.label||""):null,
+        solved:isSolvedBox(b)
+      })),
+      targets:state.targets.map(t=>({row:t.row,col:t.col,color:t.color})),
+      keys:state.keys.map(k=>({row:k.row,col:k.col,letter:k.letter,taken:k.taken})),
+      doors:state.doors.map(d=>({row:d.row,col:d.col,letter:d.letter,open:d.open})),
+      moves:state.moves, pushes:state.pushes,
+      keysTaken:keysTaken(), keysTotal:state.keys.length,
+      doorsOpen:doorsOpen(), doorsTotal:state.doors.length,
+      won:state.won,
+      status: state.won ? "won" : "playing"
+    };
+  }
+
+  // ---- input ----
+  window.addEventListener("keydown",function(e){
+    if(DIRS[e.key]){
+      e.preventDefault();
+      tryMove(DIRS[e.key][0],DIRS[e.key][1]);
+    }
+  });
+  undoBtn.addEventListener("click",undo);
+  restartBtn.addEventListener("click",restart);
+  // clicking the board grabs focus (keyboard already global, but harmless)
+  boardEl.setAttribute("tabindex","0");
+  boardEl.addEventListener("click",()=>boardEl.focus());
+
+  render();
+})();
+</script>
+</body>
+</html>

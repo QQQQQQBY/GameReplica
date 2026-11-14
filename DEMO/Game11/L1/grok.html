@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Klotski</title>
+<style>
+  :root {
+    --bg: #edf5ef;
+    --board-green: #0f6b42;
+    --cell-green: #1a7a4c;
+    --grid-line: #0b3f29;
+    --black-piece: #101418;
+    --white-piece: #f4f8f6;
+    --star: #f4c542;
+    --text: #153f2a;
+    --btn-light: #c5d4cb;
+    --btn-dark: #0f3f29;
+    --btn-light-text: #1a3d2c;
+    --btn-dark-text: #e8f2ec;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--text);
+    user-select: none;
+  }
+  .app {
+    width: 720px;
+    max-width: 95vw;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+    padding: 24px 16px 32px;
+  }
+  .top-bar {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px;
+  }
+  .title {
+    font-size: 42px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    color: var(--text);
+    line-height: 1;
+  }
+  .buttons {
+    display: flex;
+    gap: 12px;
+  }
+  button {
+    border: none;
+    border-radius: 10px;
+    padding: 10px 22px;
+    font-size: 18px;
+    font-weight: 600;
+    cursor: pointer;
+    min-width: 88px;
+    transition: filter 0.12s ease, transform 0.05s ease;
+  }
+  button:active { transform: scale(0.97); }
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+    transform: none;
+  }
+  #btn-undo {
+    background: var(--btn-light);
+    color: var(--btn-light-text);
+  }
+  #btn-new {
+    background: var(--btn-dark);
+    color: var(--btn-dark-text);
+  }
+  .board-wrap {
+    background: var(--board-green);
+    border-radius: 14px;
+    padding: 8px;
+    box-shadow: 0 8px 24px rgba(11, 63, 41, 0.18);
+  }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(4, 86px);
+    grid-template-rows: repeat(4, 86px);
+    gap: 4px;
+    background: var(--grid-line);
+    border: 4px solid var(--grid-line);
+    border-radius: 6px;
+  }
+  .cell {
+    width: 86px;
+    height: 86px;
+    background: var(--cell-green);
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .piece {
+    width: 58px;
+    height: 58px;
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .piece.black {
+    background: radial-gradient(circle at 35% 30%, #2a3036, var(--black-piece));
+    box-shadow: inset 0 -3px 6px rgba(0,0,0,0.45);
+  }
+  .piece.white {
+    background: radial-gradient(circle at 35% 30%, #ffffff, var(--white-piece));
+    box-shadow: inset 0 -2px 5px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.08);
+  }
+  .star {
+    width: 22px;
+    height: 22px;
+    pointer-events: none;
+    filter: drop-shadow(0 1px 1px rgba(0,0,0,0.25));
+  }
+  .star svg { display: block; width: 100%; height: 100%; }
+  .status {
+    min-height: 28px;
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: 0.2px;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+  <div class="app">
+    <div class="top-bar">
+      <div class="title">Klotski</div>
+      <div class="buttons">
+        <button id="btn-undo" type="button">Undo</button>
+        <button id="btn-new" type="button">New</button>
+      </div>
+    </div>
+    <div class="board-wrap">
+      <div class="board" id="board" aria-label="game board"></div>
+    </div>
+    <div class="status" id="status">Play!</div>
+  </div>
+<script>
+(function () {
+  const SIZE = 4;
+  const DIRS = [[-1,0],[1,0],[0,-1],[0,1]];
+  const EMPTY = 0, BLACK = 1, WHITE = 2;
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const btnUndo = document.getElementById('btn-undo');
+  const btnNew = document.getElementById('btn-new');
+
+  /** @type {{board:number[][], turn:number, over:boolean, status:string, legal:[number,number][], history:object[]} } */
+  let state;
+
+  function emptyBoard() {
+    return Array.from({ length: SIZE }, () => Array(SIZE).fill(EMPTY));
+  }
+
+  function initialBoard() {
+    const b = emptyBoard();
+    // Standard Othello center, 0-based:
+    // row1: W B ; row2: B W  → displayed as .WB. / .BW.
+    b[1][1] = WHITE;
+    b[1][2] = BLACK;
+    b[2][1] = BLACK;
+    b[2][2] = WHITE;
+    return b;
+  }
+
+  function cloneBoard(b) {
+    return b.map((row) => row.slice());
+  }
+
+  function opponent(p) {
+    return p === BLACK ? WHITE : BLACK;
+  }
+
+  function flipsAt(board, r, c, player) {
+    if (board[r][c] !== EMPTY) return [];
+    const opp = opponent(player);
+    const flips = [];
+    for (const [dr, dc] of DIRS) {
+      const path = [];
+      let nr = r + dr, nc = c + dc;
+      while (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE && board[nr][nc] === opp) {
+        path.push([nr, nc]);
+        nr += dr;
+        nc += dc;
+      }
+      if (path.length && nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE && board[nr][nc] === player) {
+        for (const p of path) flips.push(p);
+      }
+    }
+    return flips;
+  }
+
+  function legalMoves(board, player) {
+    const moves = [];
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const f = flipsAt(board, r, c, player);
+        if (f.length) moves.push([r, c, f]);
+      }
+    }
+    return moves;
+  }
+
+  function countPieces(board) {
+    let b = 0, w = 0;
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        if (board[r][c] === BLACK) b++;
+        else if (board[r][c] === WHITE) w++;
+      }
+    }
+    return { black: b, white: w };
+  }
+
+  function applyMove(board, r, c, player, flips) {
+    const next = cloneBoard(board);
+    next[r][c] = player;
+    for (const [fr, fc] of flips) next[fr][fc] = player;
+    return next;
+  }
+
+  function starSVG() {
+    return (
+      '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      '<polygon points="12,2 15.1,8.6 22.2,9.3 17,14.1 18.5,21.2 12,17.8 5.5,21.2 7,14.1 1.8,9.3 8.9,8.6" fill="#f4c542"/>' +
+      '</svg>'
+    );
+  }
+
+  function setStatus(text) {
+    state.status = text;
+    statusEl.textContent = text;
+  }
+
+  function syncUndoButton() {
+    btnUndo.disabled = !state.history.length || state.over === false && state.history.length === 0;
+    btnUndo.disabled = state.history.length === 0;
+  }
+
+  function publishState() {
+    const cells = [];
+    for (let r = 0; r < SIZE; r++) {
+      const row = [];
+      for (let c = 0; c < SIZE; c++) {
+        const v = state.board[r][c];
+        let t = 'empty';
+        if (v === BLACK) t = 'black';
+        else if (v === WHITE) t = 'white';
+        const isLegal = state.legal.some(([lr, lc]) => lr === r && lc === c);
+        row.push({ row: r, col: c, type: t, star: isLegal });
+      }
+      cells.push(row);
+    }
+    const counts = countPieces(state.board);
+    window.__GAME_STATE__ = {
+      rows: SIZE,
+      cols: SIZE,
+      board: state.board.map((row) => row.slice()),
+      cells,
+      turn: state.turn === BLACK ? 'black' : 'white',
+      legal: state.legal.map(([r, c]) => ({ row: r, col: c })),
+      black: counts.black,
+      white: counts.white,
+      over: state.over,
+      status: state.status,
+      moves: state.history.length,
+    };
+  }
+
+  function render() {
+    boardEl.innerHTML = '';
+    const legalSet = new Set(state.legal.map(([r, c]) => r + ',' + c));
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.row = String(r);
+        cell.dataset.col = String(c);
+        const v = state.board[r][c];
+        if (v === BLACK) {
+          const p = document.createElement('div');
+          p.className = 'piece black';
+          cell.appendChild(p);
+          cell.dataset.piece = 'black';
+        } else if (v === WHITE) {
+          const p = document.createElement('div');
+          p.className = 'piece white';
+          cell.appendChild(p);
+          cell.dataset.piece = 'white';
+        } else if (legalSet.has(r + ',' + c) && !state.over) {
+          const s = document.createElement('div');
+          s.className = 'star';
+          s.innerHTML = starSVG();
+          cell.appendChild(s);
+          cell.dataset.star = '1';
+        } else {
+          cell.dataset.piece = 'empty';
+        }
+        cell.addEventListener('click', () => onCellClick(r, c));
+        boardEl.appendChild(cell);
+      }
+    }
+    statusEl.textContent = state.status;
+    syncUndoButton();
+    publishState();
+  }
+
+  function recomputeLegal() {
+    const moves = legalMoves(state.board, state.turn);
+    state.legal = moves.map(([r, c]) => [r, c]);
+    state._flipMap = new Map(moves.map(([r, c, f]) => [r + ',' + c, f]));
+  }
+
+  function endGame() {
+    state.over = true;
+    state.legal = [];
+    state._flipMap = new Map();
+    const { black, white } = countPieces(state.board);
+    // Match observed terminal copy, e.g. "Black 5 · White 8"
+    state.status = 'Black ' + black + ' · White ' + white;
+  }
+
+  function advanceTurn() {
+    // Switch player; auto-pass if needed; end if both cannot move.
+    state.turn = opponent(state.turn);
+    recomputeLegal();
+    if (state.legal.length === 0) {
+      state.turn = opponent(state.turn);
+      recomputeLegal();
+      if (state.legal.length === 0) {
+        endGame();
+        return;
+      }
+    }
+    state.over = false;
+    state.status = 'Play!';
+  }
+
+  function onCellClick(r, c) {
+    if (state.over) return;
+    const key = r + ',' + c;
+    if (!state._flipMap || !state._flipMap.has(key)) {
+      state.status = 'Select a piece';
+      statusEl.textContent = state.status;
+      publishState();
+      return;
+    }
+    const flips = state._flipMap.get(key);
+    state.history.push({
+      board: cloneBoard(state.board),
+      turn: state.turn,
+      status: state.status,
+    });
+    state.board = applyMove(state.board, r, c, state.turn, flips);
+    advanceTurn();
+    render();
+  }
+
+  function newGame() {
+    state = {
+      board: initialBoard(),
+      turn: BLACK,
+      over: false,
+      status: 'Play!',
+      legal: [],
+      history: [],
+      _flipMap: null,
+    };
+    recomputeLegal();
+    render();
+  }
+
+  function undo() {
+    if (!state.history.length) return;
+    const prev = state.history.pop();
+    state.board = prev.board;
+    state.turn = prev.turn;
+    state.over = false;
+    state.status = prev.status || 'Play!';
+    recomputeLegal();
+    // if after undo current has no moves, mirror pass logic without ending incorrectly
+    if (state.legal.length === 0) {
+      state.turn = opponent(state.turn);
+      recomputeLegal();
+      if (state.legal.length === 0) endGame();
+    }
+    render();
+  }
+
+  btnNew.addEventListener('click', newGame);
+  btnUndo.addEventListener('click', undo);
+
+  newGame();
+})();
+</script>
+</body>
+</html>

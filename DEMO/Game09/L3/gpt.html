@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pipe Maze Replica</title>
+<style>
+  :root {
+    --bg: #080f19;
+    --tile: #08111a;
+    --tile-hover: #18202f;
+    --pipe: #64748b;
+    --pipe-dark: #273244;
+    --water: #22d3ee;
+    --water-dark: #1288b2;
+    --cell: 74px;
+    --thick: 18px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; }
+  body {
+    min-height: 720px;
+    background: var(--bg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #91a2ba;
+  }
+  #game {
+    width: calc(var(--cell) * 7);
+    height: calc(var(--cell) * 8);
+    position: relative;
+  }
+  .board {
+    width: 100%;
+    height: 100%;
+    display: grid;
+    grid-template-columns: repeat(7, var(--cell));
+    grid-template-rows: repeat(8, var(--cell));
+    background: transparent;
+    outline: none;
+  }
+  .tile {
+    position: relative;
+    width: var(--cell);
+    height: var(--cell);
+    border: 0;
+    padding: 0;
+    background: transparent;
+    cursor: pointer;
+    appearance: none;
+  }
+  .tile:focus { outline: none; }
+  .tile:hover, .tile.hovered {
+    background: var(--tile-hover);
+  }
+  .tile.empty { cursor: default; }
+  .tile.empty:hover { background: transparent; }
+  .pipe-part {
+    position: absolute;
+    display: none;
+    background: var(--pipe);
+    box-shadow: inset 0 0 0 2px rgba(16, 24, 38, .42), 0 0 0 1px rgba(9, 13, 22, .45);
+  }
+  .tile.powered .pipe-part {
+    background: var(--water);
+    box-shadow: inset 0 0 0 2px rgba(18, 136, 178, .45), 0 0 11px rgba(34, 211, 238, .22);
+  }
+  .tile[data-open-n="true"] .arm-n,
+  .tile[data-open-e="true"] .arm-e,
+  .tile[data-open-s="true"] .arm-s,
+  .tile[data-open-w="true"] .arm-w,
+  .tile[data-connections]:not([data-connections=""]) .hub { display: block; }
+  .hub {
+    left: calc(50% - var(--thick) / 2);
+    top: calc(50% - var(--thick) / 2);
+    width: var(--thick);
+    height: var(--thick);
+    border-radius: 8px;
+  }
+  .arm-n, .arm-s {
+    left: calc(50% - var(--thick) / 2);
+    width: var(--thick);
+    height: calc(50% + var(--thick) / 2);
+  }
+  .arm-e, .arm-w {
+    top: calc(50% - var(--thick) / 2);
+    width: calc(50% + var(--thick) / 2);
+    height: var(--thick);
+  }
+  .arm-n { top: 0; border-radius: 0 0 999px 999px; }
+  .arm-s { bottom: 0; border-radius: 999px 999px 0 0; }
+  .arm-e { right: 0; border-radius: 999px 0 0 999px; }
+  .arm-w { left: 0; border-radius: 0 999px 999px 0; }
+  .tile.powered[data-open-n="true"] .arm-n { background: linear-gradient(to top, var(--water), #26e2f6); }
+  .tile.powered[data-open-e="true"] .arm-e { background: linear-gradient(to right, var(--water), #26e2f6); }
+  .tile.powered[data-open-s="true"] .arm-s { background: linear-gradient(to bottom, var(--water), #26e2f6); }
+  .tile.powered[data-open-w="true"] .arm-w { background: linear-gradient(to left, var(--water), #26e2f6); }
+  .tile.end .hub { border-radius: 999px; }
+  .tile.end .pipe-part { filter: brightness(1.04); }
+  .tile.source .pipe-part { filter: saturate(1.15) brightness(1.06); }
+</style>
+</head>
+<body>
+  <main id="game" aria-label="Pipe rotation maze">
+    <div id="board" class="board" role="grid" aria-label="Pipe board"></div>
+  </main>
+<script>
+(function () {
+  const ROWS = 8;
+  const COLS = 7;
+  const DIRS = ['N', 'E', 'S', 'W'];
+  const DELTA = { N: [-1, 0], E: [0, 1], S: [1, 0], W: [0, -1] };
+  const OPP = { N: 'S', E: 'W', S: 'N', W: 'E' };
+
+  const initial = [
+    ['ES',  'SW',  'ES',  'EW',  'ESW', 'SW',  'S' ],
+    ['NS',  'NE',  'NW',  'ES',  'NW',  'NS',  'NS'],
+    ['NES', 'EW',  'SW',  'NS',  'ES',  'NW',  'NS'],
+    ['NS',  'E',   'EW',  'SW',  'NS',  'ES',  'NS'],
+    ['NE',  'NS',  'ES',  'NW',  'NES', 'NS',  'NE'],
+    ['EW',  'NES', 'ESW', 'NS',  'NW',  'NW',  'SW'],
+    ['EW',  'NS',  'EW',  'NW',  'SW',  'EW',  'EW'],
+    ['NW',  'NE',  'SW',  'SW',  'NW',  'ESW', 'NE']
+  ];
+  const source = { row: 3, col: 1 };
+  const goals = [ {row:0,col:6}, {row:7,col:6}, {row:7,col:0} ];
+  const rotations = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+  let hovered = null;
+  let lastAction = 'init';
+
+  const board = document.getElementById('board');
+
+  function rotateDirs(dirs, turns) {
+    if (!dirs) return '';
+    const set = dirs.split('').map(d => DIRS[(DIRS.indexOf(d) + turns) % 4]);
+    return DIRS.filter(d => set.includes(d)).join('');
+  }
+  function tileAt(r, c) {
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return null;
+    return rotateDirs(initial[r][c], rotations[r][c]);
+  }
+  function buildTile(r, c) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tile';
+    btn.setAttribute('role', 'gridcell');
+    btn.dataset.row = String(r);
+    btn.dataset.col = String(c);
+    btn.tabIndex = initial[r][c] ? 0 : -1;
+    if (!initial[r][c]) btn.classList.add('empty');
+    if (r === source.row && c === source.col) btn.classList.add('source');
+    if (goals.some(g => g.row === r && g.col === c)) btn.classList.add('end');
+    ['hub', 'arm-n', 'arm-e', 'arm-s', 'arm-w'].forEach(cls => {
+      const part = document.createElement('span');
+      part.className = 'pipe-part ' + cls;
+      part.setAttribute('aria-hidden', 'true');
+      btn.appendChild(part);
+    });
+    btn.addEventListener('click', () => rotate(r, c, 'click'));
+    btn.addEventListener('mouseenter', () => { hovered = { row: r, col: c }; updateStateOnly(); });
+    btn.addEventListener('mouseleave', () => { hovered = null; updateStateOnly(); });
+    btn.addEventListener('keydown', e => {
+      if ((e.key === 'Enter' || e.key === ' ') && initial[r][c]) {
+        e.preventDefault();
+        rotate(r, c, 'keyboard');
+      }
+    });
+    return btn;
+  }
+  function rotate(r, c, action) {
+    if (!initial[r][c]) return;
+    rotations[r][c] = (rotations[r][c] + 1) % 4;
+    lastAction = action + ':' + r + ',' + c;
+    render();
+  }
+  function computePowered() {
+    const powered = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+    const startDirs = tileAt(source.row, source.col);
+    if (!startDirs) return powered;
+    const queue = [[source.row, source.col]];
+    powered[source.row][source.col] = true;
+    while (queue.length) {
+      const [r, c] = queue.shift();
+      const here = tileAt(r, c);
+      for (const d of here) {
+        const [dr, dc] = DELTA[d];
+        const nr = r + dr, nc = c + dc;
+        const there = tileAt(nr, nc);
+        if (!there || !there.includes(OPP[d]) || powered[nr][nc]) continue;
+        powered[nr][nc] = true;
+        queue.push([nr, nc]);
+      }
+    }
+    return powered;
+  }
+  function stateFrom(powered) {
+    const tiles = [];
+    let pipeCount = 0, poweredCount = 0;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const connections = tileAt(r, c);
+        const isPipe = connections.length > 0;
+        if (isPipe) pipeCount++;
+        if (powered[r][c]) poweredCount++;
+        tiles.push({
+          row: r,
+          col: c,
+          type: initial[r][c] ? (initial[r][c].length === 1 ? 'end' : initial[r][c].length === 2 && (initial[r][c] === 'NS' || initial[r][c] === 'EW') ? 'straight' : initial[r][c].length === 2 ? 'bend' : 'junction') : 'empty',
+          baseConnections: initial[r][c],
+          rotation: rotations[r][c],
+          connections: connections.split(''),
+          powered: powered[r][c]
+        });
+      }
+    }
+    return {
+      rows: ROWS,
+      cols: COLS,
+      source: { ...source },
+      goals: goals.map(g => ({ ...g })),
+      hovered: hovered ? { ...hovered } : null,
+      tiles,
+      pipeCount,
+      poweredCount,
+      won: pipeCount > 0 && poweredCount === pipeCount,
+      lastAction
+    };
+  }
+  function updateStateOnly() {
+    window.__GAME_STATE__ = stateFrom(computePowered());
+  }
+  function render() {
+    const powered = computePowered();
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const el = board.querySelector(`[data-row="${r}"][data-col="${c}"]`);
+        const dirs = tileAt(r, c);
+        el.dataset.connections = dirs;
+        for (const d of DIRS) el.dataset['open' + d] = String(dirs.includes(d));
+        el.classList.toggle('powered', powered[r][c]);
+        el.classList.toggle('empty', !dirs);
+        el.setAttribute('aria-label', `pipe ${r},${c} ${dirs || 'empty'} ${powered[r][c] ? 'connected' : 'unconnected'}`);
+      }
+    }
+    window.__GAME_STATE__ = stateFrom(powered);
+  }
+  function init() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) board.appendChild(buildTile(r, c));
+    }
+    render();
+  }
+  init();
+})();
+</script>
+</body>
+</html>

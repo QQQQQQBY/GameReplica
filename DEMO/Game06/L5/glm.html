@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Flow Connect</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-user-select:none; user-select:none; }
+  html,body { width:1280px; height:720px; overflow:hidden; }
+  body{
+    background:#121319;            /* page outer rgb(18,20,28) */
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    color:#e8e8ee;
+    position:relative;
+  }
+  /* Outer page subtle vignette already dark */
+
+  /* Title bar centered top */
+  #title{
+    position:absolute; left:50%; top:38px; transform:translateX(-50%);
+    width:200px; height:18px;
+    background:linear-gradient(90deg,#908c8d,#b6b2b3,#908c8d);
+    border-radius:3px;
+    opacity:0.85;
+  }
+  /* Top divider line spanning the board width */
+  #topbar{
+    position:absolute; left:344px; top:82px; width:576px; height:2px;
+    background:#1c1f2b;
+  }
+  /* Top-right status text (placeholder, unreadable in original) */
+  #status{
+    position:absolute; left:820px; top:80px;
+    font-size:11px; letter-spacing:0.5px; color:#3a4257;
+    white-space:nowrap;
+  }
+  /* Top-left tiny logo-ish dot */
+  #logo{
+    position:absolute; left:400px; top:80px; width:30px; height:2px;
+    background:#6eaccd;
+  }
+
+  /* ===== Game frame ===== */
+  #frame{
+    position:absolute;
+    left:344px; top:54px; width:576px; height:644px;
+    background:#1c1f2b;                 /* frame rgb(28,31,43) */
+    border-radius:6px;
+    box-shadow: inset 0 0 0 2px #242838;
+  }
+  #board{
+    position:absolute;
+    left:380px; top:138px;            /* grid origin; matches original pixel (380,138) */
+    width:520px; height:520px;        /* 8x8 * 65 */
+    background:#0d0f16;                /* board bg rgb(13,15,22) */
+  }
+  /* grid lines drawn via background: 2px lines at each cell boundary.
+     Cells are 65px; boundaries at 65,130,..; place a 2px line straddling each
+     boundary by starting the tile at -1px so the 2px line covers [-1..1) of boundary. */
+  .grid-bg{
+    position:absolute; left:0; top:0; width:520px; height:520px;
+    background-image:
+      linear-gradient(to right, transparent 63px, #242838 2px, transparent 0),
+      linear-gradient(to bottom, transparent 63px, #242838 2px, transparent 0);
+    background-size:65px 65px;
+    background-position:0 0;
+    pointer-events:none;
+  }
+
+  /* Each cell is a real DOM element positioned over the grid */
+  .cell{
+    position:absolute;
+    width:65px; height:65px;
+  }
+  /* The colored node (36x36) centered in its cell */
+  .node{
+    position:absolute;
+    width:36px; height:36px;
+    left:14.5px; top:14.5px;          /* (65-36)/2 */
+    border-radius:7px;
+    box-shadow: inset 0 0 0 2px rgba(255,255,255,0.18), 0 0 6px rgba(0,0,0,0.4);
+  }
+  /* gold dot 21x21 */
+  .gold{
+    position:absolute;
+    width:21px; height:21px;
+    left:22px; top:22px;              /* (65-21)/2 */
+    border-radius:50%;
+    background:#fbcf24;
+    box-shadow: inset 0 0 0 2px rgba(255,255,255,0.25);
+  }
+  /* panel (filled) cell rgb(58,63,82) */
+  .panel{
+    position:absolute; inset:1.5px;
+    background:#3a3f52;
+    border-radius:2px;
+  }
+  /* rust cell with center colored dot */
+  .rust{
+    position:absolute; inset:1.5px;
+    background:
+      repeating-conic-gradient(#7c2d12 0 25%, #431407 0 50%);
+    background-size:20px 20px;
+    border-radius:2px;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .rust .dot{
+    width:14px; height:14px; border-radius:3px;
+    background:#fcd835; box-shadow:0 0 4px #e2a610;
+  }
+
+  /* Path traces drawn as colored filled cells */
+  .trace{
+    position:absolute; inset:8px;
+    border-radius:4px;
+    opacity:0.55;
+  }
+
+  /* color classes */
+  .c-cyan{background:#06b6d4}
+  .c-purple{background:#a855f7}
+  .c-yellow{background:#eab308}
+  .c-blue{background:#3b82f6}
+  .c-orange{background:#f97316}
+  .c-green{background:#22c55e}
+  .c-red{background:#ef4444}
+
+  /* hover hint on node */
+  .cell:hover .node{ filter:brightness(1.15); }
+
+  /* Win overlay */
+  #win{
+    position:absolute; left:0; top:0; width:1280px; height:720px;
+    display:none; align-items:center; justify-content:center;
+    background:rgba(13,15,22,0.75); z-index:50;
+  }
+  #win.show{display:flex;}
+  #win .card{
+    background:#1c1f2b; border:1px solid #3a3f52; border-radius:10px;
+    padding:28px 48px; text-align:center;
+  }
+  #win h1{font-size:34px; color:#fbcf24; margin-bottom:14px;}
+  #win button{
+    margin-top:8px; padding:10px 22px; font-size:15px; cursor:pointer;
+    background:#3a3f52; color:#e8e8ee; border:none; border-radius:6px;
+  }
+  #win button:hover{background:#4a4f62;}
+
+  /* bottom hint text */
+  #hint{
+    position:absolute; left:0; top:690px; width:1280px; text-align:center;
+    font-size:11px; color:#2c3246; letter-spacing:0.3px;
+  }
+</style>
+</head>
+<body>
+
+  <div id="title"></div>
+  <div id="topbar"></div>
+  <div id="logo"></div>
+  <div id="status">CONNECT THE PAIRS</div>
+
+  <div id="frame"></div>
+  <div id="board">
+    <div class="grid-bg"></div>
+    <!-- cells injected by JS -->
+  </div>
+
+  <div id="hint">Drag from one colored dot to its matching pair · path may not cross itself</div>
+
+  <div id="win">
+    <div class="card">
+      <h1>You Win!</h1>
+      <button onclick="restart()">Play Again</button>
+    </div>
+  </div>
+
+<script>
+/* ===== Game6.5 replica =====
+ * Visual layout is [confirmed] from the original screenshot.
+ * Gameplay (connect-same-colored-pairs via drag) is [inferred] from layout —
+ * the original page was unresponsive so the rules could not be re-verified.
+ */
+
+const COLORS = {
+  cyan:   '#06b6d4',
+  purple: '#a855f7',
+  yellow: '#eab308',
+  blue:   '#3b82f6',
+  orange: '#f97316',
+  green:  '#22c55e',
+  red:    '#ef4444'
+};
+
+// 8x8 grid content. Values:
+//  null            -> empty land
+//  {t:'node',c:'cyan'} -> colored node
+//  {t:'gold'}      -> gold dot
+//  {t:'panel'}     -> filled gray-blue cell
+//  {t:'rust',dot:'yellow'|'gold'} -> rust cell w/ center dot
+// Coordinates 0-based, (col,row), origin top-left (0,0).
+const LAYOUT = [
+  [null,null,null,null,{t:'node',c:'cyan'},{t:'node',c:'purple'},null,null],
+  [null,null,null,null,{t:'node',c:'purple'},null,null,{t:'node',c:'yellow'}],
+  [null,null,null,null,{t:'node',c:'yellow'},null,null,{t:'node',c:'blue'}],
+  [null,{t:'node',c:'cyan'},{t:'node',c:'orange'},null,{t:'panel'},{t:'rust',dot:'yellow'},null,null],
+  [{t:'gold'},null,null,{t:'node',c:'orange'},{t:'panel'},{t:'node',c:'green'},{t:'node',c:'blue'},null],
+  [null,null,null,{t:'panel'},{t:'panel'},null,null,null],
+  [{t:'node',c:'red'},null,{t:'node',c:'red'},{t:'panel'},{t:'panel'},null,null,null],
+  [{t:'node',c:'green'},null,null,null,{t:'rust',dot:'gold'},null,null,{t:'gold'}],
+];
+
+const COLS=8, ROWS=8, CELL=65;
+// pair lookup: color -> [cell coords]
+const PAIRS = {};
+for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+  const v=LAYOUT[r][c];
+  if(v&&v.t==='node'){ (PAIRS[v.c]=PAIRS[v.c]||[]).push([c,r]); }
+}
+
+// paths[color] = array of [c,r] cells currently occupied by that color's drawn path
+let paths = {};        // color -> [[c,r],...]
+let currentColor=null; // color being drawn right now
+let drawing=false;
+
+const boardEl=document.getElementById('board');
+
+// ---- build DOM cells ----
+const cellEls={}; // "c,r" -> element
+function buildCells(){
+  // clear existing (keep grid-bg)
+  Array.from(boardEl.querySelectorAll('.cell')).forEach(e=>e.remove());
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const v=LAYOUT[r][c];
+      const cell=document.createElement('div');
+      cell.className='cell';
+      cell.style.left=(c*CELL)+'px';
+      cell.style.top=(r*CELL)+'px';
+      cell.dataset.c=c; cell.dataset.r=r;
+      cellEls[c+','+r]=cell;
+      if(v){
+        if(v.t==='node'){
+          const n=document.createElement('div');
+          n.className='node c-'+v.c;
+          cell.appendChild(n);
+          cell.dataset.color=v.c;
+        }else if(v.t==='gold'){
+          const g=document.createElement('div'); g.className='gold'; cell.appendChild(g);
+        }else if(v.t==='panel'){
+          const p=document.createElement('div'); p.className='panel'; cell.appendChild(p);
+        }else if(v.t==='rust'){
+          const rs=document.createElement('div'); rs.className='rust';
+          const d=document.createElement('div'); d.className='dot';
+          rs.appendChild(d); cell.appendChild(rs);
+        }
+      }
+      boardEl.appendChild(cell);
+    }
+  }
+}
+
+// ---- path rendering: a colored "trace" tile in each path cell (except nodes) ----
+function renderPaths(){
+  // remove old traces
+  Array.from(boardEl.querySelectorAll('.trace')).forEach(e=>e.remove());
+  for(const color in paths){
+    const arr=paths[color];
+    arr.forEach(([c,r],idx)=>{
+      // skip the node cells themselves (they already show the node)
+      const v=LAYOUT[r][c];
+      if(v&&v.t==='node') return;
+      const cell=cellEls[c+','+r]; if(!cell) return;
+      const t=document.createElement('div');
+      t.className='trace c-'+color;
+      cell.appendChild(t);
+    });
+  }
+}
+
+// ---- game state object exposed for evaluation ----
+window.__GAME_STATE__ = {
+  rows: ROWS, cols: COLS,
+  cells: function(){ // returns a serializable snapshot of the grid
+    const out=[];
+    for(let r=0;r<ROWS;r++){const row=[];for(let c=0;c<COLS;c++){
+      const v=LAYOUT[r][c]; const st={col:c,row:r};
+      if(!v) st.type='empty';
+      else if(v.t==='node'){st.type='node';st.color=v.c;st.inPath=(paths[v.c]||[]).some(p=>p[0]===c&&p[1]===r);}
+      else if(v.t==='gold'){st.type='gold';}
+      else if(v.t==='panel'){st.type='panel';}
+      else if(v.t==='rust'){st.type='rust';st.dot=v.dot;}
+      // path occupancy
+      for(const col in paths){ if(paths[col].some(p=>p[0]===c&&p[1]===r)){st.pathColor=col;} }
+      row.push(st);
+    }out.push(row);}
+    return out;
+  },
+  paths: function(){ const o={}; for(const k in paths){o[k]=paths[k].map(p=>p.slice());} return o; },
+  pairs: function(){ const o={}; for(const k in PAIRS){o[k]=PAIRS[k].map(p=>p.slice());} return o; },
+  moves: 0,
+  won:false,
+  currentColor: null
+};
+
+function syncState(){
+  const s=window.__GAME_STATE__;
+  s.currentColor=currentColor;
+  s.won=checkWin();
+  s.moves=Object.values(paths).reduce((a,arr)=>a+Math.max(0,arr.length-1),0);
+}
+function bumpState(){ syncState(); }
+
+// ---- adjacency helpers ----
+function adjacent(a,b){ return Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])===1; }
+function cellAt(c,r){ return (c>=0&&c<COLS&&r>=0&&r<ROWS)?LAYOUT[r][c]:undefined; }
+function isBlocked(v){ // cannot draw through panel/rust/gold
+  return v && (v.t==='panel'||v.t==='rust'||v.t==='gold');
+}
+
+// ---- input: drag to draw a path ----
+function cellFromEvent(e){
+  const rect=boardEl.getBoundingClientRect();
+  const x=Math.floor((e.clientX-rect.left)/CELL);
+  const y=Math.floor((e.clientY-rect.top)/CELL);
+  if(x<0||x>=COLS||y<0||y>=ROWS) return null;
+  return [x,y];
+}
+
+function startDraw(c,r){
+  const v=LAYOUT[r][c];
+  if(!v||v.t!=='node') return;
+  currentColor=v.c;
+  drawing=true;
+  paths[currentColor]=[[c,r]];
+  renderPaths(); syncState();
+}
+function extendDraw(c,r){
+  if(!drawing||!currentColor) return;
+  const arr=paths[currentColor];
+  const last=arr[arr.length-1];
+  if(last[0]===c&&last[1]===r) return; // same cell
+  // moving back one step -> undo last
+  if(arr.length>=2 && arr[arr.length-2][0]===c && arr[arr.length-2][1]===r){
+    arr.pop(); renderPaths(); syncState(); return;
+  }
+  // must be adjacent to last and not blocked
+  if(!adjacent(last,[c,r])) return;
+  const v=cellAt(c,r);
+  if(isBlocked(v)) return;
+  // don't run into a node of a different color
+  if(v&&v.t==='node'&&v.c!==currentColor) return;
+  // re-entering own start node = complete the path
+  if(v&&v.t==='node'&&v.c===currentColor){
+    // ensure both endpoints are the pair
+    arr.push([c,r]); renderPaths(); syncState(); drawing=false; maybeWin(); return;
+  }
+  // don't cross own path
+  if(arr.some(p=>p[0]===c&&p[1]===r)) return;
+  arr.push([c,r]);
+  renderPaths(); syncState();
+}
+function endDraw(){
+  if(!drawing){ return; }
+  drawing=false;
+  // validate: path must connect the two nodes of currentColor
+  const arr=paths[currentColor]||[];
+  if(arr.length>=2){
+    const start=arr[0], end=arr[arr.length-1];
+    const pair=PAIRS[currentColor]||[];
+    const isStart = pair.some(p=>p[0]===start[0]&&p[1]===start[1]);
+    const isEnd   = pair.some(p=>p[0]===end[0]&&p[1]===end[1]);
+    if(!(isStart&&isEnd && !(start[0]===end[0]&&start[1]===end[1]))){
+      // not a valid connection between the pair -> clear it
+      paths[currentColor]=[];
+    }
+  }else{
+    paths[currentColor]=[];
+  }
+  renderPaths(); syncState(); maybeWin();
+}
+
+function checkWin(){
+  for(const color in PAIRS){
+    const arr=paths[color]||[];
+    if(arr.length<2) return false;
+    const s=arr[0], e=arr[arr.length-1];
+    const pair=PAIRS[color];
+    const okStart=pair.some(p=>p[0]===s[0]&&p[1]===s[1]);
+    const okEnd=pair.some(p=>p[0]===e[0]&&p[1]===e[1]);
+    if(!(okStart&&okEnd && !(s[0]===e[0]&&s[1]===e[1]))) return false;
+  }
+  return true;
+}
+function maybeWin(){
+  if(checkWin()){
+    document.getElementById('win').classList.add('show');
+    syncState();
+  }
+}
+
+function restart(){
+  paths={}; currentColor=null; drawing=false;
+  document.getElementById('win').classList.remove('show');
+  renderPaths(); syncState();
+}
+window.restart=restart;
+
+// ---- wire up pointer events ----
+boardEl.addEventListener('mousedown',function(e){
+  const cell=cellFromEvent(e); if(!cell) return;
+  startDraw(cell[0],cell[1]);
+});
+boardEl.addEventListener('mousemove',function(e){
+  if(!drawing) return;
+  const cell=cellFromEvent(e); if(!cell) return;
+  extendDraw(cell[0],cell[1]);
+});
+window.addEventListener('mouseup',function(){ endDraw(); });
+
+// touch support
+boardEl.addEventListener('touchstart',function(e){
+  const t=e.touches[0];
+  const cell=cellFromEvent({clientX:t.clientX,clientY:t.clientY}); if(!cell) return;
+  startDraw(cell[0],cell[1]); e.preventDefault();
+},{passive:false});
+boardEl.addEventListener('touchmove',function(e){
+  if(!drawing) return;
+  const t=e.touches[0];
+  const cell=cellFromEvent({clientX:t.clientX,clientY:t.clientY}); if(!cell) return;
+  extendDraw(cell[0],cell[1]); e.preventDefault();
+},{passive:false});
+window.addEventListener('touchend',function(){ endDraw(); });
+
+// ---- init ----
+buildCells();
+renderPaths();
+syncState();
+</script>
+</body>
+</html>

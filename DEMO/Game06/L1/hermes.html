@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game6_1</title>
+<style>
+  :root{
+    --outer:#12141C;
+    --panel:#0D0F16;
+    --cell:#0D0F16;
+    --grid:#242838;
+    --red:#EF4444;
+    --green:#22C55E;
+    --blue:#3B82F6;
+    --text:#C7CEDB;
+    --muted:#8A93A6;
+    --cs:78px;              /* cell size */
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--outer);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;align-items:flex-start;justify-content:center;
+    min-height:100vh;
+    color:var(--text);
+  }
+  #wrap{display:flex;flex-direction:column;align-items:center;margin-top:34px;}
+  #tag{
+    position:relative;
+    margin:0 auto 8px;
+    width:max-content;
+    padding:3px 12px;
+    border-radius:999px;
+    background:#151827;
+    color:#9FB0D0;
+    font-size:12px;
+    letter-spacing:.5px;
+    box-shadow:0 0 0 1px #232838 inset;
+  }
+  #panel{
+    background:var(--panel);
+    border-radius:16px;
+    padding:16px;
+    box-shadow:0 0 0 1px #1b1f2c inset, 0 10px 40px rgba(0,0,0,.4);
+  }
+  #toolbar{
+    display:flex;align-items:center;justify-content:space-between;
+    gap:16px;
+    margin-bottom:12px;
+    padding:2px 4px;
+  }
+  #reset{
+    background:#1b2030;
+    color:#E6EAF2;
+    border:1px solid #2a3145;
+    border-radius:8px;
+    padding:6px 12px;
+    font-size:13px;
+    cursor:pointer;
+  }
+  #reset:hover{background:#232a3d;}
+  #status{color:var(--muted);font-size:13px;font-weight:500;}
+  #status.done{color:var(--green);font-weight:600;}
+  #progress{color:var(--muted);font-size:13px;white-space:nowrap;}
+  #board{
+    position:relative;
+    display:grid;
+    grid-template-columns:repeat(5,var(--cs));
+    grid-template-rows:repeat(5,var(--cs));
+    background:var(--grid);
+    gap:1px;
+    padding:1px;
+    border-radius:10px;
+    overflow:hidden;
+  }
+  .cell{
+    position:relative;
+    width:var(--cs);height:var(--cs);
+    background:var(--cell);
+    cursor:pointer;
+  }
+  /* path segment connectors (drawn from cell center toward a neighbor) */
+  .seg{position:absolute;background:currentColor;}
+  .seg.up   {left:50%;top:0;    transform:translateX(-50%);width:22px;height:52%;}
+  .seg.down {left:50%;bottom:0; transform:translateX(-50%);width:22px;height:52%;}
+  .seg.left {top:50%;left:0;    transform:translateY(-50%);height:22px;width:52%;}
+  .seg.right{top:50%;right:0;   transform:translateY(-50%);height:22px;width:52%;}
+  /* path body node (rounded) shown for any occupied path cell */
+  .node{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:22px;height:22px;border-radius:6px;background:currentColor;
+  }
+  /* endpoint dot */
+  .dot{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:45px;height:45px;border-radius:50%;background:currentColor;
+    box-shadow:inset 0 4px 8px rgba(255,255,255,.25);
+  }
+  .r{color:var(--red);}
+  .g{color:var(--green);}
+  .b{color:var(--blue);}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="tag">Game6_1</div>
+  <div id="panel">
+    <div id="toolbar">
+      <button id="reset">重置</button>
+      <div id="status">Playing</div>
+      <div id="progress">连通 0/3 · 覆盖 6/25</div>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  const N=5;
+  const COLORS=['r','g','b'];
+  const CLASSNAME={r:'r',g:'g',b:'b'};
+  // initial endpoints (0-based row,col)
+  const ENDPOINTS={
+    r:[[0,3],[4,0]],
+    g:[[0,4],[3,2]],
+    b:[[3,1],[3,3]]
+  };
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const progEl=document.getElementById('progress');
+  const resetBtn=document.getElementById('reset');
+
+  // state
+  let terminals; // map "r,c" -> color for endpoints
+  let paths;     // color -> array of [r,c] (ordered from first endpoint)
+  let selected;  // color currently being drawn, or null
+  const cellEls=[];
+
+  function key(r,c){return r+','+c;}
+
+  function buildCells(){
+    board.innerHTML='';
+    cellEls.length=0;
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){
+        const el=document.createElement('div');
+        el.className='cell';
+        el.dataset.row=r;el.dataset.col=c;
+        el.addEventListener('click',()=>onCellClick(r,c));
+        board.appendChild(el);
+        row.push(el);
+      }
+      cellEls.push(row);
+    }
+  }
+
+  function init(){
+    terminals={};
+    paths={r:[],g:[],b:[]};
+    selected=null;
+    for(const col of COLORS){
+      for(const [r,c] of ENDPOINTS[col]) terminals[key(r,c)]=col;
+    }
+    render();
+  }
+
+  // return color occupying a cell (endpoint or path), else null
+  function occupantColor(r,c){
+    const k=key(r,c);
+    // path membership
+    for(const col of COLORS){
+      for(const [pr,pc] of paths[col]) if(pr===r&&pc===c) return col;
+    }
+    if(terminals[k]) return terminals[k];
+    return null;
+  }
+  function isTerminal(r,c){return !!terminals[key(r,c)];}
+  function terminalColor(r,c){return terminals[key(r,c)]||null;}
+
+  function adjacent(a,b){
+    return Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])===1;
+  }
+
+  function onCellClick(r,c){
+    const tcol=terminalColor(r,c);
+    // If clicking a terminal that completes the CURRENT selection (far endpoint,
+    // adjacent to head, same color, not already the start) -> finish the path.
+    if(tcol && selected===tcol){
+      const path=paths[selected];
+      if(path.length>=1){
+        const head=path[path.length-1];
+        const isStart=(path[0][0]===r&&path[0][1]===c);
+        if(!isStart && adjacent(head,[r,c])){
+          // occupancy: allow only if not occupied by another color
+          const occ=occupantColor(r,c);
+          if(!occ || occ===selected){
+            path.push([r,c]);
+            render();
+            return;
+          }
+        }
+      }
+    }
+    // Case 1: clicked an endpoint dot -> (re)start that color's path here
+    if(tcol){
+      // clear existing path of that color, start fresh from this endpoint
+      paths[tcol]=[[r,c]];
+      selected=tcol;
+      render();
+      return;
+    }
+    // Case 2: no color selected & empty cell -> invalid
+    if(!selected){ return; }
+
+    const path=paths[selected];
+    if(path.length===0){ return; }
+    const head=path[path.length-1];
+
+    // backtrack: clicked the second-to-last cell
+    if(path.length>=2){
+      const prev=path[path.length-2];
+      if(prev[0]===r&&prev[1]===c){
+        path.pop();
+        render();
+        return;
+      }
+    }
+
+    // must be adjacent to head
+    if(!adjacent(head,[r,c])){ return; }
+
+    // target occupied by another color -> blocked
+    const occ=occupantColor(r,c);
+    if(occ && occ!==selected){ return; }
+    // if target is this color's own OTHER endpoint -> complete the connection
+    if(occ===selected){
+      // could be own terminal (the far endpoint) -> allow finishing there
+      const isFar=isTerminal(r,c);
+      const alreadyInPath=path.some(p=>p[0]===r&&p[1]===c);
+      if(isFar && !alreadyInPath){
+        path.push([r,c]);
+        render();
+        return;
+      }
+      // otherwise (own path cell) ignore
+      return;
+    }
+    // empty adjacent cell -> extend
+    path.push([r,c]);
+    render();
+  }
+
+  function connectedCount(){
+    let n=0;
+    for(const col of COLORS){
+      const p=paths[col];
+      if(p.length<2) continue;
+      const eps=ENDPOINTS[col];
+      const first=p[0], last=p[p.length-1];
+      const set=[key(first[0],first[1]),key(last[0],last[1])];
+      const epk=[key(eps[0][0],eps[0][1]),key(eps[1][0],eps[1][1])];
+      if(set.includes(epk[0])&&set.includes(epk[1])) n++;
+    }
+    return n;
+  }
+
+  function coverageCount(){
+    const occupied=new Set();
+    for(const k in terminals) occupied.add(k);
+    for(const col of COLORS){
+      for(const [r,c] of paths[col]) occupied.add(key(r,c));
+    }
+    return occupied.size;
+  }
+
+  function render(){
+    // clear all cell contents
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      cellEls[r][c].innerHTML='';
+      cellEls[r][c].removeAttribute('data-color');
+    }
+    // draw paths (segments + nodes)
+    for(const col of COLORS){
+      const p=paths[col];
+      const cls=CLASSNAME[col];
+      for(let i=0;i<p.length;i++){
+        const [r,c]=p[i];
+        const cell=cellEls[r][c];
+        cell.setAttribute('data-color',col);
+        // node for non-terminal path cells (visual body)
+        if(!isTerminal(r,c)){
+          const node=document.createElement('div');
+          node.className='node '+cls;
+          cell.appendChild(node);
+        }
+        // connector to previous
+        if(i>0){
+          const [pr,pc]=p[i-1];
+          addSeg(cell,cls,dir(r,c,pr,pc));
+        }
+        // connector to next
+        if(i<p.length-1){
+          const [nr,nc]=p[i+1];
+          addSeg(cell,cls,dir(r,c,nr,nc));
+        }
+      }
+    }
+    // draw endpoint dots on top
+    for(const k in terminals){
+      const [r,c]=k.split(',').map(Number);
+      const col=terminals[k];
+      const dot=document.createElement('div');
+      dot.className='dot '+CLASSNAME[col];
+      cellEls[r][c].appendChild(dot);
+      cellEls[r][c].setAttribute('data-color',col);
+      cellEls[r][c].setAttribute('data-endpoint','1');
+    }
+    // status
+    const conn=connectedCount();
+    const cov=coverageCount();
+    const won = conn===3 && cov===25;
+    progEl.textContent=`连通 ${conn}/3 · 覆盖 ${cov}/25`;
+    if(won){ statusEl.textContent='🎉 完成!'; statusEl.classList.add('done'); }
+    else { statusEl.textContent='Playing'; statusEl.classList.remove('done'); }
+
+    updateGameState(conn,cov,won);
+  }
+
+  function dir(r,c,nr,nc){
+    if(nr<r) return 'up';
+    if(nr>r) return 'down';
+    if(nc<c) return 'left';
+    return 'right';
+  }
+  function addSeg(cell,cls,d){
+    const seg=document.createElement('div');
+    seg.className='seg '+d+' '+cls;
+    cell.appendChild(seg);
+  }
+
+  function updateGameState(conn,cov,won){
+    const dots=[];
+    for(const col of COLORS){
+      for(const [r,c] of ENDPOINTS[col]) dots.push({color:col,row:r,col:c});
+    }
+    const pathsOut={};
+    for(const col of COLORS){
+      pathsOut[col]=paths[col].map(([r,c])=>({row:r,col:c}));
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      dots:dots,
+      paths:pathsOut,
+      selected:selected,
+      connected:conn,
+      connectedTotal:3,
+      coverage:cov,
+      coverageTotal:25,
+      won:won,
+      status: won?'done':'playing'
+    };
+  }
+
+  resetBtn.addEventListener('click',init);
+
+  buildCells();
+  init();
+})();
+</script>
+</body>
+</html>

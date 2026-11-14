@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_5</title>
+<style>
+  :root{
+    --page:#0d1117; --card:#161b26; --board:#080b11;
+    --btn:#1d2536; --btn-border:#2d3748; --pipe:#64748b; --block:#39415a;
+    --source:#3b82f6; --flow:#22d3ee; --text:#94a3b8; --title:#6ba3e0;
+    --fail:#f05252;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page);height:100%;}
+  body{
+    display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    padding-top:26px;
+  }
+  #title{
+    display:inline-block;background:#1a2740;color:var(--title);
+    font-size:13px;font-weight:600;letter-spacing:.5px;
+    padding:3px 12px;border-radius:6px;margin-bottom:16px;
+  }
+  #card{
+    background:var(--card);border:1px solid #222b3a;border-radius:14px;
+    padding:16px;width:552px;box-shadow:0 8px 30px rgba(0,0,0,.35);
+  }
+  #header{
+    display:flex;align-items:center;gap:14px;justify-content:center;
+    padding:6px 0 16px 0;
+  }
+  #reset{
+    background:var(--btn);color:#cbd5e1;border:1px solid var(--btn-border);
+    border-radius:8px;padding:8px 18px;font-size:14px;cursor:pointer;
+  }
+  #reset:hover{background:#243049;}
+  #status{color:var(--text);font-size:14px;}
+  #status.fail{color:var(--fail);font-weight:600;}
+  #status.win{color:#34d399;font-weight:600;}
+  #board{
+    position:relative;background:var(--board);border-radius:10px;
+    width:520px;height:520px;padding:4px;
+    display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);
+  }
+  .tile{position:relative;width:100%;height:100%;}
+  .tile.pipe{cursor:pointer;}
+  /* central hub node */
+  .hub{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:11px;height:11px;border-radius:50%;background:var(--pipe);z-index:2;
+  }
+  /* arms */
+  .arm{position:absolute;background:var(--pipe);z-index:1;border-radius:6px;}
+  .arm.U{width:7px;height:50%;left:50%;top:0;transform:translateX(-50%);}
+  .arm.D{width:7px;height:50%;left:50%;bottom:0;transform:translateX(-50%);}
+  .arm.L{height:7px;width:50%;top:50%;left:0;transform:translateY(-50%);}
+  .arm.R{height:7px;width:50%;top:50%;right:0;transform:translateY(-50%);}
+  /* powered flow */
+  .tile.powered .hub, .tile.powered .arm{background:var(--flow);}
+  /* source */
+  .tile.source .hub{
+    width:26px;height:26px;border-radius:6px;background:var(--source);z-index:3;
+  }
+  .tile.source.powered .hub{background:var(--source);}
+  /* block */
+  .tile.block{
+    background:var(--block);border-radius:9px;
+    width:84%;height:84%;margin:8%;
+  }
+  /* selection highlight */
+  .tile.sel::after{
+    content:"";position:absolute;left:2px;top:2px;right:2px;bottom:2px;
+    border-radius:9px;background:rgba(120,130,160,.16);z-index:0;
+  }
+</style>
+</head>
+<body>
+  <div id="title">Game9_5</div>
+  <div id="card">
+    <div id="header">
+      <button id="reset">重置</button>
+      <span id="status"></span>
+    </div>
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  const N = 8, TOTAL = 58, MAX_MOVES = 120;
+  const SOURCE = {c:4, r:4};
+  // initial connections per tile, '#' = block. Directions U/D/L/R. row-major.
+  const INIT = [
+    ["DL","DL","DL","RU","U","DU","LR","#"],
+    ["RU","DR","RU","LRU","RU","DU","DR","DR"],
+    ["D","DU","#","R","RU","DL","#","DL"],
+    ["LU","DU","#","LU","RU","U","DU","LRU"],
+    ["DR","DL","#","RU","R","DR","LR","DLR"],
+    ["RU","LR","LR","DU","DU","LU","D","RU"],
+    ["DL","DL","DL","RU","L","DL","DU","DU"],
+    ["DU","DLR","LU","DRU","#","LR","LU","DU"]
+  ];
+  const CW = {U:"R", R:"D", D:"L", L:"U"};
+  const OPP = {U:"D", D:"U", L:"R", R:"L"};
+  const DELTA = {U:[0,-1], D:[0,1], L:[-1,0], R:[1,0]};
+
+  const boardEl = document.getElementById("board");
+  const statusEl = document.getElementById("status");
+  const resetBtn = document.getElementById("reset");
+
+  let tiles;        // tiles[r][c] = {c,r,block,conns:[...] } or block
+  let movesLeft;
+  let status;       // "playing" | "won" | "lost"
+  let sel;          // {c,r} selected/highlighted tile or null
+  let elGrid;       // DOM tile elements
+
+  function rotateConns(conns){ return conns.map(d=>CW[d]); }
+  function normConns(s){
+    // from string to sorted array of unique dirs
+    const set = {};
+    for(const ch of s){ if("UDLR".includes(ch)) set[ch]=1; }
+    return Object.keys(set);
+  }
+
+  function init(){
+    tiles = [];
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){
+        const v = INIT[r][c];
+        if(v==="#"){ row.push({c,r,block:true}); }
+        else { row.push({c,r,block:false,conns:normConns(v)}); }
+      }
+      tiles.push(row);
+    }
+    movesLeft = MAX_MOVES;
+    status = "playing";
+    sel = null;
+    buildDOM();
+    recompute();
+  }
+
+  function buildDOM(){
+    boardEl.innerHTML = "";
+    elGrid = [];
+    for(let r=0;r<N;r++){
+      const erow=[];
+      for(let c=0;c<N;c++){
+        const t = tiles[r][c];
+        const el = document.createElement("div");
+        el.className = "tile" + (t.block ? " block" : " pipe");
+        el.dataset.col = c; el.dataset.row = r;
+        if(t.block){ el.dataset.type = "block"; }
+        else {
+          if(c===SOURCE.c && r===SOURCE.r) el.classList.add("source");
+          renderArms(el, t);
+          el.addEventListener("click", ()=>onTileClick(c,r));
+        }
+        boardEl.appendChild(el);
+        erow.push(el);
+      }
+      elGrid.push(erow);
+    }
+  }
+
+  function renderArms(el, t){
+    // clear previous arms/hub
+    el.querySelectorAll(".arm,.hub").forEach(n=>n.remove());
+    const hub = document.createElement("div");
+    hub.className="hub";
+    el.appendChild(hub);
+    for(const d of t.conns){
+      const a=document.createElement("div");
+      a.className="arm "+d;
+      el.appendChild(a);
+    }
+  }
+
+  function connsToStr(conns){ return conns.slice().sort().join(""); }
+
+  // compute powered set = source-connected component via reciprocal edges
+  function computePowered(){
+    const powered = new Set();
+    const key=(c,r)=>c+","+r;
+    if(tiles[SOURCE.r][SOURCE.c].block) return powered;
+    powered.add(key(SOURCE.c,SOURCE.r));
+    const stack=[[SOURCE.c,SOURCE.r]];
+    while(stack.length){
+      const [c,r]=stack.pop();
+      const t=tiles[r][c];
+      for(const d of t.conns){
+        const [dx,dy]=DELTA[d];
+        const nc=c+dx, nr=r+dy;
+        if(nc<0||nc>=N||nr<0||nr>=N) continue;
+        const nt=tiles[nr][nc];
+        if(nt.block) continue;
+        if(nt.conns.includes(OPP[d]) && !powered.has(key(nc,nr))){
+          powered.add(key(nc,nr));
+          stack.push([nc,nr]);
+        }
+      }
+    }
+    return powered;
+  }
+
+  function recompute(){
+    const powered = computePowered();
+    let connected = powered.size;
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const t=tiles[r][c];
+        if(t.block) continue;
+        const el=elGrid[r][c];
+        if(powered.has(c+","+r)) el.classList.add("powered");
+        else el.classList.remove("powered");
+      }
+    }
+    // terminal checks
+    if(status==="playing"){
+      if(connected>=TOTAL){ status="won"; }
+      else if(movesLeft<=0){ status="lost"; }
+    }
+    updateStatusText(connected);
+    updateSelection();
+    exposeState(connected, powered);
+  }
+
+  function updateStatusText(connected){
+    statusEl.classList.remove("fail","win");
+    if(status==="lost"){
+      statusEl.textContent="❌ 失败! 剩余步数不足";
+      statusEl.classList.add("fail");
+    } else if(status==="won"){
+      statusEl.textContent="✅ 成功! 全部连通";
+      statusEl.classList.add("win");
+    } else {
+      statusEl.textContent = connected + "/" + TOTAL + " · 剩余: " + movesLeft + " · Playing";
+    }
+  }
+
+  function updateSelection(){
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++) elGrid[r][c].classList.remove("sel");
+    if(sel){ elGrid[sel.r][sel.c].classList.add("sel"); }
+  }
+
+  function onTileClick(c,r){
+    if(status!=="playing") return;
+    const t=tiles[r][c];
+    if(t.block) return;
+    sel={c,r};
+    // rotate CW
+    t.conns = rotateConns(t.conns);
+    renderArms(elGrid[r][c], t);
+    movesLeft--;
+    recompute();
+  }
+
+  function moveSel(dx,dy){
+    let c = sel? sel.c : SOURCE.c;
+    let r = sel? sel.r : SOURCE.r;
+    const nc=c+dx, nr=r+dy;
+    if(nc<0||nc>=N||nr<0||nr>=N) return;
+    sel={c:nc,r:nr};
+    updateSelection();
+  }
+
+  document.addEventListener("keydown",(e)=>{
+    if(e.key==="ArrowUp"){ moveSel(0,-1); e.preventDefault(); }
+    else if(e.key==="ArrowDown"){ moveSel(0,1); e.preventDefault(); }
+    else if(e.key==="ArrowLeft"){ moveSel(-1,0); e.preventDefault(); }
+    else if(e.key==="ArrowRight"){ moveSel(1,0); e.preventDefault(); }
+    // Enter/Space intentionally have no rotation effect (matches original)
+  });
+
+  resetBtn.addEventListener("click", init);
+
+  function exposeState(connected, powered){
+    const tileList=[];
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const t=tiles[r][c];
+        if(t.block){
+          tileList.push({row:r,col:c,type:"block"});
+        } else {
+          const deg=t.conns.length;
+          let type = deg===1?"end": deg===3?"tee": deg===2?
+            ( (t.conns.includes("U")&&t.conns.includes("D"))||(t.conns.includes("L")&&t.conns.includes("R")) ? "straight":"elbow")
+            : "cross";
+          tileList.push({
+            row:r, col:c, type,
+            conns:t.conns.slice().sort(),
+            isSource:(c===SOURCE.c&&r===SOURCE.r),
+            powered:powered.has(c+","+r)
+          });
+        }
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows:N, cols:N, total:TOTAL,
+      source:{row:SOURCE.r, col:SOURCE.c},
+      blocks: [[7,0],[2,2],[6,2],[2,3],[2,4],[4,7]].map(([c,r])=>({row:r,col:c})),
+      tiles: tileList,
+      connected: connected,
+      movesLeft: movesLeft,
+      selected: sel? {row:sel.r,col:sel.c} : null,
+      status: status
+    };
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

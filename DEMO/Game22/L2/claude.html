@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game22-2</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #eef2f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1f2937;
+  }
+  #layout {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+  }
+  #title {
+    position: absolute;
+    left: 205px;
+    top: 145px;
+    font-size: 34px;
+    font-weight: 600;
+    color: #1f2937;
+    letter-spacing: 0.5px;
+  }
+  #board {
+    position: absolute;
+    left: 205px;
+    top: 197px;
+    width: 378px;
+    height: 378px;
+    display: grid;
+    grid-template-columns: repeat(6, 63px);
+    grid-template-rows: repeat(6, 63px);
+    border: 2px solid #64748b;
+    box-sizing: border-box;
+    background: #64748b;
+    gap: 1px;
+  }
+  .cell {
+    position: relative;
+    background: #f4f7fb;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-sizing: border-box;
+  }
+  .cell.given {
+    background: #d8e0eb;
+    cursor: default;
+  }
+  .cell.locked {
+    cursor: default;
+  }
+  .piece {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    box-sizing: border-box;
+  }
+  .piece.white {
+    background: #ffffff;
+    border: 2px solid #475569;
+  }
+  .piece.black {
+    background: #111827;
+    border: 2px solid #111827;
+  }
+  #restart {
+    position: absolute;
+    left: 993px;
+    top: 145px;
+    background: #243b53;
+    color: #ffffff;
+    border: none;
+    border-radius: 6px;
+    padding: 12px 20px;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  #status-label {
+    position: absolute;
+    left: 918px;
+    top: 197px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: #778193;
+    border-left: 3px solid #cbd5e1;
+    padding-left: 10px;
+  }
+  #status-value {
+    position: absolute;
+    left: 918px;
+    top: 220px;
+    font-size: 24px;
+    font-weight: 700;
+    color: #1f2937;
+    padding-left: 10px;
+  }
+</style>
+</head>
+<body>
+<div id="layout">
+  <div id="title">Game22-2</div>
+  <button id="restart">Restart</button>
+  <div id="status-label">STATUS</div>
+  <div id="status-value">Playing</div>
+  <div id="board"></div>
+</div>
+
+<script>
+(function () {
+  const ROWS = 6, COLS = 6;
+  // Observed given clues (row, col): 'W' white, 'B' black. Everything else editable.
+  const GIVENS = {
+    "0,0": "W", "0,1": "W", "0,2": "B", "0,4": "W",
+    "1,3": "W",
+    "2,1": "B", "2,3": "B", "2,4": "B", "2,5": "W",
+    "3,5": "B",
+    "4,2": "W", "4,4": "W", "4,5": "W",
+    "5,5": "W"
+  };
+
+  // Cell value model: '' empty, 'W' white, 'B' black
+  let grid;      // grid[r][c]
+  let given;     // given[r][c] boolean
+  let solved = false;
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status-value');
+
+  function initState() {
+    grid = [];
+    given = [];
+    for (let r = 0; r < ROWS; r++) {
+      grid.push(new Array(COLS).fill(''));
+      given.push(new Array(COLS).fill(false));
+      for (let c = 0; c < COLS; c++) {
+        const g = GIVENS[r + "," + c];
+        if (g) { grid[r][c] = g; given[r][c] = true; }
+      }
+    }
+    solved = false;
+  }
+
+  function buildBoard() {
+    boardEl.innerHTML = '';
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        if (given[r][c]) cell.classList.add('given');
+        cell.addEventListener('click', () => onCellClick(r, c));
+        boardEl.appendChild(cell);
+      }
+    }
+    renderCells();
+  }
+
+  function cellAt(r, c) {
+    return boardEl.children[r * COLS + c];
+  }
+
+  function renderCells() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = cellAt(r, c);
+        cell.classList.toggle('locked', solved && !given[r][c]);
+        // reflect state via data attribute
+        const v = grid[r][c];
+        cell.dataset.value = v === 'W' ? 'white' : (v === 'B' ? 'black' : 'empty');
+        // piece element
+        let piece = cell.querySelector('.piece');
+        if (v === '') {
+          if (piece) piece.remove();
+        } else {
+          if (!piece) {
+            piece = document.createElement('div');
+            piece.className = 'piece';
+            cell.appendChild(piece);
+          }
+          piece.classList.remove('white', 'black');
+          piece.classList.add(v === 'W' ? 'white' : 'black');
+        }
+      }
+    }
+  }
+
+  function onCellClick(r, c) {
+    if (solved) return;          // board locks after solving
+    if (given[r][c]) return;     // given clues are locked
+    const cur = grid[r][c];
+    grid[r][c] = cur === '' ? 'W' : (cur === 'W' ? 'B' : '');
+    checkSolved();
+    renderCells();
+    syncState();
+  }
+
+  // Win rules (observed):
+  //  - grid fully filled
+  //  - every row and every column has exactly 3 white and 3 black
+  //  - no three consecutive same color in any row or column
+  //  - (row/column uniqueness is NOT required)
+  function checkSolved() {
+    solved = isValidComplete();
+    statusEl.textContent = solved ? 'Solved' : 'Playing';
+  }
+
+  function isValidComplete() {
+    // fully filled
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (grid[r][c] === '') return false;
+    // row balance + no triple
+    for (let r = 0; r < ROWS; r++) {
+      let w = 0, b = 0;
+      for (let c = 0; c < COLS; c++) {
+        if (grid[r][c] === 'W') w++; else b++;
+        if (c >= 2 && grid[r][c] === grid[r][c-1] && grid[r][c] === grid[r][c-2]) return false;
+      }
+      if (w !== 3 || b !== 3) return false;
+    }
+    // column balance + no triple
+    for (let c = 0; c < COLS; c++) {
+      let w = 0, b = 0;
+      for (let r = 0; r < ROWS; r++) {
+        if (grid[r][c] === 'W') w++; else b++;
+        if (r >= 2 && grid[r][c] === grid[r-1][c] && grid[r][c] === grid[r-2][c]) return false;
+      }
+      if (w !== 3 || b !== 3) return false;
+    }
+    return true;
+  }
+
+  function syncState() {
+    const cells = [];
+    const gridOut = [];
+    for (let r = 0; r < ROWS; r++) {
+      const rowOut = [];
+      for (let c = 0; c < COLS; c++) {
+        const v = grid[r][c];
+        const color = v === 'W' ? 'white' : (v === 'B' ? 'black' : 'empty');
+        rowOut.push(color);
+        cells.push({ row: r, col: c, color: color, given: given[r][c] });
+      }
+      gridOut.push(rowOut);
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      grid: gridOut,
+      cells: cells,
+      given: given.map(row => row.slice()),
+      status: solved ? 'solved' : 'playing',
+      solved: solved
+    };
+  }
+
+  function restart() {
+    initState();
+    solved = false;
+    statusEl.textContent = 'Playing';
+    // rebuild given flags on cells
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = cellAt(r, c);
+        cell.classList.toggle('given', given[r][c]);
+      }
+    }
+    renderCells();
+    syncState();
+  }
+
+  document.getElementById('restart').addEventListener('click', restart);
+
+  // boot
+  initState();
+  buildBoard();
+  syncState();
+})();
+</script>
+</body>
+</html>

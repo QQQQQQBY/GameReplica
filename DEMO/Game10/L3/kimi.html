@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>Gamel OS</title>
+<style>
+  html, body {
+    margin: 0; padding: 0;
+    background: #f5f5f5;
+    height: 100%;
+    overflow: hidden;
+  }
+  body { display: flex; justify-content: center; align-items: flex-start; }
+  #stage {
+    position: relative;
+    width: 1280px; height: 720px;
+    flex: 0 0 auto;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #title {
+    position: absolute;
+    left: 0; width: 1280px; top: 17px;
+    text-align: center;
+    font-family: 'DejaVu Serif', 'Bitstream Vera Serif', Georgia, serif;
+    font-weight: 700;
+    font-size: 25px;
+    color: #000;
+    letter-spacing: 0px;
+    line-height: 1.4;
+  }
+  #title .bar {
+    position: absolute;
+    width: 14px; height: 1px;
+    background: #161618;
+    /* placed under right part of title, as in original */
+    left: 670px; top: 25px;
+  }
+  #card {
+    position: absolute;
+    left: 433px; top: 52px;
+    width: 413px; height: 413px;
+    background: #ffffff;
+    border-radius: 10px;
+    box-shadow: 0 4px 9px rgba(0,0,0,0.065);
+  }
+  #board { position: absolute; left: 0; top: 0; width: 413px; height: 413px; }
+  .dot {
+    position: absolute;
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: #333333;
+    margin: -2px 0 0 -3px;
+    z-index: 1;
+  }
+  .cell {
+    position: absolute;
+    width: 46px; height: 46px;
+    margin: -23px 0 0 -23px;
+    display: flex; align-items: center; justify-content: center;
+    font-family: Arial, 'DejaVu Sans', sans-serif;
+    font-size: 17px;
+    font-weight: 700;
+    color: #222222;
+    z-index: 1;
+    transform: translate(1px, 2px);
+  }
+  .edge {
+    position: absolute;
+    z-index: 2;
+    cursor: default;
+  }
+  .edge .bar {
+    position: absolute;
+    border-radius: 3px;
+    display: none;
+  }
+  .edge.h { width: 36px; height: 20px; margin: -10px 0 0 -18px; }
+  .edge.v { width: 20px; height: 36px; margin: -18px 0 0 -10px; }
+  .edge.h .bar { left: -7px; top: 8px; width: 52px; height: 6px; }
+  .edge.v .bar { left: 8px; top: -7px; width: 6px; height: 52px; }
+  .edge[data-state="line"] .bar { display: block; background: #111111; }
+  .edge[data-locked="1"][data-state="line"] .bar { background: #1a6fd0; }
+  .xmark {
+    position: absolute;
+    width: 14px; height: 14px;
+    left: 50%; top: 50%;
+    margin: -7px 0 0 -7px;
+    display: none;
+  }
+  .xmark::before, .xmark::after {
+    content: '';
+    position: absolute;
+    left: -2px; top: 5.5px;
+    width: 17px; height: 3px;
+    border-radius: 1.5px;
+    background: #d94242;
+  }
+  .edge[data-locked="1"] .xmark::before,
+  .edge[data-locked="1"] .xmark::after { background: #99aaaa; }
+  .xmark::before { transform: rotate(45deg); }
+  .xmark::after { transform: rotate(-45deg); }
+  .edge[data-state="x"] .xmark { display: block; }
+  #label {
+    position: absolute;
+    left: 0; width: 1280px; top: 479px;
+    text-align: center;
+    font-family: Arial, 'DejaVu Sans', sans-serif;
+    font-size: 15px;
+    color: #555555;
+    line-height: 1.3;
+  }
+  #resetBtn {
+    position: absolute;
+    left: 611px; top: 522px;
+    width: 58px; height: 32px;
+    box-sizing: border-box;
+    background: #ffffff;
+    border: 1px solid #999999;
+    border-radius: 5px;
+    font-family: Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    font-size: 14px;
+    color: #373737;
+    cursor: pointer;
+    padding: 0;
+    line-height: 29px;
+    text-align: center;
+  }
+  #resetBtn:hover { background: #eeeeee; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="title">Gamel OS<span class="bar"></span></div>
+  <div id="card"><div id="board"></div></div>
+  <div id="label">Playing</div>
+  <button id="resetBtn">重置</button>
+</div>
+<script>
+(function () {
+  'use strict';
+  var SPACING = 46;
+  var DOT_X0 = 478, DOT_Y0 = 97;      // absolute within stage
+  var CARD_X = 433, CARD_Y = 52;
+  var BOARD_X0 = DOT_X0 - CARD_X;     // 45
+  var BOARD_Y0 = DOT_Y0 - CARD_Y;     // 45
+
+  // clues[row][col], null = blank
+  var CLUES = [
+    [null, 0, 1, null, null, null, 1],
+    [null, 1, 2, null, 0, null, null],
+    [1, 1, 1, null, null, 2, 0],
+    [null, 3, 1, 0, null, 2, 0],
+    [2, null, 0, null, 0, 3, null],
+    [2, null, 1, 1, 1, 2, null],
+    [null, 1, 1, 2, 3, null, 0]
+  ];
+  // locked givens
+  var LOCKED_LINE = { 'h:3:1': 1, 'v:2:2': 1, 'v:1:5': 1, 'h:2:6': 1 };
+  var LOCKED_X = { 'h:5:1': 1, 'v:4:2': 1, 'h:3:4': 1, 'v:4:5': 1, 'h:6:7': 1 };
+
+  // state arrays: hEdges[row 0..7][col 0..6], vEdges[row 0..6][col 0..7]
+  // each: {state: 'empty'|'line'|'x', locked: bool}
+  var hEdges = [], vEdges = [];
+  var board = document.getElementById('board');
+
+  function key(type, r, c) { return type + ':' + r + ':' + c; }
+
+  function initState() {
+    var r, c;
+    hEdges = [];
+    for (r = 0; r < 8; r++) {
+      var row = [];
+      for (c = 0; c < 7; c++) {
+        row.push({ state: 'empty', locked: false });
+      }
+      hEdges.push(row);
+    }
+    vEdges = [];
+    for (r = 0; r < 7; r++) {
+      var vrow = [];
+      for (c = 0; c < 8; c++) vrow.push({ state: 'empty', locked: false });
+      vEdges.push(vrow);
+    }
+    // apply givens: keys built as type + ':' + c + ':' + r? -> we use type:r:c with (r,c) of the edge's first dot
+    applyGiven(hEdges, LOCKED_LINE, 'line');
+    applyGiven(vEdges, LOCKED_LINE, 'line');
+    applyGiven(hEdges, LOCKED_X, 'x');
+    applyGiven(vEdges, LOCKED_X, 'x');
+  }
+
+  function applyGiven(arr, table, state) {
+    for (var k in table) {
+      var p = k.split(':');       // [type, c, r]
+      var t = p[0], c = +p[1], r = +p[2];
+      if (t === 'h' && arr === hEdges) arr[r][c] = { state: state, locked: true };
+      if (t === 'v' && arr === vEdges) arr[r][c] = { state: state, locked: true };
+    }
+  }
+
+  var edgeEls = { h: [], v: [] };
+
+  function buildBoard() {
+    var r, c;
+    // cells (clues)
+    for (r = 0; r < 7; r++) {
+      for (c = 0; c < 7; c++) {
+        var cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        var clue = CLUES[r][c];
+        if (clue !== null) {
+          cell.textContent = clue;
+          cell.dataset.clue = clue;
+        } else {
+          cell.dataset.clue = '';
+        }
+        cell.style.left = (BOARD_X0 + 23 + SPACING * c) + 'px';
+        cell.style.top = (BOARD_Y0 + 23 + SPACING * r) + 'px';
+        board.appendChild(cell);
+      }
+    }
+    // dots
+    for (r = 0; r < 8; r++) {
+      for (c = 0; c < 8; c++) {
+        var d = document.createElement('div');
+        d.className = 'dot';
+        d.dataset.row = r;
+        d.dataset.col = c;
+        d.style.left = (BOARD_X0 + SPACING * c) + 'px';
+        d.style.top = (BOARD_Y0 + SPACING * r) + 'px';
+        board.appendChild(d);
+      }
+    }
+    // horizontal edges: row 0..7, col 0..6
+    for (r = 0; r < 8; r++) {
+      edgeEls.h.push([]);
+      for (c = 0; c < 7; c++) {
+        var eh = makeEdge('h', r, c);
+        eh.style.left = (BOARD_X0 + SPACING * c + 23) + 'px';
+        eh.style.top = (BOARD_Y0 + SPACING * r) + 'px';
+        board.appendChild(eh);
+        edgeEls.h[r].push(eh);
+      }
+    }
+    // vertical edges: row 0..6, col 0..7
+    for (r = 0; r < 7; r++) {
+      edgeEls.v.push([]);
+      for (c = 0; c < 8; c++) {
+        var ev = makeEdge('v', r, c);
+        ev.style.left = (BOARD_X0 + SPACING * c) + 'px';
+        ev.style.top = (BOARD_Y0 + SPACING * r + 23) + 'px';
+        board.appendChild(ev);
+        edgeEls.v[r].push(ev);
+      }
+    }
+  }
+
+  function makeEdge(type, r, c) {
+    var e = document.createElement('div');
+    e.className = 'edge ' + type;
+    e.dataset.type = type;
+    e.dataset.row = r;
+    e.dataset.col = c;
+    var bar = document.createElement('div');
+    bar.className = 'bar';
+    var x = document.createElement('div');
+    x.className = 'xmark';
+    e.appendChild(bar);
+    e.appendChild(x);
+    e.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      leftToggle(type, r, c);
+    });
+    e.addEventListener('contextmenu', function (ev) {
+      ev.preventDefault();
+      rightToggle(type, r, c);
+    });
+    return e;
+  }
+
+  function getEdge(type, r, c) {
+    return type === 'h' ? hEdges[r][c] : vEdges[r][c];
+  }
+  function getEl(type, r, c) {
+    return edgeEls[type][r][c];
+  }
+
+  function leftToggle(type, r, c) {
+    var e = getEdge(type, r, c);
+    if (e.locked) return;
+    e.state = (e.state === 'line') ? 'empty' : 'line';
+    sync(type, r, c);
+  }
+  function rightToggle(type, r, c) {
+    var e = getEdge(type, r, c);
+    if (e.locked) return;
+    e.state = (e.state === 'x') ? 'empty' : 'x';
+    sync(type, r, c);
+  }
+
+  function sync(type, r, c) {
+    var e = getEdge(type, r, c);
+    var el = getEl(type, r, c);
+    el.dataset.state = e.state;
+    el.dataset.locked = e.locked ? '1' : '0';
+    syncState();
+  }
+
+  function syncAll() {
+    var r, c;
+    for (r = 0; r < 8; r++) for (c = 0; c < 7; c++) sync('h', r, c);
+    for (r = 0; r < 7; r++) for (c = 0; c < 8; c++) sync('v', r, c);
+  }
+
+  function syncState() {
+    var lines = 0, xs = 0, r, c;
+    for (r = 0; r < 8; r++) for (c = 0; c < 7; c++) {
+      if (hEdges[r][c].state === 'line') lines++;
+      if (hEdges[r][c].state === 'x') xs++;
+    }
+    for (r = 0; r < 7; r++) for (c = 0; c < 8; c++) {
+      if (vEdges[r][c].state === 'line') lines++;
+      if (vEdges[r][c].state === 'x') xs++;
+    }
+    window.__GAME_STATE__ = {
+      rows: 7,
+      cols: 7,
+      dotRows: 8,
+      dotCols: 8,
+      spacing: SPACING,
+      clues: CLUES,
+      hEdges: hEdges,
+      vEdges: vEdges,
+      lines: lines,
+      xMarks: xs,
+      won: false
+    };
+  }
+
+  document.getElementById('resetBtn').addEventListener('click', function () {
+    var r, c;
+    for (r = 0; r < 8; r++) for (c = 0; c < 7; c++) {
+      if (!hEdges[r][c].locked) hEdges[r][c].state = 'empty';
+    }
+    for (r = 0; r < 7; r++) for (c = 0; c < 8; c++) {
+      if (!vEdges[r][c].locked) vEdges[r][c].state = 'empty';
+    }
+    syncAll();
+  });
+
+  // swallow context menu anywhere (right click is a game input)
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  initState();
+  buildBoard();
+  syncAll();
+})();
+</script>
+</body>
+</html>

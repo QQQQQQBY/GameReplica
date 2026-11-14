@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_2</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    background:#f5f5f5;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;flex-direction:column;align-items:center;
+    min-height:100vh;
+    color:#222;
+  }
+  #title{
+    font-size:28px;font-weight:700;color:#000;
+    margin:26px 0 18px 0;text-align:center;
+  }
+  #card{
+    background:#ffffff;
+    border:1px solid #e2e2e2;
+    border-radius:12px;
+    box-shadow:0 1px 6px rgba(0,0,0,0.08);
+    padding:0;
+    position:relative;
+  }
+  #board{position:relative;}
+  .dot{
+    position:absolute;width:7px;height:7px;border-radius:50%;
+    background:#333333;transform:translate(-50%,-50%);z-index:5;
+  }
+  .clue{
+    position:absolute;transform:translate(-50%,-50%);
+    font-size:18px;font-weight:700;color:#222222;
+    user-select:none;pointer-events:none;z-index:4;
+  }
+  /* edges: clickable hit-area, with an inner visible line */
+  .edge{
+    position:absolute;transform:translate(-50%,-50%);
+    z-index:6;cursor:pointer;background:transparent;
+  }
+  .edge.h{height:16px;}      /* hit area height for horizontal edges */
+  .edge.v{width:16px;}       /* hit area width for vertical edges  */
+  .edge .line{
+    position:absolute;background:transparent;
+  }
+  .edge.h .line{left:0;right:0;top:50%;height:4px;transform:translateY(-50%);border-radius:2px;}
+  .edge.v .line{top:0;bottom:0;left:50%;width:4px;transform:translateX(-50%);border-radius:2px;}
+  /* states */
+  .edge[data-state="line"] .line{background:#111111;}
+  .edge[data-locked="true"] .line{background:#1a6fd0;}
+  .edge .mark{
+    display:none;
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    color:#cc0000;font-size:16px;font-weight:700;line-height:1;
+    pointer-events:none;
+  }
+  .edge[data-state="x"] .mark{ display:block; }
+  #status{
+    margin:16px 0 12px 0;font-size:18px;color:#555555;text-align:center;min-height:22px;
+  }
+  #status.done{color:#0a7a2a;}
+  #resetBtn{
+    background:#ffffff;border:1px solid #cccccc;border-radius:6px;
+    color:#333;font-size:14px;padding:6px 16px;cursor:pointer;
+    margin-bottom:30px;
+  }
+  #resetBtn:hover{background:#f0f0f0;}
+</style>
+</head>
+<body>
+  <div id="title">Game10_2</div>
+  <div id="card">
+    <div id="board"></div>
+  </div>
+  <div id="status">Playing</div>
+  <button id="resetBtn">重置</button>
+
+<script>
+(function(){
+  // ---- Puzzle definition (from observation) ----
+  var ROWS=6, COLS=6;                 // cells
+  var DR=ROWS+1, DC=COLS+1;           // dots
+  var GAP=46;                         // px spacing between dots
+  var PAD=24;                         // padding inside card around dot lattice
+  // clues[r][c] = number or null
+  var clues=[
+    [0,1,2,null,1,null],
+    [1,2,1,null,1,0],
+    [3,null,0,null,1,null],
+    [null,1,0,1,2,null],
+    [1,2,null,0,null,2],
+    [0,1,2,2,null,null]
+  ];
+  // locked (given, blue) edges
+  var lockedH={}, lockedV={};
+  lockedH["3,0"]=true;                // H(3,0)
+  lockedV["4,1"]=true;                // V(4,1)
+  lockedV["0,2"]=true;                // V(0,2)
+  // unique solution edge set
+  var solH={}, solV={};
+  [[0,2],[0,3],[2,0],[2,1],[3,0],[4,4],[4,5],[5,1],[5,2],[6,3],[6,4],[6,5]]
+    .forEach(function(e){solH[e[0]+","+e[1]]=true;});
+  [[0,2],[0,4],[1,2],[1,4],[2,0],[2,4],[3,1],[3,4],[4,1],[4,6],[5,3],[5,6]]
+    .forEach(function(e){solV[e[0]+","+e[1]]=true;});
+
+  // ---- state: each edge state is "empty" | "line" | "x" ----
+  // horizontal edges Hstate[r][c] for r in 0..ROWS, c in 0..COLS-1
+  // vertical   edges Vstate[r][c] for r in 0..ROWS-1, c in 0..COLS
+  var Hstate=[], Vstate=[];
+  function initState(){
+    Hstate=[]; Vstate=[];
+    for(var r=0;r<=ROWS;r++){Hstate[r]=[]; for(var c=0;c<COLS;c++){Hstate[r][c]=lockedH[r+","+c]?"line":"empty";}}
+    for(var r2=0;r2<ROWS;r2++){Vstate[r2]=[]; for(var c2=0;c2<=COLS;c2++){Vstate[r2][c2]=lockedV[r2+","+c2]?"line":"empty";}}
+  }
+
+  var board=document.getElementById('board');
+  var statusEl=document.getElementById('status');
+  var edgeEls={h:{},v:{}};
+
+  function dotX(c){return PAD + c*GAP;}
+  function dotY(r){return PAD + r*GAP;}
+
+  function buildBoard(){
+    board.innerHTML='';
+    board.style.width=(PAD*2 + (DC-1)*GAP)+'px';
+    board.style.height=(PAD*2 + (DR-1)*GAP)+'px';
+    edgeEls={h:{},v:{}};
+
+    // clues
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        if(clues[r][c]!==null){
+          var cl=document.createElement('div');
+          cl.className='clue';
+          cl.textContent=clues[r][c];
+          cl.style.left=(dotX(c)+GAP/2)+'px';
+          cl.style.top=(dotY(r)+GAP/2)+'px';
+          cl.setAttribute('data-cell', r+','+c);
+          board.appendChild(cl);
+        }
+      }
+    }
+    // horizontal edges
+    for(var hr=0;hr<=ROWS;hr++){
+      for(var hc=0;hc<COLS;hc++){
+        var eh=makeEdge('h',hr,hc);
+        board.appendChild(eh);
+        edgeEls.h[hr+","+hc]=eh;
+      }
+    }
+    // vertical edges
+    for(var vr=0;vr<ROWS;vr++){
+      for(var vc=0;vc<=COLS;vc++){
+        var ev=makeEdge('v',vr,vc);
+        board.appendChild(ev);
+        edgeEls.v[vr+","+vc]=ev;
+      }
+    }
+    // dots (on top of edges' endpoints)
+    for(var dr=0;dr<DR;dr++){
+      for(var dc=0;dc<DC;dc++){
+        var d=document.createElement('div');
+        d.className='dot';
+        d.style.left=dotX(dc)+'px';
+        d.style.top=dotY(dr)+'px';
+        d.setAttribute('data-dot', dr+','+dc);
+        board.appendChild(d);
+      }
+    }
+  }
+
+  function makeEdge(type,r,c){
+    var e=document.createElement('div');
+    e.className='edge '+type;
+    e.setAttribute('data-type',type);
+    e.setAttribute('data-r',r);
+    e.setAttribute('data-c',c);
+    var locked=(type==='h')?!!lockedH[r+","+c]:!!lockedV[r+","+c];
+    e.setAttribute('data-locked', locked?'true':'false');
+    if(type==='h'){
+      // between dot(r,c) and dot(r,c+1)
+      var cx=(dotX(c)+dotX(c+1))/2, cy=dotY(r);
+      e.style.left=cx+'px'; e.style.top=cy+'px';
+      e.style.width=(GAP)+'px';
+    }else{
+      var cx2=dotX(c), cy2=(dotY(r)+dotY(r+1))/2;
+      e.style.left=cx2+'px'; e.style.top=cy2+'px';
+      e.style.height=(GAP)+'px';
+    }
+    var line=document.createElement('div'); line.className='line';
+    e.appendChild(line);
+    var mark=document.createElement('div'); mark.className='mark'; mark.textContent='✕';
+    e.appendChild(mark);
+    // left click
+    e.addEventListener('click',function(ev){ ev.preventDefault(); onLeft(type,r,c); });
+    // right click
+    e.addEventListener('contextmenu',function(ev){ ev.preventDefault(); onRight(type,r,c); });
+    return e;
+  }
+
+  function getState(type,r,c){ return (type==='h')?Hstate[r][c]:Vstate[r][c]; }
+  function setState(type,r,c,v){ if(type==='h'){Hstate[r][c]=v;}else{Vstate[r][c]=v;} }
+  function isLocked(type,r,c){ return (type==='h')?!!lockedH[r+","+c]:!!lockedV[r+","+c]; }
+
+  function onLeft(type,r,c){
+    if(isLocked(type,r,c)) return;            // E2: locked edges unchanged
+    var s=getState(type,r,c);
+    // left toggles line: empty->line, line->empty, x->line (C1,C2,C5)
+    setState(type,r,c, s==='line'?'empty':'line');
+    refresh();
+  }
+  function onRight(type,r,c){
+    if(isLocked(type,r,c)) return;            // E2
+    var s=getState(type,r,c);
+    // right toggles x: empty->x, x->empty (C3,C4). if line, replace with x? observed: right on line not tested -> treat as toggle x on/from-line
+    setState(type,r,c, s==='x'?'empty':'x');
+    refresh();
+  }
+
+  function edgeIsLine(type,r,c){
+    if(isLocked(type,r,c)) return true;       // locked = always line
+    return getState(type,r,c)==='line';
+  }
+
+  function checkWin(){
+    // all clue constraints satisfied AND edges form single closed loop
+    // 1. clue counts (line edges only)
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        if(clues[r][c]===null) continue;
+        var n=0;
+        if(edgeIsLine('h',r,c)) n++;
+        if(edgeIsLine('h',r+1,c)) n++;
+        if(edgeIsLine('v',r,c)) n++;
+        if(edgeIsLine('v',r,c+1)) n++;
+        if(n!==clues[r][c]) return false;
+      }
+    }
+    // 2. collect line edges, check each dot degree in {0,2}, single loop
+    var adj={}; var edges=[];
+    function key(r,c){return r+"_"+c;}
+    function addE(a,b){ (adj[a]=adj[a]||[]).push(b); (adj[b]=adj[b]||[]).push(a); edges.push([a,b]); }
+    for(var hr=0;hr<=ROWS;hr++) for(var hc=0;hc<COLS;hc++) if(edgeIsLine('h',hr,hc)) addE(key(hr,hc),key(hr,hc+1));
+    for(var vr=0;vr<ROWS;vr++) for(var vc=0;vc<=COLS;vc++) if(edgeIsLine('v',vr,vc)) addE(key(vr,vc),key(vr+1,vc));
+    if(edges.length===0) return false;
+    for(var k in adj){ if(adj[k].length!==2) return false; }
+    // single connected component covering all vertices in adj
+    var start=edges[0][0]; var seen={}; seen[start]=true; var st=[start]; var cnt=1;
+    while(st.length){ var node=st.pop(); var nb=adj[node]; for(var i=0;i<nb.length;i++){ if(!seen[nb[i]]){seen[nb[i]]=true;cnt++;st.push(nb[i]);} } }
+    var total=Object.keys(adj).length;
+    return cnt===total;
+  }
+
+  function updateStateObject(won){
+    var st={rows:ROWS, cols:COLS, gap:GAP, clues:clues, hEdges:[], vEdges:[], won:won, status: won?'done':'playing'};
+    for(var r=0;r<=ROWS;r++) for(var c=0;c<COLS;c++){
+      st.hEdges.push({row:r,col:c,state:Hstate[r][c],locked:!!lockedH[r+","+c]});
+    }
+    for(var r2=0;r2<ROWS;r2++) for(var c2=0;c2<=COLS;c2++){
+      st.vEdges.push({row:r2,col:c2,state:Vstate[r2][c2],locked:!!lockedV[r2+","+c2]});
+    }
+    window.__GAME_STATE__=st;
+  }
+
+  function refresh(){
+    // update edge DOM
+    for(var hr=0;hr<=ROWS;hr++) for(var hc=0;hc<COLS;hc++){
+      var e=edgeEls.h[hr+","+hc];
+      e.setAttribute('data-state', isLocked('h',hr,hc)?'line':Hstate[hr][hc]);
+    }
+    for(var vr=0;vr<ROWS;vr++) for(var vc=0;vc<=COLS;vc++){
+      var ev=edgeEls.v[vr+","+vc];
+      ev.setAttribute('data-state', isLocked('v',vr,vc)?'line':Vstate[vr][vc]);
+    }
+    var won=checkWin();
+    if(won){ statusEl.textContent='完成! 🎉'; statusEl.className='done'; }
+    else { statusEl.textContent='Playing'; statusEl.className=''; }
+    updateStateObject(won);
+  }
+
+  function reset(){
+    initState();
+    refresh();
+  }
+
+  document.getElementById('resetBtn').addEventListener('click',reset);
+  // suppress context menu on board so right-click works cleanly
+  board.addEventListener('contextmenu',function(e){e.preventDefault();});
+
+  // init
+  initState();
+  buildBoard();
+  refresh();
+})();
+</script>
+</body>
+</html>

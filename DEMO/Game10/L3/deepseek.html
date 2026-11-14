@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flow Free</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+    background: #000;
+    display: flex; justify-content: center; align-items: flex-start;
+    min-height: 100vh;
+    font-family: Arial, sans-serif;
+    user-select: none; -webkit-user-select: none;
+}
+#game-container {
+    width: 1280px; height: 720px;
+    background: #f5f5f5;
+    position: relative; overflow: hidden;
+}
+#top-bar {
+    position: absolute; top: 0; left: 0; right: 0;
+    height: 46px; background: #000;
+    display: flex; align-items: center; justify-content: center;
+}
+#title { color: #fff; font-size: 18px; font-weight: bold; letter-spacing: 2px; }
+#board-area {
+    position: absolute; top: 46px; left: 0; right: 0; bottom: 52px;
+    display: flex; align-items: center; justify-content: center;
+}
+#board {
+    position: relative;
+    width: 880px; height: 358px;
+    background: #000;
+}
+.cell {
+    position: absolute; background: #fff;
+}
+.cell.path-green { background: #00f900; }
+.cell.path-yellow { background: #deeb00; }
+.cell.path-blue { background: #0000f9; }
+.cell.path-red { background: #f30000; }
+.cell.path-cyan { background: #00f9e5; }
+.dot {
+    position: absolute; border-radius: 50%; z-index: 2; cursor: pointer;
+}
+.dot:hover { filter: brightness(1.15); }
+.dot.selected { outline: 3px solid #fff; outline-offset: 2px; }
+.dot-green { background: #00f900; }
+.dot-yellow { background: #deeb00; }
+.dot-blue { background: #0000f9; }
+.dot-red { background: #f30000; }
+.dot-cyan { background: #00f9e5; }
+#status-bar {
+    position: absolute; bottom: 0; left: 0; right: 0;
+    height: 52px; background: #f5f5f5;
+    display: flex; align-items: center; justify-content: center; gap: 20px;
+}
+#win-text { font-size: 22px; font-weight: bold; color: #333; display: none; }
+#win-text.show { display: block; }
+#reset-btn { padding: 6px 20px; font-size: 15px; cursor: pointer; background: #666; color: #fff; border: none; border-radius: 4px; }
+#reset-btn:hover { background: #888; }
+#moves-label { font-size: 15px; color: #666; }
+</style>
+</head>
+<body>
+<div id="game-container">
+    <div id="top-bar"><span id="title">FLOW FREE</span></div>
+    <div id="board-area"><div id="board"></div></div>
+    <div id="status-bar">
+        <span id="win-text">You Win!</span>
+        <span id="moves-label">Moves: 0</span>
+        <button id="reset-btn">Reset</button>
+    </div>
+</div>
+<script>
+// ===== Board Definition =====
+// Board is 880x358 pixels. Cells are defined as rectangular regions.
+// RG = [[y0, y1, [[x0, x1], ...]], ...]
+const RG = [
+    [0, 19, [[0, 879]]],
+    [29, 29, [[0, 344], [352, 389], [399, 573], [583, 879]]],
+    [31, 41, [[0, 879]]],
+    [46, 51, [[0, 275], [282, 321], [328, 367], [374, 413], [466, 505], [512, 528], [535, 551], [558, 597], [604, 879]]],
+    [55, 65, [[0, 879]]],
+    [75, 90, [[0, 879]]],
+    [92, 111, [[0, 367], [374, 879]]],
+    [121, 121, [[0, 297], [307, 343], [353, 367], [374, 389], [399, 455], [461, 464], [470, 526], [537, 573], [582, 879]]],
+    [123, 123, [[0, 367], [374, 456], [459, 466], [469, 879]]],
+    [138, 139, [[0, 276], [281, 322], [327, 367], [374, 414], [419, 460], [465, 506], [511, 552], [557, 598], [603, 879]]],
+    [142, 160, [[0, 879]]],
+    [167, 179, [[0, 879]]],
+    [184, 189, [[0, 275], [282, 321], [328, 367], [374, 413], [420, 436], [443, 459], [466, 505], [512, 551], [558, 597], [604, 879]]],
+    [193, 206, [[0, 879]]],
+    [213, 228, [[0, 879]]],
+    [230, 249, [[0, 321], [328, 879]]],
+    [259, 259, [[0, 296], [307, 321], [328, 389], [399, 435], [445, 455], [461, 464], [470, 481], [491, 526], [537, 879]]],
+    [261, 261, [[0, 321], [328, 456], [459, 466], [469, 879]]],
+    [276, 277, [[0, 276], [281, 321], [328, 367], [420, 460], [465, 506], [511, 552], [557, 598], [603, 879]]],
+    [280, 295, [[0, 879]]],
+    [305, 305, [[0, 343], [353, 389], [399, 434], [445, 480], [490, 573], [582, 879]]],
+    [307, 317, [[0, 879]]],
+    [322, 327, [[0, 275], [282, 321], [328, 367], [374, 413], [420, 459], [466, 505], [512, 551], [558, 574], [581, 597], [604, 879]]],
+    [331, 357, [[0, 879]]],
+];
+
+let cells = [];
+let cellMap = {};
+for (let r = 0; r < RG.length; r++) {
+    const [y0, y1, cols] = RG[r];
+    for (let c = 0; c < cols.length; c++) {
+        const [x0, x1] = cols[c];
+        cells.push({ r, c, x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 });
+        cellMap[r + ',' + c] = cells.length - 1;
+    }
+}
+
+function getCell(r, c) { return cells[cellMap[r + ',' + c]]; }
+function hasCell(r, c) { return cellMap.hasOwnProperty(r + ',' + c); }
+
+// Dot pairs: [color, [[r,c], [r,c]]]
+const DP = [
+    ['green',  [[6,0],[1,2]]],
+    ['yellow', [[5,0],[16,7]]],
+    ['blue',   [[12,3],[12,8]]],
+    ['red',    [[7,8],[12,8]]],
+    ['red',    [[15,0],[15,1]]],
+    ['cyan',   [[1,1],[7,7]]],
+    ['blue',   [[16,3],[16,2]]],
+    ['cyan',   [[16,0],[16,6]]],
+    ['cyan',   [[16,2],[20,0]]],
+];
+
+// ===== Game State =====
+let selected = null;
+let paths = [];
+let moves = 0;
+let won = false;
+
+function initPaths() {
+    paths = DP.map(p => ({ color: p[0], cells: p[1].map(d => ({r:d[0],c:d[1]})) }));
+}
+
+function pathColor(r, c) {
+    for (const p of paths) if (p.cells.some(x => x.r===r && x.c===c)) return p.color;
+    return null;
+}
+
+function dotColor(r, c) {
+    for (const p of DP) if (p[1].some(d => d[0]===r && d[1]===c)) return p[0];
+    return null;
+}
+
+function getPath(color) { return paths.find(p => p.color===color); }
+function getDots(color) { const p = DP.find(x => x[0]===color); return p ? p[1].map(d => ({r:d[0],c:d[1]})) : []; }
+
+function clearPath(color) {
+    const p = getPath(color);
+    if (p) p.cells = getDots(color);
+}
+
+function adj(r1, c1, r2, c2) {
+    return (r1===r2 && Math.abs(c1-c2)===1) || (c1===c2 && Math.abs(r1-r2)===1);
+}
+
+function bfs(start, end, color) {
+    const sk = start.r+','+start.c, ek = end.r+','+end.c;
+    const visited = new Set([sk]);
+    const queue = [[sk]];
+    while (queue.length) {
+        const path = queue.shift();
+        const cur = path[path.length-1];
+        const [cr, cc] = cur.split(',').map(Number);
+        if (cur === ek) return path.map(k => { const [r,c] = k.split(',').map(Number); return {r,c}; });
+        for (const [nr, nc] of [[cr-1,cc],[cr+1,cc],[cr,cc-1],[cr,cc+1]]) {
+            const nk = nr+','+nc;
+            if (visited.has(nk) || !hasCell(nr, nc)) continue;
+            let occ = false;
+            for (const p of paths) if (p.color!==color && p.cells.some(x=>x.r===nr&&x.c===nc)) { occ=true; break; }
+            if (occ) continue;
+            visited.add(nk);
+            queue.push([...path, nk]);
+        }
+    }
+    return null;
+}
+
+function onClick(r, c) {
+    if (won || !hasCell(r, c)) return;
+    const dc = dotColor(r, c);
+    const pc = pathColor(r, c);
+
+    if (selected) {
+        const s = selected;
+        if (r===s.r && c===s.c) { clearPath(s.color); selected=null; moves++; render(); updateState(); return; }
+        if (dc === s.color) {
+            const dots = getDots(s.color);
+            const other = dots.find(d => !(d.r===s.r && d.c===s.c));
+            if (other && r===other.r && c===other.c) {
+                const p = getPath(s.color);
+                const found = bfs(s, other, s.color);
+                if (found) { p.cells = found; selected=null; moves++; render(); updateState(); checkWin(); }
+                return;
+            }
+        }
+        if (dc && dc !== s.color) { clearPath(s.color); selected={r,c,color:dc}; clearPath(dc); render(); updateState(); return; }
+        if (pc === s.color && !dc) {
+            const p = getPath(s.color);
+            const last = p.cells[p.cells.length-1];
+            if (adj(r,c,last.r,last.c) && !p.cells.some(x=>x.r===r&&x.c===c)) {
+                p.cells.push({r,c});
+                const dots = getDots(s.color);
+                const other = dots.find(d => !(d.r===s.r && d.c===s.c));
+                if (other && r===other.r && c===other.c) { selected=null; checkWin(); }
+                moves++; render(); updateState();
+            }
+            return;
+        }
+        if (!dc && !pc) {
+            const p = getPath(s.color);
+            const last = p.cells[p.cells.length-1];
+            if (adj(r,c,last.r,last.c)) {
+                let occ = false;
+                for (const pp of paths) if (pp.cells.some(x=>x.r===r&&x.c===c)) { occ=true; break; }
+                if (!occ) {
+                    p.cells.push({r,c});
+                    const dots = getDots(s.color);
+                    const other = dots.find(d => !(d.r===s.r && d.c===s.c));
+                    if (other && r===other.r && c===other.c) { selected=null; checkWin(); }
+                    moves++; render(); updateState();
+                }
+            }
+            return;
+        }
+    } else {
+        if (dc) { selected = {r, c, color: dc}; clearPath(dc); render(); updateState(); }
+    }
+}
+
+function checkWin() {
+    for (const p of DP) {
+        const path = getPath(p[0]);
+        if (!path || path.cells.length < 2) return;
+        const [d1, d2] = p[1];
+        if (!path.cells.some(c => c.r===d1[0] && c.c===d1[1])) return;
+        if (!path.cells.some(c => c.r===d2[0] && c.c===d2[1])) return;
+    }
+    won = true;
+    document.getElementById('win-text').classList.add('show');
+    updateState();
+}
+
+function render() {
+    const board = document.getElementById('board');
+    board.innerHTML = '';
+    for (const cell of cells) {
+        const el = document.createElement('div');
+        el.className = 'cell';
+        el.style.cssText = `left:${cell.x}px;top:${cell.y}px;width:${cell.w}px;height:${cell.h}px;`;
+        const pc = pathColor(cell.r, cell.c);
+        if (pc) el.classList.add('path-' + pc);
+        el.addEventListener('click', (function(rr,cc){return function(){onClick(rr,cc);}})(cell.r,cell.c));
+        board.appendChild(el);
+    }
+    const ds = 14;
+    for (const p of DP) {
+        for (const d of p[1]) {
+            const cell = getCell(d[0], d[1]);
+            const cx = cell.x + cell.w/2, cy = cell.y + cell.h/2;
+            const el = document.createElement('div');
+            el.className = 'dot dot-' + p[0];
+            el.style.cssText = `left:${cx-ds}px;top:${cy-ds}px;width:${ds*2}px;height:${ds*2}px;`;
+            if (selected && selected.r===d[0] && selected.c===d[1]) el.classList.add('selected');
+            el.addEventListener('click', (function(rr,cc){return function(e){e.stopPropagation();onClick(rr,cc);}})(d[0],d[1]));
+            board.appendChild(el);
+        }
+    }
+}
+
+function updateState() {
+    document.getElementById('moves-label').textContent = 'Moves: ' + moves;
+    window.__GAME_STATE__ = {
+        rows: RG.length, cols: 10,
+        rowGroups: RG,
+        cells: cells.map(c => ({r:c.r, c:c.c, x:c.x, y:c.y, w:c.w, h:c.h})),
+        paths: paths.map(p => ({color:p.color, cells:p.cells.map(c => ({row:c.r, col:c.c}))})),
+        dotPairs: DP.map(p => ({color:p[0], dots:p[1].map(d => ({row:d[0], col:d[1]}))})),
+        selected: selected ? {row:selected.r, col:selected.c, color:selected.color} : null,
+        moves, won
+    };
+}
+
+function reset() {
+    selected = null; moves = 0; won = false;
+    initPaths();
+    document.getElementById('win-text').classList.remove('show');
+    render(); updateState();
+}
+
+document.getElementById('reset-btn').addEventListener('click', reset);
+initPaths(); render(); updateState();
+</script>
+</body>
+</html>

@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game23_2</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: linear-gradient(135deg, #eeede4 0%, #e6ead9 45%, #dfe2c4 100%);
+  }
+  #app {
+    display: flex;
+    align-items: flex-start;
+    gap: 40px;
+    padding: 40px 48px;
+    box-sizing: border-box;
+  }
+  #panel {
+    width: 430px;
+    padding-top: 8px;
+  }
+  #title {
+    font-size: 52px;
+    font-weight: 800;
+    color: #1b1b1b;
+    margin: 0 0 22px 0;
+    letter-spacing: -1px;
+  }
+  #status-box {
+    background: #e6e2d4;
+    border-radius: 14px;
+    padding: 16px 20px;
+    font-size: 26px;
+    font-weight: 700;
+    color: #2a2a2a;
+    display: inline-block;
+    min-width: 120px;
+    margin-bottom: 22px;
+  }
+  .info-line {
+    color: #6a6a66;
+    font-size: 17px;
+    line-height: 1.7;
+    margin: 2px 0;
+  }
+  #restart {
+    margin-top: 26px;
+    background: #d35c42;
+    color: #ffffff;
+    border: none;
+    border-radius: 12px;
+    padding: 14px 26px;
+    font-size: 20px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  #restart:hover { background: #c9543b; }
+
+  #board-wrap {
+    background: #2d3f33;
+    padding: 14px;
+    border-radius: 16px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.18);
+  }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(6, 96px);
+    grid-template-rows: repeat(6, 96px);
+    gap: 0;
+  }
+  .cell {
+    width: 96px; height: 96px;
+    box-sizing: border-box;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .cell.light { background: #e8d8aa; }
+  .cell.dark  { background: #476650; }
+  .cell.selected {
+    box-shadow: inset 0 0 0 5px #e4b94e;
+  }
+  .piece {
+    width: 62px; height: 62px;
+    border-radius: 50%;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.35);
+  }
+  .piece.black { background: radial-gradient(circle at 38% 32%, #3a3a37, #20201e 70%); }
+  .piece.white { background: radial-gradient(circle at 38% 32%, #ffffff, #f0ece0 72%); border: 1px solid #d8d2c2; }
+  .dot {
+    position: absolute;
+    width: 26px; height: 26px;
+    border-radius: 50%;
+    background: #75a264;
+    pointer-events: none;
+  }
+  .cell.clickable { cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="panel">
+    <h1 id="title">Game23_2</h1>
+    <div id="status-box">Playing</div>
+    <div class="info-line" id="line-player">Current player: black</div>
+    <div class="info-line">Rules: Mandatory capture · continuous jumps · no kings</div>
+    <div class="info-line" id="line-capture">Capture required: no · Chain: none</div>
+    <div class="info-line">No promotion and no independent failure condition</div>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="board-wrap">
+    <div id="board"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const ROWS = 6, COLS = 6;
+  const BLACK = 'black', WHITE = 'white';
+  // black moves down (row increases), white moves up (row decreases)
+  const FWD = { black: 1, white: -1 };
+
+  let state = null;
+
+  function initialGrid() {
+    // grid[r][c] = 'black' | 'white' | null
+    const g = [];
+    for (let r = 0; r < ROWS; r++) g.push(new Array(COLS).fill(null));
+    const blacks = [[0,1],[0,3],[0,5],[1,0],[1,2],[1,4]];
+    const whites = [[4,1],[4,3],[4,5],[5,0],[5,2],[5,4]];
+    blacks.forEach(([r,c]) => g[r][c] = BLACK);
+    whites.forEach(([r,c]) => g[r][c] = WHITE);
+    return g;
+  }
+
+  function newGame() {
+    state = {
+      rows: ROWS,
+      cols: COLS,
+      grid: initialGrid(),
+      currentPlayer: BLACK,
+      selected: null,        // {row, col}
+      moves: [],             // legal destinations for selected: [{row,col,capture:bool,captured:[r,c]|null}]
+      chain: false,          // in the middle of a continuous-jump chain
+      captureRequired: false,
+      status: 'Playing',     // 'Playing' | 'black wins' | 'white wins'
+      winner: null,
+      gameOver: false
+    };
+    recomputeCaptureRequired();
+    syncGameState();
+    render();
+  }
+
+  function inBounds(r, c) { return r >= 0 && r < ROWS && c >= 0 && c < COLS; }
+
+  // Returns list of capture moves for a specific piece (forward-only capture).
+  function pieceCaptures(g, r, c, player) {
+    const opp = player === BLACK ? WHITE : BLACK;
+    const dr = FWD[player];
+    const res = [];
+    for (const dc of [-1, 1]) {
+      const mr = r + dr, mc = c + dc;       // jumped square
+      const lr = r + 2 * dr, lc = c + 2 * dc; // landing
+      if (inBounds(lr, lc) && g[mr] && g[mr][mc] === opp && g[lr][lc] === null) {
+        res.push({ row: lr, col: lc, capture: true, captured: [mr, mc] });
+      }
+    }
+    return res;
+  }
+
+  // Simple (non-capture) forward moves for a piece.
+  function pieceSimpleMoves(g, r, c, player) {
+    const dr = FWD[player];
+    const res = [];
+    for (const dc of [-1, 1]) {
+      const nr = r + dr, nc = c + dc;
+      if (inBounds(nr, nc) && g[nr][nc] === null) {
+        res.push({ row: nr, col: nc, capture: false, captured: null });
+      }
+    }
+    return res;
+  }
+
+  // Does the given player have any capture available anywhere?
+  function playerHasCapture(g, player) {
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (g[r][c] === player && pieceCaptures(g, r, c, player).length) return true;
+    return false;
+  }
+
+  // Legal moves for a piece given mandatory-capture rule.
+  function legalMovesFor(r, c) {
+    const g = state.grid;
+    const player = state.currentPlayer;
+    if (g[r][c] !== player) return [];
+    // During a chain, only the chaining piece may move, and only captures.
+    if (state.chain) {
+      if (!state.selected || state.selected.row !== r || state.selected.col !== c) return [];
+      return pieceCaptures(g, r, c, player);
+    }
+    const caps = pieceCaptures(g, r, c, player);
+    if (playerHasCapture(g, player)) {
+      // mandatory capture: only capture moves allowed, only for capturing pieces
+      return caps;
+    }
+    return pieceSimpleMoves(g, r, c, player);
+  }
+
+  function recomputeCaptureRequired() {
+    state.captureRequired = playerHasCapture(state.grid, state.currentPlayer);
+  }
+
+  // Determine if current player has ANY legal move (used for win detection).
+  function playerHasAnyMove(g, player) {
+    if (playerHasCapture(g, player)) return true;
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (g[r][c] === player && pieceSimpleMoves(g, r, c, player).length) return true;
+    return false;
+  }
+
+  function countPieces(g, player) {
+    let n = 0;
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++) if (g[r][c] === player) n++;
+    return n;
+  }
+
+  function checkEnd() {
+    const g = state.grid;
+    // opponent of the player whose turn it now is
+    const player = state.currentPlayer;
+    const opp = player === BLACK ? WHITE : BLACK;
+    // A player who has no pieces or no legal move loses.
+    if (countPieces(g, player) === 0 || !playerHasAnyMove(g, player)) {
+      state.gameOver = true;
+      state.winner = opp;
+      state.status = opp + ' wins';
+      state.selected = null;
+      state.moves = [];
+      return true;
+    }
+    return false;
+  }
+
+  function selectPiece(r, c) {
+    if (state.gameOver) return;
+    const moves = legalMovesFor(r, c);
+    state.selected = { row: r, col: c };
+    state.moves = moves;
+    syncGameState();
+    render();
+  }
+
+  function tryMoveTo(r, c) {
+    if (state.gameOver || !state.selected) return false;
+    const m = state.moves.find(mv => mv.row === r && mv.col === c);
+    if (!m) return false;
+    const g = state.grid;
+    const sr = state.selected.row, sc = state.selected.col;
+    const player = state.currentPlayer;
+    // perform move
+    g[r][c] = player;
+    g[sr][sc] = null;
+    if (m.capture && m.captured) {
+      g[m.captured[0]][m.captured[1]] = null;
+    }
+    // continuous jumps: if this was a capture and the same piece can capture again, continue.
+    if (m.capture) {
+      const more = pieceCaptures(g, r, c, player);
+      if (more.length) {
+        state.chain = true;
+        state.selected = { row: r, col: c };
+        state.moves = more;
+        recomputeCaptureRequired();
+        syncGameState();
+        render();
+        return true;
+      }
+    }
+    // end of move -> switch player
+    state.chain = false;
+    state.selected = null;
+    state.moves = [];
+    state.currentPlayer = (player === BLACK) ? WHITE : BLACK;
+    recomputeCaptureRequired();
+    checkEnd();
+    syncGameState();
+    render();
+    return true;
+  }
+
+  function onCellClick(r, c) {
+    if (state.gameOver) return;
+    const g = state.grid;
+    // If a piece is selected and this is a legal destination -> move.
+    if (state.selected) {
+      if (tryMoveTo(r, c)) return;
+    }
+    // Otherwise, if this cell holds a current-player piece -> select it (unless in chain).
+    if (!state.chain && g[r][c] === state.currentPlayer) {
+      selectPiece(r, c);
+      return;
+    }
+    // click on empty / opponent piece: no-op (do not deselect, matching original).
+  }
+
+  // ---------- rendering ----------
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status-box');
+  const playerLineEl = document.getElementById('line-player');
+  const captureLineEl = document.getElementById('line-capture');
+
+  function render() {
+    boardEl.innerHTML = '';
+    const destSet = {};
+    state.moves.forEach(m => { destSet[m.row + ',' + m.col] = true; });
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement('div');
+        const dark = ((r + c) % 2) === 1;
+        cell.className = 'cell ' + (dark ? 'dark' : 'light');
+        cell.setAttribute('data-row', r);
+        cell.setAttribute('data-col', c);
+        if (state.selected && state.selected.row === r && state.selected.col === c) {
+          cell.classList.add('selected');
+        }
+        cell.classList.add('clickable');
+        const p = state.grid[r][c];
+        if (p) {
+          const piece = document.createElement('div');
+          piece.className = 'piece ' + (p === BLACK ? 'black' : 'white');
+          piece.setAttribute('data-piece', p);
+          cell.appendChild(piece);
+        }
+        if (destSet[r + ',' + c]) {
+          const dot = document.createElement('div');
+          dot.className = 'dot';
+          cell.appendChild(dot);
+        }
+        cell.addEventListener('click', () => onCellClick(r, c));
+        boardEl.appendChild(cell);
+      }
+    }
+    statusEl.textContent = state.status;
+    playerLineEl.textContent = 'Current player: ' + state.currentPlayer;
+    captureLineEl.textContent = 'Capture required: ' + (state.captureRequired ? 'yes' : 'no') +
+      ' · Chain: none';
+  }
+
+  // ---------- machine-readable state ----------
+  function syncGameState() {
+    const pieces = [];
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (state.grid[r][c]) pieces.push({ row: r, col: c, color: state.grid[r][c] });
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      currentPlayer: state.currentPlayer,
+      pieces: pieces,
+      blackCount: countPieces(state.grid, BLACK),
+      whiteCount: countPieces(state.grid, WHITE),
+      selected: state.selected ? { row: state.selected.row, col: state.selected.col } : null,
+      legalTargets: state.moves.map(m => ({ row: m.row, col: m.col, capture: m.capture })),
+      captureRequired: state.captureRequired,
+      chain: state.chain,
+      status: state.status,
+      winner: state.winner,
+      gameOver: state.gameOver
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click', newGame);
+
+  newGame();
+})();
+</script>
+</body>
+</html>

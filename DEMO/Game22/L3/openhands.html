@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game22-3</title>
+<style>
+  :root{
+    --page-bg:#eef2f6;
+    --grid-line:#64748b;
+    --clue-bg:#d8e0eb;
+    --cell-bg:#f4f7fb;
+    --black:#111827;
+    --white:#ffffff;
+    --white-border:#334155;
+    --violation:#d97706;
+    --title:#1f2937;
+    --btn-bg:#1f2937;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #wrap{padding:130px 0 0 205px;display:flex;align-items:flex-start;gap:340px;}
+  #left{}
+  #title{font-size:28px;color:var(--title);margin:0 0 12px 0;font-weight:600;}
+  #board{
+    display:grid;
+    grid-template-columns:repeat(8,55px);
+    grid-template-rows:repeat(8,55px);
+    border:1px solid var(--grid-line);
+    width:max-content;
+  }
+  .cell{
+    width:55px;height:55px;
+    border:1px solid var(--grid-line);
+    margin:-0.5px;
+    background:var(--cell-bg);
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;
+    position:relative;
+    box-sizing:border-box;
+  }
+  .cell.clue{background:var(--clue-bg);cursor:default;}
+  .piece{
+    width:38px;height:38px;border-radius:50%;
+  }
+  .cell[data-state="black"] .piece{background:var(--black);}
+  .cell[data-state="white"] .piece{background:var(--white);border:2px solid var(--white-border);}
+  .cell[data-state="empty"] .piece{display:none;}
+  .cell.violation{
+    outline:3px solid var(--violation);
+    outline-offset:-3px;
+    z-index:2;
+  }
+  #right{padding-top:16px;}
+  #restart{
+    background:var(--btn-bg);color:#fff;border:none;border-radius:8px;
+    padding:12px 22px;font-size:16px;cursor:pointer;font-weight:500;
+  }
+  #status-wrap{margin-top:30px;border-left:3px solid #cbd5e1;padding-left:14px;}
+  #status-label{font-size:12px;letter-spacing:1px;color:#94a3b8;font-weight:600;}
+  #status{font-size:26px;color:var(--title);font-weight:600;margin-top:6px;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="left">
+    <h1 id="title">Game22-3</h1>
+    <div id="board"></div>
+  </div>
+  <div id="right">
+    <button id="restart">Restart</button>
+    <div id="status-wrap">
+      <div id="status-label">STATUS</div>
+      <div id="status">Playing</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const N=8;
+  // clue layout: 'W' white, 'B' black, else empty
+  const clues={
+    "0,0":"white","0,2":"white","2,1":"white","2,2":"white","3,4":"white",
+    "4,1":"white","4,2":"white","4,5":"white","5,4":"white","5,6":"white",
+    "6,0":"white","6,5":"white","7,2":"white","7,5":"white",
+    "0,4":"black","0,7":"black","2,6":"black","4,6":"black","5,0":"black",
+    "5,3":"black","6,2":"black","6,7":"black","7,0":"black","7,1":"black"
+  };
+  const cycle=["empty","white","black"];
+  let state=[];      // current color per cell
+  let isClue=[];     // whether cell is a clue
+  let solved=false;
+
+  const boardEl=document.getElementById("board");
+  const statusEl=document.getElementById("status");
+  const cellEls=[];
+
+  function init(){
+    state=[]; isClue=[]; cellEls.length=0; solved=false;
+    boardEl.innerHTML="";
+    for(let r=0;r<N;r++){
+      state.push([]); isClue.push([]); cellEls.push([]);
+      for(let c=0;c<N;c++){
+        const key=r+","+c;
+        const clue=clues[key];
+        const cell=document.createElement("div");
+        cell.className="cell"+(clue?" clue":"");
+        cell.dataset.row=r; cell.dataset.col=c;
+        const piece=document.createElement("div");
+        piece.className="piece";
+        cell.appendChild(piece);
+        boardEl.appendChild(cell);
+        cellEls[r].push(cell);
+        if(clue){ state[r].push(clue); isClue[r].push(true); }
+        else{ state[r].push("empty"); isClue[r].push(false); }
+        cell.dataset.state=state[r][c];
+        cell.addEventListener("click",()=>onClick(r,c));
+      }
+    }
+    statusEl.textContent="Playing";
+    render();
+    updateState();
+  }
+
+  function onClick(r,c){
+    if(solved) return;          // locked after solve
+    if(isClue[r][c]) return;    // clue cells locked
+    const idx=cycle.indexOf(state[r][c]);
+    state[r][c]=cycle[(idx+1)%cycle.length];
+    cellEls[r][c].dataset.state=state[r][c];
+    render();
+    updateState();
+  }
+
+  // compute violation set: cells whose color count exceeds 4 in row/col,
+  // and cells part of same-color runs of length >=3 (row or col)
+  function computeViolations(){
+    const viol=new Set();
+    // count per row/col
+    for(let r=0;r<N;r++){
+      let cw=0,cb=0;
+      for(let c=0;c<N;c++){ if(state[r][c]==="white")cw++; else if(state[r][c]==="black")cb++; }
+      for(let c=0;c<N;c++){
+        if(state[r][c]==="white"&&cw>4) viol.add(r+","+c);
+        if(state[r][c]==="black"&&cb>4) viol.add(r+","+c);
+      }
+    }
+    for(let c=0;c<N;c++){
+      let cw=0,cb=0;
+      for(let r=0;r<N;r++){ if(state[r][c]==="white")cw++; else if(state[r][c]==="black")cb++; }
+      for(let r=0;r<N;r++){
+        if(state[r][c]==="white"&&cw>4) viol.add(r+","+c);
+        if(state[r][c]==="black"&&cb>4) viol.add(r+","+c);
+      }
+    }
+    // runs of 3+ same color in rows
+    for(let r=0;r<N;r++){
+      let run=1;
+      for(let c=1;c<=N;c++){
+        if(c<N && state[r][c]!=="empty" && state[r][c]===state[r][c-1]) run++;
+        else{
+          if(run>=3 && state[r][c-1]!=="empty"){
+            for(let k=c-run;k<c;k++) viol.add(r+","+k);
+          }
+          run=1;
+        }
+      }
+    }
+    // runs in columns
+    for(let c=0;c<N;c++){
+      let run=1;
+      for(let r=1;r<=N;r++){
+        if(r<N && state[r][c]!=="empty" && state[r][c]===state[r-1][c]) run++;
+        else{
+          if(run>=3 && state[r-1][c]!=="empty"){
+            for(let k=r-run;k<r;k++) viol.add(k+","+c);
+          }
+          run=1;
+        }
+      }
+    }
+    return viol;
+  }
+
+  function isWin(){
+    // all cells filled
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++) if(state[r][c]==="empty") return false;
+    // 4 of each per row/col
+    for(let r=0;r<N;r++){
+      let cw=0,cb=0;
+      for(let c=0;c<N;c++){ if(state[r][c]==="white")cw++; else cb++; }
+      if(cw!==4||cb!==4) return false;
+    }
+    for(let c=0;c<N;c++){
+      let cw=0,cb=0;
+      for(let r=0;r<N;r++){ if(state[r][c]==="white")cw++; else cb++; }
+      if(cw!==4||cb!==4) return false;
+    }
+    // no runs >=3
+    for(let r=0;r<N;r++) for(let c=0;c<=N-3;c++)
+      if(state[r][c]===state[r][c+1]&&state[r][c]===state[r][c+2]) return false;
+    for(let c=0;c<N;c++) for(let r=0;r<=N-3;r++)
+      if(state[r][c]===state[r+1][c]&&state[r][c]===state[r+2][c]) return false;
+    return true;
+  }
+
+  function render(){
+    const viol=computeViolations();
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      cellEls[r][c].dataset.state=state[r][c];
+      if(viol.has(r+","+c)) cellEls[r][c].classList.add("violation");
+      else cellEls[r][c].classList.remove("violation");
+    }
+    if(isWin()){
+      solved=true;
+      statusEl.textContent="Solved";
+    }
+  }
+
+  function updateState(){
+    const board=[];
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++) row.push(state[r][c]);
+      board.push(row);
+    }
+    const viol=computeViolations();
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      board:board,                 // 2D array of "empty"/"white"/"black"
+      clues:JSON.parse(JSON.stringify(clues)),
+      violations:Array.from(viol).map(k=>{const [r,c]=k.split(",").map(Number);return {row:r,col:c};}),
+      solved:solved,
+      status:solved?"Solved":"Playing"
+    };
+  }
+
+  document.getElementById("restart").addEventListener("click",init);
+  init();
+})();
+</script>
+</body>
+</html>

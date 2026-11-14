@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game23_5</title>
+<style>
+  html, body {
+    margin: 0; padding: 0;
+    min-height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: linear-gradient(135deg, #ecebe0 0%, #dde7d3 60%, #dfe9d6 100%);
+    color: #3a3a34;
+  }
+  #app {
+    display: flex;
+    align-items: flex-start;
+  }
+  #panel {
+    width: 320px;
+    flex: 0 0 320px;
+    padding: 24px 24px 24px 32px;
+    box-sizing: border-box;
+    position: sticky;
+    top: 0;
+  }
+  #title {
+    font-size: 60px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    color: #2b2b26;
+    margin: 40px 0 24px 0;
+    line-height: 1;
+  }
+  #statusBox {
+    background: #f5f2e2;
+    border: 1px solid #d9d3bd;
+    border-radius: 10px;
+    padding: 16px 18px;
+    font-size: 20px;
+    font-weight: 700;
+    color: #3a3a34;
+    margin-bottom: 20px;
+  }
+  .info {
+    font-size: 14px;
+    font-weight: 600;
+    color: #5f5f56;
+    line-height: 1.5;
+    margin: 8px 0;
+  }
+  #restart {
+    margin-top: 18px;
+    background: #c0574a;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 14px 26px;
+    font-size: 18px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 3px 0 rgba(0,0,0,0.12);
+  }
+  #restart:hover { background: #b34d40; }
+  #boardWrap {
+    padding: 0;
+  }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(10, 99px);
+    grid-template-rows: repeat(10, 99px);
+    border: 2px solid #3f5540;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.18);
+  }
+  .cell {
+    width: 99px; height: 99px;
+    position: relative;
+    box-sizing: border-box;
+  }
+  .cell.light { background: #e6d8a8; }
+  .cell.dark  { background: #4e6b4b; }
+  .cell.dark.selectable { cursor: pointer; }
+  .cell.selected { box-shadow: inset 0 0 0 4px #e3b73c; }
+  .piece {
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 74px; height: 74px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    box-sizing: border-box;
+  }
+  .piece.black {
+    background: radial-gradient(circle at 38% 32%, #3a3a3a 0%, #202020 55%, #141414 100%);
+    box-shadow: 0 2px 4px rgba(0,0,0,0.4);
+  }
+  .piece.white {
+    background: radial-gradient(circle at 38% 32%, #ffffff 0%, #f4f0e2 60%, #e2dcc7 100%);
+    box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+    border: 1px solid #cdc6ac;
+  }
+  .piece.king::after {
+    content: "";
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 40px; height: 40px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    border: 3px solid rgba(227,183,60,0.95);
+    box-sizing: border-box;
+  }
+  .piece.black.king::after { border-color: #e3b73c; }
+  .piece.white.king::after { border-color: #b8912b; }
+  .movedot {
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 34px; height: 34px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: rgba(90,140,70,0.75);
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="panel">
+    <div id="title">Game23_5</div>
+    <div id="statusBox">Playing</div>
+    <div class="info" id="infoPlayer">Current player: black</div>
+    <div class="info" id="infoRules">Rules: International men &middot; flying kings &middot; mandatory longest capture</div>
+    <div class="info" id="infoCapture">Capture required: no &middot; Chain: none</div>
+    <div class="info" id="infoRoute">Longest remaining route: 0 &middot; No-progress: 0/40 &middot; Flying kings: enabled</div>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="boardWrap">
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function () {
+  "use strict";
+  var SIZE = 10;
+  var NOPROG_LIMIT = 40;
+
+  // board[r][c]: null or {color:'black'|'white', king:bool}
+  var board, current, selected, legalMoves, noProgress, gameOver, winner, status;
+
+  function isDark(r, c) { return (r + c) % 2 === 1 ? false : (r + c) % 2 === 1; }
+  // dark squares: cells where pieces sit. From observation:
+  // row even -> dark at odd col; row odd -> dark at even col  => (r+c) odd
+  function darkSquare(r, c) { return ((r + c) % 2) === 1; }
+
+  function inBounds(r, c) { return r >= 0 && r < SIZE && c >= 0 && c < SIZE; }
+
+  function initBoard() {
+    var b = [];
+    for (var r = 0; r < SIZE; r++) {
+      var row = [];
+      for (var c = 0; c < SIZE; c++) {
+        var piece = null;
+        if (darkSquare(r, c)) {
+          if (r <= 3) piece = { color: "black", king: false };
+          else if (r >= 6) piece = { color: "white", king: false };
+        }
+        row.push(piece);
+      }
+      b.push(row);
+    }
+    return b;
+  }
+
+  function reset() {
+    board = initBoard();
+    current = "black";
+    selected = null;
+    legalMoves = [];
+    noProgress = 0;
+    gameOver = false;
+    winner = null;
+    status = "Playing";
+    render();
+    exposeState();
+  }
+
+  function opponent(color) { return color === "black" ? "white" : "black"; }
+
+  // ---- Move generation ----
+  // Returns array of move objects for the given color.
+  // Each move: {from:{r,c}, to:{r,c}, captures:[{r,c}...], path:[{r,c}...]}
+  function generateMoves(color) {
+    var captures = [];
+    for (var r = 0; r < SIZE; r++) {
+      for (var c = 0; c < SIZE; c++) {
+        var p = board[r][c];
+        if (p && p.color === color) {
+          collectCaptures(r, c, p, [], [], captures);
+        }
+      }
+    }
+    if (captures.length > 0) {
+      // mandatory longest capture
+      var maxLen = 0;
+      for (var i = 0; i < captures.length; i++) {
+        if (captures[i].captures.length > maxLen) maxLen = captures[i].captures.length;
+      }
+      var best = [];
+      for (var j = 0; j < captures.length; j++) {
+        if (captures[j].captures.length === maxLen) best.push(captures[j]);
+      }
+      return { moves: best, isCapture: true, maxLen: maxLen };
+    }
+    // simple moves
+    var simple = [];
+    for (var rr = 0; rr < SIZE; rr++) {
+      for (var cc = 0; cc < SIZE; cc++) {
+        var pp = board[rr][cc];
+        if (pp && pp.color === color) {
+          collectSimple(rr, cc, pp, simple);
+        }
+      }
+    }
+    return { moves: simple, isCapture: false, maxLen: 0 };
+  }
+
+  var DIRS = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+
+  function collectSimple(r, c, p, out) {
+    if (p.king) {
+      for (var d = 0; d < 4; d++) {
+        var dr = DIRS[d][0], dc = DIRS[d][1];
+        var nr = r + dr, nc = c + dc;
+        while (inBounds(nr, nc) && board[nr][nc] === null) {
+          out.push({ from: { r: r, c: c }, to: { r: nr, c: nc }, captures: [], path: [{ r: nr, c: nc }] });
+          nr += dr; nc += dc;
+        }
+      }
+    } else {
+      var forward = (p.color === "black") ? 1 : -1;
+      for (var k = 0; k < 2; k++) {
+        var ncol = c + (k === 0 ? -1 : 1);
+        var nrow = r + forward;
+        if (inBounds(nrow, ncol) && board[nrow][ncol] === null) {
+          out.push({ from: { r: r, c: c }, to: { r: nrow, c: ncol }, captures: [], path: [{ r: nrow, c: ncol }] });
+        }
+      }
+    }
+  }
+
+  // Recursive capture collection. captured: array of {r,c} of jumped pieces (positions on the ORIGINAL board).
+  // pathSoFar: array of landing squares.
+  function collectCaptures(r, c, p, captured, pathSoFar, out) {
+    var found = false;
+    if (p.king) {
+      for (var d = 0; d < 4; d++) {
+        var dr = DIRS[d][0], dc = DIRS[d][1];
+        var nr = r + dr, nc = c + dc;
+        // scan for first piece along the diagonal
+        while (inBounds(nr, nc)) {
+          var occ = board[nr][nc];
+          if (occ === null) { nr += dr; nc += dc; continue; }
+          // found a piece; must be enemy and not already captured
+          if (occ.color === p.color) break;
+          if (isCaptured(captured, nr, nc)) break;
+          // enemy piece; landing squares beyond it (must be empty and not the start of chain re-occupied)
+          var lr = nr + dr, lc = nc + dc;
+          while (inBounds(lr, lc) && (board[lr][lc] === null || (lr === r && lc === c))) {
+            var newCap = captured.concat([{ r: nr, c: nc }]);
+            var newPath = pathSoFar.concat([{ r: lr, c: lc }]);
+            found = true;
+            // continue chain from new landing
+            var before = out.length;
+            collectCaptures(lr, lc, p, newCap, newPath, out);
+            if (out.length === before) {
+              out.push({ to: { r: lr, c: lc }, captures: newCap, path: newPath });
+            }
+            lr += dr; lc += dc;
+          }
+          break;
+        }
+      }
+    } else {
+      for (var dd = 0; dd < 4; dd++) {
+        var ddr = DIRS[dd][0], ddc = DIRS[dd][1];
+        var mr = r + ddr, mc = c + ddc;      // enemy square
+        var er = r + 2 * ddr, ec = c + 2 * ddc; // landing square
+        if (!inBounds(mr, mc) || !inBounds(er, ec)) continue;
+        var mid = board[mr][mc];
+        if (mid === null || mid.color === p.color) continue;
+        if (isCaptured(captured, mr, mc)) continue;
+        if (board[er][ec] !== null && !(er === r && ec === c)) continue;
+        var nc2 = captured.concat([{ r: mr, c: mc }]);
+        var np2 = pathSoFar.concat([{ r: er, c: ec }]);
+        found = true;
+        var before2 = out.length;
+        collectCaptures(er, ec, p, nc2, np2, out);
+        if (out.length === before2) {
+          out.push({ to: { r: er, c: ec }, captures: nc2, path: np2 });
+        }
+      }
+    }
+    return found;
+  }
+
+  function isCaptured(list, r, c) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].r === r && list[i].c === c) return true;
+    }
+    return false;
+  }
+
+  // Build moves for selected piece from the current move set.
+  function movesForPiece(r, c) {
+    var gen = generateMoves(current);
+    var p = board[r][c];
+    if (!p || p.color !== current) return [];
+    var out = [];
+    if (gen.isCapture) {
+      collectCaptures(r, c, p, [], [], out);
+      // filter to maxLen among ALL pieces
+      var filtered = [];
+      for (var k = 0; k < out.length; k++) {
+        if (out[k].captures.length === gen.maxLen) filtered.push(out[k]);
+      }
+      // attach from
+      for (var f = 0; f < filtered.length; f++) filtered[f].from = { r: r, c: c };
+      return filtered;
+    } else {
+      collectSimple(r, c, p, out);
+      return out;
+    }
+  }
+
+  // ---- Applying a move ----
+  function applyMove(move) {
+    var p = board[move.from.r][move.from.c];
+    board[move.from.r][move.from.c] = null;
+    // remove captured
+    for (var i = 0; i < move.captures.length; i++) {
+      board[move.captures[i].r][move.captures[i].c] = null;
+    }
+    var dest = move.to;
+    // promotion: reached far row
+    var promoted = false;
+    if (!p.king) {
+      if (p.color === "black" && dest.r === SIZE - 1) { p.king = true; promoted = true; }
+      if (p.color === "white" && dest.r === 0) { p.king = true; promoted = true; }
+    }
+    board[dest.r][dest.c] = p;
+
+    if (move.captures.length > 0) {
+      noProgress = 0;
+    } else {
+      noProgress += 1;
+    }
+
+    current = opponent(current);
+    selected = null;
+    legalMoves = [];
+
+    checkEndConditions();
+    render();
+    exposeState();
+  }
+
+  function checkEndConditions() {
+    // count pieces
+    var blackCount = 0, whiteCount = 0;
+    for (var r = 0; r < SIZE; r++)
+      for (var c = 0; c < SIZE; c++) {
+        var p = board[r][c];
+        if (p) { if (p.color === "black") blackCount++; else whiteCount++; }
+      }
+    if (blackCount === 0) { gameOver = true; winner = "white"; status = "White wins!"; return; }
+    if (whiteCount === 0) { gameOver = true; winner = "black"; status = "Black wins!"; return; }
+    // current player to move has no moves -> loses
+    var gen = generateMoves(current);
+    if (gen.moves.length === 0) {
+      gameOver = true;
+      winner = opponent(current);
+      status = (winner === "black" ? "Black" : "White") + " wins!";
+      return;
+    }
+    // draw by no-progress
+    if (noProgress >= NOPROG_LIMIT) {
+      gameOver = true;
+      winner = null;
+      status = "Draw";
+      return;
+    }
+  }
+
+  // ---- Rendering ----
+  var boardEl = document.getElementById("board");
+  var cellEls = [];
+
+  function buildCells() {
+    boardEl.innerHTML = "";
+    cellEls = [];
+    for (var r = 0; r < SIZE; r++) {
+      var rowEls = [];
+      for (var c = 0; c < SIZE; c++) {
+        var cell = document.createElement("div");
+        cell.className = "cell " + (darkSquare(r, c) ? "dark" : "light");
+        cell.setAttribute("data-row", r);
+        cell.setAttribute("data-col", c);
+        (function (rr, cc) {
+          cell.addEventListener("click", function () { onCellClick(rr, cc); });
+        })(r, c);
+        boardEl.appendChild(cell);
+        rowEls.push(cell);
+      }
+      cellEls.push(rowEls);
+    }
+  }
+
+  function render() {
+    for (var r = 0; r < SIZE; r++) {
+      for (var c = 0; c < SIZE; c++) {
+        var cell = cellEls[r][c];
+        cell.innerHTML = "";
+        cell.classList.remove("selected", "selectable");
+        var p = board[r][c];
+        if (p) {
+          var pe = document.createElement("div");
+          pe.className = "piece " + p.color + (p.king ? " king" : "");
+          pe.setAttribute("data-color", p.color);
+          pe.setAttribute("data-king", p.king ? "true" : "false");
+          cell.appendChild(pe);
+        }
+      }
+    }
+    // selectable highlight for current player's movable pieces
+    if (!gameOver) {
+      // mark selectable: any current-color piece that has at least one legal move
+      for (var rr = 0; rr < SIZE; rr++) {
+        for (var cc = 0; cc < SIZE; cc++) {
+          var pp = board[rr][cc];
+          if (pp && pp.color === current) {
+            var mv = movesForPiece(rr, cc);
+            if (mv.length > 0) cellEls[rr][cc].classList.add("selectable");
+          }
+        }
+      }
+    }
+    // selected + move dots
+    if (selected) {
+      cellEls[selected.r][selected.c].classList.add("selected");
+      for (var m = 0; m < legalMoves.length; m++) {
+        var dest = legalMoves[m].to;
+        var dc = cellEls[dest.r][dest.c];
+        var dot = document.createElement("div");
+        dot.className = "movedot";
+        (function (mv) {
+          dot.addEventListener("click", function (e) { e.stopPropagation(); onDotClick(mv); });
+        })(legalMoves[m]);
+        dc.appendChild(dot);
+      }
+    }
+    // status texts
+    document.getElementById("statusBox").textContent = status;
+    document.getElementById("infoPlayer").textContent = "Current player: " + current;
+    var gen2 = gameOver ? { isCapture: false, maxLen: 0 } : generateMoves(current);
+    document.getElementById("infoCapture").innerHTML =
+      "Capture required: " + (gen2.isCapture ? "yes" : "no") + " \u00b7 Chain: none";
+    document.getElementById("infoRoute").innerHTML =
+      "Longest remaining route: " + (gen2.isCapture ? gen2.maxLen : 0) +
+      " \u00b7 No-progress: " + noProgress + "/40 \u00b7 Flying kings: enabled";
+  }
+
+  function onCellClick(r, c) {
+    if (gameOver) return;
+    var p = board[r][c];
+    // if clicking a movedot destination handled separately; clicking a cell:
+    if (selected) {
+      // clicking a legal destination?
+      for (var i = 0; i < legalMoves.length; i++) {
+        if (legalMoves[i].to.r === r && legalMoves[i].to.c === c) {
+          applyMove(legalMoves[i]);
+          return;
+        }
+      }
+      // clicking own piece -> reselect; else deselect
+      if (p && p.color === current) {
+        selectPiece(r, c);
+        return;
+      }
+      selected = null; legalMoves = []; render(); exposeState();
+      return;
+    }
+    if (p && p.color === current) {
+      selectPiece(r, c);
+    }
+  }
+
+  function onDotClick(move) {
+    if (gameOver) return;
+    applyMove(move);
+  }
+
+  function selectPiece(r, c) {
+    var mv = movesForPiece(r, c);
+    if (mv.length === 0) { selected = null; legalMoves = []; render(); exposeState(); return; }
+    selected = { r: r, c: c };
+    legalMoves = mv;
+    render();
+    exposeState();
+  }
+
+  // ---- State exposure ----
+  function exposeState() {
+    var pieces = [];
+    for (var r = 0; r < SIZE; r++) {
+      for (var c = 0; c < SIZE; c++) {
+        var p = board[r][c];
+        if (p) pieces.push({ row: r, col: c, color: p.color, king: !!p.king });
+      }
+    }
+    var gen = gameOver ? { isCapture: false, maxLen: 0 } : generateMoves(current);
+    window.__GAME_STATE__ = {
+      rows: SIZE,
+      cols: SIZE,
+      currentPlayer: current,
+      pieces: pieces,
+      selected: selected ? { row: selected.r, col: selected.c } : null,
+      legalDestinations: legalMoves.map(function (m) { return { row: m.to.r, col: m.to.c }; }),
+      captureRequired: gen.isCapture,
+      longestRoute: gen.isCapture ? gen.maxLen : 0,
+      noProgress: noProgress,
+      noProgressLimit: NOPROG_LIMIT,
+      flyingKings: true,
+      status: status,
+      gameOver: gameOver,
+      winner: winner
+    };
+  }
+
+  document.getElementById("restart").addEventListener("click", function () { reset(); });
+
+  buildCells();
+  reset();
+})();
+</script>
+</body>
+</html>

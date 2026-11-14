@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_2</title>
+<style>
+  html,body{margin:0;padding:0;background:#0e1420;height:100%;}
+  body{display:flex;align-items:flex-start;justify-content:center;font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #wrap{margin-top:48px;display:flex;flex-direction:column;align-items:center;}
+  #tag{background:#1c2942;color:#9ec5ff;font-size:13px;font-weight:600;
+       padding:4px 12px;border-radius:8px;margin-bottom:10px;letter-spacing:.5px;}
+  #panel{background:#16202f;border:1px solid #223047;border-radius:16px;
+         padding:24px;box-shadow:0 12px 40px rgba(0,0,0,.45);box-sizing:border-box;
+         display:inline-block;}
+  #header{display:flex;align-items:center;gap:60px;justify-content:center;margin-bottom:20px;}
+  #reset{background:#1e2b3f;color:#dfe8f5;border:1px solid #33445e;border-radius:10px;
+         padding:9px 20px;font-size:15px;cursor:pointer;}
+  #reset:hover{background:#25344c;}
+  #status{font-size:16px;color:#8fa3bd;font-weight:500;min-width:150px;}
+  #status.won{color:#34d399;font-weight:600;}
+  #board{position:relative;background:#0a0f18;border-radius:10px;
+         width:500px;height:500px;display:grid;
+         grid-template-columns:repeat(5,100px);grid-template-rows:repeat(5,100px);}
+  .cell{position:relative;width:100px;height:100px;box-sizing:border-box;cursor:pointer;}
+  .cell.locked{cursor:default;border:2px solid #f59e0b;border-radius:12px;}
+  .cell:not(.locked):hover{background:rgba(80,140,200,.10);}
+  .cell svg{position:absolute;left:0;top:0;width:100%;height:100%;
+            transition:none;pointer-events:none;}
+  .pipe{fill:none;stroke:#38bdf8;stroke-width:16;stroke-linecap:round;stroke-linejoin:round;}
+  .node{fill:#38bdf8;}
+  .cell.connected-all .pipe{stroke:#34d399;}
+  .cell.connected-all .node{fill:#34d399;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="tag">Game8_2</div>
+  <div id="panel">
+    <div id="header">
+      <button id="reset">重置</button>
+      <div id="status"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+// ---- Level definition ----
+// directions bit: U=1,R=2,D=4,L=8
+const U=1,R=2,D=4,L=8;
+// initial connection masks for each cell (row-major), from observed original
+const INIT=[
+  [U|L, U|D|L, R,   U,   U|R],
+  [R,   R,     U|R, U|L, L|R],
+  [R,   L,     R,   D|L, D|L],
+  [U,   U|D,   L|R, U|D|R, D|L],
+  [D,   U|D,   L|R, U|L, U]
+];
+const LOCKED=new Set(["2,0","3,2","4,4"]);
+const ROWS=5,COLS=5;
+
+let state; // {rows,cols,cells:[{row,col,mask,type,locked,connectedCount}], connected, total, won}
+
+function rotCW(m){
+  let n=0;
+  if(m&U)n|=R; if(m&R)n|=D; if(m&D)n|=L; if(m&L)n|=U;
+  return n;
+}
+function popcount(m){let c=0;while(m){c+=m&1;m>>=1;}return c;}
+function typeOf(m){
+  const p=popcount(m);
+  if(p===1)return"endpoint";
+  if(p===3)return"tee";
+  if(p===2){
+    // straight if opposite (U&D or L&R)
+    if((m&U&&m&D)||(m&L&&m&R))return"straight";
+    return"corner";
+  }
+  if(p===4)return"cross";
+  return"empty";
+}
+
+const board=document.getElementById('board');
+const statusEl=document.getElementById('status');
+const dirVec={[U]:[0,-1],[R]:[1,0],[D]:[0,1],[L]:[-1,0]};
+
+function buildSVG(mask){
+  const cx=50,cy=50,edge={[U]:[50,0],[R]:[100,50],[D]:[50,100],[L]:[0,50]};
+  let paths="";
+  [U,R,D,L].forEach(b=>{
+    if(mask&b){
+      const[ex,ey]=edge[b];
+      paths+=`<line class="pipe" x1="${cx}" y1="${cy}" x2="${ex}" y2="${ey}"/>`;
+    }
+  });
+  const node=`<circle class="node" cx="${cx}" cy="${cy}" r="12"/>`;
+  return `<svg viewBox="0 0 100 100">${paths}${node}</svg>`;
+}
+
+function initState(){
+  const cells=[];
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const mask=INIT[r][c];
+    cells.push({row:r,col:c,mask:mask,type:typeOf(mask),
+                locked:LOCKED.has(r+","+c),connections:0});
+  }
+  state={rows:ROWS,cols:COLS,cells:cells,connected:0,total:42,won:false};
+}
+
+function cellAt(r,c){
+  if(r<0||r>=ROWS||c<0||c>=COLS)return null;
+  return state.cells[r*COLS+c];
+}
+
+function evaluate(){
+  let connected=0;
+  state.cells.forEach(cell=>{
+    let cnt=0;
+    [U,R,D,L].forEach(b=>{
+      if(!(cell.mask&b))return;
+      const[dx,dy]=dirVec[b];
+      const nb=cellAt(cell.row+dy,cell.col+dx);
+      if(!nb)return; // points off-board: not connected
+      // opposite bit
+      const opp={[U]:D,[D]:U,[L]:R,[R]:L}[b];
+      if(nb.mask&opp)cnt++;
+    });
+    cell.connections=cnt;
+    connected+=cnt;
+  });
+  state.connected=connected;
+  state.won=(connected===state.total);
+}
+
+function render(){
+  board.innerHTML="";
+  state.cells.forEach(cell=>{
+    const el=document.createElement('div');
+    el.className="cell"+(cell.locked?" locked":"");
+    const allConnected=cell.connections===popcount(cell.mask);
+    if(state.won&&allConnected)el.classList.add("connected-all");
+    el.dataset.row=cell.row;
+    el.dataset.col=cell.col;
+    el.dataset.type=cell.type;
+    el.dataset.mask=cell.mask;
+    el.dataset.locked=cell.locked?"1":"0";
+    el.innerHTML=buildSVG(cell.mask);
+    board.appendChild(el);
+  });
+  if(state.won){
+    statusEl.textContent="🎉 完成!";
+    statusEl.classList.add("won");
+  }else{
+    statusEl.textContent=state.connected+"/"+state.total+" · Playing";
+    statusEl.classList.remove("won");
+  }
+  syncGlobal();
+}
+
+function syncGlobal(){
+  window.__GAME_STATE__={
+    rows:state.rows,cols:state.cols,total:state.total,
+    connected:state.connected,won:state.won,
+    cells:state.cells.map(c=>({
+      row:c.row,col:c.col,mask:c.mask,type:c.type,
+      up:!!(c.mask&U),right:!!(c.mask&R),down:!!(c.mask&D),left:!!(c.mask&L),
+      locked:c.locked,connections:c.connections
+    }))
+  };
+}
+
+board.addEventListener('click',e=>{
+  const el=e.target.closest('.cell');
+  if(!el)return;
+  const r=+el.dataset.row,c=+el.dataset.col;
+  const cell=cellAt(r,c);
+  if(cell.locked)return;          // locked cells never rotate (E1)
+  cell.mask=rotCW(cell.mask);     // clockwise 90 (C1)
+  evaluate();
+  render();
+});
+board.addEventListener('contextmenu',e=>{e.preventDefault();}); // right-click no-op (E2)
+
+document.getElementById('reset').addEventListener('click',()=>{
+  initState();evaluate();render();
+});
+
+// ---- start ----
+initState();evaluate();render();
+</script>
+</body>
+</html>

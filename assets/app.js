@@ -10,7 +10,7 @@ const GAME_META = {
 };
 const MCOLOR = {
   claude:'#6366f1', gpt:'#10b981', grok:'#f59e0b', glm:'#ec4899', kimi:'#8b5cf6',
-  deepseek:'#64748b', doubao:'#ef4444', codex:'#0ea5e9', hermes:'#14b8a6',
+  deepseek:'#64748b', doubao:'#ef4444', qwen:'#059669', qwen38max:'#7c3aed', codex:'#0ea5e9', hermes:'#14b8a6',
   openclaw:'#a855f7', openhands:'#f97316'
 };
 const MNAME = {}; const MAXIS = {};
@@ -19,20 +19,21 @@ const OVERALL = {};
 [...D.model_axis, ...D.harness_axis].forEach(r=>{ if(OVERALL[r[1]]===undefined) OVERALL[r[1]]=r[5]; });
 
 const OUTCOME_META = [
-  ['F1','#E07A5F','No output','No output'],['F2','#9E3D72','Unrecognizable','Unrecognizable'],
-  ['F3','#BDBDBD','Rule violation','Rule violation'],['F4','#4B86C4','Visual mismatch','Visual mismatch'],
-  ['F5','#1F4E79','Faithful','Faithful'],
+  ['F1','#E07A5F','No output','无输出'],['F2','#9E3D72','Unrecognizable','无法辨认'],
+  ['F3','#BDBDBD','Rule violation','规则错误'],['F4','#4B86C4','Visual mismatch','视觉不符'],
+  ['F5','#1F4E79','Faithful','忠实复刻'],
 ];
 
 /* ---- language ---- */
 let LANG = 'en';
+try { if(localStorage.getItem('bench_lang')==='zh') LANG='zh'; } catch {}
 function L(en,zh){ return LANG==='zh'?zh:en; }
 function applyLang(){
   document.documentElement.lang = LANG;
   const lb = document.getElementById('langBtn');
-  if(lb) lb.textContent = LANG==='zh'?'EN':'English';
+  if(lb){ lb.textContent = LANG==='zh'?'English':'中文'; lb.setAttribute('aria-label',LANG==='zh'?'Switch to English':'切换为中文'); }
 }
-function toggleLang(){ LANG = LANG==='zh'?'en':'zh'; localStorage.setItem('bench_lang',LANG); applyLang(); renderDynamic(); }
+function toggleLang(){ LANG = LANG==='zh'?'en':'zh'; try { localStorage.setItem('bench_lang',LANG); } catch {} applyLang(); renderDynamic(); }
 
 /* ============ FAMILIES ============ */
 function renderFamilies(){
@@ -56,14 +57,13 @@ function switchAxis(a){ curAxis=a; sortKey=5; sortDir=-1;
 function renderLeaderboard(){
   const rows = (curAxis==='model'?D.model_axis:D.harness_axis).map(r=>r.slice());
   const cols = [
-    {t:L('System','System'), key:1, num:false},
-    {t:L('Rubric','Rubric'), key:2, num:true, c:'#0891b2'},
-    {t:L('Code','Code'), key:3, num:true, c:'#2563eb'},
-    {t:L('Vision','Vision'), key:4, num:true, c:'#7c3aed'},
-    {t:L('Overall','Overall'), key:5, num:true, c:'#6366f1'},
-    {t:'Tokens (M)', key:6, num:true},
-    {t:L('Time (s)','Time (s)'), key:7, num:true},
-    {t:'Done /125', key:8, num:true},
+    {t:L('System','系统'), key:1, num:false},
+    {t:L('Rubric','规则'), key:2, num:true, c:'#0891b2'},
+    {t:L('Code','实现'), key:3, num:true, c:'#2563eb'},
+    {t:L('Vision','视觉'), key:4, num:true, c:'#7c3aed'},
+    {t:L('Overall','综合'), key:5, num:true, c:'#6366f1'},
+    {t:L('Tokens (M)','Tokens（百万）'), key:6, num:true},
+    {t:L('Time (s)','耗时（秒）'), key:7, num:true},
   ];
   rows.sort((a,b)=>{ let x=a[sortKey],y=b[sortKey]; if(x===null)x=-1; if(y===null)y=-1;
     return typeof x==='string'? x.localeCompare(y)*sortDir : (x-y)*sortDir; });
@@ -79,7 +79,7 @@ function renderLeaderboard(){
     tb.innerHTML += `<tr class="${rankCls}"><td><span class="rank">${i+1}</span></td>`+
       `<td><span class="mname" style="color:${MCOLOR[r[1]]||'#0f172a'}">${r[0]}</span>${tag}</td>`+
       sc(r[2],cols[1].c)+sc(r[3],cols[2].c)+sc(r[4],cols[3].c)+sc(r[5],cols[4].c)+
-      pl(r[6], r[6]===null?undefined:1)+pl(r[7])+pl(r[8])+`</tr>`;
+      pl(r[6], r[6]===null?undefined:2)+pl(r[7])+`</tr>`;
   });
 }
 function setSort(k){ if(sortKey===k) sortDir*=-1; else {sortKey=k; sortDir=-1;} renderLeaderboard(); }
@@ -117,47 +117,62 @@ function renderDiff(){
 }
 
 /* ============ DEMOS ============ */
-let curGame=MAN.games[0].id, curLevel=1, curModels=[];
+let curFamily=D.families[0].key, curGame=D.families[0].games[0][0], curLevel=1, curModels=[];
+function familyEntry(){ return D.families.find(f=>f.key===curFamily); }
 function gameEntry(id){ return MAN.games.find(g=>g.id===id); }
-function levelEntry(){ return gameEntry(curGame).levels.find(l=>l.level===curLevel); }
+function levelEntry(){ return gameEntry(curGame)?.levels.find(l=>l.level===curLevel); }
+function renderFamilyChips(){
+  document.getElementById('familyChips').innerHTML = D.families.map(f=>
+    `<button class="chip family ${f.key===curFamily?'active':''}" aria-pressed="${f.key===curFamily}" onclick="pickFamily('${f.key}')">${f.emoji} ${L(f.en,f.zh)}</button>`).join('');
+}
 function renderGameChips(){
-  document.getElementById('gameChips').innerHTML = MAN.games.map(g=>{
-    const m=GAME_META[g.id]||{en:g.id,zh:g.id,emoji:'🎮'};
-    return `<button class="chip ${g.id===curGame?'active':''}" onclick="pickGame('${g.id}')">${m.emoji} ${L(m.en,m.zh)}</button>`;
+  document.getElementById('gameChips').innerHTML = familyEntry().games.map(g=>{
+    const emoji=GAME_META[g[0]]?.emoji||familyEntry().emoji;
+    return `<button class="chip ${g[0]===curGame?'active':''}" aria-pressed="${g[0]===curGame}" onclick="pickGame('${g[0]}')">${emoji} ${L(g[1],g[2])}</button>`;
   }).join('');
 }
 function renderLevelChips(){
-  document.getElementById('levelChips').innerHTML = gameEntry(curGame).levels.map(l=>
-    `<button class="chip lv ${l.level===curLevel?'active':''}" onclick="pickLevel(${l.level})">L${l.level}</button>`).join('');
+  document.getElementById('levelChips').innerHTML = [1,2,3,4,5].map(l=>
+    `<button class="chip lv ${l===curLevel?'active':''}" aria-pressed="${l===curLevel}" onclick="pickLevel(${l})">L${l}</button>`).join('');
 }
 function renderModelChips(){
-  document.getElementById('modelChips').innerHTML = levelEntry().models.map(k=>
+  document.getElementById('modelChips').innerHTML = !levelEntry()?.models.length ? `<span class="demo-unavailable">${L('No replicas available for this selection.','当前选择暂无复刻演示。')}</span>` : levelEntry().models.map(k=>
     `<button class="chip mdl ${curModels.includes(k)?'active':''}" onclick="toggleModel('${k}')"
       style="${curModels.includes(k)?`background:${MCOLOR[k]};border-color:${MCOLOR[k]};color:#fff`:''}">${MNAME[k]||k}</button>`).join('');
 }
-function pickGame(id){ curGame=id; if(!gameEntry(id).levels.find(l=>l.level===curLevel)) curLevel=gameEntry(id).levels[0].level; ensureModels(); renderDemos(); }
-function pickLevel(l){ curLevel=l; ensureModels(); renderDemos(); }
+function pickFamily(key){
+  if(!D.families.some(f=>f.key===key))return;
+  curFamily=key; curGame=familyEntry().games[0][0]; ensureModels(); renderDemos();
+}
+function pickGame(id){ if(!familyEntry().games.some(g=>g[0]===id))return; curGame=id; ensureModels(); renderDemos(); }
+function pickLevel(l){ if(![1,2,3,4,5].includes(l))return; curLevel=l; ensureModels(); renderDemos(); }
 function toggleModel(k){ curModels.includes(k)? curModels=curModels.filter(x=>x!==k) : curModels.push(k); renderModelChips(); renderGrid(); }
 function ensureModels(){
-  const avail=levelEntry().models;
+  const avail=levelEntry()?.models||[];
   curModels = curModels.filter(k=>avail.includes(k));
   if(curModels.length===0){ curModels = ['claude','gpt','codex'].filter(k=>avail.includes(k)); if(curModels.length===0) curModels=avail.slice(0,2); }
 }
-function base(){ return `assets/demos/${curGame}/L${curLevel}`; }
+function base(){ return `${MAN.base||'assets/demos'}/${curGame}/L${curLevel}`; }
 function cell(key,isOrig){
-  const src = isOrig? `${base()}/original.html` : `${base()}/${key}.html`;
-  const name = isOrig? L('Original','Original') : (MNAME[key]||key);
+  const src = isOrig? levelEntry().original : `${base()}/${key}.html`;
+  const name = isOrig? L('Original','原版') : (MNAME[key]||key);
   const badge = isOrig?'badge-orig':(MAXIS[key]==='harness'?'badge-harness':'badge-model');
-  const badgeTxt = isOrig? L('ORIGINAL','Original') : (MAXIS[key]==='harness'? L('harness','harness'):L('model','model'));
-  const sc = (!isOrig && OVERALL[key]!==undefined)? `<span class="demo-score">Overall ${OVERALL[key].toFixed(1)}</span>`:'';
+  const badgeTxt = isOrig? L('ORIGINAL','原版') : (MAXIS[key]==='harness'? L('harness','运行框架'):L('model','模型'));
+  const sc = (!isOrig && OVERALL[key]!==undefined)? `<span class="demo-score">${L('Overall','综合')} ${OVERALL[key].toFixed(1)}</span>`:'';
   return `<div class="demo-cell ${isOrig?'orig':''}">
     <div class="demo-head"><span class="t" style="color:${isOrig?'#6366f1':(MCOLOR[key]||'#0f172a')}">${name}</span>
       <span class="badge ${badge}">${badgeTxt}</span></div>
     <div class="frame-box"><iframe loading="lazy" src="${src}" title="${name}"></iframe></div>
-    <div class="demo-foot"><a href="${src}" target="_blank">↗ ${L('Open','Open')}</a>${sc}</div></div>`;
+    <div class="demo-foot"><a href="${src}" target="_blank">↗ ${L('Open','打开')}</a>${sc}</div></div>`;
 }
-function renderGrid(){ document.getElementById('demoGrid').innerHTML = cell(null,true) + curModels.map(k=>cell(k,false)).join(''); }
-function renderDemos(){ renderGameChips(); renderLevelChips(); renderModelChips(); renderGrid(); }
+function renderGrid(){
+  const game=familyEntry().games.find(g=>g[0]===curGame);
+  document.getElementById('demoSelection').textContent = `${L(familyEntry().en,familyEntry().zh)} · ${L(game[1],game[2])} · L${curLevel}`;
+  document.getElementById('demoGrid').innerHTML = levelEntry()
+    ? (levelEntry().original ? cell(null,true) : `<div class="demo-original-note">${L('The original is not available for this selection. Available replicas are shown below.','该游戏与难度的原版暂未提供，以下展示已有复刻产物。')}</div>`) + curModels.map(k=>cell(k,false)).join('')
+    : `<div class="demo-empty"><h4>${L(game[1],game[2])} · L${curLevel}</h4><p>${L('This demo is not available yet. Choose another game to explore the available originals and replicas.','该难度的演示暂未提供，请选择其他游戏体验已有的原版与复刻版。')}</p></div>`;
+}
+function renderDemos(){ renderFamilyChips(); renderGameChips(); renderLevelChips(); renderModelChips(); renderGrid(); }
 
 /* ============ FAILURE ============ */
 function tot(o){ return (o.F1||0)+(o.F2||0)+(o.F3||0)+(o.F4||0)+(o.F5||0); }
@@ -172,17 +187,14 @@ function renderFailure(){
     return `<div class="ob-row"><div class="ob-name" style="color:${MCOLOR[k]||'#0f172a'}">${MNAME[k]||k}</div><div class="ob-bar">${segs}</div></div>`;
   }).join('');
   const pt=D.phase_totals, ptot=pt.explore+pt.implement+pt.selfcheck;
-  const phaseInfo=[['explore',L('Explore · exploring the original','Explore · exploring the original'),'phase-explore'],
-                   ['implement',L('Implement · writing the code','Implement · writing the code'),'phase-implement'],
-                   ['selfcheck',L('Self-check · verifying own output','Self-check · verifying own output'),'phase-selfcheck']];
+  const phaseInfo=[['explore',L('Explore · exploring the original','探索 · 观察原版游戏'),'phase-explore'],
+                   ['implement',L('Implement · writing the code','实现 · 编写复刻代码'),'phase-implement'],
+                   ['selfcheck',L('Self-check · verifying own output','自检 · 验证复刻结果'),'phase-selfcheck']];
   document.getElementById('phaseBars').innerHTML = phaseInfo.map(p=>{
     const pct=100*pt[p[0]]/ptot;
     return `<div class="smrow ${p[2]}"><div class="k">${p[1]}</div><div class="kb"><i style="width:${pct}%"></i></div><div class="v">${pct.toFixed(0)}%</div></div>`;
   }).join('');
-  const SM_ZH={'PNG decode trap':'PNG decode trap','Rule misread':'Rule misread','Insufficient exploration':'Insufficient exploration',
-    'Exploration exhausted':'Exploration exhausted','API error abort':'API error abort','No code written':'No code written',
-    'Logic/render error':'Logic/render error','False positive self-check':'False positive self-check','No self-check':'No self-check',
-    'Detected but unfixed':'Detected but unfixed','Wrong file':'Wrong file','Other':'Other'};
+  const SM_ZH={"Manual PNG decode": "手动解析 PNG", "Rule misreading": "规则误读", "Under-exploration": "探索不足", "Exploration exhaustion": "探索耗尽预算", "No code written": "未编写代码", "Logic/render error": "逻辑或渲染错误", "Wrong file written": "写入错误文件", "Other": "其他", "Self-check false-positive": "自检误判成功", "No self-check": "未执行自检", "Detected, not fixed": "发现问题但未修复"};
   let flat=[]; for(const ph in D.phase_submode) for(const sm in D.phase_submode[ph]) flat.push([sm,D.phase_submode[ph][sm]]);
   flat.sort((a,b)=>b[1]-a[1]); flat=flat.filter(x=>x[0]!=='Other').slice(0,8);
   const mx=Math.max(...flat.map(x=>x[1]));

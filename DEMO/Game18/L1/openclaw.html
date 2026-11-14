@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game18-1</title>
+<style>
+  html,body{margin:0;padding:0;background:#eaeef2;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#1f2937;}
+  .wrap{display:flex;align-items:flex-start;padding:40px 48px;}
+  .left{flex:0 0 auto;}
+  .titlerow{display:flex;align-items:center;justify-content:space-between;width:600px;margin-bottom:18px;}
+  h1{font-size:30px;font-weight:600;margin:0;color:#1f2937;}
+  #restart{background:#1f2b3a;color:#fff;border:none;border-radius:8px;padding:12px 20px;font-size:16px;cursor:pointer;}
+  #restart:hover{background:#28374a;}
+  /* board */
+  #board{display:grid;grid-template-columns:repeat(4,56px);grid-template-rows:repeat(4,56px);
+         border:3px solid #111827;width:calc(56px*4);}
+  .cell{position:relative;display:flex;align-items:center;justify-content:center;
+        font-size:22px;font-weight:500;color:#1f2937;
+        border-right:1px solid #c9d3e0;border-bottom:1px solid #c9d3e0;
+        box-sizing:border-box;background:#ffffff;cursor:pointer;user-select:none;}
+  .cell.col3{border-right:1px solid #c9d3e0;}
+  /* remove inner right/bottom on last col/row (outer border handles it) */
+  .cell[data-col="3"]{border-right:none;}
+  .cell[data-row="3"]{border-bottom:none;}
+  /* thick region borders */
+  .cell.rb-right{border-right:3px solid #111827;}
+  .cell.rb-bottom{border-bottom:3px solid #111827;}
+  .cell.given{background:#d7e0ec;cursor:default;}
+  .cell.selected{background:#fdf3e3;box-shadow:inset 0 0 0 3px #b45309;}
+  /* status panel */
+  .divider{width:1px;background:#c9d3e0;align-self:stretch;margin:0 40px;min-height:230px;}
+  .panel{padding-top:2px;}
+  .label{font-size:12px;letter-spacing:1px;color:#7c8798;font-weight:600;margin-bottom:6px;}
+  #status{font-size:26px;font-weight:600;margin:0 0 22px 0;color:#1f2937;}
+  .keypad{display:flex;gap:10px;}
+  .kbtn{width:44px;height:44px;border:none;border-radius:8px;background:#1f2b3a;color:#fff;
+        font-size:18px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+  .kbtn:hover{background:#28374a;}
+  #clear{margin-top:12px;width:44px;height:44px;border:none;border-radius:8px;background:#8f2020;color:#fff;
+         font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+  #clear:hover{background:#a52828;}
+  #invalid{color:#c0392b;font-size:15px;margin-top:14px;min-height:18px;visibility:hidden;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="left">
+    <div class="titlerow">
+      <h1>Game18-1</h1>
+      <button id="restart">Restart</button>
+    </div>
+    <div id="board"></div>
+  </div>
+  <div class="divider"></div>
+  <div class="panel">
+    <div class="label">STATUS</div>
+    <div id="status">Playing</div>
+    <div class="label">KEYPAD</div>
+    <div class="keypad">
+      <button class="kbtn" data-num="1">1</button>
+      <button class="kbtn" data-num="2">2</button>
+      <button class="kbtn" data-num="3">3</button>
+      <button class="kbtn" data-num="4">4</button>
+    </div>
+    <button id="clear">✕</button>
+    <div id="invalid">Invalid move</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const ROWS=4, COLS=4, N=4;
+  // Region id per cell (row,col), 0-based. Observed layout:
+  // region0: top-left 2x2; region1: col2 vertical; region2: col3 vertical; region3: bottom-left 2x2
+  const REGION=[
+    [0,0,1,2],
+    [0,0,1,2],
+    [3,3,1,2],
+    [3,3,1,2]
+  ];
+  // Given (locked) clues: value or null. Observed puzzle.
+  const GIVEN=[
+    [null,4,null,4],
+    [null,1,null,null],
+    [4,null,4,2],
+    [null,3,null,3]
+  ];
+
+  // state
+  let values = GIVEN.map(r=>r.slice());        // current values (null=empty)
+  let given  = GIVEN.map(r=>r.map(v=>v!==null));
+  let selected = null;                          // {row,col} or null
+  let solved = false;
+
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const invalidEl=document.getElementById('invalid');
+  const cellEls=[];
+
+  // build cells
+  for(let r=0;r<ROWS;r++){
+    cellEls[r]=[];
+    for(let c=0;c<COLS;c++){
+      const d=document.createElement('div');
+      d.className='cell';
+      d.dataset.row=r; d.dataset.col=c;
+      d.dataset.region=REGION[r][c];
+      // thick region borders: compare region to right/below neighbor
+      if(c<COLS-1 && REGION[r][c]!==REGION[r][c+1]) d.classList.add('rb-right');
+      if(r<ROWS-1 && REGION[r][c]!==REGION[r+1][c]) d.classList.add('rb-bottom');
+      d.addEventListener('click',()=>onCellClick(r,c));
+      boardEl.appendChild(d);
+      cellEls[r][c]=d;
+    }
+  }
+
+  function showInvalid(){ invalidEl.style.visibility='visible'; }
+  function hideInvalid(){ invalidEl.style.visibility='hidden'; }
+
+  function onCellClick(r,c){
+    if(solved){ return; }
+    if(given[r][c]){ // locked cell
+      selected=null;
+      showInvalid();
+      render();
+      return;
+    }
+    hideInvalid();
+    selected={row:r,col:c};
+    render();
+  }
+
+  function placeNumber(n){
+    if(solved) return;
+    if(!selected) return;           // nothing selected -> no change
+    hideInvalid();
+    const {row,col}=selected;
+    if(given[row][col]) return;
+    values[row][col]=n;
+    checkSolved();
+    render();
+  }
+
+  function clearCell(){
+    if(solved) return;
+    if(!selected) return;
+    hideInvalid();
+    const {row,col}=selected;
+    if(given[row][col]) return;
+    values[row][col]=null;
+    render();
+  }
+
+  function restart(){
+    values=GIVEN.map(r=>r.slice());
+    selected=null;
+    solved=false;
+    statusEl.textContent='Playing';
+    hideInvalid();
+    render();
+  }
+
+  // Win check: every cell filled; each region contains 1..N exactly once;
+  // no two equal digits in the 8-neighborhood.
+  function checkSolved(){
+    // all filled?
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++) if(values[r][c]==null) return;
+    // region uniqueness
+    const regVals={};
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const g=REGION[r][c];(regVals[g]=regVals[g]||[]).push(values[r][c]);
+    }
+    for(const g in regVals){
+      const s=regVals[g].slice().sort((a,b)=>a-b);
+      for(let i=0;i<s.length;i++) if(s[i]!==i+1) return;
+    }
+    // adjacency (incl diagonal)
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const v=values[r][c];
+      for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++){
+        if(dr===0&&dc===0)continue;
+        const nr=r+dr,nc=c+dc;
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS)continue;
+        if(values[nr][nc]===v) return;
+      }
+    }
+    solved=true;
+    statusEl.textContent='Solved';
+    selected=null;
+  }
+
+  function render(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const d=cellEls[r][c];
+      d.textContent = values[r][c]==null ? '' : String(values[r][c]);
+      d.classList.toggle('given', given[r][c]);
+      d.classList.toggle('selected', !!selected && selected.row===r && selected.col===c);
+    }
+    updateState();
+  }
+
+  function updateState(){
+    const cells=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      cells.push({row:r,col:c,region:REGION[r][c],value:values[r][c],given:given[r][c]});
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS, regionSize:N,
+      regions:REGION,
+      cells:cells,
+      values:values.map(row=>row.slice()),
+      given:given.map(row=>row.slice()),
+      selected:selected?{row:selected.row,col:selected.col}:null,
+      status: solved?'Solved':'Playing',
+      solved:solved
+    };
+  }
+
+  // wire keypad
+  document.querySelectorAll('.kbtn').forEach(b=>{
+    b.addEventListener('click',()=>placeNumber(parseInt(b.dataset.num,10)));
+  });
+  document.getElementById('clear').addEventListener('click',clearCell);
+  document.getElementById('restart').addEventListener('click',restart);
+  // keyboard support (secondary)
+  document.addEventListener('keydown',(e)=>{
+    if(['1','2','3','4'].includes(e.key)) placeNumber(parseInt(e.key,10));
+    else if(e.key==='Backspace'||e.key==='Delete'||e.key==='0') clearCell();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

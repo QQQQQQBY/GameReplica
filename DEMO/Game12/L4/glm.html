@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Peg Solitaire</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 720px; overflow: hidden; }
+  body {
+    background: #f4f6f8;
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    color: #2f4055;
+    position: relative;
+  }
+  /* ===== Layout: everything absolutely positioned at page coords ===== */
+  #app {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+  }
+  /* Grid lines as DOM divs (decoration). Board spans page x 181..828, y 130..685.
+     Intersections at x={199,277,354,458,562,639,717}, y={148,226,303,407,511,588,666} */
+  #grid-lines {
+    position: absolute;
+    left: 0; top: 0;
+    width: 830px; height: 720px;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .gline-v, .gline-h {
+    position: absolute;
+    background: #2f4055;
+  }
+  /* Thick center cross (col3 x=458, row3 y=407) */
+  .gline-v.thick { width: 38px; }
+  .gline-h.thick { height: 38px; }
+
+  #board {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 830px;
+    height: 720px;
+    z-index: 2;
+    /* nodes placed at absolute page coords within this div */
+  }
+  /* Intersection nodes are real DOM buttons */
+  .node {
+    position: absolute;
+    width: 38px;
+    height: 38px;
+    margin-left: -19px;
+    margin-top: -19px;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .node .peg {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: #b8302a;
+    box-shadow: inset -3px -3px 6px rgba(0,0,0,0.35), inset 2px 2px 4px rgba(255,255,255,0.15);
+    display: block;
+  }
+  .node.disabled .peg { display: none; }
+  .node.has-peg .peg { background: #2f4055; }
+  /* selected peg highlight */
+  .node.selected .peg {
+    box-shadow: 0 0 0 3px #101010, inset -3px -3px 6px rgba(0,0,0,0.35);
+  }
+  /* valid jump target highlight */
+  .node.valid-target::after {
+    content: "";
+    position: absolute;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 2px dashed #2f4055;
+    background: rgba(47,64,85,0.08);
+    pointer-events: none;
+  }
+  /* cursor/focus indicator (top-left intersection when focused) */
+  .node.cursor-focus .peg,
+  .node.cursor-focus::after {
+    /* visual marker handled via selected/valid-target above; cursor used for keyboard focus */
+  }
+  .node.cursor-focus {
+    outline: 3px solid #101010;
+    outline-offset: 2px;
+    border-radius: 50%;
+  }
+
+  /* ===== Right panel ===== */
+  #panel {
+    position: absolute;
+    left: 830px;
+    top: 0;
+    width: 450px;
+    height: 720px;
+    background: #f4f6f8;
+  }
+  /* Title button top-right */
+  #title-btn {
+    position: absolute;
+    left: 237px;   /* 1067 - 830 */
+    top: 24px;
+    width: 79px;
+    height: 41px;
+    border-radius: 12px;
+    background: #36495f;
+    border: 2px solid #2f4055;
+    color: #f0f0f0;
+    font-weight: 800;
+    font-size: 13px;
+    letter-spacing: 0.5px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+  /* Info rectangle (appears after focus/interaction) */
+  #info-rect {
+    position: absolute;
+    left: 220px;   /* ~1050 - 830 */
+    top: 8px;
+    width: 96px;
+    height: 37px;
+    background: #263b53;
+    border-radius: 6px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    color: #cfd6df;
+    font-size: 11px;
+    padding: 4px;
+  }
+  #info-rect.visible { display: flex; }
+
+  /* Numbered level list (8 items) at x~831 */
+  #level-list {
+    position: absolute;
+    left: 1px;     /* ~831 - 830 */
+    top: 100px;
+    width: 320px;
+  }
+  .level-item {
+    position: relative;
+    height: 52px;
+    border-bottom: 1px solid #d6dde5;
+    display: flex;
+    align-items: center;
+    padding-left: 0;
+    color: #2f4055;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .level-item .num {
+    width: 30px;
+    font-weight: 800;
+    font-size: 16px;
+    color: #2f4055;
+    text-align: center;
+  }
+  .level-item .label {
+    margin-left: 10px;
+    color: #4a5a6e;
+  }
+  .level-item.active { background: rgba(47,64,85,0.08); }
+  .level-item.active .num { color: #101010; }
+  .level-item .arrow {
+    margin-left: auto;
+    margin-right: 8px;
+    color: #2f4055;
+    visibility: hidden;
+  }
+  .level-item.active .arrow { visibility: visible; }
+
+  /* Status / message area below board */
+  #message {
+    position: absolute;
+    left: 830px;
+    top: 528px;
+    width: 320px;
+    height: 28px;
+    color: #b8302a;
+    font-weight: 800;
+    font-size: 15px;
+    display: none;
+    align-items: center;
+  }
+  #message.visible { display: flex; }
+
+  /* Move counter */
+  #moves {
+    position: absolute;
+    left: 1px;
+    top: 538px;
+    color: #2f4055;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  #pegs-left {
+    position: absolute;
+    left: 1px;
+    top: 560px;
+    color: #2f4055;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  /* Restart button bottom-right */
+  #restart-btn {
+    position: absolute;
+    left: 230px;
+    top: 660px;
+    width: 86px;
+    height: 34px;
+    border-radius: 8px;
+    background: #36495f;
+    border: 2px solid #2f4055;
+    color: #f0f0f0;
+    font-weight: 700;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  #restart-btn:hover { background: #2f4055; }
+</style>
+</head>
+<body>
+<div id="app">
+    <!-- Grid lines drawn as real DOM divs (decoration, behind pegs).
+         Board spans page x 181..828, y 130..685 (647x555).
+         Intersections at x={199,277,354,458,562,639,717}, y={148,226,303,407,511,588,666} -->
+    <div id="grid-lines"></div>
+    <div id="board"></div>
+
+  <div id="panel">
+    <div id="info-rect" data-info="puzzle">PUZZLE 1</div>
+    <button id="title-btn" type="button">PEG<br>SOLITAIRE</button>
+    <div id="level-list"></div>
+    <div id="message"></div>
+    <div id="moves">Moves: 0</div>
+    <div id="pegs-left">Pegs: 24</div>
+    <button id="restart-btn" type="button">Restart</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ===== Board geometry (0-based col,row), 7x7 intersection grid =====
+  var COLS = 7, ROWS = 7;
+  // intersection pixel centers on the page (matching observed original coords)
+  var colX = [199, 277, 354, 458, 562, 639, 717];
+  var rowY = [148, 226, 303, 407, 511, 588, 666];
+
+  // ===== Initial peg layout (matching observed cross shape) =====
+  // X = peg present at reset; . = empty
+  var INITIAL = [
+    "X..X..X",
+    ".X.X.X.",
+    "..XXX..",
+    "XXX.XXX",
+    "..XXX..",
+    ".X.X.X.",
+    "X..X..X"
+  ];
+
+  // ===== State =====
+  var state = {
+    cols: COLS,
+    rows: ROWS,
+    pegs: [],          // array of {col,row} for each peg present
+    selected: null,    // {col,row} of selected peg (or null)
+    validTargets: [],  // array of {col,row} valid jump targets
+    moves: 0,
+    won: false,
+    stuck: false,
+    cursor: {col:0,row:0}  // keyboard focus cursor (top-left at focus)
+  };
+
+  // grid[col][row] = true if peg present
+  var grid = [];
+  function initGrid(){
+    grid = [];
+    for (var c=0;c<COLS;c++){ grid.push([]); for (var r=0;r<ROWS;r++) grid[c].push(false); }
+  }
+
+  function loadInitial(){
+    initGrid();
+    for (var r=0;r<ROWS;r++){
+      for (var c=0;c<COLS;c++){
+        if (INITIAL[r][c]==='X') grid[c][r]=true;
+      }
+    }
+    state.selected=null;
+    state.validTargets=[];
+    state.moves=0;
+    state.won=false;
+    state.stuck=false;
+    rebuildPegList();
+    syncState();
+  }
+  function rebuildPegList(){
+    state.pegs=[];
+    for (var r=0;r<ROWS;r++) for (var c=0;c<COLS;c++) if (grid[c][r]) state.pegs.push({col:c,row:r});
+  }
+
+  // ===== DOM build =====
+  var boardEl = document.getElementById('board');
+  var gridLinesEl = document.getElementById('grid-lines');
+  var nodes = []; // nodes[c][r]
+
+  function buildGridLines(){
+    gridLinesEl.innerHTML='';
+    // vertical lines: at each colX, from rowY[0]-? to rowY[ROWS-1]
+    // a line spans the full board height (y 130..685 -> 555 tall)
+    for (var c=0;c<COLS;c++){
+      var v=document.createElement('div');
+      v.className='gline-v'+(c===3?' thick':'');
+      var thick = (c===3)?38:2;
+      v.style.left=(colX[c]-thick/2)+'px';
+      v.style.top=(rowY[0]-19)+'px';
+      v.style.height=(rowY[ROWS-1]-rowY[0]+38)+'px';
+      gridLinesEl.appendChild(v);
+    }
+    // horizontal lines
+    for (var r=0;r<ROWS;r++){
+      var h=document.createElement('div');
+      h.className='gline-h'+(r===3?' thick':'');
+      var thick=(r===3)?38:2;
+      h.style.top=(rowY[r]-thick/2)+'px';
+      h.style.left=(colX[0]-19)+'px';
+      h.style.width=(colX[COLS-1]-colX[0]+38)+'px';
+      gridLinesEl.appendChild(h);
+    }
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    nodes=[];
+    for (var c=0;c<COLS;c++){
+      nodes.push([]);
+      for (var r=0;r<ROWS;r++){
+        var btn=document.createElement('button');
+        btn.className='node';
+        btn.type='button';
+        btn.style.left=colX[c]+'px';
+        btn.style.top=rowY[r]+'px';
+        btn.setAttribute('data-col',c);
+        btn.setAttribute('data-row',r);
+        var peg=document.createElement('span');
+        peg.className='peg';
+        btn.appendChild(peg);
+        (function(cc,rr){
+          btn.addEventListener('click', function(e){ onNodeClick(cc,rr); });
+        })(c,r);
+        boardEl.appendChild(btn);
+        nodes[c].push(btn);
+      }
+    }
+  }
+
+  // ===== Rules =====
+  var DIRS=[ [0,-1],[0,1],[-1,0],[1,0] ]; // up,down,left,right
+  function inBounds(c,r){ return c>=0&&c<COLS&&r>=0&&r<ROWS; }
+  function getValidTargets(c,r){
+    var res=[];
+    if(!grid[c][r]) return res;
+    for (var i=0;i<4;i++){
+      var d=DIRS[i];
+      var mc=c+d[0], mr=r+d[1];          // mid (jumped peg)
+      var tc=c+d[0]*2, tr=r+d[1]*2;      // target (landing)
+      if(!inBounds(tc,tr)) continue;
+      if(!inBounds(mc,mr)) continue;
+      if(grid[mc][mr] && !grid[tc][tr]) res.push({col:tc,row:tr, midC:mc, midR:mr});
+    }
+    return res;
+  }
+  function hasAnyMove(){
+    for (var r=0;r<ROWS;r++) for (var c=0;c<COLS;c++){
+      if(grid[c][r] && getValidTargets(c,r).length>0) return true;
+    }
+    return false;
+  }
+
+  // ===== Interaction =====
+  function onNodeClick(c,r){
+    if(state.won) return;
+    // If a peg is selected and this is a valid target -> jump
+    if(state.selected){
+      var tgt = state.validTargets.filter(function(t){return t.col===c&&t.row===r;});
+      if(tgt.length>0){
+        doJump(state.selected.col, state.selected.row, c, r, tgt[0].midC, tgt[0].midR);
+        return;
+      }
+      // clicking the same peg deselects
+      if(state.selected.col===c && state.selected.row===r){ state.selected=null; state.validTargets=[]; render(); syncState(); return; }
+      // clicking another peg selects it instead
+      if(grid[c][r]){ selectPeg(c,r); return; }
+      // clicking empty non-target: deselect
+      state.selected=null; state.validTargets=[]; render(); syncState(); return;
+    }
+    // No selection: select a peg if present
+    if(grid[c][r]){ selectPeg(c,r); }
+  }
+  function selectPeg(c,r){
+    state.selected={col:c,row:r};
+    state.validTargets=getValidTargets(c,r);
+    showInfo();
+    render(); syncState();
+  }
+  function doJump(fc,fr,tc,tr,mc,mr){
+    grid[fc][fr]=false;
+    grid[mc][mr]=false;   // remove jumped peg
+    grid[tc][tr]=true;    // place at target
+    state.moves++;
+    state.selected=null;
+    state.validTargets=[];
+    rebuildPegList();
+    var remaining=state.pegs.length;
+    if(remaining===1){
+      state.won=true; showMessage("YOU WIN!");
+    } else if(!hasAnyMove()){
+      state.stuck=true;
+      showMessage(remaining===1?"YOU WIN!":"NO MOVES LEFT");
+    }
+    render(); syncState();
+  }
+
+  // ===== Render =====
+  function render(){
+    for (var c=0;c<COLS;c++) for (var r=0;r<ROWS;r++){
+      var el=nodes[c][r];
+      el.className='node';
+      if(grid[c][r]) el.classList.add('has-peg');
+      else el.classList.add('disabled');
+      if(state.selected && state.selected.col===c && state.selected.row===r) el.classList.add('selected');
+    }
+    // valid targets
+    for (var i=0;i<state.validTargets.length;i++){
+      var t=state.validTargets[i];
+      nodes[t.col][t.row].classList.add('valid-target');
+      nodes[t.col][t.row].classList.remove('disabled');
+    }
+  }
+
+  // ===== Right panel =====
+  var infoRect=document.getElementById('info-rect');
+  var messageEl=document.getElementById('message');
+  var movesEl=document.getElementById('moves');
+  var pegsEl=document.getElementById('pegs-left');
+  var levelList=document.getElementById('level-list');
+  function buildLevelList(){
+    levelList.innerHTML='';
+    for (var i=1;i<=8;i++){
+      var d=document.createElement('div');
+      d.className='level-item'+(i===1?' active':'');
+      d.setAttribute('data-level',i);
+      d.innerHTML='<span class="num">'+i+'</span><span class="label">Puzzle '+i+'</span><span class="arrow">▸</span>';
+      (function(lvl,el){ d.addEventListener('click',function(){ selectLevel(lvl,el); }); })(i,d);
+      levelList.appendChild(d);
+    }
+  }
+  function selectLevel(lvl,el){
+    var items=levelList.children;
+    for (var i=0;i<items.length;i++) items[i].classList.remove('active');
+    el.classList.add('active');
+    infoRect.textContent='PUZZLE '+lvl;
+    loadInitial();
+    render(); syncState();
+    showInfo();
+  }
+  function showInfo(){ infoRect.classList.add('visible'); }
+  function showMessage(t){ messageEl.textContent=t; messageEl.classList.add('visible'); }
+  function clearMessage(){ messageEl.classList.remove('visible'); }
+
+  function updatePanel(){
+    movesEl.textContent='Moves: '+state.moves;
+    pegsEl.textContent='Pegs: '+state.pegs.length;
+  }
+
+  // ===== Expose state =====
+  function syncState(){
+    state.cols=COLS; state.rows=ROWS;
+    // pegs list already maintained
+    state.selected = state.selected ? {col:state.selected.col,row:state.selected.row} : null;
+    state.validTargets = state.validTargets.map(function(t){ return {col:t.col,row:t.row}; });
+    state.pegs = state.pegs.map(function(p){ return {col:p.col,row:p.row}; });
+    window.__GAME_STATE__ = {
+      cols: state.cols,
+      rows: state.rows,
+      pegs: state.pegs,
+      pegPositions: state.pegs.map(function(p){return {col:p.col,row:p.row};}),
+      grid: grid.map(function(col){ return col.slice(); }),
+      selected: state.selected,
+      validTargets: state.validTargets,
+      moves: state.moves,
+      pegsLeft: state.pegs.length,
+      won: state.won,
+      stuck: state.stuck,
+      cursor: {col:state.cursor.col,row:state.cursor.row}
+    };
+    updatePanel();
+  }
+
+  // ===== Keyboard (arrow keys move cursor & jump, mirroring observed Tab-focus behavior) =====
+  document.addEventListener('keydown', function(e){
+    var k=e.key;
+    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter',' '].indexOf(k)===-1) return;
+    if(state.won) return;
+    e.preventDefault();
+    // arrow moves cursor; if a peg is selected and arrow points to a valid target direction, do jump
+    if(k==='ArrowUp'||k==='ArrowDown'||k==='ArrowLeft'||k==='ArrowRight'){
+      var d = k==='ArrowUp'?[0,-1]:k==='ArrowDown'?[0,1]:k==='ArrowLeft'?[-1,0]:[1,0];
+      // if a peg selected and 2-step in direction is a valid target, jump
+      if(state.selected){
+        var tgt=state.validTargets.filter(function(t){
+          return t.col===state.selected.col+d[0]*2 && t.row===state.selected.row+d[1]*2;
+        });
+        if(tgt.length>0){
+          doJump(state.selected.col,state.selected.row, tgt[0].col, tgt[0].row, tgt[0].midC, tgt[0].midR);
+          return;
+        }
+      }
+      // otherwise move cursor
+      var nc=state.cursor.col+d[0], nr=state.cursor.row+d[1];
+      if(inBounds(nc,nr)){ state.cursor.col=nc; state.cursor.row=nr; showInfo(); render(); syncState(); }
+      return;
+    }
+    if(k==='Enter'||k===' '){
+      // toggle selection on cursor peg
+      var cc=state.cursor.col, rr=state.cursor.row;
+      if(state.selected && state.selected.col===cc && state.selected.row===rr){
+        state.selected=null; state.validTargets=[];
+      } else if(grid[cc][rr]){
+        selectPeg(cc,rr);
+      } else if(state.selected){
+        // try to jump to cursor cell
+        var tg2=state.validTargets.filter(function(t){return t.col===cc&&t.row===rr;});
+        if(tg2.length>0) doJump(state.selected.col,state.selected.row,cc,rr,tg2[0].midC,tg2[0].midR);
+      }
+      render(); syncState();
+    }
+  });
+
+  // ===== Restart =====
+  document.getElementById('restart-btn').addEventListener('click', function(){
+    clearMessage();
+    loadInitial();
+    render(); syncState();
+  });
+  document.getElementById('title-btn').addEventListener('click', function(){
+    clearMessage();
+    loadInitial();
+    render(); syncState();
+  });
+
+  // ===== Init =====
+  try {
+  buildGridLines();
+  var dbg1=document.createElement('div');dbg1.style.cssText='position:absolute;left:0;top:0;width:20px;height:20px;background:#00ff00;z-index:99;';document.getElementById('app').appendChild(dbg1);
+  buildBoard();
+  var dbg2=document.createElement('div');dbg2.style.cssText='position:absolute;left:25px;top:0;width:20px;height:20px;background:#0000ff;z-index:99;';document.getElementById('app').appendChild(dbg2);
+  buildLevelList();
+  loadInitial();
+  render();
+  syncState();
+  var dbg3=document.createElement('div');dbg3.style.cssText='position:absolute;left:50px;top:0;width:20px;height:20px;background:#ff0000;z-index:99;';document.getElementById('app').appendChild(dbg3);
+  } catch(err){
+    var errd=document.createElement('div');errd.style.cssText='position:absolute;left:0;top:0;width:300px;height:40px;background:#fff;color:#f00;z-index:999;font-size:14px;';errd.textContent='ERR: '+err.message;document.getElementById('app').appendChild(errd);
+  }
+})();
+</script>
+</body>
+</html>

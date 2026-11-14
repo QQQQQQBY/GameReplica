@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game9_5</title>
+<style>
+  :root{
+    --page:#0d1117; --card:#161b26; --board:#080b11;
+    --pipe:#647388; --lit:#22d3ee; --src:#3b82f6; --block:#3a415a;
+    --text:#c8d0dc;
+  }
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex; flex-direction:column; align-items:center;
+    min-height:100vh; user-select:none;
+  }
+  #title{
+    margin:16px 0 10px; padding:4px 12px; border-radius:8px;
+    background:#1e2740; color:#7ea2e6; font-weight:600; font-size:14px;
+  }
+  #card{
+    background:var(--card); border:1px solid #232b3a; border-radius:14px;
+    padding:24px; box-shadow:0 8px 30px rgba(0,0,0,.4);
+  }
+  #status{
+    display:flex; align-items:center; gap:14px; justify-content:center;
+    margin-bottom:14px; font-size:14px;
+  }
+  #resetBtn{
+    background:#1b2333; color:#cbd5e1; border:1px solid #33405a;
+    border-radius:8px; padding:8px 18px; font-size:14px; cursor:pointer;
+  }
+  #resetBtn:hover{ background:#22304a; }
+  #statusText{ color:#aab4c4; letter-spacing:.3px; }
+  #board{
+    position:relative; background:var(--board); border-radius:8px;
+    display:grid; overflow:hidden;
+  }
+  .cell{
+    position:relative; box-sizing:border-box;
+  }
+  .cell.pipe{ cursor:pointer; }
+  .cell .hl{
+    position:absolute; inset:5px; border-radius:10px; background:transparent;
+  }
+  .cell.pipe:hover .hl{ background:var(--block); }
+  .cell.block .blk{
+    position:absolute; inset:4px; border-radius:12px; background:var(--block);
+  }
+  /* pipe arms drawn as absolutely positioned bars from center */
+  .arm{ position:absolute; background:var(--pipe); border-radius:6px; }
+  .lit .arm{ background:var(--lit); }
+  .hub{ position:absolute; border-radius:50%; background:var(--pipe); }
+  .lit .hub{ background:var(--lit); }
+  .cap{ position:absolute; border-radius:50%; background:var(--pipe); }
+  .lit .cap{ background:var(--lit); }
+  .cell.source .core{
+    position:absolute; border-radius:4px; background:var(--src); z-index:3;
+  }
+</style>
+</head>
+<body>
+  <div id="title">Game9_5</div>
+  <div id="card">
+    <div id="status">
+      <button id="resetBtn">重置</button>
+      <span id="statusText"></span>
+    </div>
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  const N = 8;
+  const CELL = 62;           // px per cell in replica
+  const ARM = 10;            // pipe arm thickness
+  const HALF = CELL/2;
+
+  // Directions: bit flags U=1,R=2,D=4,L=8
+  const U=1,R=2,D=4,L=8;
+  const NAME2BIT = {U:U,R:R,D:D,L:L};
+  function parseOpen(s){ let m=0; for(const c of s) m|=NAME2BIT[c]; return m; }
+  // clockwise rotation of a direction mask: U->R->D->L->U
+  function rotateCW(mask){
+    let out=0;
+    if(mask&U) out|=R;
+    if(mask&R) out|=D;
+    if(mask&D) out|=L;
+    if(mask&L) out|=U;
+    return out;
+  }
+  const OPP = {[U]:D,[R]:L,[D]:U,[L]:R};
+  const DR  = {[U]:[-1,0],[R]:[0,1],[D]:[1,0],[L]:[0,-1]};
+
+  // Initial board (observed). 'X' = block, 'S' = source(open R), else open-dir string.
+  const INIT = [
+    ["DL","DL","DL","UR","U","UD","LR","X"],
+    ["UR","DR","UR","ULR","UR","UD","DR","DR"],
+    ["D","UD","X","R","UR","DL","X","DL"],
+    ["UL","UD","X","UL","UR","U","UD","ULR"],
+    ["DR","DL","X","UR","S","DR","LR","DLR"],
+    ["UR","LR","LR","UD","UD","UL","D","UR"],
+    ["DL","DL","DL","UR","L","DL","UD","UD"],
+    ["UD","DLR","UL","UDR","X","LR","UL","UD"]
+  ];
+  const START_MOVES = 120;
+
+  const boardEl = document.getElementById('board');
+  const statusText = document.getElementById('statusText');
+  boardEl.style.gridTemplateColumns = `repeat(${N}, ${CELL}px)`;
+  boardEl.style.gridTemplateRows = `repeat(${N}, ${CELL}px)`;
+  boardEl.style.width = (N*CELL)+"px";
+  boardEl.style.height = (N*CELL)+"px";
+
+  let cells = [];   // cells[r][c] = {el, block, source, open}
+  let moves = START_MOVES;
+  let totalPipes = 0;
+
+  function makeArms(cell){
+    // remove old arm/hub/cap
+    cell.el.querySelectorAll('.arm,.hub,.cap').forEach(n=>n.remove());
+    if(cell.block) return;
+    const mask = cell.open;
+    // hub in center
+    const hub=document.createElement('div');
+    hub.className='hub';
+    const hs = ARM+4;
+    hub.style.width=hs+'px'; hub.style.height=hs+'px';
+    hub.style.left=(HALF-hs/2)+'px'; hub.style.top=(HALF-hs/2)+'px';
+    cell.el.appendChild(hub);
+    const dirs=[U,R,D,L];
+    for(const dbit of dirs){
+      if(!(mask&dbit)) continue;
+      const arm=document.createElement('div');
+      arm.className='arm';
+      if(dbit===U){ arm.style.width=ARM+'px'; arm.style.height=HALF+'px'; arm.style.left=(HALF-ARM/2)+'px'; arm.style.top='0px'; }
+      if(dbit===D){ arm.style.width=ARM+'px'; arm.style.height=HALF+'px'; arm.style.left=(HALF-ARM/2)+'px'; arm.style.top=HALF+'px'; }
+      if(dbit===L){ arm.style.height=ARM+'px'; arm.style.width=HALF+'px'; arm.style.top=(HALF-ARM/2)+'px'; arm.style.left='0px'; }
+      if(dbit===R){ arm.style.height=ARM+'px'; arm.style.width=HALF+'px'; arm.style.top=(HALF-ARM/2)+'px'; arm.style.left=HALF+'px'; }
+      cell.el.appendChild(arm);
+      // end cap dot at the open end (only for 1-opening tips it's a rounded terminus)
+      const cap=document.createElement('div');
+      cap.className='cap';
+      const cs=ARM+2;
+      cap.style.width=cs+'px'; cap.style.height=cs+'px';
+      const off=DR[dbit];
+      const cx = HALF + off[1]*(HALF-cs/2);
+      const cy = HALF + off[0]*(HALF-cs/2);
+      cap.style.left=(cx-cs/2)+'px'; cap.style.top=(cy-cs/2)+'px';
+      cell.el.appendChild(cap);
+    }
+    if(cell.source){
+      const core=document.createElement('div');
+      core.className='core';
+      const cs=18;
+      core.style.width=cs+'px'; core.style.height=cs+'px';
+      core.style.left=(HALF-cs/2)+'px'; core.style.top=(HALF-cs/2)+'px';
+      cell.el.appendChild(core);
+    }
+  }
+
+  function build(){
+    boardEl.innerHTML='';
+    cells=[]; totalPipes=0;
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){
+        const raw=INIT[r][c];
+        const el=document.createElement('div');
+        el.className='cell';
+        el.dataset.row=r; el.dataset.col=c;
+        const cell={el, block:false, source:false, open:0, lit:false, row:r, col:c};
+        if(raw==='X'){
+          cell.block=true;
+          el.classList.add('block');
+          const b=document.createElement('div'); b.className='blk'; el.appendChild(b);
+          el.dataset.type='block';
+        } else {
+          el.classList.add('pipe');
+          const hl=document.createElement('div'); hl.className='hl'; el.appendChild(hl);
+          if(raw==='S'){ cell.source=true; cell.open=R; el.classList.add('source'); el.dataset.type='source'; }
+          else { cell.open=parseOpen(raw); el.dataset.type='pipe'; }
+          totalPipes++;
+          el.addEventListener('click',()=>onCellClick(cell));
+        }
+        makeArms(cell);
+        boardEl.appendChild(el);
+        row.push(cell);
+      }
+      cells.push(row);
+    }
+    moves=START_MOVES;
+    recompute();
+  }
+
+  let sourceCell=null;
+  function findSource(){
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++) if(cells[r][c].source) return cells[r][c];
+    return null;
+  }
+
+  function onCellClick(cell){
+    if(cell.block) return;
+    cell.open = rotateCW(cell.open);
+    moves -= 1;
+    makeArms(cell);
+    recompute();
+  }
+
+  // flow propagation from source through matching openings
+  function recompute(){
+    const src=findSource();
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){ cells[r][c].lit=false; cells[r][c].el.classList.remove('lit'); }
+    let litCount=0;
+    if(src){
+      const stack=[src]; src.lit=true;
+      const seen=new Set([src.row+','+src.col]);
+      while(stack.length){
+        const cur=stack.pop();
+        litCount++;
+        for(const dbit of [U,R,D,L]){
+          if(!(cur.open&dbit)) continue;
+          const off=DR[dbit];
+          const nr=cur.row+off[0], nc=cur.col+off[1];
+          if(nr<0||nr>=N||nc<0||nc>=N) continue;
+          const nb=cells[nr][nc];
+          if(nb.block) continue;
+          if(nb.open & OPP[dbit]){
+            const key=nr+','+nc;
+            if(!seen.has(key)){ seen.add(key); nb.lit=true; stack.push(nb); }
+          }
+        }
+      }
+    }
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=cells[r][c];
+      if(cell.lit) cell.el.classList.add('lit');
+      cell.el.dataset.lit = cell.lit ? '1':'0';
+    }
+    const won = litCount===totalPipes && totalPipes>0;
+    statusText.textContent = `${litCount}/${totalPipes} · 剩余: ${moves} · ${won?'Won':'Playing'}`;
+    updateState(litCount, won);
+  }
+
+  function bitToDirs(mask){
+    const out=[];
+    if(mask&U)out.push('U'); if(mask&R)out.push('R'); if(mask&D)out.push('D'); if(mask&L)out.push('L');
+    return out;
+  }
+
+  function updateState(litCount, won){
+    const grid=[];
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){
+        const cell=cells[r][c];
+        row.push({
+          row:r, col:c,
+          type: cell.block?'block':(cell.source?'source':'pipe'),
+          openings: cell.block?[]:bitToDirs(cell.open),
+          lit: !!cell.lit
+        });
+      }
+      grid.push(row);
+    }
+    const src=findSource();
+    window.__GAME_STATE__ = {
+      rows:N, cols:N,
+      cellSize:CELL,
+      totalPipes: totalPipes,
+      litCount: litCount,
+      movesLeft: moves,
+      status: won?'Won':'Playing',
+      won: won,
+      source: src?{row:src.row, col:src.col, direction:bitToDirs(src.open)[0]||null}:null,
+      blocks: (function(){const b=[];for(let r=0;r<N;r++)for(let c=0;c<N;c++)if(cells[r][c].block)b.push({row:r,col:c});return b;})(),
+      grid: grid
+    };
+  }
+
+  document.getElementById('resetBtn').addEventListener('click', build);
+  build();
+})();
+</script>
+</body>
+</html>

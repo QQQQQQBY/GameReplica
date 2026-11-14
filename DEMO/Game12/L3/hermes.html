@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10-3</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #f3f4f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1e293b;
+  }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 24px 32px; }
+  header.topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 18px;
+  }
+  .title { font-size: 30px; font-weight: 800; color: #1e293b; letter-spacing: -0.5px; }
+  .restart-btn {
+    background: #2c3e50; color: #fff; border: none; border-radius: 8px;
+    padding: 11px 22px; font-size: 15px; font-weight: 600; cursor: pointer;
+  }
+  .restart-btn:hover { background: #24313f; }
+  .layout { display: flex; gap: 40px; align-items: flex-start; }
+  .board-card {
+    background: #fff; border: 1px solid #e5e7eb; border-radius: 16px;
+    padding: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+  }
+  .board-svg-holder { position: relative; width: 640px; height: 640px; }
+  svg.lines { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+  .node {
+    position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px;
+    border-radius: 50%; background: #ffffff; border: 3px solid #2c3e50;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+    transition: none;
+  }
+  .node.black { background: #1b2430; border-color: #0d1218; }
+  .node.blue  { background: #2f7bf6; border-color: #1c5fd0; }
+  .node.empty { background: #ffffff; }
+  /* highlight rings */
+  .node.mill    { box-shadow: 0 0 0 4px rgba(34,197,94,0.9); }
+  .node.remove  { box-shadow: 0 0 0 4px rgba(239,68,68,0.95); }
+  .node.selected{ box-shadow: 0 0 0 4px rgba(234,179,8,0.95); }
+  .node.dest    { box-shadow: 0 0 0 4px rgba(59,130,246,0.9); }
+
+  .status {
+    min-width: 300px; padding-left: 8px;
+  }
+  .status .label { font-size: 12px; letter-spacing: 2px; color: #94a3b8; font-weight: 700; }
+  .status .big { font-size: 34px; font-weight: 800; color: #1e293b; margin: 4px 0 18px; }
+  .status .row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 12px 2px; border-top: 1px solid #e5e7eb; font-size: 16px;
+  }
+  .status .row .k { color: #475569; }
+  .status .row .v { color: #1e293b; font-weight: 700; }
+  .status .msg { margin-top: 16px; color: #dc2626; font-weight: 600; min-height: 22px; font-size: 15px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <div class="title">Game10-3</div>
+    <button class="restart-btn" id="restartBtn">Restart</button>
+  </header>
+  <div class="layout">
+    <div class="board-card">
+      <div class="board-svg-holder" id="boardHolder">
+        <svg class="lines" id="lines" viewBox="0 0 640 640"></svg>
+      </div>
+    </div>
+    <div class="status">
+      <div class="label">STATUS</div>
+      <div class="big" id="statusBig">Playing</div>
+      <div class="row"><span class="k">Current</span><span class="v" id="vCurrent">Black</span></div>
+      <div class="row"><span class="k">Phase</span><span class="v" id="vPhase">Placing</span></div>
+      <div class="row"><span class="k">Black to place</span><span class="v" id="vBtp">9</span></div>
+      <div class="row"><span class="k">Blue to place</span><span class="v" id="vBltp">9</span></div>
+      <div class="row"><span class="k">Black pieces</span><span class="v" id="vBp">0</span></div>
+      <div class="row"><span class="k">Blue pieces</span><span class="v" id="vBlp">0</span></div>
+      <div class="msg" id="msg"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ---- Node layout ----
+  // Board holder is 640x640. Observed original pixel coords (board card ~130..785, ~85..720).
+  // We map to a 640x640 local space. index per ring: 0=TL,1=TM,2=TR,3=MR,4=BR,5=BM,6=BL,7=ML
+  // Local coordinates chosen to reproduce three concentric squares + midpoint spokes.
+  const O = 40, C = 320, I2 = 600;      // outer edge extents (min/mid/max)
+  const M0 = 130, M2 = 510;             // middle square min/max
+  const N0 = 220, N2 = 420;             // inner square min/max
+  // rings: array of 8 [x,y] following 0..7 (TL,TM,TR,MR,BR,BM,BL,ML)
+  function square(min, mid, max){
+    return [
+      [min,min],[mid,min],[max,min],   // TL TM TR
+      [max,mid],[max,max],             // MR BR
+      [mid,max],[min,max],             // BM BL
+      [min,mid]                        // ML
+    ];
+  }
+  const RINGS = [ square(O,C,I2), square(M0,C,M2), square(N0,C,N2) ];
+  // Flatten to 24 nodes; id = ring*8 + idx
+  const NODES = [];
+  for (let r=0;r<3;r++){
+    for (let i=0;i<8;i++){
+      NODES.push({ id: r*8+i, ring:r, idx:i, x:RINGS[r][i][0], y:RINGS[r][i][1] });
+    }
+  }
+  function nid(ring, idx){ return ring*8+idx; }
+
+  // ---- Adjacency ----
+  const ADJ = {};
+  NODES.forEach(n => ADJ[n.id] = new Set());
+  function link(a,b){ ADJ[a].add(b); ADJ[b].add(a); }
+  // within-ring edges: consecutive indices cyclically (0-1-2-3-4-5-6-7-0)
+  for (let r=0;r<3;r++){
+    for (let i=0;i<8;i++){
+      link(nid(r,i), nid(r,(i+1)%8));
+    }
+  }
+  // spokes: connect mid-edge nodes (odd indices 1,3,5,7) across adjacent rings
+  [1,3,5,7].forEach(i=>{
+    link(nid(0,i), nid(1,i));
+    link(nid(1,i), nid(2,i));
+  });
+
+  // ---- Mills (16) ----
+  const MILLS = [];
+  // ring edges: (0,1,2),(2,3,4),(4,5,6),(6,7,0)
+  const edgeTriples = [[0,1,2],[2,3,4],[4,5,6],[6,7,0]];
+  for (let r=0;r<3;r++){
+    edgeTriples.forEach(t => MILLS.push(t.map(i=>nid(r,i))));
+  }
+  // spokes: for each mid index, outer-mid-inner
+  [1,3,5,7].forEach(i=> MILLS.push([nid(0,i),nid(1,i),nid(2,i)]));
+
+  // ---- Game state ----
+  const S = {};
+  function reset(){
+    S.board = new Array(24).fill(null);   // null | 'black' | 'blue'
+    S.current = 'black';
+    S.phase = 'placing';                  // placing | moving | removing
+    S.toPlace = { black:9, blue:9 };
+    S.selected = null;                    // node id selected for moving
+    S.pendingReturnPhase = null;          // phase to return to after removing
+    S.status = 'playing';                 // playing | 'black' | 'blue' (winner)
+    S.message = '';
+    render();
+    syncState();
+  }
+  function other(p){ return p==='black' ? 'blue' : 'black'; }
+  function pieceCount(p){ return S.board.filter(v=>v===p).length; }
+
+  function millsOf(player){
+    // return list of mills fully owned by player
+    return MILLS.filter(m => m.every(id => S.board[id]===player));
+  }
+  function inAnyMill(id, player){
+    return MILLS.some(m => m.includes(id) && m.every(x=>S.board[x]===player));
+  }
+  function hasAnyMill(player){ return millsOf(player).length>0; }
+
+  // removable opponent pieces: opponent pieces not in a mill,
+  // unless ALL opponent pieces are in mills -> then all are removable.
+  function removableTargets(byPlayer){
+    const opp = other(byPlayer);
+    const oppIds = [];
+    for (let i=0;i<24;i++) if (S.board[i]===opp) oppIds.push(i);
+    const nonMill = oppIds.filter(id => !inAnyMill(id, opp));
+    return nonMill.length>0 ? nonMill : oppIds;
+  }
+
+  function checkWin(){
+    // a player with fewer than 3 pieces once placing is done loses
+    if (S.toPlace.black>0 || S.toPlace.blue>0) return false;
+    for (const p of ['black','blue']){
+      if (pieceCount(p) < 3){
+        S.status = other(p);
+        S.phase = S.phase; // keep phase text as-is (observed still shows Moving)
+        S.message = (p==='black'?'Black':'Blue') + ' has fewer than 3 pieces';
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function afterAction(){
+    // Called after a placement or a move completes (before turn switch).
+    // If current player owns any mill -> enter removing.
+    if (hasAnyMill(S.current)){
+      S.phase = 'removing';
+      S.message = (S.current==='black'?'Black':'Blue') + ' made a mill. Remove one ' +
+                  (other(S.current)==='black'?'Black':'Blue') + ' piece.';
+      render(); syncState();
+      return;
+    }
+    // else switch turn
+    switchTurn();
+  }
+
+  function switchTurn(){
+    S.current = other(S.current);
+    S.phase = (S.toPlace.black===0 && S.toPlace.blue===0) ? 'moving' : 'placing';
+    S.selected = null;
+    render(); syncState();
+    checkWin() && (render(), syncState());
+  }
+
+  function handleNode(id){
+    if (S.status !== 'playing') return; // locked after win
+
+    // ----- Removing phase -----
+    if (S.phase === 'removing'){
+      const targets = removableTargets(S.current);
+      if (targets.includes(id)){
+        S.board[id] = null;
+        S.message = '';
+        // check win immediately after removal
+        if (checkWinAfterRemoval()){ render(); syncState(); return; }
+        switchTurn();
+      } else {
+        S.message = 'Illegal removal';
+        render(); syncState();
+      }
+      return;
+    }
+
+    // ----- Placing phase -----
+    if (S.phase === 'placing'){
+      if (S.board[id] !== null){
+        S.message = 'Illegal placement';
+        render(); syncState(); return;
+      }
+      S.board[id] = S.current;
+      S.toPlace[S.current] -= 1;
+      S.message = '';
+      afterAction();
+      return;
+    }
+
+    // ----- Moving phase -----
+    if (S.phase === 'moving'){
+      if (S.selected === null){
+        if (S.board[id] === S.current){
+          S.selected = id;
+          S.message = '';
+          render(); syncState();
+        }
+        return;
+      } else {
+        // clicking same piece deselects; clicking own other piece reselects
+        if (id === S.selected){ S.selected = null; render(); syncState(); return; }
+        if (S.board[id] === S.current){ S.selected = id; render(); syncState(); return; }
+        // attempt move to empty adjacent
+        if (S.board[id] === null && ADJ[S.selected].has(id)){
+          S.board[id] = S.current;
+          S.board[S.selected] = null;
+          S.selected = null;
+          S.message = '';
+          afterAction();
+        } else {
+          S.message = 'Illegal move';
+          render(); syncState();
+        }
+        return;
+      }
+    }
+  }
+
+  function checkWinAfterRemoval(){
+    const opp = other(S.current);
+    if (S.toPlace.black===0 && S.toPlace.blue===0 && pieceCount(opp) < 3){
+      S.status = S.current;
+      S.message = (opp==='black'?'Black':'Blue') + ' has fewer than 3 pieces';
+      return true;
+    }
+    return false;
+  }
+
+  // ---- Rendering ----
+  const holder = document.getElementById('boardHolder');
+  const linesSvg = document.getElementById('lines');
+  const nodeEls = {};
+
+  function buildLines(){
+    // draw all adjacency links once
+    const drawn = new Set();
+    let html = '';
+    NODES.forEach(n=>{
+      ADJ[n.id].forEach(m=>{
+        const key = Math.min(n.id,m)+'-'+Math.max(n.id,m);
+        if (drawn.has(key)) return;
+        drawn.add(key);
+        const a = NODES[n.id], b = NODES[m];
+        html += '<line x1="'+a.x+'" y1="'+a.y+'" x2="'+b.x+'" y2="'+b.y+
+                '" stroke="#8b9db5" stroke-width="7" stroke-linecap="round"/>';
+      });
+    });
+    linesSvg.innerHTML = html;
+  }
+
+  function buildNodes(){
+    NODES.forEach(n=>{
+      const el = document.createElement('div');
+      el.className = 'node empty';
+      el.style.left = (n.x/640*100) + '%';
+      el.style.top  = (n.y/640*100) + '%';
+      el.setAttribute('data-id', n.id);
+      el.setAttribute('data-ring', n.ring);
+      el.setAttribute('data-idx', n.idx);
+      el.addEventListener('click', ()=> handleNode(n.id));
+      holder.appendChild(el);
+      nodeEls[n.id] = el;
+    });
+  }
+
+  function render(){
+    // status panel
+    document.getElementById('vCurrent').textContent = S.current==='black'?'Black':'Blue';
+    const phaseText = S.phase==='placing'?'Placing':(S.phase==='moving'?'Moving':'Removing');
+    document.getElementById('vPhase').textContent = phaseText;
+    document.getElementById('vBtp').textContent = S.toPlace.black;
+    document.getElementById('vBltp').textContent = S.toPlace.blue;
+    document.getElementById('vBp').textContent = pieceCount('black');
+    document.getElementById('vBlp').textContent = pieceCount('blue');
+    document.getElementById('msg').textContent = S.message;
+    document.getElementById('statusBig').textContent =
+      (S.status==='playing') ? 'Playing' : (S.status==='black' ? 'Black Wins' : 'Blue Wins');
+
+    // compute highlight sets
+    const millSet = new Set();
+    ['black','blue'].forEach(p=>{
+      millsOf(p).forEach(m=> m.forEach(id=> millSet.add(id)) );
+    });
+    let removeSet = new Set();
+    if (S.phase==='removing'){ removableTargets(S.current).forEach(id=>removeSet.add(id)); }
+    let destSet = new Set();
+    if (S.phase==='moving' && S.selected!==null){
+      ADJ[S.selected].forEach(id=>{ if (S.board[id]===null) destSet.add(id); });
+    }
+
+    NODES.forEach(n=>{
+      const el = nodeEls[n.id];
+      const owner = S.board[n.id];
+      el.className = 'node ' + (owner ? owner : 'empty');
+      if (millSet.has(n.id)) el.classList.add('mill');
+      if (removeSet.has(n.id)) el.classList.add('remove');
+      if (destSet.has(n.id)) el.classList.add('dest');
+      if (S.selected===n.id) el.classList.add('selected');
+    });
+  }
+
+  // ---- Expose machine-readable state ----
+  function syncState(){
+    // 0-based coordinates: expose ring & idx plus explicit lists
+    const nodes = NODES.map(n=>({
+      id: n.id, ring: n.ring, idx: n.idx,
+      occupant: S.board[n.id]   // null | 'black' | 'blue'
+    }));
+    const blackPieces = [];
+    const bluePieces = [];
+    for (let i=0;i<24;i++){
+      if (S.board[i]==='black') blackPieces.push({id:i, ring:NODES[i].ring, idx:NODES[i].idx});
+      if (S.board[i]==='blue')  bluePieces.push({id:i, ring:NODES[i].ring, idx:NODES[i].idx});
+    }
+    window.__GAME_STATE__ = {
+      totalNodes: 24,
+      rings: 3,
+      nodesPerRing: 8,
+      current: S.current,                 // 'black' | 'blue'
+      phase: S.phase,                     // 'placing' | 'moving' | 'removing'
+      status: S.status==='playing' ? 'playing' : (S.status + '_wins'),
+      winner: S.status==='playing' ? null : S.status,
+      blackToPlace: S.toPlace.black,
+      blueToPlace: S.toPlace.blue,
+      blackPieces: pieceCount('black'),
+      bluePieces: pieceCount('blue'),
+      selected: S.selected,               // node id or null
+      message: S.message,
+      won: S.status!=='playing',
+      nodes: nodes,
+      blackPositions: blackPieces,
+      bluePositions: bluePieces,
+      mills: MILLS
+    };
+  }
+
+  document.getElementById('restartBtn').addEventListener('click', reset);
+
+  // init
+  buildLines();
+  buildNodes();
+  reset();
+})();
+</script>
+</body>
+</html>

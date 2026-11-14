@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Color Sort</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; }
+  body {
+    background: #e0e0e0;
+    font-family: "Segoe UI", Arial, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+
+  /* ===== Outer dark rounded panel ===== */
+  #panel {
+    position: relative;
+    width: 900px;
+    height: 400px;
+    background: #0c0c0c;
+    border-radius: 18px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+    overflow: hidden;
+  }
+
+  /* ===== Top palette icon row ===== */
+  #paletteRow {
+    position: absolute;
+    top: 18px;
+    left: 0; right: 0;
+    display: flex;
+    justify-content: center;
+    gap: 18px;
+    z-index: 5;
+  }
+  .pal-icon {
+    width: 26px; height: 26px;
+    border-radius: 50%;
+    border: 2px solid #2a2a2a;
+  }
+
+  /* ===== Board of tubes ===== */
+  #board {
+    position: absolute;
+    top: 60px;
+    left: 30px; right: 30px;
+    bottom: 46px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 12px;
+    z-index: 3;
+  }
+
+  /* a single tube (fixed size, deterministic) */
+  .tube {
+    position: relative;
+    width: 56px;
+    height: 280px;
+    background: #1a1a1a;
+    border: 3px solid #3a3a3a;
+    border-top: 3px solid #2a2a2a;
+    border-radius: 8px 8px 12px 12px;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .tube .ball {
+    position: absolute;
+    left: 2px;
+    width: 48px;
+    height: 40px;
+    border-bottom: 1px solid rgba(0,0,0,0.35);
+  }
+  .tube .ball:last-child { border-bottom: none; }
+  .tube.selected { border-color: #ffffff; }
+  .tube.hint-target { border-color: #ffd34d; }
+
+  /* solid color fills (no gradients, deterministic pixels) */
+  .c-Y { background: #ecec00; }
+  .c-C { background: #00dcdc; }
+  .c-R { background: #e60000; }
+  .c-B { background: #1a1ae6; }
+  .c-G { background: #1fbf1f; }
+  .c-M { background: #e600e6; }
+  .c-O { background: #ef7a00; }
+
+  /* ===== Bottom strip ===== */
+  #bottomStrip {
+    position: absolute;
+    left: 16px; right: 16px;
+    bottom: 8px;
+    height: 28px;
+    background: #161616;
+    border-radius: 8px;
+    border: 1px solid #2c2c2c;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    z-index: 4;
+  }
+  #bottomStrip .stat { color: #cccccc; font-size: 13px; font-weight: 600; }
+  #bottomStrip .dots { display: flex; gap: 6px; }
+  #bottomStrip .dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid #333; }
+
+  /* ===== Win overlay ===== */
+  #overlay {
+    position: absolute; inset: 0;
+    background: rgba(0,0,0,0.80);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 16px;
+    z-index: 20;
+    border-radius: 18px;
+  }
+  #overlay.show { display: flex; }
+  #overlay h2 { color: #ffffff; font-size: 30px; }
+  #overlay p { color: #b0b0b0; font-size: 14px; }
+  #overlay button {
+    background: #2d6cdf; color: #fff; border: none; border-radius: 8px;
+    padding: 10px 22px; font-size: 15px; font-weight: 700; cursor: pointer;
+  }
+  #overlay button:hover { background: #3a7be8; }
+
+  /* small action buttons on panel (hint / restart) */
+  #panelButtons {
+    position: absolute;
+    top: 16px; right: 20px;
+    display: flex; gap: 8px;
+    z-index: 6;
+  }
+  .pbtn {
+    background: #1f1f1f; color: #ddd; border: 1px solid #3a3a3a;
+    border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .pbtn:hover { background: #2a2a2a; border-color: #555; }
+</style>
+</head>
+<body>
+
+<div id="panel">
+  <div id="paletteRow"></div>
+  <div id="panelButtons">
+    <button class="pbtn" id="hintBtn">Hint</button>
+    <button class="pbtn" id="restartBtn">Restart</button>
+  </div>
+  <div id="board"></div>
+  <div id="bottomStrip">
+    <span class="stat" id="movesStat">Moves: 0</span>
+    <span class="dots" id="remainDots"></span>
+    <span class="stat" id="solvedStat">Solved: 0/11</span>
+  </div>
+  <div id="overlay">
+    <h2 id="winTitle">Solved!</h2>
+    <p id="winSub">All tubes sorted.</p>
+    <button id="againBtn">Play Again</button>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   Color Sort Puzzle (replica)
+   - 7 colors: Y C R B G M O
+   - tubes hold up to 6 colored balls, stacked bottom->top
+   - click a tube to select its top ball, click another tube to move it
+   - a ball may move onto an empty tube or onto a tube whose top is the same color
+   - win when every non-empty tube is a single color
+   ============================================================ */
+
+const COLORS = ['Y','C','R','B','G','M','O'];
+const COLOR_HEX = {
+  Y:'#ecec00', C:'#00dcdc', R:'#e60000', B:'#1a1ae6',
+  G:'#1fbf1f', M:'#e600e6', O:'#ef7a00'
+};
+const BALL_H = 40;          // px, must match CSS .ball height
+const CAPACITY = 6;
+const NUM_TUBES = 11;
+
+// ---- Fixed initial puzzle layout (non-random; matches "fixed layout" observation) ----
+// Each tube is an array bottom->top.
+const INITIAL_PUZZLE = [
+  ['Y','Y','R','R','B','B'],
+  ['B','B','G','G','M','M'],
+  ['M','O','O','Y','Y','C'],
+  ['C','C','R','R','B','B'],
+  ['G','G','M','M','O','O'],
+  ['O','O','Y','Y','C','C'],
+  ['R','R','G','G','M','O'],
+  ['C','C','B','B','Y','Y'],
+  ['M','M','O','O','G','G'],
+  ['R','B','G','M','C','Y'],
+  []
+];
+
+// mutable state
+let tubes = [];
+let selectedIndex = -1;
+let moves = 0;
+let won = false;
+
+const boardEl = document.getElementById('board');
+const paletteEl = document.getElementById('paletteRow');
+const movesStat = document.getElementById('movesStat');
+const solvedStat = document.getElementById('solvedStat');
+const remainDots = document.getElementById('remainDots');
+const overlay = document.getElementById('overlay');
+const winTitle = document.getElementById('winTitle');
+const winSub = document.getElementById('winSub');
+
+function buildPalette(){
+  paletteEl.innerHTML = '';
+  COLORS.forEach(c=>{
+    const d = document.createElement('div');
+    d.className = 'pal-icon';
+    d.style.background = COLOR_HEX[c];
+    paletteEl.appendChild(d);
+  });
+}
+
+// Build the tubes ONCE with their initial balls. After this we only
+// mutate ball classes / counts inside the existing tube (no layout rebuild).
+function buildBoard(){
+  boardEl.innerHTML = '';
+  tubes.forEach((stack, i)=>{
+    const t = document.createElement('div');
+    t.className = 'tube';
+    t.dataset.index = i;
+    t.addEventListener('click', ()=>onTubeClick(i));
+    // add balls (stack is bottom->top; ball k sits at bottom = k*BALL_H)
+    stack.forEach((col,k)=>{
+      const b = document.createElement('div');
+      b.className = 'ball c-'+col;
+      b.style.background = COLOR_HEX[col];
+      b.style.bottom = (k*BALL_H)+'px';
+      t.appendChild(b);
+    });
+    boardEl.appendChild(t);
+  });
+}
+
+function topColor(stack){ return stack.length ? stack[stack.length-1] : null; }
+function tubeSolved(stack){
+  if(stack.length===0) return true;
+  const c = stack[0];
+  return stack.every(x=>x===c);
+}
+function isWon(){ return tubes.every(t=>tubeSolved(t)); }
+
+function topRun(stack){
+  if(stack.length===0) return {color:null, count:0};
+  const c = stack[stack.length-1];
+  let n=0;
+  for(let i=stack.length-1;i>=0;i--){ if(stack[i]===c) n++; else break; }
+  return {color:c, count:n};
+}
+
+function onTubeClick(i){
+  if(won) return;
+  if(selectedIndex === -1){
+    if(tubes[i].length===0){ return; }   // can't select empty
+    selectedIndex = i;
+    syncView();
+    return;
+  }
+  if(selectedIndex === i){
+    selectedIndex = -1;
+    syncView();
+    return;
+  }
+  const src = tubes[selectedIndex];
+  const dst = tubes[i];
+  const srcRun = topRun(src);
+  const dstTop = topColor(dst);
+  const canMove = srcRun.color !== null &&
+                  (dst.length===0 || dstTop === srcRun.color) &&
+                  (dst.length + srcRun.count <= CAPACITY);
+  if(!canMove){
+    if(tubes[i].length>0){ selectedIndex = i; }
+    else { selectedIndex = -1; }
+    syncView();
+    return;
+  }
+  for(let k=0;k<srcRun.count;k++){ src.pop(); dst.push(srcRun.color); }
+  moves++;
+  selectedIndex = -1;
+  syncView();
+  if(isWon()){ onWin(); }
+}
+
+// ---- syncView: idempotent. Only toggles classes and ensures ball count/colors match.
+//    If state unchanged, produces identical pixels (no DOM rebuild). ----
+function syncView(){
+  Array.from(boardEl.children).forEach((el,i)=>{
+    const stack = tubes[i];
+    // selection / hint class toggles
+    if(i===selectedIndex) el.classList.add('selected');
+    else el.classList.remove('selected');
+    el.classList.remove('hint-target');
+    // sync ball elements (balls are direct children of the tube)
+    const balls = Array.from(el.children).filter(c=>c.classList.contains('ball'));
+    if(balls.length !== stack.length){
+      // remove all balls then add fresh
+      balls.forEach(b=>b.remove());
+      stack.forEach((col,k)=>{
+        const b = document.createElement('div');
+        b.className = 'ball c-'+col;
+        b.style.background = COLOR_HEX[col];
+        b.style.bottom = (k*BALL_H)+'px';
+        el.appendChild(b);
+      });
+    } else {
+      balls.forEach((b,idx)=>{
+        const want = 'ball c-'+stack[idx];
+        if(b.className !== want) b.className = want;
+        b.style.background = COLOR_HEX[stack[idx]];
+        b.style.bottom = (idx*BALL_H)+'px';
+      });
+    }
+  });
+  movesStat.textContent = 'Moves: '+moves;
+  const solved = tubes.filter(t=>tubeSolved(t)).length;
+  solvedStat.textContent = 'Solved: '+solved+'/'+tubes.length;
+  // remaining-colors dots
+  const unsettled = new Set();
+  tubes.forEach(t=>{ if(!tubeSolved(t)){ t.forEach(c=>unsettled.add(c)); } });
+  remainDots.innerHTML = '';
+  Array.from(unsettled).sort().forEach(c=>{
+    const d = document.createElement('span');
+    d.className = 'dot';
+    d.style.background = COLOR_HEX[c];
+    remainDots.appendChild(d);
+  });
+}
+
+function onWin(){
+  won = true;
+  winTitle.textContent = 'Solved!';
+  winSub.textContent = 'All tubes sorted in '+moves+' moves.';
+  overlay.classList.add('show');
+}
+
+function restart(){
+  tubes = INITIAL_PUZZLE.map(s=>s.slice());
+  selectedIndex = -1;
+  moves = 0;
+  won = false;
+  overlay.classList.remove('show');
+  buildBoard();
+  syncView();
+}
+
+function hint(){
+  if(won) return;
+  for(let i=0;i<tubes.length;i++){
+    const src = tubes[i];
+    const sr = topRun(src);
+    if(sr.color===null || tubeSolved(src)) continue;
+    for(let j=0;j<tubes.length;j++){
+      if(j===i) continue;
+      const dst = tubes[j];
+      const dstTop = topColor(dst);
+      const legal = (dst.length===0 || dstTop===sr.color) && (dst.length+sr.count<=CAPACITY);
+      if(!legal) continue;
+      if(dst.length===0 && sr.count < src.length) continue;
+      boardEl.children[i].classList.add('selected');
+      boardEl.children[j].classList.add('hint-target');
+      setTimeout(()=>{
+        boardEl.children[i].classList.remove('selected');
+        boardEl.children[j].classList.remove('hint-target');
+      }, 1100);
+      return;
+    }
+  }
+}
+
+document.getElementById('restartBtn').addEventListener('click', restart);
+document.getElementById('hintBtn').addEventListener('click', hint);
+document.getElementById('againBtn').addEventListener('click', restart);
+
+// ---- expose game state for evaluation ----
+window.__GAME_STATE__ = function(){
+  return {
+    rows: 1,
+    cols: tubes.length,
+    capacity: CAPACITY,
+    colors: COLORS.slice(),
+    tubes: tubes.map(t=>t.slice()),      // bottom->top arrays of color codes
+    selected: selectedIndex,
+    moves: moves,
+    won: won,
+    solvedTubes: tubes.map(t=>tubeSolved(t))
+  };
+};
+
+// ---- init ----
+buildPalette();
+restart();
+
+</script>
+</body>
+</html>

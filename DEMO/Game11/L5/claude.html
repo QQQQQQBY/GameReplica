@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 9-5</title>
+<style>
+  :root{
+    --page:#edf5ef;
+    --frame:#0b3f29;
+    --cell-top:#1d754a;
+    --cell-bot:#166740;
+    --gold:#f4c542;
+    --lock-bg:#81aac9;
+    --lock-gold:#fdd835;
+    --slate-a:#475569;
+    --slate-b:#334155;
+    --restart:#15251e;
+    --pass-off:#a0adc0;
+    --cell:84px;
+    --gap:3px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page);}
+  body{
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#1b2a22;
+    display:flex;justify-content:center;
+    padding:20px 0 40px;
+  }
+  .wrap{width:706px;}
+  header{
+    display:flex;align-items:center;justify-content:space-between;
+    margin-bottom:18px;
+  }
+  h1{font-size:40px;font-weight:400;margin:0;letter-spacing:.5px;color:#1b2a22;}
+  .btns{display:flex;gap:10px;}
+  button{
+    font-family:inherit;font-size:16px;border:none;border-radius:8px;
+    padding:10px 20px;cursor:pointer;
+  }
+  #passBtn{background:var(--pass-off);color:#e6ebf2;}
+  #passBtn.enabled{background:var(--restart);color:#fff;}
+  #passBtn:disabled{cursor:default;}
+  #restartBtn{background:var(--restart);color:#fff;}
+  .score{
+    background:#ffffff;border:1px solid #d7ddd9;border-radius:10px;
+    text-align:center;padding:13px;font-size:17px;margin:0 auto 16px;
+    width:320px;color:#233029;
+  }
+  .panel{
+    background:#fafcfb;border:1px solid #e3e8e5;border-radius:14px;
+    padding:9px;
+  }
+  .board{
+    display:grid;
+    grid-template-columns:repeat(8,var(--cell));
+    grid-template-rows:repeat(8,var(--cell));
+    gap:var(--gap);
+    background:var(--frame);
+    padding:var(--gap);
+    border-radius:6px;
+  }
+  .cell{
+    position:relative;width:var(--cell);height:var(--cell);
+    background:linear-gradient(180deg,var(--cell-top),var(--cell-bot));
+    cursor:default;
+  }
+  .cell.legal{cursor:pointer;}
+  /* corner */
+  .cell.corner::before{
+    content:"";position:absolute;inset:4px;border:3px solid var(--gold);
+    border-radius:4px;pointer-events:none;
+  }
+  .cell.corner .cornernum{
+    position:absolute;top:2px;right:5px;color:var(--gold);
+    font-size:14px;font-weight:600;line-height:1;
+  }
+  /* striped */
+  .cell.striped{
+    background:repeating-linear-gradient(45deg,
+      var(--slate-a) 0 10px, var(--slate-b) 10px 20px);
+  }
+  /* locked */
+  .cell.locked{
+    background:linear-gradient(180deg,#8fb4d0,#7aa3c3);
+    display:flex;align-items:center;justify-content:center;
+  }
+  .lock-svg{width:34px;height:34px;}
+  /* discs */
+  .disc{
+    position:absolute;top:50%;left:50%;width:66px;height:66px;
+    transform:translate(-50%,-50%);border-radius:50%;
+    box-shadow:0 3px 4px rgba(0,0,0,.35);
+  }
+  .disc.black{
+    background:radial-gradient(circle at 36% 30%,#454b53,#141a20 60%,#0b0f13 100%);
+  }
+  .disc.white{
+    background:radial-gradient(circle at 36% 30%,#ffffff,#e4e9ed 70%,#cfd6db 100%);
+  }
+  /* legal dot */
+  .dot{
+    position:absolute;top:50%;left:50%;width:22px;height:22px;
+    transform:translate(-50%,-50%);border-radius:50%;
+    background:radial-gradient(circle at 40% 35%,#f8d569,#eab420);
+    box-shadow:0 1px 2px rgba(0,0,0,.3);
+  }
+  .status{
+    text-align:center;font-size:16px;margin-top:16px;color:#233029;
+  }
+  .status.over{font-weight:700;font-size:18px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Game 9-5</h1>
+    <div class="btns">
+      <button id="passBtn" disabled>Pass</button>
+      <button id="restartBtn">Restart</button>
+    </div>
+  </header>
+  <div class="score" id="score">Score: Black 2 · White 2</div>
+  <div class="panel">
+    <div class="board" id="board"></div>
+  </div>
+  <div class="status" id="status">Playing</div>
+</div>
+
+<script>
+(function(){
+  const N = 8;
+  const CORNERS = [[0,0],[0,7],[7,0],[7,7]];
+  const CORNER_VALUE = 3;
+  const STRIPED = [[2,2],[5,5]];          // permanent obstacles
+  const LOCKED  = [[2,3],[5,4]];          // unlock after LOCK_MOVES placements
+  const LOCK_MOVES = 12;
+  const DIRS = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+
+  const LOCK_SVG = '<svg class="lock-svg" viewBox="0 0 24 24" fill="none">'
+    +'<rect x="4" y="10" width="16" height="11" rx="2" fill="#f4c020" stroke="#b8860b" stroke-width="1"/>'
+    +'<path d="M7 10V7a5 5 0 0 1 10 0v3" stroke="#f4c020" stroke-width="2.4" fill="none"/>'
+    +'<circle cx="12" cy="15" r="1.8" fill="#7a5a00"/>'
+    +'<rect x="11.1" y="15.5" width="1.8" height="3.4" rx=".9" fill="#7a5a00"/></svg>';
+
+  let board, current, movesMade, gameOver, mustPass, winner;
+
+  const boardEl = document.getElementById('board');
+  const scoreEl = document.getElementById('score');
+  const statusEl = document.getElementById('status');
+  const passBtn = document.getElementById('passBtn');
+  const restartBtn = document.getElementById('restartBtn');
+
+  function isCorner(r,c){ return CORNERS.some(p=>p[0]===r&&p[1]===c); }
+  function isStriped(r,c){ return STRIPED.some(p=>p[0]===r&&p[1]===c); }
+  function isLockedNow(r,c){ return LOCKED.some(p=>p[0]===r&&p[1]===c) && movesMade < LOCK_MOVES; }
+  function isBlocked(r,c){ return isStriped(r,c) || isLockedNow(r,c); }
+
+  function reset(){
+    board = Array.from({length:N},()=>Array(N).fill(null));
+    board[3][3]='white'; board[3][4]='black';
+    board[4][3]='black'; board[4][4]='white';
+    current='black'; movesMade=0; gameOver=false; mustPass=false; winner=null;
+    recompute();
+    render();
+  }
+
+  function opponent(p){ return p==='black'?'white':'black'; }
+
+  // returns list of [r,c] discs that would flip if `player` plays at (r,c)
+  function flipsFor(r,c,player){
+    if(board[r][c]!==null || isBlocked(r,c)) return [];
+    const opp = opponent(player);
+    let all=[];
+    for(const [dr,dc] of DIRS){
+      let rr=r+dr, cc=c+dc, line=[];
+      while(rr>=0&&rr<N&&cc>=0&&cc<N&&board[rr][cc]===opp){
+        line.push([rr,cc]); rr+=dr; cc+=dc;
+      }
+      if(line.length>0 && rr>=0&&rr<N&&cc>=0&&cc<N&&board[rr][cc]===player){
+        all=all.concat(line);
+      }
+    }
+    return all;
+  }
+
+  function legalMoves(player){
+    const res=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      if(board[r][c]===null && !isBlocked(r,c)){
+        if(flipsFor(r,c,player).length>0) res.push([r,c]);
+      }
+    }
+    return res;
+  }
+
+  let curLegal=[];
+  function recompute(){
+    curLegal = gameOver?[]:legalMoves(current);
+    if(gameOver) return;
+    if(curLegal.length>0){ mustPass=false; return; }
+    // current has no moves
+    const otherLegal = legalMoves(opponent(current));
+    if(otherLegal.length>0){ mustPass=true; }
+    else { gameOver=true; mustPass=false; finishGame(); }
+  }
+
+  function scores(){
+    let b=0,w=0;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const v = board[r][c];
+      if(!v) continue;
+      const val = isCorner(r,c)?CORNER_VALUE:1;
+      if(v==='black') b+=val; else w+=val;
+    }
+    return {black:b,white:w};
+  }
+
+  function finishGame(){
+    const s = scores();
+    if(s.black>s.white) winner='black';
+    else if(s.white>s.black) winner='white';
+    else winner='draw';
+  }
+
+  function play(r,c){
+    if(gameOver) return;
+    const flips = flipsFor(r,c,current);
+    if(flips.length===0) return;              // illegal: ignore
+    board[r][c]=current;
+    for(const [fr,fc] of flips) board[fr][fc]=current;
+    movesMade++;
+    current=opponent(current);
+    recompute();
+    render();
+  }
+
+  function pass(){
+    if(gameOver || !mustPass) return;
+    current=opponent(current);
+    recompute();
+    render();
+  }
+
+  function isLegalCell(r,c){ return curLegal.some(p=>p[0]===r&&p[1]===c); }
+
+  function render(){
+    boardEl.innerHTML='';
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=document.createElement('div');
+      cell.className='cell';
+      cell.dataset.row=r; cell.dataset.col=c;
+      let state='empty';
+      if(isStriped(r,c)){ cell.classList.add('striped'); state='striped'; }
+      else if(isLockedNow(r,c)){ cell.classList.add('locked'); cell.innerHTML=LOCK_SVG; state='locked'; }
+      if(isCorner(r,c)){
+        cell.classList.add('corner');
+        const num=document.createElement('span');
+        num.className='cornernum'; num.textContent='3';
+        cell.appendChild(num);
+      }
+      const v=board[r][c];
+      if(v){
+        const d=document.createElement('div');
+        d.className='disc '+v;
+        cell.appendChild(d);
+        state=v;
+      } else if(!gameOver && isLegalCell(r,c)){
+        const dot=document.createElement('div');
+        dot.className='dot';
+        cell.appendChild(dot);
+        cell.classList.add('legal');
+      }
+      cell.dataset.state=state;
+      cell.addEventListener('click',()=>play(r,c));
+      boardEl.appendChild(cell);
+    }
+    const s=scores();
+    scoreEl.textContent='Score: Black '+s.black+' · White '+s.white;
+
+    if(gameOver){
+      statusEl.classList.add('over');
+      statusEl.textContent = winner==='draw' ? 'Draw!' :
+        (winner==='black'?'Black wins!':'White wins!');
+    }else{
+      statusEl.classList.remove('over');
+      statusEl.textContent='Playing';
+    }
+
+    if(!gameOver && mustPass){
+      passBtn.disabled=false; passBtn.classList.add('enabled');
+    }else{
+      passBtn.disabled=true; passBtn.classList.remove('enabled');
+    }
+
+    updateGlobalState(s);
+  }
+
+  function updateGlobalState(s){
+    const cells=[];
+    const discs=[];
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){
+        let st='empty';
+        if(board[r][c]) st=board[r][c];
+        else if(isStriped(r,c)) st='striped';
+        else if(isLockedNow(r,c)) st='locked';
+        row.push(st);
+        if(board[r][c]) discs.push({row:r,col:c,color:board[r][c]});
+      }
+      cells.push(row);
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      currentPlayer:current,
+      movesMade,
+      lockUnlockAfterMoves:LOCK_MOVES,
+      scores:s,
+      gameOver, winner, mustPass,
+      corners:CORNERS.map(p=>({row:p[0],col:p[1],value:CORNER_VALUE})),
+      striped:STRIPED.map(p=>({row:p[0],col:p[1]})),
+      lockedActive:LOCKED.filter(()=>movesMade<LOCK_MOVES).map(p=>({row:p[0],col:p[1]})),
+      legalMoves:curLegal.map(p=>({row:p[0],col:p[1]})),
+      cells, discs
+    };
+  }
+
+  passBtn.addEventListener('click',pass);
+  restartBtn.addEventListener('click',reset);
+  reset();
+})();
+</script>
+</body>
+</html>

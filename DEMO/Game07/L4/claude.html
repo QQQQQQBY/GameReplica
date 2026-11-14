@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game7_4</title>
+<style>
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef1f5;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Microsoft YaHei", Arial, sans-serif;
+  }
+  #title {
+    text-align: center;
+    color: #4a6fd4;
+    font-weight: 700;
+    font-size: 24px;
+    margin: 24px 0 8px;
+  }
+  #reset-wrap { text-align: center; margin-bottom: 14px; }
+  #reset-btn {
+    background: #ffffff;
+    border: 1px solid #cfd6e0;
+    color: #333;
+    border-radius: 8px;
+    padding: 6px 16px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  #reset-btn:hover { background: #f5f7fa; }
+  #status {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  .pill {
+    background: #ffffff;
+    border: 1px solid #dfe4ec;
+    border-radius: 6px;
+    padding: 5px 12px;
+    font-size: 13px;
+    color: #333;
+  }
+  #board-card {
+    width: 586px;
+    margin: 0 auto;
+    background: #ffffff;
+    border-radius: 18px;
+    box-shadow: 0 6px 22px rgba(60,70,90,0.10);
+    padding: 16px;
+    box-sizing: border-box;
+  }
+  #board {
+    position: relative;
+    width: 554px;
+    height: 535px;
+    background: #dde1ec;
+    border-radius: 12px;
+  }
+  /* node geometry: center (col*70+47, row*70+30), diameter 54 */
+  .node {
+    position: absolute;
+    width: 54px; height: 54px;
+    border-radius: 50%;
+    background: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 20px;
+    color: #111;
+    cursor: pointer;
+    box-sizing: border-box;
+    z-index: 3;
+    transform: translate(-50%, -50%);
+  }
+  .node.purple { border: 4px solid #7c3aed; }
+  .node.black  { border: 3px solid #1f2937; }
+  .node.selected { box-shadow: 0 0 0 4px rgba(59,130,246,0.55); }
+  .node.satisfied { border-color: #16a34a; color: #16a34a; }
+  .node.infeasible { border-color: #ef4444; color: #ef4444; }
+  .spark {
+    position: absolute;
+    top: -6px; right: -4px;
+    font-size: 14px;
+    line-height: 1;
+    pointer-events: none;
+  }
+  .gate {
+    position: absolute;
+    width: 52px; height: 52px;
+    border: 2px dashed #e08a2b;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    z-index: 2;
+    box-sizing: border-box;
+    transform: translate(-50%, -50%);
+  }
+  .bridge {
+    position: absolute;
+    background: #374151;
+    z-index: 1;
+    transform: translate(-50%, -50%);
+  }
+</style>
+</head>
+<body>
+  <div id="title">Game7_4</div>
+  <div id="reset-wrap"><button id="reset-btn">重置</button></div>
+  <div id="status">
+    <span class="pill" id="pill-ops">操作：0</span>
+    <span class="pill" id="pill-illegal">非法：0</span>
+    <span class="pill" id="pill-relay">继电器：0/2</span>
+    <span class="pill" id="pill-gate">闸门：锁定</span>
+  </div>
+  <div id="board-card">
+    <div id="board"></div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ---- board geometry ----
+  var ROWS = 6, COLS = 8;
+  var CELL = 70;
+  var OX = 32, OY = 102; // center offset of node (0,0) inside board
+  function cx(col) { return OX + col * CELL; }
+  function cy(row) { return OY + row * CELL; }
+
+  // ---- static layout (observed) ----
+  // purple islands (row 0) + black islands
+  var NODES = [
+    { row:0, col:0, value:4, purple:true, spark:true },
+    { row:0, col:2, value:5, purple:true },
+    { row:0, col:4, value:3, purple:true },
+    { row:0, col:7, value:4, purple:true },
+    { row:2, col:3, value:2, purple:false },
+    { row:2, col:5, value:4, purple:false },
+    { row:2, col:7, value:6, purple:false },
+    { row:3, col:0, value:5, purple:false },
+    { row:3, col:2, value:7, purple:false },
+    { row:3, col:6, value:2, purple:false },
+    { row:5, col:0, value:4, purple:false },
+    { row:5, col:2, value:5, purple:false },
+    { row:5, col:5, value:3, purple:false },
+    { row:5, col:7, value:4, purple:false }
+  ];
+  var GATE = { row:2, col:4 };
+
+  // ---- dynamic state ----
+  // bridges keyed by "a-b" (a<b index into NODES); value = 1 (single) or 2 (double)
+  var bridges = {};
+  var selected = null; // node index
+  var ops = 0, illegal = 0, relay = 0;
+  var RELAY_MAX = 2;
+
+  // ---- helpers ----
+  function nodeAt(row, col) {
+    for (var i = 0; i < NODES.length; i++) {
+      if (NODES[i].row === row && NODES[i].col === col) return i;
+    }
+    return -1;
+  }
+  function isGate(row, col) { return GATE.row === row && GATE.col === col; }
+  function key(a, b) { var lo = Math.min(a,b), hi = Math.max(a,b); return lo + "-" + hi; }
+
+  // Determine what lies immediately along a straight line between two nodes,
+  // and whether the path is clear (no node/gate strictly between).
+  function aligned(a, b) {
+    return NODES[a].row === NODES[b].row || NODES[a].col === NODES[b].col;
+  }
+  function pathCellsBetween(a, b) {
+    // returns list of {row,col} strictly between a and b along their shared line
+    var A = NODES[a], B = NODES[b], cells = [];
+    if (A.row === B.row) {
+      var r = A.row, c1 = Math.min(A.col,B.col), c2 = Math.max(A.col,B.col);
+      for (var c = c1+1; c < c2; c++) cells.push({row:r, col:c});
+    } else if (A.col === B.col) {
+      var cc = A.col, r1 = Math.min(A.row,B.row), r2 = Math.max(A.row,B.row);
+      for (var rr = r1+1; rr < r2; rr++) cells.push({row:rr, col:cc});
+    }
+    return cells;
+  }
+  // does an existing bridge occupy/cross a given cell perpendicular to dir?
+  // We model bridges as occupying all cells strictly between their endpoints.
+  function bridgeOccupiesCell(row, col) {
+    for (var k in bridges) {
+      if (!bridges.hasOwnProperty(k)) continue;
+      var parts = k.split("-");
+      var a = +parts[0], b = +parts[1];
+      var cells = pathCellsBetween(a, b);
+      for (var i = 0; i < cells.length; i++) {
+        if (cells[i].row === row && cells[i].col === col) return k;
+      }
+    }
+    return null;
+  }
+
+  // Is a direct bridge between a and b geometrically legal (clear of nodes/gate/crossing)?
+  function pathIsClear(a, b) {
+    if (!aligned(a, b)) return false;
+    var cells = pathCellsBetween(a, b);
+    for (var i = 0; i < cells.length; i++) {
+      var cell = cells[i];
+      if (nodeAt(cell.row, cell.col) !== -1) return false;   // node between
+      if (isGate(cell.row, cell.col)) return false;          // gate between
+      var occ = bridgeOccupiesCell(cell.row, cell.col);      // crossing bridge
+      if (occ) return false;
+    }
+    return true;
+  }
+
+  function bothPurpleAdjacentDiff1(a, b) {
+    return NODES[a].purple && NODES[b].purple &&
+           Math.abs(NODES[a].value - NODES[b].value) === 1;
+  }
+
+  // count current bridges (weighted) at a node
+  function bridgeCountAt(idx) {
+    var total = 0;
+    for (var k in bridges) {
+      if (!bridges.hasOwnProperty(k)) continue;
+      var parts = k.split("-");
+      if (+parts[0] === idx || +parts[1] === idx) total += bridges[k];
+    }
+    return total;
+  }
+
+  // feasibility: for each of 4 directions from node, scan outward for first
+  // connectable object (node or gate) with a clear (non-crossed) path.
+  var DIRS = [ [-1,0],[1,0],[0,-1],[0,1] ];
+  function openDirections(idx) {
+    var A = NODES[idx];
+    var open = 0;
+    for (var d = 0; d < DIRS.length; d++) {
+      var dr = DIRS[d][0], dc = DIRS[d][1];
+      var r = A.row + dr, c = A.col + dc;
+      var blocked = false;
+      var found = false;
+      while (r >= 0 && r < ROWS && c >= 0 && c < COLS) {
+        // own bridge in this direction => connected/reachable
+        var ni = nodeAt(r, c);
+        if (ni !== -1) { found = true; break; }
+        if (isGate(r, c)) { found = true; break; } // gate = optimistic neighbor
+        var occ = bridgeOccupiesCell(r, c);
+        if (occ) {
+          // if the crossing bridge is one of OUR OWN bridges along this line,
+          // it means we already connect this direction -> reachable
+          var parts = occ.split("-");
+          if (+parts[0] === idx || +parts[1] === idx) { found = true; }
+          else { blocked = true; }
+          break;
+        }
+        r += dr; c += dc;
+      }
+      if (found && !blocked) open++;
+    }
+    return open;
+  }
+
+  function classify(idx) {
+    var cnt = bridgeCountAt(idx);
+    if (cnt === NODES[idx].value) return "satisfied";
+    var maxPossible = 2 * openDirections(idx);
+    if (maxPossible < NODES[idx].value) return "infeasible";
+    return "normal";
+  }
+
+  // ---- rendering ----
+  var board = document.getElementById("board");
+  var nodeEls = [];
+
+  function buildNodes() {
+    for (var i = 0; i < NODES.length; i++) {
+      (function (i) {
+        var n = NODES[i];
+        var el = document.createElement("div");
+        el.className = "node " + (n.purple ? "purple" : "black");
+        el.style.left = cx(n.col) + "px";
+        el.style.top = cy(n.row) + "px";
+        el.setAttribute("data-row", n.row);
+        el.setAttribute("data-col", n.col);
+        el.setAttribute("data-value", n.value);
+        el.textContent = n.value;
+        if (n.spark) {
+          var s = document.createElement("span");
+          s.className = "spark";
+          s.textContent = "⚡";
+          el.appendChild(s);
+        }
+        el.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          onNodeClick(i);
+        });
+        board.appendChild(el);
+        nodeEls.push(el);
+      })(i);
+    }
+    // gate
+    var g = document.createElement("div");
+    g.className = "gate";
+    g.id = "gate";
+    g.style.left = cx(GATE.col) + "px";
+    g.style.top = cy(GATE.row) + "px";
+    g.textContent = "🔒";
+    g.setAttribute("data-row", GATE.row);
+    g.setAttribute("data-col", GATE.col);
+    g.addEventListener("click", function (ev) { ev.stopPropagation(); /* inert */ });
+    board.appendChild(g);
+  }
+
+  function renderBridges() {
+    // remove old bridge els
+    var olds = board.querySelectorAll(".bridge");
+    for (var i = 0; i < olds.length; i++) olds[i].remove();
+
+    for (var k in bridges) {
+      if (!bridges.hasOwnProperty(k)) continue;
+      var parts = k.split("-");
+      var a = +parts[0], b = +parts[1];
+      var count = bridges[k];
+      var A = NODES[a], B = NODES[b];
+      var x1 = cx(A.col), y1 = cy(A.row), x2 = cx(B.col), y2 = cy(B.row);
+      var horizontal = (A.row === B.row);
+      var offsets = (count === 2) ? [-4, 4] : [0];
+      for (var o = 0; o < offsets.length; o++) {
+        var off = offsets[o];
+        var line = document.createElement("div");
+        line.className = "bridge";
+        line.setAttribute("data-a", a);
+        line.setAttribute("data-b", b);
+        line.setAttribute("data-count", count);
+        if (horizontal) {
+          var midx = (x1 + x2) / 2;
+          var len = Math.abs(x2 - x1) - 54; // stop at node edges
+          line.style.left = midx + "px";
+          line.style.top = (y1 + off) + "px";
+          line.style.width = Math.max(0, len) + "px";
+          line.style.height = "3px";
+        } else {
+          var midy = (y1 + y2) / 2;
+          var lenv = Math.abs(y2 - y1) - 54;
+          line.style.left = (x1 + off) + "px";
+          line.style.top = midy + "px";
+          line.style.width = "3px";
+          line.style.height = Math.max(0, lenv) + "px";
+        }
+        board.appendChild(line);
+      }
+    }
+  }
+
+  function renderNodes() {
+    for (var i = 0; i < NODES.length; i++) {
+      var el = nodeEls[i];
+      var base = NODES[i].purple ? "purple" : "black";
+      var cls = "node " + base;
+      var st = classify(i);
+      if (st === "satisfied") cls += " satisfied";
+      else if (st === "infeasible") cls += " infeasible";
+      if (selected === i) cls += " selected";
+      el.className = cls;
+      el.setAttribute("data-bridges", bridgeCountAt(i));
+      el.setAttribute("data-state", st);
+      el.setAttribute("data-selected", selected === i ? "true" : "false");
+    }
+  }
+
+  function renderStatus() {
+    document.getElementById("pill-ops").textContent = "操作：" + ops;
+    document.getElementById("pill-illegal").textContent = "非法：" + illegal;
+    document.getElementById("pill-relay").textContent = "继电器：" + relay + "/" + RELAY_MAX;
+    document.getElementById("pill-gate").textContent = "闸门：锁定";
+  }
+
+  function render() {
+    renderBridges();
+    renderNodes();
+    renderStatus();
+    updateGameState();
+  }
+
+  // ---- interaction ----
+  function onNodeClick(idx) {
+    if (selected === null) {
+      selected = idx;
+      render();
+      return;
+    }
+    if (selected === idx) { // deselect
+      selected = null;
+      render();
+      return;
+    }
+    var a = selected, b = idx;
+    selected = null;
+
+    if (!aligned(a, b)) {
+      illegal++;
+      render();
+      return;
+    }
+
+    var k = key(a, b);
+    var existing = bridges[k] || 0;
+    if (existing === 0) {
+      // new bridge: require clear path (no node/gate/crossing bridge between)
+      if (!pathIsClear(a, b)) {
+        illegal++;
+        render();
+        return;
+      }
+      bridges[k] = 1;
+      ops++;
+    } else if (existing === 1) {
+      if (bothPurpleAdjacentDiff1(a, b)) {
+        bridges[k] = 2;
+        ops++;
+        if (relay < RELAY_MAX) relay++;
+      } else {
+        illegal++;
+      }
+    } else { // existing === 2 -> remove
+      delete bridges[k];
+      ops++;
+      // relay count persists (not decremented)
+    }
+    render();
+  }
+
+  document.getElementById("board").addEventListener("click", function () {
+    // click on empty board area: no-op, keep selection (matches original)
+  });
+  document.body.addEventListener("click", function () {
+    // clicking outside nodes/gate: no-op (do not clear selection)
+  });
+
+  function doReset() {
+    bridges = {};
+    selected = null;
+    ops = 0; illegal = 0; relay = 0;
+    render();
+  }
+  document.getElementById("reset-btn").addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    doReset();
+  });
+
+  // ---- machine-readable state ----
+  function updateGameState() {
+    var nodesOut = [];
+    for (var i = 0; i < NODES.length; i++) {
+      nodesOut.push({
+        row: NODES[i].row,
+        col: NODES[i].col,
+        value: NODES[i].value,
+        purple: NODES[i].purple,
+        spark: !!NODES[i].spark,
+        bridges: bridgeCountAt(i),
+        state: classify(i),
+        selected: selected === i
+      });
+    }
+    var bridgesOut = [];
+    for (var k in bridges) {
+      if (!bridges.hasOwnProperty(k)) continue;
+      var p = k.split("-");
+      var a = +p[0], b = +p[1];
+      bridgesOut.push({
+        a: { row: NODES[a].row, col: NODES[a].col },
+        b: { row: NODES[b].row, col: NODES[b].col },
+        count: bridges[k]
+      });
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      nodes: nodesOut,
+      gate: { row: GATE.row, col: GATE.col, locked: true },
+      bridges: bridgesOut,
+      ops: ops,
+      illegal: illegal,
+      relay: relay,
+      relayMax: RELAY_MAX,
+      gateLocked: true,
+      selected: selected === null ? null :
+        { row: NODES[selected].row, col: NODES[selected].col },
+      won: false
+    };
+  }
+
+  // ---- init ----
+  buildNodes();
+  render();
+})();
+</script>
+</body>
+</html>

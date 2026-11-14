@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_2</title>
+<style>
+  :root{
+    --page:#0b1018;
+    --panel:#16202f;
+    --board:#0a0f18;
+    --pipe:#38bdf8;
+    --pipe-win:#34d399;
+    --lock:#f59e0b;
+    --status:#8794bd;
+    --pipe-w:14px;
+    --cell:100px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--page);
+    color:#cbd5e1;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+    padding-top:26px;
+  }
+  .title-pill{
+    background:#1e293b;color:#93a4c8;font-size:13px;font-weight:600;
+    padding:4px 12px;border-radius:8px;letter-spacing:.3px;margin-bottom:12px;
+  }
+  .card{
+    background:var(--panel);
+    border:1px solid #24344a;
+    border-radius:16px;
+    padding:18px;
+    box-shadow:0 12px 40px rgba(0,0,0,.45);
+  }
+  .header{
+    display:flex;align-items:center;gap:18px;
+    padding:8px 6px 18px 6px;
+  }
+  .reset-btn{
+    background:#1e2a3d;color:#d5dbe6;border:1px solid #33445d;
+    font-size:15px;padding:9px 20px;border-radius:9px;cursor:pointer;
+    font-family:inherit;
+  }
+  .reset-btn:hover{background:#26344a;}
+  .status{font-size:15px;color:var(--status);font-weight:500;}
+  .status.win{color:var(--pipe-win);}
+  .board{
+    background:var(--board);
+    border-radius:10px;
+    width:calc(var(--cell)*5);
+    height:calc(var(--cell)*5);
+    position:relative;
+    display:grid;
+    grid-template-columns:repeat(5,var(--cell));
+    grid-template-rows:repeat(5,var(--cell));
+  }
+  .cell{
+    position:relative;width:var(--cell);height:var(--cell);
+    cursor:pointer;
+  }
+  .cell.locked{cursor:default;}
+  .cell::after{
+    /* hover highlight */
+    content:"";position:absolute;inset:4px;border-radius:10px;
+    background:transparent;pointer-events:none;transition:background .08s;
+  }
+  .cell:hover::after{background:rgba(255,255,255,.045);}
+  .cell.locked .lockbox{
+    position:absolute;inset:6px;border:2px solid var(--lock);
+    border-radius:12px;pointer-events:none;
+  }
+  .pipe{
+    position:absolute;inset:0;
+  }
+  .stub{
+    position:absolute;background:var(--pipe);
+  }
+  .bulb{
+    position:absolute;left:50%;top:50%;
+    width:26px;height:26px;border-radius:50%;
+    background:var(--pipe);transform:translate(-50%,-50%);
+  }
+  /* stub geometry: center = 50%,50%, width var(--pipe-w) */
+  .stub.N{left:calc(50% - var(--pipe-w)/2);top:0;width:var(--pipe-w);height:50%;}
+  .stub.S{left:calc(50% - var(--pipe-w)/2);top:50%;width:var(--pipe-w);height:50%;}
+  .stub.W{top:calc(50% - var(--pipe-w)/2);left:0;height:var(--pipe-w);width:50%;}
+  .stub.E{top:calc(50% - var(--pipe-w)/2);left:50%;height:var(--pipe-w);width:50%;}
+  body.win .stub, body.win .bulb{background:var(--pipe-win);}
+</style>
+</head>
+<body>
+  <div class="title-pill">Game8_2</div>
+  <div class="card">
+    <div class="header">
+      <button class="reset-btn" id="resetBtn">重置</button>
+      <div class="status" id="status">18/42 · Playing</div>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+
+<script>
+(function(){
+  const N=1,E=2,S=4,W=8;
+  const DIRS=[['N',N],['E',E],['S',S],['W',W]];
+  // initial masks (0-based rows/cols)
+  const INITIAL=[
+    [N|W, N|S|W, E,   N,   N|E],
+    [E,   E,     N|E, N|W, E|W],
+    [E,   W,     E,   S|W, S|W],
+    [N,   N|S,   E|W, N|E|S, S|W],
+    [S,   N|S,   E|W, N|W, N]
+  ];
+  const LOCKED = new Set(['2,0','3,2','4,4']);
+  const ROWS=5, COLS=5;
+
+  // clockwise rotation of a mask: N->E->S->W->N
+  function rot(m){ return ((m<<1)|(m>>3)) & 15; }
+  function popcount(m){ let c=0; while(m){c+=m&1;m>>=1;} return c; }
+  function dirsOf(m){ return DIRS.filter(([n,b])=>m&b).map(([n])=>n); }
+
+  // state
+  let state = INITIAL.map(r=>r.slice());
+  const board = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const cellEls = {};
+
+  function buildCells(){
+    board.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.dataset.row=r; cell.dataset.col=c;
+        const locked = LOCKED.has(r+','+c);
+        if(locked){ cell.classList.add('locked'); const lb=document.createElement('div'); lb.className='lockbox'; cell.appendChild(lb); }
+        const pipe=document.createElement('div'); pipe.className='pipe';
+        cell.appendChild(pipe);
+        cell._pipe=pipe; cell._rotSteps=0;
+        cell.addEventListener('click',()=>onClick(r,c));
+        board.appendChild(cell);
+        cellEls[r+','+c]=cell;
+      }
+    }
+  }
+
+  function renderCell(r,c,animate){
+    const cell=cellEls[r+','+c];
+    const pipe=cell._pipe;
+    const m=state[r][c];
+    pipe.innerHTML='';
+    dirsOf(m).forEach(d=>{
+      const s=document.createElement('div'); s.className='stub '+d; pipe.appendChild(s);
+    });
+    if(popcount(m)===1){ const b=document.createElement('div'); b.className='bulb'; pipe.appendChild(b); }
+    // reflect state on DOM
+    cell.dataset.mask=m;
+    cell.dataset.dirs=dirsOf(m).join('')||'-';
+    cell.dataset.endpoint = popcount(m)===1 ? '1':'0';
+    // instant switch (no confirmed rotation animation in original)
+    pipe.style.transform='rotate(0deg)';
+  }
+
+  function connectedCount(){
+    let matched=0;
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const m=state[r][c];
+        if(c<COLS-1 && (m&E) && (state[r][c+1]&W)) matched++;
+        if(r<ROWS-1 && (m&S) && (state[r+1][c]&N)) matched++;
+      }
+    }
+    return matched*2;
+  }
+  function totalStubs(){
+    let t=0;
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) t+=popcount(state[r][c]);
+    return t;
+  }
+
+  function updateStatus(){
+    const conn=connectedCount();
+    const total=totalStubs();
+    const won = conn===total;
+    if(won){
+      statusEl.textContent='🎉 完成!';
+      statusEl.classList.add('win');
+      document.body.classList.add('win');
+    } else {
+      statusEl.textContent=conn+'/'+total+' · Playing';
+      statusEl.classList.remove('win');
+      document.body.classList.remove('win');
+    }
+    updateGameState(conn,total,won);
+  }
+
+  function updateGameState(conn,total,won){
+    const tiles=[];
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      const m=state[r][c];
+      tiles.push({row:r,col:c,dirs:dirsOf(m),mask:m,locked:LOCKED.has(r+','+c),endpoint:popcount(m)===1});
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS, cell:100,
+      tiles:tiles,
+      connected:conn, total:total, won:won,
+      status: won ? 'won' : 'playing'
+    };
+  }
+
+  function onClick(r,c){
+    if(LOCKED.has(r+','+c)) return;      // locked tiles never rotate
+    state[r][c]=rot(state[r][c]);
+    renderCell(r,c,true);
+    updateStatus();
+  }
+
+  function reset(){
+    state=INITIAL.map(row=>row.slice());
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) renderCell(r,c,false);
+    updateStatus();
+  }
+
+  document.getElementById('resetBtn').addEventListener('click',reset);
+
+  buildCells();
+  for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) renderCell(r,c,false);
+  updateStatus();
+})();
+</script>
+</body>
+</html>

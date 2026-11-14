@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10-2</title>
+<style>
+  :root{
+    --page-bg:#f4f6f8;
+    --card-bg:#ffffff;
+    --line:#93a4b8;
+    --node-border:#2f4055;
+    --black:#111827;
+    --blue:#2563eb;
+    --green:#15a249;
+    --amber:#facc18;
+    --navy:#263b53;
+    --label:#94a3b8;
+    --text:#1f2937;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--text);
+  }
+  .wrap{max-width:1120px;margin:0 auto;padding:56px 32px;}
+  .header{display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;}
+  .title{font-size:30px;font-weight:600;color:#374151;margin:0;}
+  .restart{
+    background:var(--navy);color:#fff;border:none;border-radius:8px;
+    padding:12px 22px;font-size:15px;font-weight:500;cursor:pointer;
+  }
+  .restart:hover{background:#2f486a;}
+  .main{display:flex;gap:40px;align-items:flex-start;}
+  .card{
+    background:var(--card-bg);border-radius:14px;padding:24px;
+    box-shadow:0 10px 30px rgba(15,23,42,0.08);
+    width:560px;max-width:56vw;
+  }
+  .board{position:relative;width:100%;padding-top:100%;}
+  .board-inner{position:absolute;inset:0;}
+  svg.edges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;}
+  .node{
+    position:absolute;width:13%;height:13%;
+    transform:translate(-50%,-50%);
+    border-radius:50%;
+    background:#fff;border:3px solid var(--node-border);
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;box-shadow:0 0 0 6px transparent;
+  }
+  .node.black{background:var(--black);}
+  .node.blue{background:var(--blue);}
+  .node.selected{box-shadow:0 0 0 6px var(--amber);}
+  .node.movable{box-shadow:0 0 0 6px var(--blue);}
+  .node.win{box-shadow:0 0 0 6px var(--green);}
+
+  .status{width:280px;padding-top:4px;}
+  .status .label{font-size:12px;letter-spacing:1px;color:var(--label);font-weight:600;margin-bottom:8px;}
+  .status .headline{font-size:26px;font-weight:600;color:#1f2937;margin:0 0 24px;}
+  .row{display:flex;justify-content:space-between;align-items:center;
+       padding:16px 0;border-bottom:1px solid #eef1f4;font-size:15px;}
+  .row .k{color:#4b5563;}
+  .row .v{font-weight:700;color:#1f2937;}
+  .msg{color:#dc2626;font-weight:600;font-size:15px;padding-top:16px;min-height:20px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <h1 class="title">Game10-2</h1>
+    <button class="restart" id="restart">Restart</button>
+  </div>
+  <div class="main">
+    <div class="card">
+      <div class="board">
+        <div class="board-inner" id="boardInner">
+          <svg class="edges" id="edges" viewBox="0 0 100 100" preserveAspectRatio="none"></svg>
+        </div>
+      </div>
+    </div>
+    <div class="status">
+      <div class="label">STATUS</div>
+      <div class="headline" id="headline">Playing</div>
+      <div class="row"><span class="k">Current</span><span class="v" id="current">Black</span></div>
+      <div class="row"><span class="k">Phase</span><span class="v" id="phase">Placing</span></div>
+      <div class="row"><span class="k">Black to place</span><span class="v" id="blackPlace">3</span></div>
+      <div class="row"><span class="k">Blue to place</span><span class="v" id="bluePlace">3</span></div>
+      <div class="msg" id="msg"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  // node index: r*3+c, 0-based
+  // pixel positions (percent) for 3x3
+  const POS = [15,50,85];
+  // adjacency (three men's morris / tic-tac-toe with diagonals)
+  const ADJ = {
+    0:[1,3,4],
+    1:[0,2,4],
+    2:[1,4,5],
+    3:[0,4,6],
+    4:[0,1,2,3,5,6,7,8],
+    5:[2,4,8],
+    6:[3,4,7],
+    7:[4,6,8],
+    8:[4,5,7]
+  };
+  // winning lines (rows, cols, diagonals)
+  const LINES = [
+    [0,1,2],[3,4,5],[6,7,8],
+    [0,3,6],[1,4,7],[2,5,8],
+    [0,4,8],[2,4,6]
+  ];
+  // edges to draw (matches ADJ line structure)
+  const EDGES = [
+    [0,1],[1,2],[3,4],[4,5],[6,7],[7,8],   // horizontals
+    [0,3],[3,6],[1,4],[4,7],[2,5],[5,8],   // verticals
+    [0,4],[4,8],[2,4],[4,6]                // diagonals through center
+  ];
+
+  const boardInner = document.getElementById('boardInner');
+  const edgesSvg = document.getElementById('edges');
+  const nodes = [];
+
+  function rc(i){return {r:Math.floor(i/3), c:i%3};}
+
+  // draw edges
+  EDGES.forEach(([a,b])=>{
+    const A=rc(a), B=rc(b);
+    const ln=document.createElementNS('http://www.w3.org/2000/svg','line');
+    ln.setAttribute('x1',POS[A.c]); ln.setAttribute('y1',POS[A.r]);
+    ln.setAttribute('x2',POS[B.c]); ln.setAttribute('y2',POS[B.r]);
+    ln.setAttribute('stroke','#93a4b8');
+    ln.setAttribute('stroke-width','5');
+    ln.setAttribute('stroke-linecap','round');
+    edgesSvg.appendChild(ln);
+  });
+
+  // create nodes
+  for(let i=0;i<9;i++){
+    const {r,c}=rc(i);
+    const el=document.createElement('div');
+    el.className='node';
+    el.style.left=POS[c]+'%';
+    el.style.top=POS[r]+'%';
+    el.dataset.index=i;
+    el.dataset.row=r;
+    el.dataset.col=c;
+    el.dataset.occupant='';
+    el.addEventListener('click',()=>onNodeClick(i));
+    boardInner.appendChild(el);
+    nodes.push(el);
+  }
+
+  const state = {
+    rows:3, cols:3,
+    board:new Array(9).fill(null), // null | 'black' | 'blue'
+    current:'black',
+    phase:'placing',
+    toPlace:{black:3, blue:3},
+    selected:null,
+    won:null,          // null | 'black' | 'blue'
+    winLine:null,
+    message:''
+  };
+
+  function opponent(p){return p==='black'?'blue':'black';}
+
+  function checkWin(){
+    for(const line of LINES){
+      const [a,b,c]=line;
+      const v=state.board[a];
+      if(v && state.board[b]===v && state.board[c]===v){
+        return {player:v, line};
+      }
+    }
+    return null;
+  }
+
+  function onNodeClick(i){
+    if(state.won){ return; }               // E4: locked
+    state.message='';
+    if(state.phase==='placing'){
+      if(state.board[i]!==null){           // E1
+        state.message='Illegal placement';
+        render(); return;
+      }
+      state.board[i]=state.current;
+      state.toPlace[state.current]--;
+      finishTurn();
+    } else { // moving
+      if(state.selected===null){
+        // must select own piece
+        if(state.board[i]!==state.current){ // E2 (also empty click)
+          if(state.board[i]===opponent(state.current)){
+            state.message='Select your own piece';
+          }
+          render(); return;
+        }
+        state.selected=i;
+        render(); return;
+      } else {
+        if(i===state.selected){            // C7 deselect
+          state.selected=null;
+          render(); return;
+        }
+        if(state.board[i]===state.current){ // reselect own piece
+          state.selected=i;
+          render(); return;
+        }
+        // attempt move to empty adjacent
+        if(state.board[i]===null && ADJ[state.selected].includes(i)){
+          state.board[i]=state.current;
+          state.board[state.selected]=null;
+          state.selected=null;
+          finishTurn();
+          return;
+        }
+        // E3 illegal move (non-adjacent empty or occupied by opponent)
+        state.message='Illegal move';
+        render(); return;
+      }
+    }
+  }
+
+  function finishTurn(){
+    const win=checkWin();
+    if(win){
+      state.won=win.player;
+      state.winLine=win.line;
+      state.selected=null;
+      render(); return;
+    }
+    // phase transition
+    if(state.phase==='placing' && state.toPlace.black===0 && state.toPlace.blue===0){
+      state.phase='moving';
+    }
+    state.current=opponent(state.current);
+    render();
+  }
+
+  function restart(){
+    state.board=new Array(9).fill(null);
+    state.current='black';
+    state.phase='placing';
+    state.toPlace={black:3, blue:3};
+    state.selected=null;
+    state.won=null;
+    state.winLine=null;
+    state.message='';
+    render();
+  }
+  document.getElementById('restart').addEventListener('click',restart);
+
+  const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
+
+  function render(){
+    // nodes
+    const movable = new Set();
+    if(state.selected!==null && !state.won){
+      ADJ[state.selected].forEach(j=>{ if(state.board[j]===null) movable.add(j); });
+    }
+    for(let i=0;i<9;i++){
+      const el=nodes[i];
+      const occ=state.board[i];
+      el.classList.toggle('black', occ==='black');
+      el.classList.toggle('blue', occ==='blue');
+      el.dataset.occupant = occ||'';
+      el.classList.toggle('selected', state.selected===i);
+      el.classList.toggle('movable', movable.has(i));
+      const isWin = state.winLine && state.winLine.includes(i);
+      el.classList.toggle('win', !!isWin);
+    }
+    // status panel
+    document.getElementById('current').textContent = cap(state.current);
+    document.getElementById('phase').textContent = cap(state.phase);
+    document.getElementById('blackPlace').textContent = state.toPlace.black;
+    document.getElementById('bluePlace').textContent = state.toPlace.blue;
+    if(state.won){
+      document.getElementById('headline').textContent = cap(state.won)+' Wins';
+      document.getElementById('msg').textContent = cap(state.won)+' wins';
+    } else {
+      document.getElementById('headline').textContent = 'Playing';
+      document.getElementById('msg').textContent = state.message;
+    }
+    updateGlobalState();
+  }
+
+  function updateGlobalState(){
+    const pieces=[];
+    for(let i=0;i<9;i++){
+      if(state.board[i]){
+        pieces.push({row:Math.floor(i/3), col:i%3, color:state.board[i]});
+      }
+    }
+    const sel = state.selected===null ? null : {row:Math.floor(state.selected/3), col:state.selected%3};
+    const wl = state.winLine ? state.winLine.map(i=>({row:Math.floor(i/3),col:i%3})) : null;
+    window.__GAME_STATE__ = {
+      rows:3, cols:3,
+      current:state.current,
+      phase:state.phase,
+      blackToPlace:state.toPlace.black,
+      blueToPlace:state.toPlace.blue,
+      pieces:pieces,
+      selected:sel,
+      won:state.won,
+      winningLine:wl,
+      message: state.won ? (cap(state.won)+' wins') : state.message
+    };
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

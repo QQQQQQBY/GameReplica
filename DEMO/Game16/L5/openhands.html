@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Crossing River</title>
+<style>
+  :root{
+    --page-bg:#eef2f6;
+    --tile-bg:#e7f0e7;
+    --green:#2f9e63;
+    --brown:#a3622a;
+    --gray:#64748b;
+    --yellow:#f0d03c;
+    --btn:#243b53;
+    --text:#1f2937;
+    --muted:#64748b;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    width:1280px;height:720px;
+    background:var(--page-bg);
+    font-family:"Segoe UI",Arial,Helvetica,sans-serif;
+    color:var(--text);
+    overflow:hidden;
+    position:relative;
+  }
+  /* Title */
+  #title{
+    position:absolute;left:154px;top:236px;
+    font-size:30px;font-weight:700;color:#243b53;letter-spacing:.5px;
+  }
+  /* Board */
+  #board{
+    position:absolute;top:291px;left:154px;
+    display:flex;gap:7px;
+  }
+  .cell{
+    width:61px;height:72px;border-radius:10px;
+    background:var(--tile-bg);
+    display:flex;align-items:center;justify-content:center;
+    position:relative;
+    cursor:default;
+  }
+  .cell.piece{cursor:pointer;}
+  .cell.locked.piece{cursor:default;}
+  /* piece as a circle with an arrow notch */
+  .piece-shape{
+    width:44px;height:44px;border-radius:50%;position:relative;
+  }
+  .cell[data-type="G"] .piece-shape{background:var(--green);}
+  .cell[data-type="B"] .piece-shape{background:var(--brown);}
+  /* arrow notch: a background-colored triangle cut into the circle */
+  .cell[data-type="G"] .piece-shape::before{
+    content:"";position:absolute;left:9px;top:11px;
+    width:0;height:0;
+    border-top:11px solid transparent;
+    border-bottom:11px solid transparent;
+    border-left:13px solid var(--tile-bg);
+  }
+  .cell[data-type="B"] .piece-shape::before{
+    content:"";position:absolute;right:9px;top:11px;
+    width:0;height:0;
+    border-top:11px solid transparent;
+    border-bottom:11px solid transparent;
+    border-right:13px solid var(--tile-bg);
+  }
+  /* hint marker tile (index 6 initial) */
+  .cell[data-type="P"]{background:var(--gray);}
+  .cell[data-type="P"] .pawn{
+    position:relative;width:24px;height:30px;
+  }
+  .cell[data-type="P"] .pawn .head{
+    position:absolute;left:7px;top:0;width:10px;height:10px;border-radius:50%;
+    background:var(--yellow);
+  }
+  .cell[data-type="P"] .pawn .body{
+    position:absolute;left:2px;top:11px;width:20px;height:16px;
+    background:var(--yellow);
+    clip-path:polygon(30% 0,70% 0,100% 100%,0 100%);
+  }
+  /* last-moved subtle marker */
+  .cell.lastmoved .piece-shape::after{
+    content:"";position:absolute;left:50%;top:50%;
+    transform:translate(-50%,-50%);
+    width:8px;height:8px;border-radius:50%;background:var(--yellow);opacity:.85;
+  }
+  /* right info panel */
+  #divider{
+    position:absolute;left:936px;top:225px;width:1px;height:240px;
+    background:#cbd5e1;
+  }
+  #panel{
+    position:absolute;left:956px;top:318px;width:170px;color:var(--text);
+  }
+  #panel .label{font-size:26px;font-weight:600;color:#334155;}
+  #panel .rounds{font-size:24px;font-weight:600;margin-top:8px;color:#1f2937;}
+  #restart{
+    position:absolute;right:52px;top:231px;
+    background:var(--btn);color:#fff;border:none;border-radius:8px;
+    padding:9px 18px;font-size:18px;cursor:pointer;font-weight:600;
+  }
+  /* bottom-left decorative boat icon */
+  #boat{
+    position:absolute;left:154px;top:378px;width:70px;height:70px;
+    border-radius:50%;background:var(--brown);
+  }
+</style>
+</head>
+<body>
+  <div id="title">Crossing River</div>
+  <button id="restart" onclick="restart()">Restart</button>
+
+  <div id="divider"></div>
+  <div id="panel">
+    <div class="label">Rounds</div>
+    <div class="rounds"><span id="movesUsed">0</span> / <span id="movesTotal">42</span></div>
+  </div>
+
+  <div id="boat"></div>
+
+  <div id="board"></div>
+
+<script>
+(function(){
+  const N = 11;
+  const GREEN='G', BROWN='B', EMPTY='.', HINT='P';
+  const MAX_DIST = 3;          // a piece can reach the nearest empty within 3 cells
+  const MOVES_TOTAL = 42;
+  const GOAL = "BBBB..GGGGG";
+
+  // initial layout: 0-4 green, 5 empty, 6 hint marker, 7-10 brown
+  function initialCells(){
+    return ['G','G','G','G','G','.','P','B','B','B','B'];
+  }
+
+  let state = {
+    cols: N,
+    cells: initialCells(),   // 'G','B','.','P'
+    moves: 0,
+    movesTotal: MOVES_TOTAL,
+    firstMoveDone: false,
+    won: false,
+    lastMoved: -1
+  };
+
+  const boardEl = document.getElementById('board');
+
+  // Build DOM cells once
+  const cellEls = [];
+  for(let i=0;i<N;i++){
+    const c = document.createElement('div');
+    c.className='cell';
+    c.dataset.index = i;
+    c.addEventListener('click', ()=>onClick(i));
+    boardEl.appendChild(c);
+    cellEls.push(c);
+  }
+
+  // Treat HINT as blocking-occupied for movement purposes (until first move clears it)
+  function occupied(v){ return v==='G' || v==='B' || v==='P'; }
+  function isEmpty(v){ return v==='.'; }
+
+  // Compute the destination for clicking a piece at index i, or -1 if illegal.
+  function destFor(i){
+    const cells = state.cells;
+    const v = cells[i];
+    if(v!=='G' && v!=='B') return -1;
+    if(state.won) return -1;
+    if(v==='G'){
+      for(let j=i+1; j<=i+MAX_DIST && j<N; j++){
+        if(isEmpty(cells[j])) return j;   // nearest empty to the right
+        // HINT blocks the path (cannot pass through / land on it)
+        if(cells[j]===HINT) return -1;
+      }
+    } else { // BROWN moves left
+      for(let j=i-1; j>=i-MAX_DIST && j>=0; j--){
+        if(isEmpty(cells[j])) return j;
+        if(cells[j]===HINT) return -1;
+      }
+    }
+    return -1;
+  }
+
+  // Is the resulting position still able to reach the goal? (dead-end guard)
+  function movesFrom(cells){
+    const res=[];
+    for(let i=0;i<N;i++){
+      const v=cells[i];
+      if(v==='G'){
+        for(let j=i+1;j<=i+MAX_DIST && j<N;j++){
+          if(cells[j]==='.'){res.push([i,j]);break;}
+          if(cells[j]==='P') break;
+        }
+      } else if(v==='B'){
+        for(let j=i-1;j>=i-MAX_DIST && j>=0;j--){
+          if(cells[j]==='.'){res.push([i,j]);break;}
+          if(cells[j]==='P') break;
+        }
+      }
+    }
+    return res;
+  }
+  function applyMove(cells,mv){
+    const s=cells.slice(); s[mv[1]]=s[mv[0]]; s[mv[0]]='.'; return s;
+  }
+  function normStr(cells){ return cells.map(c=>c==='P'?'.':c).join(''); }
+  function canReachGoal(cells){
+    const start=normStr(cells);
+    if(start===GOAL) return true;
+    const seen=new Set([start]);
+    const q=[cells.map(c=>c==='P'?'.':c)];
+    while(q.length){
+      const st=q.shift();
+      for(const mv of movesFrom(st)){
+        const ns=applyMove(st,mv);
+        const key=ns.join('');
+        if(key===GOAL) return true;
+        if(!seen.has(key)){ seen.add(key); q.push(ns); }
+      }
+    }
+    return false;
+  }
+
+  function checkWin(){
+    return normStr(state.cells)===GOAL;
+  }
+
+  function onClick(i){
+    if(state.won) return;
+    const dest = destFor(i);
+    if(dest<0) return;
+
+    // perform move
+    state.cells[dest]=state.cells[i];
+    state.cells[i]='.';
+    state.lastMoved=dest;
+    state.moves+=1;
+
+    // clear the one-time hint marker after the first valid move
+    if(!state.firstMoveDone){
+      state.firstMoveDone=true;
+      for(let k=0;k<N;k++){ if(state.cells[k]==='P') state.cells[k]='.'; }
+    }
+
+    if(checkWin()) state.won=true;
+    render();
+  }
+
+  function restart(){
+    state.cells = initialCells();
+    state.moves = 0;
+    state.firstMoveDone = false;
+    state.won = false;
+    state.lastMoved = -1;
+    render();
+  }
+  window.restart = restart;
+
+  function render(){
+    for(let i=0;i<N;i++){
+      const v = state.cells[i];
+      const el = cellEls[i];
+      el.dataset.type = v;
+      el.className = 'cell';
+      el.innerHTML = '';
+      if(v==='G' || v==='B'){
+        el.classList.add('piece');
+        const p=document.createElement('div');
+        p.className='piece-shape';
+        el.appendChild(p);
+        if(state.won) el.classList.add('locked');
+        if(i===state.lastMoved) el.classList.add('lastmoved');
+      } else if(v==='P'){
+        const pawn=document.createElement('div');
+        pawn.className='pawn';
+        const h=document.createElement('div'); h.className='head';
+        const b=document.createElement('div'); b.className='body';
+        pawn.appendChild(h); pawn.appendChild(b);
+        el.appendChild(pawn);
+      }
+    }
+    document.getElementById('movesUsed').textContent = state.moves;
+    document.getElementById('movesTotal').textContent = state.movesTotal;
+    updateGlobalState();
+  }
+
+  function updateGlobalState(){
+    // Build machine-readable state
+    const pieces = [];
+    const greens = [], browns = [], empties = [];
+    for(let i=0;i<state.cells.length;i++){
+      const v=state.cells[i];
+      if(v==='G'){ pieces.push({index:i,color:'green',dir:'right'}); greens.push(i); }
+      else if(v==='B'){ pieces.push({index:i,color:'brown',dir:'left'}); browns.push(i); }
+      else if(v==='.'){ empties.push(i); }
+    }
+    window.__GAME_STATE__ = {
+      cols: state.cols,
+      cells: state.cells.slice(),        // e.g. ['G','G',...,'B'] ('P'=hint marker)
+      greens: greens,
+      browns: browns,
+      empties: empties,
+      hintIndex: state.cells.indexOf('P'),
+      moves: state.moves,
+      movesTotal: state.movesTotal,
+      lastMoved: state.lastMoved,
+      won: state.won,
+      goal: GOAL
+    };
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

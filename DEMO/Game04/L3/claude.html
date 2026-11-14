@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 4-3</title>
+<style>
+  :root{
+    --bg1:#131a26; --bg2:#0e131c;
+    --panel:#161d29; --panel-border:#2a3340;
+    --cell-off:#2b3543; --cell-off-border:#3a4656;
+    --gold:#e0a81e; --gold-border:#c9971a;
+    --ring:#f2ce5e; --core:#f8e4a0;
+    --txt:#eef1f5; --muted:#8a94a3;
+    --btn:#1d2531; --btn-border:#3a4655;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    min-height:100vh;
+    background:radial-gradient(120% 120% at 50% 0%, var(--bg1) 0%, var(--bg2) 100%);
+    color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    padding:0 40px 40px;
+  }
+  .header{
+    display:flex; align-items:center; justify-content:space-between;
+    max-width:620px; margin:0 auto; padding:18px 0 8px;
+  }
+  .title{font-size:44px; font-weight:400; letter-spacing:1px; margin:0;}
+  .btns{display:flex; gap:12px;}
+  .btn{
+    background:var(--btn); color:var(--txt);
+    border:1px solid var(--btn-border); border-radius:8px;
+    font-size:17px; padding:9px 18px; cursor:pointer;
+    font-family:inherit;
+  }
+  .btn:hover{background:#242e3c;}
+  .btn:disabled{opacity:.4; cursor:default;}
+  .btn:disabled:hover{background:var(--btn);}
+
+  .board-wrap{
+    max-width:620px; margin:8px auto 0;
+    background:linear-gradient(160deg,#18202d,#121825);
+    border:1px solid var(--panel-border);
+    border-radius:14px; padding:14px;
+  }
+  .board{
+    display:grid;
+    grid-template-columns:repeat(6,1fr);
+    gap:12px;
+  }
+  .cell{
+    position:relative;
+    aspect-ratio:1/1;
+    border-radius:10px;
+    background:linear-gradient(160deg,#313c4c,#252e3b);
+    border:1px solid var(--cell-off-border);
+    cursor:pointer;
+    transition:none;
+  }
+  .cell.lit{
+    background:linear-gradient(160deg,#e9b52a,#d89f18);
+    border-color:var(--gold-border);
+  }
+  .cell.lit::after{
+    content:"";
+    position:absolute; left:50%; top:50%;
+    width:44%; height:44%;
+    transform:translate(-50%,-50%);
+    border-radius:50%;
+    background:radial-gradient(circle at 50% 50%, var(--core) 0%, var(--core) 35%, var(--ring) 55%, var(--ring) 100%);
+  }
+  .board.locked .cell{cursor:default;}
+
+  .statusbar{
+    max-width:620px; margin:16px auto 0;
+    background:linear-gradient(160deg,#18202d,#121825);
+    border:1px solid var(--panel-border);
+    border-radius:12px;
+    padding:16px 22px;
+    display:flex; justify-content:space-between; align-items:center;
+    font-size:18px;
+  }
+  .statusbar .label{color:var(--muted);}
+  .statusbar .val{color:var(--txt); font-weight:600;}
+</style>
+</head>
+<body>
+  <div class="header">
+    <h1 class="title">Game 4-3</h1>
+    <div class="btns">
+      <button class="btn" id="undoBtn" disabled>Undo</button>
+      <button class="btn" id="restartBtn">Restart</button>
+    </div>
+  </div>
+
+  <div class="board-wrap">
+    <div class="board" id="board"></div>
+  </div>
+
+  <div class="statusbar">
+    <div><span class="label">Status:</span> <span class="val" id="statusVal">Playing</span></div>
+    <div><span class="label">Moves:</span> <span class="val" id="movesVal">0 / 24</span></div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=6, COLS=6, MAX_MOVES=24;
+  // initial lit cells (row,col), 0-based
+  const INITIAL_LIT=[
+    [0,1],[0,2],[0,4],[0,5],
+    [1,0],
+    [2,0],[2,1],[2,4],
+    [3,4],
+    [4,0],[4,3],[4,4],
+    [5,0],[5,2]
+  ];
+
+  const boardEl=document.getElementById('board');
+  const undoBtn=document.getElementById('undoBtn');
+  const restartBtn=document.getElementById('restartBtn');
+  const statusVal=document.getElementById('statusVal');
+  const movesVal=document.getElementById('movesVal');
+
+  let grid, moves, status, history, cellEls;
+
+  function initialGrid(){
+    const g=[];
+    for(let r=0;r<ROWS;r++){g.push(new Array(COLS).fill(false));}
+    INITIAL_LIT.forEach(([r,c])=>{g[r][c]=true;});
+    return g;
+  }
+
+  function buildCells(){
+    boardEl.innerHTML='';
+    cellEls=[];
+    for(let r=0;r<ROWS;r++){
+      const rowArr=[];
+      for(let c=0;c<COLS;c++){
+        const d=document.createElement('div');
+        d.className='cell';
+        d.dataset.row=r;
+        d.dataset.col=c;
+        d.addEventListener('click',()=>onCellClick(r,c));
+        boardEl.appendChild(d);
+        rowArr.push(d);
+      }
+      cellEls.push(rowArr);
+    }
+  }
+
+  function allOff(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)if(grid[r][c])return false;
+    return true;
+  }
+
+  function toggle3x3(r,c){
+    for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++){
+      const nr=r+dr, nc=c+dc;
+      if(nr>=0&&nr<ROWS&&nc>=0&&nc<COLS){grid[nr][nc]=!grid[nr][nc];}
+    }
+  }
+
+  function onCellClick(r,c){
+    if(status!=='Playing')return;
+    history.push(grid.map(row=>row.slice()));
+    toggle3x3(r,c);
+    moves++;
+    if(allOff()){status='You win!';}
+    else if(moves>=MAX_MOVES){status='Failed';}
+    render();
+  }
+
+  function undo(){
+    if(history.length===0||status!=='Playing')return;
+    grid=history.pop();
+    moves--;
+    render();
+  }
+
+  function restart(){
+    grid=initialGrid();
+    moves=0;
+    status='Playing';
+    history=[];
+    render();
+  }
+
+  function render(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      cellEls[r][c].classList.toggle('lit',grid[r][c]);
+    }
+    statusVal.textContent=status;
+    movesVal.textContent=moves+' / '+MAX_MOVES;
+    const over=(status!=='Playing');
+    undoBtn.disabled=(history.length===0||over);
+    boardEl.classList.toggle('locked',over);
+    updateState();
+  }
+
+  function updateState(){
+    const lit=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)if(grid[r][c])lit.push({row:r,col:c});
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS, maxMoves:MAX_MOVES,
+      moves:moves,
+      status:status,
+      won:status==='You win!',
+      failed:status==='Failed',
+      grid:grid.map(row=>row.map(v=>v?1:0)),
+      lit:lit,
+      canUndo:!undoBtn.disabled
+    };
+  }
+
+  undoBtn.addEventListener('click',undo);
+  restartBtn.addEventListener('click',restart);
+
+  buildCells();
+  restart();
+})();
+</script>
+</body>
+</html>

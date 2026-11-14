@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 25-3</title>
+<style>
+  :root{
+    --page-bg:#f2efe6;
+    --panel:#fbf9f1;
+    --board:#e3b45a;
+    --board-edge:#d9a94e;
+    --line:#6b4f2a;
+    --text:#2b2410;
+    --muted:#4a4433;
+    --win:#2f7a3f;
+    --err:#b3261e;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:linear-gradient(160deg,#f4f1e8,#ece7da);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    padding:24px 40px 60px;
+  }
+  .topbar{
+    display:flex;align-items:center;justify-content:space-between;
+    max-width:790px;margin:0 auto;
+  }
+  h1{font-size:52px;font-weight:600;margin:0;letter-spacing:-1px;}
+  #restart{
+    background:#fff;color:var(--text);border:1px solid #d9d3c4;
+    border-radius:10px;padding:10px 20px;font-size:16px;cursor:pointer;
+  }
+  #restart:focus{outline:2px solid #4a90e2;outline-offset:1px;}
+  .status{
+    max-width:790px;margin:22px auto 0;background:var(--panel);
+    border:1px solid #ece6d6;border-radius:12px;
+    display:flex;align-items:center;justify-content:space-between;
+    padding:22px 28px;font-size:17px;color:var(--muted);
+  }
+  .status b{color:var(--text);font-weight:600;}
+  #hint{color:var(--muted);}
+  #hint.win{color:var(--win);font-weight:500;}
+  #hint.err{color:var(--err);font-weight:500;}
+
+  .board-wrap{
+    max-width:790px;margin:20px auto 0;
+    background:linear-gradient(145deg,var(--board),var(--board-edge));
+    border-radius:14px;padding:45px;box-shadow:0 10px 30px rgba(0,0,0,.12);
+  }
+  #board{
+    position:relative;margin:0 auto;
+  }
+  /* grid lines drawn via background is decorative; intersections are real DOM */
+  .grid-line{position:absolute;background:var(--line);}
+  .cell{
+    position:absolute;width:50px;height:50px;margin:-25px 0 0 -25px;
+    display:flex;align-items:center;justify-content:center;cursor:pointer;
+  }
+  .star{position:absolute;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;
+    background:var(--line);pointer-events:none;}
+  .stone{width:38px;height:38px;border-radius:50%;}
+  .cell[data-stone="black"] .stone{
+    background:radial-gradient(circle at 35% 30%,#5a5a5a,#1c1c1c 70%);
+    box-shadow:0 2px 3px rgba(0,0,0,.4);
+  }
+  .cell[data-stone="white"] .stone{
+    background:radial-gradient(circle at 35% 30%,#ffffff,#e2e0d8 75%);
+    box-shadow:0 2px 3px rgba(0,0,0,.25);border:1px solid #d7d4c8;
+  }
+  .cell[data-type="blocked"]{cursor:not-allowed;}
+  .cell[data-type="blocked"] .mark{
+    width:40px;height:40px;border-radius:8px;
+    background:repeating-linear-gradient(45deg,#4a3a1e,#4a3a1e 4px,#3c2f16 4px,#3c2f16 8px);
+    box-shadow:inset 0 0 0 1px rgba(0,0,0,.3);
+  }
+  .cell[data-type="locked"]{cursor:not-allowed;}
+  .cell[data-type="locked"] .mark{
+    width:30px;height:30px;border-radius:7px;
+    border:2px solid #8a9bc0;background:transparent;
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <h1>Game 25-3</h1>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="status">
+    <span>Current: <b id="current">Black</b></span>
+    <span>Status: <b id="statusText">Playing</b></span>
+    <span>Target: <b id="target">5</b></span>
+    <span id="hint">Black to move</span>
+  </div>
+  <div class="board-wrap">
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  const SIZE = 15;
+  const TARGET = 5;
+  const CELL = 50;
+  const STARS = [3,7,11];
+  const BLOCKED = [[7,4],[4,7],[10,7],[7,10]];   // [col,row]
+  const LOCKED  = [[7,3],[3,7],[11,7],[7,11]];    // [col,row]
+
+  const board = document.getElementById('board');
+  const dim = CELL*(SIZE-1);
+  board.style.width = dim+'px';
+  board.style.height = dim+'px';
+
+  const key = (c,r)=>c+','+r;
+  const blockedSet = new Set(BLOCKED.map(([c,r])=>key(c,r)));
+  const lockedSet  = new Set(LOCKED.map(([c,r])=>key(c,r)));
+
+  // Grid lines (decorative)
+  for(let i=0;i<SIZE;i++){
+    const h=document.createElement('div');
+    h.className='grid-line';
+    h.style.left='0px';h.style.top=(i*CELL)+'px';h.style.width=dim+'px';h.style.height='1px';
+    board.appendChild(h);
+    const v=document.createElement('div');
+    v.className='grid-line';
+    v.style.top='0px';v.style.left=(i*CELL)+'px';v.style.height=dim+'px';v.style.width='1px';
+    board.appendChild(v);
+  }
+  // Star points (decorative)
+  for(const c of STARS) for(const r of STARS){
+    const s=document.createElement('div');
+    s.className='star';
+    s.style.left=(c*CELL)+'px';s.style.top=(r*CELL)+'px';
+    board.appendChild(s);
+  }
+
+  const state = {
+    rows: SIZE, cols: SIZE, target: TARGET,
+    current: 'black',
+    stones: [],                 // [{col,row,color}]
+    blocked: BLOCKED.map(([c,r])=>({col:c,row:r})),
+    locked:  LOCKED.map(([c,r])=>({col:c,row:r})),
+    status: 'playing',          // 'playing' | 'black_wins' | 'white_wins'
+    winner: null,
+    message: 'Black to move'
+  };
+  window.__GAME_STATE__ = state;
+
+  const cells = {};             // key -> {el, stone}
+  const occ = {};               // key -> 'black'|'white'
+
+  for(let r=0;r<SIZE;r++) for(let c=0;c<SIZE;c++){
+    const el=document.createElement('div');
+    el.className='cell';
+    el.dataset.col=c;el.dataset.row=r;
+    el.style.left=(c*CELL)+'px';el.style.top=(r*CELL)+'px';
+    const k=key(c,r);
+    if(blockedSet.has(k)){
+      el.dataset.type='blocked';
+      const m=document.createElement('div');m.className='mark';el.appendChild(m);
+    }else if(lockedSet.has(k)){
+      el.dataset.type='locked';
+      const m=document.createElement('div');m.className='mark';el.appendChild(m);
+    }else{
+      el.dataset.type='empty';
+      const s=document.createElement('div');s.className='stone';el.appendChild(s);
+    }
+    el.addEventListener('click',()=>onClick(c,r));
+    board.appendChild(el);
+    cells[k]={el};
+  }
+
+  const currentEl=document.getElementById('current');
+  const statusTextEl=document.getElementById('statusText');
+  const hintEl=document.getElementById('hint');
+
+  function cap(s){return s.charAt(0).toUpperCase()+s.slice(1);}
+
+  function render(){
+    currentEl.textContent = cap(state.current);
+    if(state.status==='playing'){
+      statusTextEl.textContent='Playing';
+    }else{
+      statusTextEl.textContent = cap(state.winner)+' wins!';
+    }
+    hintEl.textContent = state.message;
+    hintEl.className='';
+    if(state.status!=='playing') hintEl.className='win';
+    else if(state._err) hintEl.className='err';
+  }
+
+  function setError(msg){
+    state._err=true;
+    state.message=msg;
+    render();
+  }
+
+  function checkWin(c,r,color){
+    const dirs=[[1,0],[0,1],[1,1],[1,-1]];
+    for(const [dc,dr] of dirs){
+      let count=1;
+      for(const sgn of [1,-1]){
+        let cc=c+dc*sgn, rr=r+dr*sgn;
+        while(cc>=0&&cc<SIZE&&rr>=0&&rr<SIZE&&occ[key(cc,rr)]===color){
+          count++; cc+=dc*sgn; rr+=dr*sgn;
+        }
+      }
+      if(count>=TARGET) return true;
+    }
+    return false;
+  }
+
+  function onClick(c,r){
+    if(state.status!=='playing'){ return; } // board locked after win
+    const k=key(c,r);
+    if(blockedSet.has(k)){ setError('Illegal move: that intersection is blocked.'); return; }
+    if(lockedSet.has(k)){ setError('Illegal move: that intersection is locked.'); return; }
+    if(occ[k]){ setError('Illegal move: choose an empty intersection.'); return; }
+
+    const color=state.current;
+    occ[k]=color;
+    const cell=cells[k];
+    cell.el.dataset.stone=color;
+    state.stones.push({col:c,row:r,color:color});
+    state._err=false;
+
+    if(checkWin(c,r,color)){
+      state.status = color==='black' ? 'black_wins' : 'white_wins';
+      state.winner = color;
+      state.message = cap(color)+' wins!';
+      render();
+      return;
+    }
+    state.current = color==='black' ? 'white' : 'black';
+    state.message = cap(state.current)+' to move';
+    render();
+  }
+
+  function restart(){
+    for(const kk in occ) delete occ[kk];
+    for(const kk in cells){
+      const cell=cells[kk];
+      if(cell.el.dataset.type==='empty'){ delete cell.el.dataset.stone; }
+    }
+    state.current='black';
+    state.stones=[];
+    state.status='playing';
+    state.winner=null;
+    state._err=false;
+    state.message='Black to move';
+    render();
+  }
+
+  document.getElementById('restart').addEventListener('click',restart);
+  render();
+})();
+</script>
+</body>
+</html>

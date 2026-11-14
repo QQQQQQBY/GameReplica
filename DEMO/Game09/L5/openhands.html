@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Maze Roll</title>
+<style>
+  :root{
+    --bg:#0d1117;
+    --panel:#161b26;
+    --cellEmpty:#080b11;
+    --cellFloor:#080b11;
+    --block:#39415a;
+    --wall:#647388;
+    --start:#3b82f6;
+    --trail:#22d3ee;
+  }
+  html,body{margin:0;padding:0;background:var(--bg);height:100%;}
+  body{display:flex;align-items:center;justify-content:center;min-height:100vh;
+       font-family:'Segoe UI',Arial,sans-serif;color:#c7d0dd;-webkit-user-select:none;user-select:none;}
+  #app{background:var(--panel);border:1px solid #1c2431;border-radius:14px;
+       padding:26px 34px 34px;box-shadow:0 10px 40px rgba(0,0,0,.5);}
+  #header{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:20px;}
+  #logo{width:34px;height:34px;border:3px solid var(--start);border-radius:8px;box-sizing:border-box;
+        display:flex;align-items:center;justify-content:center;}
+  #logo::after{content:"";width:12px;height:12px;background:var(--start);border-radius:3px;}
+  #title{font-size:26px;font-weight:800;letter-spacing:1px;color:var(--start);}
+  #boardWrap{position:relative;}
+  #board{position:relative;display:grid;background:transparent;}
+  .cell{position:relative;box-sizing:border-box;}
+  .cell .face{position:absolute;inset:6px;border-radius:9px;background:var(--cellFloor);
+              transition:background .08s;}
+  .cell.block .face{background:var(--block);}
+  .cell.hover .face{background:#131a24;}
+  /* walls */
+  .wall{position:absolute;background:var(--wall);border-radius:3px;z-index:3;}
+  /* start marker */
+  #start{position:absolute;border-radius:9px;background:var(--start);z-index:5;
+         box-shadow:0 0 10px rgba(59,130,246,.6);animation:pulse 1.8s ease-in-out infinite;}
+  @keyframes pulse{0%,100%{box-shadow:0 0 8px rgba(59,130,246,.45);}50%{box-shadow:0 0 16px rgba(59,130,246,.85);}}
+  #arrow{position:absolute;background:var(--trail);z-index:6;border-radius:3px;}
+  #trailSvg{position:absolute;left:0;top:0;z-index:4;pointer-events:none;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <div id="logo"></div>
+    <div id="title">MazeRoll</div>
+  </div>
+  <div id="boardWrap">
+    <div id="board"></div>
+    <svg id="trailSvg"></svg>
+  </div>
+</div>
+
+<script>
+const LEVEL = {"rows": 8, "cols": 8, "start": [4, 4],
+  "blocks": [[0,7],[2,2],[2,6],[3,2],[4,2],[7,4]],
+  "eastWalls": [[1,1,0,1,0,1,1,1],[1,1,1,1,1,0,1,1],[0,0,0,1,1,0,1,1],[0,0,1,0,1,0,1,1],[1,0,0,1,0,1,1,1],[1,1,1,0,0,0,0,1],[1,1,0,1,1,0,0,1],[1,1,0,1,1,1,0,1]],
+  "southWalls": [[1,1,1,1,1,1,0,0],[0,1,0,0,1,1,1,1],[1,1,0,1,1,1,1,1],[0,1,0,1,1,1,1,0],[1,1,0,1,1,0,0,1],[0,0,0,1,1,0,1,1],[1,1,1,1,0,1,1,1],[1,1,1,1,1,1,1,1]]
+};
+
+const CELL = 62;      // cell size in px
+const R = LEVEL.rows, C = LEVEL.cols;
+const board = document.getElementById('board');
+const svg = document.getElementById('trailSvg');
+board.style.gridTemplateColumns = `repeat(${C},${CELL}px)`;
+board.style.gridTemplateRows = `repeat(${R},${CELL}px)`;
+const BW = C*CELL, BH = R*CELL;
+svg.setAttribute('width', BW); svg.setAttribute('height', BH);
+svg.style.width = BW+'px'; svg.style.height = BH+'px';
+
+function isBlock(r,c){ return LEVEL.blocks.some(b=>b[0]===r&&b[1]===c); }
+// wall accessors (symmetric): eastWall(r,c) = wall between (r,c)-(r,c+1)
+function eastWall(r,c){ if(c>=C-1) return true; return !!LEVEL.eastWalls[r][c]; }
+function southWall(r,c){ if(r>=R-1) return true; return !!LEVEL.southWalls[r][c]; }
+function wallBetween(r,c,dr,dc){
+  if(dr===0&&dc===1) return eastWall(r,c);
+  if(dr===0&&dc===-1) return c<=0?true:eastWall(r,c-1);
+  if(dr===1&&dc===0) return southWall(r,c);
+  if(dr===-1&&dc===0) return r<=0?true:southWall(r-1,c);
+  return true;
+}
+function canEnter(r,c,dr,dc){
+  const nr=r+dr,nc=c+dc;
+  if(nr<0||nr>=R||nc<0||nc>=C) return false;
+  if(isBlock(nr,nc)) return false;
+  if(wallBetween(r,c,dr,dc)) return false;
+  return true;
+}
+const DIRS=[[-1,0],[1,0],[0,-1],[0,1]]; // N S W E
+
+// ---- state ----
+let path = [];          // list of {r,c} starting at start (exclusive of start? we keep start as path[0])
+let facing = [0,1];     // current facing dir (start faces East)
+const START = {r:LEVEL.start[0], c:LEVEL.start[1]};
+
+// build DOM cells
+const cellEls = {};
+for(let r=0;r<R;r++){
+  for(let c=0;c<C;c++){
+    const d=document.createElement('div');
+    d.className='cell';
+    d.dataset.row=r; d.dataset.col=c;
+    if(isBlock(r,c)) d.classList.add('block');
+    const f=document.createElement('div'); f.className='face'; d.appendChild(f);
+    board.appendChild(d);
+    cellEls[r+','+c]=d;
+  }
+}
+// draw walls as overlay elements (on closed internal edges)
+function buildWalls(){
+  document.querySelectorAll('.wall').forEach(e=>e.remove());
+  const wt=6; // wall thickness
+  for(let r=0;r<R;r++) for(let c=0;c<C;c++){
+    // east
+    if(c<C-1 && eastWall(r,c)){
+      const w=document.createElement('div'); w.className='wall';
+      w.style.left=(c*CELL+CELL-wt/2)+'px'; w.style.top=(r*CELL+8)+'px';
+      w.style.width=wt+'px'; w.style.height=(CELL-16)+'px'; board.appendChild(w);
+    }
+    // south
+    if(r<R-1 && southWall(r,c)){
+      const w=document.createElement('div'); w.className='wall';
+      w.style.top=(r*CELL+CELL-wt/2)+'px'; w.style.left=(c*CELL+8)+'px';
+      w.style.height=wt+'px'; w.style.width=(CELL-16)+'px'; board.appendChild(w);
+    }
+  }
+}
+buildWalls();
+
+// start marker
+const startEl=document.createElement('div'); startEl.id='start';
+startEl.style.width=(CELL-16)+'px'; startEl.style.height=(CELL-16)+'px'; board.appendChild(startEl);
+const arrowEl=document.createElement('div'); arrowEl.id='arrow'; board.appendChild(arrowEl);
+function placeStart(){
+  startEl.style.left=(START.c*CELL+8)+'px';
+  startEl.style.top =(START.r*CELL+8)+'px';
+}
+placeStart();
+
+function head(){ return path.length? path[path.length-1] : {r:START.r,c:START.c}; }
+
+// The rolling move: from head, move in dir; then auto-continue while exactly one
+// forward exit (corridor); stop at junction (>=2 forward exits) or dead end.
+function rollFrom(r,c,dr,dc){
+  const cells=[];
+  if(!canEnter(r,c,dr,dc)) return cells;
+  let cr=r,cc=c,cdr=dr,cdc=dc;
+  while(true){
+    const nr=cr+cdr, nc=cc+cdc;
+    cells.push({r:nr,c:nc});
+    cr=nr; cc=nc;
+    // exits from (cr,cc) excluding reverse of travel
+    const back=[-cdr,-cdc];
+    const exits=DIRS.filter(([ex,ey])=>!(ex===back[0]&&ey===back[1]) && canEnter(cr,cc,ex,ey));
+    if(exits.length===1){ cdr=exits[0][0]; cdc=exits[0][1]; continue; }
+    break; // 0 (dead end) or >=2 (junction) -> stop
+  }
+  return cells;
+}
+
+// occupancy set including start
+function occupied(){
+  const s=new Set([START.r+','+START.c]);
+  path.forEach(p=>s.add(p.r+','+p.c));
+  return s;
+}
+
+function handleClick(r,c){
+  if(isBlock(r,c)) return;
+  const h=head();
+  // clicking start -> clear
+  if(r===START.r && c===START.c){ path=[]; facing=[0,1]; render(); return; }
+  // clicking previous cell -> backtrack to it
+  const idx = path.findIndex(p=>p.r===r&&p.c===c);
+  if(idx>=0){
+    // if it's already on path and it's not the head's forward, retract to that cell inclusive
+    path = path.slice(0, idx+1);
+    updateFacingFromPath();
+    render(); return;
+  }
+  // must be adjacent to head
+  const dr=r-h.r, dc=c-h.c;
+  if(Math.abs(dr)+Math.abs(dc)!==1) return;
+  if(!canEnter(h.r,h.c,dr,dc)) return;
+  const rolled = rollFrom(h.r,h.c,dr,dc);
+  if(!rolled.length) return;
+  // append, avoiding cells already in path (stop if we hit our own path -> just stop before)
+  const occ=occupied();
+  for(const cell of rolled){
+    const key=cell.r+','+cell.c;
+    if(occ.has(key)) break;   // don't cross own trail
+    path.push(cell); occ.add(key);
+  }
+  updateFacingFromPath();
+  render();
+}
+function updateFacingFromPath(){
+  if(path.length===0){ facing=[0,1]; return; }
+  const h=path[path.length-1];
+  const prev = path.length>1? path[path.length-2] : {r:START.r,c:START.c};
+  facing=[h.r-prev.r, h.c-prev.c];
+  if(facing[0]===0&&facing[1]===0) facing=[0,1];
+}
+
+board.addEventListener('click',e=>{
+  const cell=e.target.closest('.cell'); if(!cell) return;
+  handleClick(+cell.dataset.row, +cell.dataset.col);
+});
+board.addEventListener('mousemove',e=>{
+  document.querySelectorAll('.cell.hover').forEach(x=>x.classList.remove('hover'));
+  const cell=e.target.closest('.cell'); if(cell && !cell.classList.contains('block')) cell.classList.add('hover');
+});
+board.addEventListener('mouseleave',()=>{
+  document.querySelectorAll('.cell.hover').forEach(x=>x.classList.remove('hover'));
+});
+
+function cx(c){ return c*CELL+CELL/2; }
+function cy(r){ return r*CELL+CELL/2; }
+
+function render(){
+  // mark cells with path/start membership for DOM-readable state
+  const occ=occupied();
+  for(let r=0;r<R;r++) for(let c=0;c<C;c++){
+    const el=cellEls[r+','+c];
+    if(r===START.r&&c===START.c) el.dataset.role='start';
+    else if(isBlock(r,c)) el.dataset.role='block';
+    else el.dataset.role='floor';
+    el.dataset.onPath = occ.has(r+','+c) ? '1':'0';
+  }
+  // trail polyline from start through path
+  while(svg.firstChild) svg.removeChild(svg.firstChild);
+  const pts=[{r:START.r,c:START.c},...path];
+  if(pts.length>1){
+    const pl=document.createElementNS('http://www.w3.org/2000/svg','polyline');
+    pl.setAttribute('points', pts.map(p=>cx(p.c)+','+cy(p.r)).join(' '));
+    pl.setAttribute('fill','none');
+    pl.setAttribute('stroke','var(--trail)');
+    pl.setAttribute('stroke-width','16');
+    pl.setAttribute('stroke-linejoin','round');
+    pl.setAttribute('stroke-linecap','round');
+    svg.appendChild(pl);
+  }
+  // arrow indicator from head toward facing (or start when no path)
+  const h=head();
+  const [fr,fc]=facing;
+  const aw=14, al=CELL/2-4;
+  if(fc!==0){ // horizontal
+    arrowEl.style.height=aw+'px'; arrowEl.style.width=al+'px';
+    arrowEl.style.top=(h.r*CELL+CELL/2-aw/2)+'px';
+    arrowEl.style.left=(fc>0? h.c*CELL+CELL/2 : h.c*CELL+CELL/2-al)+'px';
+  } else { // vertical
+    arrowEl.style.width=aw+'px'; arrowEl.style.height=al+'px';
+    arrowEl.style.left=(h.c*CELL+CELL/2-aw/2)+'px';
+    arrowEl.style.top=(fr>0? h.r*CELL+CELL/2 : h.r*CELL+CELL/2-al)+'px';
+  }
+  updateState();
+}
+
+function updateState(){
+  const floorCount=R*C-LEVEL.blocks.length;
+  const covered=occupied().size;
+  window.__GAME_STATE__={
+    rows:R, cols:C,
+    start:{row:START.r,col:START.c},
+    blocks:LEVEL.blocks.map(b=>({row:b[0],col:b[1]})),
+    facing:{dr:facing[0],dc:facing[1]},
+    head:{row:head().r,col:head().c},
+    path:[{row:START.r,col:START.c},...path.map(p=>({row:p.r,col:p.c}))],
+    pathLength:path.length,
+    coveredCount:covered,
+    floorCount:floorCount,
+    // inferred goal: cover all floor cells
+    won: covered===floorCount
+  };
+}
+
+placeStart();
+render();
+</script>
+</body>
+</html>

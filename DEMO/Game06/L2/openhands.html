@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game6_2</title>
+<style>
+  :root{
+    --page:#12141c; --panel:#1c1f2b; --panel2:#232838;
+    --cell:#0d0f16; --line:#24283a; --text:#c7ccd8; --muted:#8b90a0;
+    --purple:#a855f7; --yellow:#eab308; --green:#22c55e; --blue:#3b82f6; --red:#ef4444;
+    --arrow:#e0a92b;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;background:var(--page);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--text);}
+  body{display:flex;align-items:flex-start;justify-content:center;}
+  .wrap{margin-top:44px;}
+  .title-pill{display:block;width:max-content;margin:0 auto 12px;padding:3px 12px;
+    background:var(--panel2);border:1px solid #3a4157;border-radius:6px;
+    color:#9fb6ff;font-size:13px;font-weight:600;letter-spacing:.5px;}
+  .panel{width:540px;background:var(--panel);border:1px solid #2a3042;border-radius:14px;
+    padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.5);}
+  .header{display:flex;align-items:center;gap:20px;padding:6px 10px 18px;font-size:14px;}
+  #reset{background:var(--panel2);border:1px solid #3a4157;color:var(--text);
+    font-size:14px;padding:8px 16px;border-radius:8px;cursor:pointer;}
+  #reset:hover{background:#2c3244;}
+  .status{color:var(--muted);}
+  .status b{color:var(--text);font-weight:600;}
+  .counters{margin-left:auto;color:var(--muted);font-size:14px;}
+  .counters span{margin-left:14px;}
+  .counters b{color:var(--text);font-weight:600;}
+
+  .board{position:relative;background:var(--cell);border:1px solid var(--line);border-radius:8px;
+    display:grid;grid-template-columns:repeat(6,1fr);grid-template-rows:repeat(6,1fr);
+    width:492px;height:492px;touch-action:none;user-select:none;}
+  .cell{position:relative;border-right:1px solid var(--line);border-bottom:1px solid var(--line);
+    display:flex;align-items:center;justify-content:center;}
+  .cell:nth-child(6n){border-right:none;}
+  .cell:nth-child(n+31){border-bottom:none;}
+
+  /* path fill behind dots */
+  .fill{position:absolute;inset:18%;border-radius:8px;opacity:.55;z-index:1;display:none;}
+  .cell.filled .fill{display:block;}
+
+  .dot{position:relative;z-index:2;width:60%;height:60%;border-radius:50%;display:none;}
+  .cell.dot-cell .dot{display:block;}
+  .dot.sel{box-shadow:0 0 0 4px rgba(255,255,255,.35);}
+
+  .arrow{position:relative;z-index:2;color:var(--arrow);font-size:26px;line-height:1;
+    display:none;font-weight:700;}
+  .cell.arrow-cell .arrow{display:block;}
+
+  .c-purple{background:var(--purple);} .c-yellow{background:var(--yellow);}
+  .c-green{background:var(--green);} .c-blue{background:var(--blue);} .c-red{background:var(--red);}
+
+  .banner{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+    background:rgba(10,12,18,.72);border-radius:8px;z-index:10;}
+  .banner.show{display:flex;}
+  .banner .msg{background:var(--panel2);border:1px solid #3a4157;padding:16px 28px;border-radius:10px;
+    font-size:20px;font-weight:700;color:#8affa0;}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <span class="title-pill">Game6_2</span>
+    <div class="panel">
+      <div class="header">
+        <button id="reset">重置</button>
+        <span class="status" id="status">Playing</span>
+        <span class="counters">
+          <span>连通 <b id="c-conn">0</b>/<b id="c-total">5</b></span>
+          <span>覆盖 <b id="c-cov">0</b>/<b id="c-cells">36</b></span>
+          <span>无效操作 <b id="c-inv">0</b></span>
+        </span>
+      </div>
+      <div class="board" id="board">
+        <div class="banner" id="banner"><div class="msg" id="banner-msg">You Win!</div></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=6, COLS=6;
+  // Confirmed initial layout (observed from original screenshot)
+  const DOTS_INIT = [
+    {row:0,col:3,color:'purple'}, {row:3,col:4,color:'purple'},
+    {row:3,col:5,color:'yellow'}, {row:5,col:5,color:'yellow'},
+    {row:4,col:3,color:'green'},  {row:5,col:3,color:'green'},
+    {row:4,col:4,color:'blue'},   {row:5,col:4,color:'blue'},
+    {row:5,col:1,color:'red'},    {row:5,col:2,color:'red'}
+  ];
+  const ARROWS_INIT = [
+    {row:0,col:0,dir:'right'}, {row:2,col:0,dir:'up'}, {row:2,col:4,dir:'right'}
+  ];
+  const ARROW_GLYPH = {up:'↑',down:'↓',left:'←',right:'→'};
+
+  const board=document.getElementById('board');
+  const banner=document.getElementById('banner');
+  const bannerMsg=document.getElementById('banner-msg');
+  const cells=[]; // [r][c] -> {el,fill,dot,arrow}
+
+  let state, drawing=null; // drawing: {color, path:[{row,col}]}
+
+  function key(r,c){return r+','+c;}
+
+  function freshState(){
+    return {
+      rows:ROWS, cols:COLS,
+      dots: DOTS_INIT.map(d=>({row:d.row,col:d.col,color:d.color})),
+      arrows: ARROWS_INIT.map(a=>({row:a.row,col:a.col,dir:a.dir})),
+      paths: {},          // color -> [{row,col}] ordered
+      connected: [],      // colors connected end-to-end
+      covered: 0,
+      invalid: 0,
+      totalPairs: 5,
+      totalCells: ROWS*COLS,
+      won:false, status:'Playing'
+    };
+  }
+
+  function dotAt(r,c){ return state.dots.find(d=>d.row===r&&d.col===c); }
+  function arrowAt(r,c){ return state.arrows.find(a=>a.row===r&&a.col===c); }
+
+  function buildBoard(){
+    // remove existing cells (keep banner)
+    [...board.querySelectorAll('.cell')].forEach(e=>e.remove());
+    for(let r=0;r<ROWS;r++){cells[r]=[];}
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const el=document.createElement('div');
+        el.className='cell';
+        el.dataset.row=r; el.dataset.col=c;
+        const fill=document.createElement('div'); fill.className='fill';
+        const dot=document.createElement('div'); dot.className='dot';
+        const arrow=document.createElement('div'); arrow.className='arrow';
+        el.appendChild(fill); el.appendChild(dot); el.appendChild(arrow);
+        board.appendChild(el);
+        cells[r][c]={el,fill,dot,arrow};
+        const d=dotAt(r,c);
+        if(d){ el.classList.add('dot-cell'); dot.classList.add('c-'+d.color); }
+        const a=arrowAt(r,c);
+        if(a){ el.classList.add('arrow-cell'); arrow.textContent=ARROW_GLYPH[a.dir]; }
+      }
+    }
+  }
+
+  function colorOfPathCell(r,c){
+    for(const color in state.paths){
+      if(state.paths[color].some(p=>p.row===r&&p.col===c)) return color;
+    }
+    return null;
+  }
+
+  function render(){
+    // reset fills
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const cc=cells[r][c];
+      cc.el.classList.remove('filled');
+      cc.fill.className='fill';
+      cc.dot.classList.remove('sel');
+    }
+    let covered=new Set();
+    for(const color in state.paths){
+      const path=state.paths[color];
+      for(const p of path){
+        const cc=cells[p.row][p.col];
+        if(!cc.el.classList.contains('dot-cell')){
+          cc.el.classList.add('filled');
+          cc.fill.className='fill c-'+color;
+        }
+        covered.add(key(p.row,p.col));
+      }
+    }
+    // dots always count as covered if part of a path OR just themselves count when covered? 
+    // "覆盖" counts cells occupied by any dot or path. Dots always occupy their cell.
+    state.dots.forEach(d=>covered.add(key(d.row,d.col)));
+    state.covered=covered.size;
+
+    // connected pairs
+    state.connected=[];
+    const byColor={};
+    state.dots.forEach(d=>{(byColor[d.color]=byColor[d.color]||[]).push(d);});
+    for(const color in byColor){
+      const path=state.paths[color];
+      if(!path||path.length<2) continue;
+      const ends=byColor[color];
+      const a=path[0], b=path[path.length-1];
+      const hitA=ends.some(e=>e.row===a.row&&e.col===a.col);
+      const hitB=ends.some(e=>e.row===b.row&&e.col===b.col);
+      if(hitA&&hitB){ state.connected.push(color); }
+    }
+
+    state.won = state.connected.length===state.totalPairs && state.covered===state.totalCells;
+    state.status = state.won ? 'You Win!' : 'Playing';
+
+    // counters
+    document.getElementById('c-conn').textContent=state.connected.length;
+    document.getElementById('c-cov').textContent=state.covered;
+    document.getElementById('c-inv').textContent=state.invalid;
+    document.getElementById('status').textContent=state.status;
+
+    if(state.won){ banner.classList.add('show'); bannerMsg.textContent='You Win!'; }
+    else banner.classList.remove('show');
+
+    syncGlobal();
+  }
+
+  function syncGlobal(){
+    window.__GAME_STATE__={
+      rows:state.rows, cols:state.cols,
+      dots:state.dots.map(d=>({row:d.row,col:d.col,color:d.color})),
+      arrows:state.arrows.map(a=>({row:a.row,col:a.col,dir:a.dir})),
+      paths:Object.fromEntries(Object.entries(state.paths).map(([k,v])=>[k,v.map(p=>({row:p.row,col:p.col}))])),
+      connected:[...state.connected],
+      covered:state.covered,
+      totalCells:state.totalCells,
+      totalPairs:state.totalPairs,
+      invalid:state.invalid,
+      won:state.won,
+      status:state.status
+    };
+  }
+
+  function adjacent(a,b){
+    return Math.abs(a.row-b.row)+Math.abs(a.col-b.col)===1;
+  }
+
+  // ----- drag drawing -----
+  function cellFromPoint(clientX,clientY){
+    const el=document.elementFromPoint(clientX,clientY);
+    if(!el) return null;
+    const cell=el.closest('.cell');
+    if(!cell||!cells.length) return null;
+    return {row:+cell.dataset.row, col:+cell.dataset.col};
+  }
+
+  function startDraw(pos){
+    if(state.won) return;
+    const d=dotAt(pos.row,pos.col);
+    const existingColor=colorOfPathCell(pos.row,pos.col);
+    if(d){
+      // start a new path from this dot's color
+      state.paths[d.color]=[{row:pos.row,col:pos.col}];
+      drawing={color:d.color, path:state.paths[d.color]};
+      cells[pos.row][pos.col].dot.classList.add('sel');
+      render();
+    } else if(existingColor){
+      // continue drawing from an existing path cell: truncate to here
+      const path=state.paths[existingColor];
+      const idx=path.findIndex(p=>p.row===pos.row&&p.col===pos.col);
+      state.paths[existingColor]=path.slice(0,idx+1);
+      drawing={color:existingColor, path:state.paths[existingColor]};
+      render();
+    } else {
+      drawing=null;
+    }
+  }
+
+  function extendDraw(pos){
+    if(!drawing) return;
+    const path=drawing.path;
+    const last=path[path.length-1];
+    if(pos.row===last.row&&pos.col===last.col) return;
+    if(!adjacent(last,pos)) return;
+    // backtrack
+    if(path.length>=2){
+      const prev=path[path.length-2];
+      if(prev.row===pos.row&&prev.col===pos.col){ path.pop(); render(); return; }
+    }
+    // cannot enter a different color's dot (unless it's own matching endpoint)
+    const d=dotAt(pos.row,pos.col);
+    if(d && d.color!==drawing.color){ state.invalid++; render(); return; }
+    // cannot overlap own path or another color's path
+    if(path.some(p=>p.row===pos.row&&p.col===pos.col)) return;
+    const otherColor=colorOfPathCell(pos.row,pos.col);
+    if(otherColor && otherColor!==drawing.color){
+      // clear that other path (flow-style overwrite) -> but count nothing special
+      // Here we block instead to keep simple; treat as invalid move
+      state.invalid++; render(); return;
+    }
+    // arrow constraint (inferred): if leaving an arrow cell, must move in arrow dir
+    const aFrom=arrowAt(last.row,last.col);
+    if(aFrom){
+      const dr=pos.row-last.row, dc=pos.col-last.col;
+      const ok=(aFrom.dir==='right'&&dc===1)||(aFrom.dir==='left'&&dc===-1)||
+               (aFrom.dir==='down'&&dr===1)||(aFrom.dir==='up'&&dr===-1);
+      if(!ok){ state.invalid++; render(); return; }
+    }
+    path.push({row:pos.row,col:pos.col});
+    render();
+  }
+
+  function endDraw(){
+    if(drawing){
+      // if path is just a single dot with no extension, drop it
+      if(drawing.path.length<2){ delete state.paths[drawing.color]; }
+    }
+    drawing=null;
+    document.querySelectorAll('.dot.sel').forEach(e=>e.classList.remove('sel'));
+    render();
+  }
+
+  // Pointer events
+  board.addEventListener('pointerdown',e=>{
+    const pos=cellFromPoint(e.clientX,e.clientY);
+    if(pos){ startDraw(pos); board.setPointerCapture(e.pointerId); }
+  });
+  board.addEventListener('pointermove',e=>{
+    if(!drawing) return;
+    const pos=cellFromPoint(e.clientX,e.clientY);
+    if(pos) extendDraw(pos);
+  });
+  board.addEventListener('pointerup',endDraw);
+  board.addEventListener('pointercancel',endDraw);
+
+  document.getElementById('reset').addEventListener('click',()=>{ init(); });
+
+  function init(){
+    state=freshState();
+    buildBoard();
+    render();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

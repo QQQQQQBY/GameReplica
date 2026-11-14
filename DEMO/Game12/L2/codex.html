@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game10-2</title>
+<style>
+  :root{
+    --bg:#f4f6f8;
+    --card:#ffffff;
+    --edge:#93a4b8;
+    --node-stroke:#334155;
+    --black:#111827;
+    --blue:#2563eb;
+    --sel:#f59e0b;
+    --move:#93c5fd;
+    --win:#15a14c;
+    --navy:#1e293b;
+    --ink:#1f2937;
+    --muted:#64748b;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--ink);
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1120px;margin:0 auto;padding:56px 40px;}
+  .topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:28px;}
+  .title{font-size:30px;font-weight:600;color:#334155;letter-spacing:.2px;margin:0;}
+  .restart{
+    background:var(--navy);color:#fff;border:none;border-radius:8px;
+    font-size:16px;font-weight:500;padding:12px 22px;cursor:pointer;
+  }
+  .restart:hover{background:#273549;}
+  .layout{display:flex;gap:56px;align-items:flex-start;}
+  .board-card{
+    background:var(--card);border:1px solid #e5e9ef;border-radius:14px;
+    box-shadow:0 8px 24px rgba(30,41,59,.06);
+    padding:0;width:560px;height:560px;position:relative;flex:0 0 auto;
+  }
+  .board{position:absolute;inset:0;}
+  .edges{position:absolute;inset:0;pointer-events:none;}
+  .node{
+    position:absolute;width:56px;height:56px;border-radius:50%;
+    background:#fff;border:3px solid var(--node-stroke);
+    transform:translate(-50%,-50%);cursor:pointer;
+    display:flex;align-items:center;justify-content:center;
+    box-shadow:0 0 0 0 rgba(0,0,0,0);
+  }
+  .node .disc{width:34px;height:34px;border-radius:50%;background:transparent;}
+  .node[data-owner="black"] .disc{background:var(--black);}
+  .node[data-owner="blue"] .disc{background:var(--blue);}
+  .node.selected{box-shadow:0 0 0 5px var(--sel);}
+  .node.movable{box-shadow:0 0 0 5px var(--move);}
+  .node.winning{box-shadow:0 0 0 5px var(--win);}
+  .locked .node{cursor:default;}
+
+  .panel{flex:1 1 auto;padding-top:2px;min-width:260px;}
+  .panel .status-label{font-size:12px;font-weight:600;letter-spacing:1.5px;color:var(--muted);text-transform:uppercase;margin-bottom:8px;}
+  .panel .status-main{font-size:26px;font-weight:600;color:var(--ink);margin:0 0 22px 0;}
+  .kv{display:flex;justify-content:space-between;align-items:center;padding:14px 2px;border-top:1px solid #eef2f6;font-size:16px;}
+  .kv:first-of-type{border-top:none;}
+  .kv .k{color:var(--muted);}
+  .kv .v{color:var(--ink);font-weight:600;}
+  .msg{margin-top:16px;color:#dc2626;font-weight:600;font-size:16px;min-height:20px;}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <h1 class="title">Game10-2</h1>
+      <button class="restart" id="restart">Restart</button>
+    </div>
+    <div class="layout">
+      <div class="board-card" id="boardCard">
+        <svg class="edges" id="edges" viewBox="0 0 560 560" preserveAspectRatio="none"></svg>
+        <div class="board" id="board"></div>
+      </div>
+      <div class="panel">
+        <div class="status-label">STATUS</div>
+        <div class="status-main" id="statusMain">Playing</div>
+        <div class="kv"><span class="k">Current</span><span class="v" id="curVal">Black</span></div>
+        <div class="kv"><span class="k">Phase</span><span class="v" id="phaseVal">Placing</span></div>
+        <div class="kv"><span class="k">Black to place</span><span class="v" id="blackPlace">3</span></div>
+        <div class="kv"><span class="k">Blue to place</span><span class="v" id="bluePlace">3</span></div>
+        <div class="msg" id="msg"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  var ROWS=3, COLS=3;
+  // pixel layout inside 560x560 board
+  var MARGIN=95, GAP=(560-2*95)/2; // node centers at 95, 280, 465
+  function cx(col){return MARGIN+col*GAP;}
+  function cy(row){return MARGIN+row*GAP;}
+
+  // adjacency: orthogonal neighbours + two main diagonals through center
+  function key(r,c){return r+","+c;}
+  var ADJ={};
+  for(var r=0;r<3;r++)for(var c=0;c<3;c++)ADJ[key(r,c)]=[];
+  function link(a,b){ADJ[a].push(b);ADJ[b].push(a);}
+  // orthogonal
+  for(r=0;r<3;r++)for(c=0;c<3;c++){
+    if(c<2)link(key(r,c),key(r,c+1));
+    if(r<2)link(key(r,c),key(r+1,c));
+  }
+  // diagonals through center
+  link(key(0,0),key(1,1));link(key(1,1),key(2,2));
+  link(key(0,2),key(1,1));link(key(1,1),key(2,0));
+
+  var WIN_LINES=[
+    [[0,0],[0,1],[0,2]],[[1,0],[1,1],[1,2]],[[2,0],[2,1],[2,2]],
+    [[0,0],[1,0],[2,0]],[[0,1],[1,1],[2,1]],[[0,2],[1,2],[2,2]],
+    [[0,0],[1,1],[2,2]],[[0,2],[1,1],[2,0]]
+  ];
+
+  var state;
+  function initState(){
+    state={
+      rows:ROWS, cols:COLS,
+      board:[[null,null,null],[null,null,null],[null,null,null]],
+      current:"black",
+      phase:"placing",
+      toPlace:{black:3, blue:3},
+      selected:null,       // {row,col} or null
+      moveTargets:[],      // [{row,col}]
+      winner:null,         // "black"|"blue"|null
+      winningLine:null,    // [[r,c]...]
+      message:""
+    };
+  }
+
+  var boardEl=document.getElementById("board");
+  var edgesEl=document.getElementById("edges");
+  var nodeEls={};
+
+  function buildEdges(){
+    var seen={};
+    var svgns="http://www.w3.org/2000/svg";
+    for(var k in ADJ){
+      var p=k.split(","); var r=+p[0],c=+p[1];
+      ADJ[k].forEach(function(nk){
+        var pair=[k,nk].sort().join("|");
+        if(seen[pair])return; seen[pair]=1;
+        var np=nk.split(","); var nr=+np[0],nc=+np[1];
+        var line=document.createElementNS(svgns,"line");
+        line.setAttribute("x1",cx(c));line.setAttribute("y1",cy(r));
+        line.setAttribute("x2",cx(nc));line.setAttribute("y2",cy(nr));
+        line.setAttribute("stroke","#93a4b8");
+        line.setAttribute("stroke-width","12");
+        line.setAttribute("stroke-linecap","round");
+        edgesEl.appendChild(line);
+      });
+    }
+  }
+
+  function buildNodes(){
+    for(var r=0;r<3;r++)for(var c=0;c<3;c++){
+      (function(r,c){
+        var n=document.createElement("div");
+        n.className="node";
+        n.style.left=cx(c)+"px";
+        n.style.top=cy(r)+"px";
+        n.setAttribute("data-row",r);
+        n.setAttribute("data-col",c);
+        var disc=document.createElement("div");
+        disc.className="disc";
+        n.appendChild(disc);
+        n.addEventListener("click",function(){onNodeClick(r,c);});
+        boardEl.appendChild(n);
+        nodeEls[key(r,c)]=n;
+      })(r,c);
+    }
+  }
+
+  function isTarget(r,c){
+    return state.moveTargets.some(function(t){return t.row===r&&t.col===c;});
+  }
+
+  function checkWin(color){
+    for(var i=0;i<WIN_LINES.length;i++){
+      var ln=WIN_LINES[i];
+      if(ln.every(function(cell){return state.board[cell[0]][cell[1]]===color;})){
+        return ln;
+      }
+    }
+    return null;
+  }
+
+  function other(color){return color==="black"?"blue":"black";}
+
+  function onNodeClick(r,c){
+    if(state.winner)return; // locked
+    state.message="";
+    if(state.phase==="placing"){
+      if(state.board[r][c]!==null){
+        state.message="Illegal placement";
+        render();return;
+      }
+      var color=state.current;
+      state.board[r][c]=color;
+      state.toPlace[color]-=1;
+      var wl=checkWin(color);
+      if(wl){ state.winner=color; state.winningLine=wl; render(); return; }
+      state.current=other(color);
+      if(state.toPlace.black===0 && state.toPlace.blue===0){
+        state.phase="moving";
+      }
+      render();return;
+    }
+    // moving phase
+    var owner=state.board[r][c];
+    if(state.selected===null){
+      if(owner===state.current){
+        state.selected={row:r,col:c};
+        state.moveTargets=ADJ[key(r,c)]
+          .map(function(nk){var p=nk.split(",");return {row:+p[0],col:+p[1]};})
+          .filter(function(t){return state.board[t.row][t.col]===null;});
+      } else {
+        // clicking non-own piece / empty does nothing to select
+      }
+      render();return;
+    } else {
+      // a piece is selected; clicking a valid empty target moves
+      if(isTarget(r,c)){
+        var sr=state.selected.row, sc=state.selected.col;
+        var color2=state.board[sr][sc];
+        state.board[sr][sc]=null;
+        state.board[r][c]=color2;
+        state.selected=null; state.moveTargets=[];
+        var wl2=checkWin(color2);
+        if(wl2){ state.winner=color2; state.winningLine=wl2; render(); return; }
+        state.current=other(color2);
+        render();return;
+      } else {
+        // clicking own another piece? Original showed "Illegal move" for occupied.
+        state.message="Illegal move";
+        render();return;
+      }
+    }
+  }
+
+  function render(){
+    // nodes
+    for(var r=0;r<3;r++)for(var c=0;c<3;c++){
+      var n=nodeEls[key(r,c)];
+      var owner=state.board[r][c];
+      if(owner)n.setAttribute("data-owner",owner);else n.removeAttribute("data-owner");
+      n.classList.remove("selected","movable","winning");
+    }
+    if(state.selected){
+      nodeEls[key(state.selected.row,state.selected.col)].classList.add("selected");
+    }
+    state.moveTargets.forEach(function(t){
+      nodeEls[key(t.row,t.col)].classList.add("movable");
+    });
+    if(state.winningLine){
+      state.winningLine.forEach(function(cell){
+        nodeEls[key(cell[0],cell[1])].classList.add("winning");
+      });
+    }
+    // panel
+    var cap=function(s){return s.charAt(0).toUpperCase()+s.slice(1);};
+    document.getElementById("curVal").textContent=cap(state.current);
+    document.getElementById("phaseVal").textContent=cap(state.phase);
+    document.getElementById("blackPlace").textContent=state.toPlace.black;
+    document.getElementById("bluePlace").textContent=state.toPlace.blue;
+    var main=document.getElementById("statusMain");
+    var msg=document.getElementById("msg");
+    if(state.winner){
+      main.textContent=cap(state.winner)+" Wins";
+      msg.textContent=cap(state.winner)+" wins";
+      document.getElementById("boardCard").classList.add("locked");
+    } else {
+      main.textContent="Playing";
+      msg.textContent=state.message||"";
+      document.getElementById("boardCard").classList.remove("locked");
+    }
+    syncGameState();
+  }
+
+  function syncGameState(){
+    var pieces=[];
+    for(var r=0;r<3;r++)for(var c=0;c<3;c++){
+      if(state.board[r][c])pieces.push({row:r,col:c,color:state.board[r][c]});
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      current:state.current,
+      phase:state.phase,
+      toPlace:{black:state.toPlace.black, blue:state.toPlace.blue},
+      board:state.board.map(function(row){return row.slice();}),
+      pieces:pieces,
+      selected:state.selected?{row:state.selected.row,col:state.selected.col}:null,
+      moveTargets:state.moveTargets.map(function(t){return {row:t.row,col:t.col};}),
+      winner:state.winner,
+      winningLine:state.winningLine?state.winningLine.map(function(x){return {row:x[0],col:x[1]};}):null,
+      gameOver:!!state.winner,
+      message:state.winner?"":state.message
+    };
+  }
+
+  function restart(){
+    initState();
+    document.getElementById("boardCard").classList.remove("locked");
+    render();
+  }
+
+  document.getElementById("restart").addEventListener("click",restart);
+
+  buildEdges();
+  buildNodes();
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

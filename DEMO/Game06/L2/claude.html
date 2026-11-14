@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game6_2</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1280px; height: 720px;
+    background: #0a0d12;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+    overflow: hidden;
+    position: relative;
+  }
+  /* card */
+  #card {
+    position: absolute;
+    left: 368px; top: 48px;
+    width: 544px; height: 600px;
+    background: #141922;
+    border: 1px solid #262d3a;
+    border-radius: 16px;
+  }
+  #pill {
+    position: absolute;
+    left: 50%; top: -14px;
+    transform: translateX(-50%);
+    background: #223052;
+    color: #8fa6c8;
+    font-size: 13px; font-weight: 700;
+    padding: 3px 12px; border-radius: 8px;
+    letter-spacing: .5px;
+    z-index: 5;
+  }
+  /* header row */
+  #header {
+    position: absolute;
+    left: 24px; top: 24px; right: 24px;
+    height: 40px;
+    display: flex; align-items: center; gap: 22px;
+  }
+  #resetBtn {
+    background: #1b222e;
+    color: #cbd5e1;
+    border: 1px solid #313a4a;
+    border-radius: 8px;
+    font-size: 15px;
+    padding: 9px 20px;
+    cursor: pointer;
+    transition: none;
+  }
+  #resetBtn:hover { background: #23304a; border-color: #3b4a63; }
+  #status { font-size: 15px; color: #9aa4b2; min-width: 70px; }
+  #status.won { color: #34d058; font-weight: 700; }
+  #counters { font-size: 14px; color: #8b95a5; margin-left: auto; white-space: nowrap; }
+  #counters b { color: #cfd6e0; font-weight: 600; }
+  /* grid: absolute so click pixel coords match original */
+  #grid {
+    position: absolute;
+    left: 40px; top: 90px;      /* -> board area absolute ~ (408,138) */
+    width: 468px; height: 468px;
+    background: #0c1017;
+    border: 1px solid #2a3140;
+    display: grid;
+    grid-template-columns: repeat(6, 78px);
+    grid-template-rows: repeat(6, 78px);
+  }
+  .cell {
+    position: relative;
+    width: 78px; height: 78px;
+    border: 1px solid #1e2530;
+    cursor: pointer;
+  }
+  .dot {
+    position: absolute;
+    width: 46px; height: 46px;
+    left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    z-index: 3;
+    pointer-events: none;
+  }
+  .arrow {
+    position: absolute;
+    left: 0; top: 0; width: 100%; height: 100%;
+    display: flex; align-items: center; justify-content: center;
+    color: #f5a623;
+    font-size: 26px; font-weight: 700;
+    z-index: 4;
+    pointer-events: none;
+  }
+  /* path node + connectors */
+  .pnode {
+    position: absolute;
+    width: 30px; height: 30px;
+    left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    border-radius: 8px;
+    z-index: 2;
+    pointer-events: none;
+  }
+  .pconn { position: absolute; z-index: 2; pointer-events: none; }
+  .pconn.up    { width: 30px; height: 40px; left: 50%; top: 0;   transform: translateX(-50%); }
+  .pconn.down  { width: 30px; height: 40px; left: 50%; bottom: 0; transform: translateX(-50%); }
+  .pconn.left  { height: 30px; width: 40px; top: 50%; left: 0;   transform: translateY(-50%); }
+  .pconn.right { height: 30px; width: 40px; top: 50%; right: 0;  transform: translateY(-50%); }
+</style>
+</head>
+<body>
+  <div id="card">
+    <div id="pill">Game6_2</div>
+    <div id="header">
+      <button id="resetBtn">重置</button>
+      <span id="status">Playing</span>
+      <span id="counters"></span>
+    </div>
+    <div id="grid"></div>
+  </div>
+
+<script>
+(function () {
+  const ROWS = 6, COLS = 6;
+  const COLORS = {
+    P: '#a855f7', Y: '#e0a91b', G: '#22c55e', B: '#3b82f6', R: '#e05050'
+  };
+  // static endpoints (row,col) per color
+  const DOTS = {
+    P: [[0,3],[3,4]],
+    Y: [[3,5],[5,5]],
+    G: [[4,3],[5,3]],
+    B: [[4,4],[5,4]],
+    R: [[5,1],[5,2]]
+  };
+  // arrows: "r,c" -> [dr,dc]
+  const ARROWS = {
+    '0,0': [0,1],   // right
+    '2,0': [-1,0],  // up
+    '2,4': [0,1]    // right
+  };
+  const ARROW_GLYPH = { '0,1': '→', '0,-1': '←', '-1,0': '↑', '1,0': '↓' };
+
+  // lookup: dot color at cell
+  const dotColorAt = {};
+  for (const c in DOTS) for (const [r,cc] of DOTS[c]) dotColorAt[r+','+cc] = c;
+
+  // state
+  const state = {
+    rows: ROWS, cols: COLS,
+    dots: [],                     // {row,col,color}
+    arrows: [],                   // {row,col,dir:[dr,dc]}
+    paths: { P:[], Y:[], G:[], B:[], R:[] }, // each: [[r,c],...] ordered from a dot
+    activeColor: null,
+    connected: 0,
+    covered: 0,
+    invalid: 0,
+    won: false,
+    status: 'playing'
+  };
+  for (const c in DOTS) for (const [r,cc] of DOTS[c]) state.dots.push({row:r, col:cc, color:c});
+  for (const k in ARROWS) { const [r,cc]=k.split(',').map(Number); state.arrows.push({row:r,col:cc,dir:ARROWS[k]}); }
+
+  // build grid DOM
+  const grid = document.getElementById('grid');
+  const cellEls = {};
+  for (let r=0;r<ROWS;r++) for (let c=0;c<COLS;c++){
+    const el = document.createElement('div');
+    el.className = 'cell';
+    el.dataset.row = r; el.dataset.col = c;
+    el.addEventListener('click', () => handleClick(r,c));
+    grid.appendChild(el);
+    cellEls[r+','+c] = el;
+  }
+
+  // helpers
+  function keyOf(r,c){ return r+','+c; }
+  function pathColorAt(r,c){
+    for (const col in state.paths){
+      const p = state.paths[col];
+      for (const [pr,pc] of p) if (pr===r && pc===c) return col;
+    }
+    return null;
+  }
+  function indexInPath(col, r, c){
+    const p = state.paths[col];
+    for (let i=0;i<p.length;i++) if (p[i][0]===r && p[i][1]===c) return i;
+    return -1;
+  }
+  function isDot(r,c){ return keyOf(r,c) in dotColorAt; }
+  function partnerDot(color, r, c){
+    // the OTHER dot of this color (not (r,c))
+    for (const [pr,pc] of DOTS[color]) if (!(pr===r && pc===c)) return [pr,pc];
+    return null;
+  }
+  function adjacent(a, b){ return Math.abs(a[0]-b[0]) + Math.abs(a[1]-b[1]) === 1; }
+
+  function handleClick(r, c){
+    if (state.status === 'won') {
+      // not locked; behave normally (may break the win)
+    }
+    const active = state.activeColor;
+    const dotColor = dotColorAt[keyOf(r,c)] || null;
+
+    // Branch 1: extend/complete from head of active path
+    if (active){
+      const path = state.paths[active];
+      const head = path[path.length-1];
+      const headIsDot = isDot(head[0], head[1]);
+      const canExtend = (path.length === 1) || !headIsDot; // can't extend past a reached partner-endpoint
+      const already = indexInPath(active, r, c);
+
+      if (already !== -1){
+        // Branch 2 (truncate): click a cell already in current path
+        state.paths[active] = path.slice(0, already+1);
+        recompute(); render();
+        return;
+      }
+
+      if (canExtend && adjacent(head, [r,c])){
+        // arrow constraint: leaving head cell
+        const hk = keyOf(head[0], head[1]);
+        if (hk in ARROWS){
+          const [dr,dc] = ARROWS[hk];
+          if (!(r === head[0]+dr && c === head[1]+dc)){
+            state.invalid++; render(); return; // wrong exit direction
+          }
+        }
+        // target cell validity
+        const occ = pathColorAt(r,c);       // some path already here?
+        if (occ && occ !== active){ state.invalid++; render(); return; } // other color path
+        if (dotColor && dotColor !== active){ state.invalid++; render(); return; } // other color dot
+        if (dotColor === active){
+          // must be the partner dot to complete
+          const [ppr,ppc] = partnerDot(active, path[0][0], path[0][1]);
+          if (r===ppr && c===ppc){
+            path.push([r,c]);
+            recompute(); render(); return;
+          } else {
+            // clicking its own start dot handled by 'already'; any other same-color dot: invalid
+            state.invalid++; render(); return;
+          }
+        }
+        // empty adjacent cell -> extend
+        path.push([r,c]);
+        recompute(); render(); return;
+      }
+    }
+
+    // Branch 3: click a dot -> (re)start that color's path from this dot
+    if (dotColor){
+      state.activeColor = dotColor;
+      state.paths[dotColor] = [[r,c]];
+      recompute(); render(); return;
+    }
+
+    // Otherwise invalid
+    state.invalid++; render();
+  }
+
+  function recompute(){
+    // connected count
+    let conn = 0;
+    for (const col in state.paths){
+      const p = state.paths[col];
+      if (p.length >= 2){
+        const a = p[0], b = p[p.length-1];
+        const ka = keyOf(a[0],a[1]), kb = keyOf(b[0],b[1]);
+        // both endpoints must be this color's two dots
+        const set = new Set(DOTS[col].map(d => keyOf(d[0],d[1])));
+        if (dotColorAt[ka]===col && dotColorAt[kb]===col && set.has(ka) && set.has(kb) && ka!==kb) conn++;
+      }
+    }
+    state.connected = conn;
+    // covered: distinct occupied cells = dots (always) + non-dot path cells
+    const occ = new Set();
+    for (const k in dotColorAt) occ.add(k);
+    for (const col in state.paths) for (const [r,c] of state.paths[col]) occ.add(keyOf(r,c));
+    state.covered = occ.size;
+    state.won = (state.connected === 5 && state.covered === ROWS*COLS);
+    state.status = state.won ? 'won' : 'playing';
+    window.__GAME_STATE__ = buildPublicState();
+  }
+
+  function buildPublicState(){
+    const paths = {};
+    for (const col in state.paths){
+      paths[col] = state.paths[col].map(([r,c]) => ({row:r, col:c}));
+    }
+    return {
+      rows: state.rows, cols: state.cols,
+      dots: state.dots.map(d => ({row:d.row, col:d.col, color:d.color})),
+      arrows: state.arrows.map(a => ({row:a.row, col:a.col, dir: (a.dir[0]===-1?'up':a.dir[0]===1?'down':a.dir[1]===1?'right':'left')})),
+      paths: paths,
+      activeColor: state.activeColor,
+      connected: state.connected,
+      covered: state.covered,
+      total: ROWS*COLS,
+      pairs: 5,
+      invalid: state.invalid,
+      won: state.won,
+      status: state.status
+    };
+  }
+
+  function render(){
+    // clear all cells
+    for (const k in cellEls){
+      const el = cellEls[k];
+      el.innerHTML = '';
+      el.dataset.color = '';
+      el.dataset.type = 'empty';
+    }
+    // build per-cell path adjacency
+    const cellPath = {}; // key -> {color, dirs:Set}
+    for (const col in state.paths){
+      const p = state.paths[col];
+      for (let i=0;i<p.length;i++){
+        const [r,c] = p[i];
+        const k = keyOf(r,c);
+        if (!cellPath[k]) cellPath[k] = { color: col, dirs: new Set() };
+        else cellPath[k].color = col;
+        if (i>0){ const [pr,pc]=p[i-1]; cellPath[k].dirs.add(dirName(r,c,pr,pc)); }
+        if (i<p.length-1){ const [nr,nc]=p[i+1]; cellPath[k].dirs.add(dirName(r,c,nr,nc)); }
+      }
+    }
+    // render path segments
+    for (const k in cellPath){
+      const el = cellEls[k];
+      const {color, dirs} = cellPath[k];
+      el.dataset.type = 'path';
+      el.dataset.color = color;
+      const col = COLORS[color];
+      const node = document.createElement('div');
+      node.className = 'pnode';
+      node.style.background = col;
+      el.appendChild(node);
+      dirs.forEach(d => {
+        const bar = document.createElement('div');
+        bar.className = 'pconn ' + d;
+        bar.style.background = col;
+        el.appendChild(bar);
+      });
+    }
+    // render dots
+    for (const d of state.dots){
+      const el = cellEls[keyOf(d.row,d.col)];
+      el.dataset.type = (el.dataset.type==='path') ? 'path-dot' : 'dot';
+      el.dataset.color = d.color;
+      const dot = document.createElement('div');
+      dot.className = 'dot';
+      dot.style.background = COLORS[d.color];
+      el.appendChild(dot);
+    }
+    // render arrows (on top)
+    for (const a of state.arrows){
+      const el = cellEls[keyOf(a.row,a.col)];
+      const g = document.createElement('div');
+      g.className = 'arrow';
+      g.textContent = ARROW_GLYPH[a.dir[0]+','+a.dir[1]];
+      el.appendChild(g);
+      el.dataset.arrow = ARROW_GLYPH[a.dir[0]+','+a.dir[1]];
+    }
+    // header
+    const st = document.getElementById('status');
+    if (state.won){ st.textContent = '🎉 完成!'; st.className = 'won'; }
+    else { st.textContent = 'Playing'; st.className = ''; }
+    document.getElementById('counters').innerHTML =
+      '连通 <b>'+state.connected+'</b>/5 · 覆盖 <b>'+state.covered+'</b>/36 · 无效操作 <b>'+state.invalid+'</b>';
+
+    window.__GAME_STATE__ = buildPublicState();
+  }
+
+  function dirName(r,c,tr,tc){
+    if (tr === r-1) return 'up';
+    if (tr === r+1) return 'down';
+    if (tc === c-1) return 'left';
+    if (tc === c+1) return 'right';
+    return '';
+  }
+
+  function resetAll(){
+    state.paths = { P:[], Y:[], G:[], B:[], R:[] };
+    state.activeColor = null;
+    state.invalid = 0;
+    recompute();
+    render();
+  }
+
+  document.getElementById('resetBtn').addEventListener('click', resetAll);
+
+  // init
+  recompute();
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Change 4</title>
+<style>
+  :root{
+    --cell:40px;
+    --blue:#1a6fd0;
+    --yellow:#fff5d7;
+    --wall:#111111;
+    --tick:#333333;
+  }
+  html,body{margin:0;padding:0;}
+  body{
+    background:#f5f5f5;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+    display:flex;justify-content:center;align-items:flex-start;
+    min-height:100vh;
+  }
+  .card{
+    background:#ffffff;
+    margin-top:52px;
+    padding:18px 30px 22px;
+    box-sizing:border-box;
+    text-align:center;
+  }
+  .title{
+    font-size:30px;
+    font-weight:700;
+    color:#222;
+    margin:0 0 14px;
+    letter-spacing:1px;
+  }
+  /* board */
+  .board{
+    position:relative;
+    width:calc(var(--cell)*9);
+    height:calc(var(--cell)*9);
+    margin:0 auto;
+  }
+  .cell{
+    position:absolute;
+    width:var(--cell);
+    height:var(--cell);
+    box-sizing:border-box;
+    background:#fff;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .cell.yellow{background:var(--yellow);}
+  .cell .num{color:var(--blue);font-size:22px;font-weight:700;line-height:1;}
+  /* corner ticks */
+  .tick{position:absolute;background:var(--tick);}
+  .tick.h{width:8px;height:2px;}
+  .tick.v{width:2px;height:8px;}
+  /* edges (click targets) */
+  .edge{position:absolute;z-index:5;cursor:pointer;}
+  .edge.v{width:10px;height:var(--cell);transform:translateX(-5px);}
+  .edge.h{height:10px;width:var(--cell);transform:translateY(-5px);}
+  /* rendered walls */
+  .wall{position:absolute;z-index:4;pointer-events:none;}
+  .wall.v{width:4px;transform:translateX(-2px);height:var(--cell);}
+  .wall.h{height:4px;transform:translateY(-2px);width:var(--cell);}
+  .wall.given{background:var(--blue);}
+  .wall.player{background:var(--wall);}
+  /* pin icon (location marker) */
+  .pin{position:relative;width:16px;height:24px;}
+  .pin .stem{position:absolute;left:7px;top:0;width:2px;height:8px;background:var(--blue);}
+  .pin .head{position:absolute;left:1px;top:6px;width:14px;height:14px;background:var(--blue);
+    border-radius:50% 50% 50% 50%/55% 55% 45% 45%;transform:rotate(45deg);}
+  .pin .hole{position:absolute;left:6px;top:11px;width:4px;height:4px;background:#fff;border-radius:50%;z-index:2;}
+  /* footer */
+  .footer{margin-top:16px;font-size:12px;color:#333;line-height:1.4;}
+  .status{font-weight:700;font-size:15px;color:#222;margin-bottom:6px;}
+  .stats{display:flex;gap:24px;justify-content:center;align-items:center;margin-bottom:6px;font-size:14px;}
+  .stats .item{display:flex;align-items:center;gap:6px;color:#333;}
+  .stats .ic{display:inline-block;width:14px;height:14px;border:2px solid #333;box-sizing:border-box;}
+  .stats .ic.round{border-radius:50%;}
+  .hint{font-size:12px;color:#666;}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="title">Change 4</div>
+    <div class="board" id="board"></div>
+    <div class="footer">
+      <div class="status" id="status">Playing</div>
+      <div class="stats">
+        <span class="item"><span class="ic"></span><span>Walls</span></span>
+        <span class="item"><span class="ic round"></span><span>Target: <span id="counter">3</span></span></span>
+      </div>
+      <div class="hint">Click an edge between two cells to toggle a wall.</div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  var ROWS=9, COLS=9, CELL=40;
+  // Clues: number 0-4, '.' empty, '@' pin icon
+  var CLUES=[
+    ['2','3','.','0','.','1','0','.','0'],
+    ['3','1','4','0','.','3','.','.','1'],
+    ['.','2','2','0','.','.','3','2','.'],
+    ['@','.','2','2','2','1','1','1','2'],
+    ['1','.','0','1','.','.','1','3','.'],
+    ['.','@','0','1','0','.','0','.','.'],
+    ['.','4','2','.','@','.','2','3','.'],
+    ['1','.','3','2','2','2','1','.','.'],
+    ['0','0','.','4','3','.','.','0','.']
+  ];
+  // Yellow cells: [row, [cols]]
+  var YELLOW={1:[6,7,8],4:[0,1,2,3,4,5,6,7,8],7:[2,3,4,5,6,7,8]};
+  // Given blue walls
+  // vertical: {row, colEdge}  (colEdge 0..9)
+  var GIVEN_V=[{r:1,e:6},{r:4,e:0},{r:7,e:2}];
+  // horizontal: {rowEdge, col} (rowEdge 0..9)
+  var GIVEN_H=[{e:2,c:8},{e:6,c:7}];
+
+  // player walls sets (keys)
+  var playerV={}; // key "r_e"
+  var playerH={}; // key "e_c"
+
+  function isGivenV(r,e){return GIVEN_V.some(function(w){return w.r===r&&w.e===e;});}
+  function isGivenH(e,c){return GIVEN_H.some(function(w){return w.e===e&&w.c===c;});}
+
+  var board=document.getElementById('board');
+
+  function px(n){return (n*CELL)+'px';}
+
+  function isYellow(r,c){return YELLOW[r]&&YELLOW[r].indexOf(c)>=0;}
+
+  function buildCells(){
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var d=document.createElement('div');
+        d.className='cell'+(isYellow(r,c)?' yellow':'');
+        d.style.left=px(c); d.style.top=px(r);
+        d.setAttribute('data-row',r); d.setAttribute('data-col',c);
+        var v=CLUES[r][c];
+        if(v==='@'){
+          var pin=document.createElement('div'); pin.className='pin';
+          pin.innerHTML='<div class="head"></div><div class="hole"></div><div class="stem"></div>';
+          d.appendChild(pin);
+          d.setAttribute('data-clue','pin');
+        }else if(v!=='.'){
+          var n=document.createElement('span'); n.className='num'; n.textContent=v;
+          d.appendChild(n);
+          d.setAttribute('data-clue',v);
+        }else{
+          d.setAttribute('data-clue','');
+        }
+        board.appendChild(d);
+      }
+    }
+  }
+
+  function buildTicks(){
+    // corner ticks at each grid intersection
+    for(var r=0;r<=ROWS;r++){
+      for(var c=0;c<=COLS;c++){
+        var x=c*CELL, y=r*CELL;
+        // horizontal tick pieces (two directions) & vertical
+        var th=document.createElement('div'); th.className='tick h';
+        th.style.left=(x-4)+'px'; th.style.top=(y-1)+'px'; board.appendChild(th);
+        var tv=document.createElement('div'); tv.className='tick v';
+        tv.style.left=(x-1)+'px'; tv.style.top=(y-4)+'px'; board.appendChild(tv);
+      }
+    }
+  }
+
+  function buildWallsAndEdges(){
+    // Vertical internal edges: colEdge 1..8, rows 0..8
+    for(var r=0;r<ROWS;r++){
+      for(var e=1;e<COLS;e++){
+        (function(r,e){
+          var edge=document.createElement('div'); edge.className='edge v';
+          edge.style.left=px(e); edge.style.top=px(r);
+          edge.setAttribute('data-type','v'); edge.setAttribute('data-r',r); edge.setAttribute('data-e',e);
+          edge.addEventListener('click',function(){toggleV(r,e);});
+          board.appendChild(edge);
+        })(r,e);
+      }
+    }
+    // Horizontal internal edges: rowEdge 1..8, cols 0..8
+    for(var e=1;e<ROWS;e++){
+      for(var c=0;c<COLS;c++){
+        (function(e,c){
+          var edge=document.createElement('div'); edge.className='edge h';
+          edge.style.left=px(c); edge.style.top=px(e);
+          edge.setAttribute('data-type','h'); edge.setAttribute('data-e',e); edge.setAttribute('data-c',c);
+          edge.addEventListener('click',function(){toggleH(e,c);});
+          board.appendChild(edge);
+        })(e,c);
+      }
+    }
+    renderGiven();
+  }
+
+  function renderGiven(){
+    GIVEN_V.forEach(function(w){ addWallEl('v',w.r,w.e,'given'); });
+    GIVEN_H.forEach(function(w){ addWallEl('h',w.e,w.c,'given'); });
+  }
+
+  function addWallEl(type,a,b,kind){
+    var w=document.createElement('div');
+    w.className='wall '+type+' '+kind;
+    if(type==='v'){ w.style.left=px(b); w.style.top=px(a); }
+    else { w.style.left=px(b); w.style.top=px(a); }
+    w.setAttribute('data-wall',type+'_'+a+'_'+b+'_'+kind);
+    board.appendChild(w);
+    return w;
+  }
+
+  function toggleV(r,e){
+    if(isGivenV(r,e)) return; // cannot toggle given walls
+    var key=r+'_'+e;
+    if(playerV[key]){ delete playerV[key]; removeWall('v',r,e); }
+    else { playerV[key]=true; addWallEl('v',r,e,'player'); }
+    updateState();
+  }
+  function toggleH(e,c){
+    if(isGivenH(e,c)) return;
+    var key=e+'_'+c;
+    if(playerH[key]){ delete playerH[key]; removeWall('h',e,c); }
+    else { playerH[key]=true; addWallEl('h',e,c,'player'); }
+    updateState();
+  }
+  function removeWall(type,a,b){
+    var sel='[data-wall="'+type+'_'+a+'_'+b+'_player"]';
+    var el=board.querySelector(sel);
+    if(el) el.parentNode.removeChild(el);
+  }
+
+  function updateState(){
+    var pv=Object.keys(playerV).map(function(k){var p=k.split('_');return {row:+p[0],colEdge:+p[1]};});
+    var ph=Object.keys(playerH).map(function(k){var p=k.split('_');return {rowEdge:+p[0],col:+p[1]};});
+    var clues=[];
+    for(var r=0;r<ROWS;r++){for(var c=0;c<COLS;c++){
+      var v=CLUES[r][c];
+      if(v==='.') continue;
+      clues.push({row:r,col:c,value:(v==='@'?'pin':parseInt(v,10))});
+    }}
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      title:'Change 4',
+      status:document.getElementById('status').textContent,
+      counter:parseInt(document.getElementById('counter').textContent,10),
+      clues:clues,
+      yellowCells:(function(){var a=[];for(var rr in YELLOW){YELLOW[rr].forEach(function(cc){a.push({row:+rr,col:cc});});}return a;})(),
+      givenWalls:{
+        vertical:GIVEN_V.map(function(w){return {row:w.r,colEdge:w.e};}),
+        horizontal:GIVEN_H.map(function(w){return {rowEdge:w.e,col:w.c};})
+      },
+      playerWalls:{ vertical:pv, horizontal:ph },
+      wallCount: pv.length+ph.length,
+      won:false
+    };
+  }
+
+  buildCells();
+  buildWallsAndEdges();
+  buildTicks();
+  updateState();
+})();
+</script>
+</body>
+</html>

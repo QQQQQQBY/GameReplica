@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game 08 - Pipe Puzzle Replica</title>
+<style>
+  :root {
+    --bg: #0e1420;
+    --bg2: #0a0f18;
+    --panel: #111a29;
+    --panel-line: #23344e;
+    --pipe: #38bdf8;
+    --pipe-dim: #2599ce;
+    --text: #96b1df;
+    --text-dim: #5f728e;
+    --orange: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  body {
+    font-family: "Courier New", Courier, monospace;
+    color: var(--text);
+    user-select: none;
+  }
+  #game-root {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+    margin: 0 auto;
+    background:
+      radial-gradient(circle at 50% 47%, rgba(28, 42, 63, 0.08), transparent 330px),
+      linear-gradient(90deg, var(--bg2) 0 50%, var(--bg) 50% 100%);
+  }
+  .top-title {
+    position: absolute;
+    left: 0;
+    top: 29px;
+    width: 100%;
+    text-align: center;
+    font-size: 15px;
+    line-height: 16px;
+    font-weight: 800;
+    letter-spacing: 1.5px;
+    color: var(--text);
+    text-shadow: 0 0 1px rgba(56, 189, 248, .6);
+  }
+  .sub-title {
+    position: absolute;
+    left: 0;
+    top: 76px;
+    width: 100%;
+    text-align: center;
+    font-size: 14px;
+    line-height: 17px;
+    font-weight: 800;
+    letter-spacing: .4px;
+    color: var(--text);
+    text-shadow: 0 0 1px rgba(56, 189, 248, .55);
+  }
+  .sub-title .faint { color: #8aa6d2; }
+  #board {
+    position: absolute;
+    left: 390px;
+    top: 118px;
+    width: 500px;
+    height: 500px;
+    display: grid;
+    grid-template-columns: repeat(5, 100px);
+    grid-template-rows: repeat(5, 100px);
+  }
+  .tile {
+    position: relative;
+    width: 100px;
+    height: 100px;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .tile:not(.locked):hover,
+  .tile.hovered:not(.locked) {
+    background: rgba(17, 26, 41, .92);
+    box-shadow: inset 0 0 0 1px var(--panel-line);
+  }
+  .tile.locked {
+    cursor: default;
+    box-shadow: inset 0 0 0 2px var(--orange);
+  }
+  .pipe-shape {
+    position: absolute;
+    inset: 0;
+    transform-origin: 50% 50%;
+    transition: transform 260ms cubic-bezier(.2, .75, .25, 1);
+  }
+  .segment,
+  .hub {
+    position: absolute;
+    background: var(--pipe);
+    border-radius: 4px;
+    box-shadow: 0 0 0 1px rgba(85, 197, 248, .1);
+  }
+  .hub {
+    left: 40px;
+    top: 40px;
+    width: 20px;
+    height: 20px;
+  }
+  .segment.n, .segment.s {
+    left: 41px;
+    width: 18px;
+    height: 50px;
+  }
+  .segment.n { top: 0; }
+  .segment.s { top: 50px; }
+  .segment.w, .segment.e {
+    top: 41px;
+    width: 50px;
+    height: 18px;
+  }
+  .segment.w { left: 0; }
+  .segment.e { left: 50px; }
+  .tile.locked .segment,
+  .tile.locked .hub {
+    box-shadow: 0 0 0 1px rgba(245, 158, 11, .08);
+  }
+  .sr-state {
+    position: absolute;
+    left: -9999px;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+</style>
+</head>
+<body>
+<div id="game-root" aria-label="Pipe rotation puzzle replica">
+  <div class="top-title">GAME&nbsp;08</div>
+  <div class="sub-title"><span id="move-counter">0</span><span class="faint">/24&nbsp;&middot;&nbsp;</span>PIPE&nbsp;PUZZLE</div>
+  <div id="board" aria-label="5 by 5 pipe board"></div>
+  <div id="state-text" class="sr-state"></div>
+</div>
+<script>
+(function () {
+  const ROWS = 5;
+  const COLS = 5;
+  const ORDER = ['N', 'E', 'S', 'W'];
+  const NEXT = { N: 'E', E: 'S', S: 'W', W: 'N' };
+  const INITIAL = [
+    ['NW', 'NSW', 'E',  'N',   'NE'],
+    ['E',  'E',   'NE', 'NW',  'WE'],
+    ['E',  'W',   'E',  'SW',  'SW'],
+    ['N',  'NS',  'WE', 'NSE', 'SW'],
+    ['S',  'NS',  'WE', 'NW',  'N']
+  ];
+  const LOCKED = new Set(['2,0', '3,2', '4,4']);
+  const board = document.getElementById('board');
+  const moveCounter = document.getElementById('move-counter');
+  const stateText = document.getElementById('state-text');
+  const tiles = [];
+  let moves = 0;
+
+  function sortedDirs(dirs) {
+    return ORDER.filter(d => dirs.includes(d)).join('');
+  }
+
+  function rotateDirs(base, turns) {
+    let dirs = base.split('');
+    for (let i = 0; i < turns; i++) dirs = dirs.map(d => NEXT[d]);
+    return sortedDirs(dirs.join(''));
+  }
+
+  function connectedTerminalCount() {
+    const byKey = new Map(tiles.map(t => [`${t.row},${t.col}`, t]));
+    const delta = { N: [-1, 0, 'S'], E: [0, 1, 'W'], S: [1, 0, 'N'], W: [0, -1, 'E'] };
+    let count = 0;
+    for (const t of tiles) {
+      if (!t.locked) continue;
+      const dirs = rotateDirs(t.baseDirs, t.rotation);
+      let ok = true;
+      for (const d of dirs) {
+        const [dr, dc, opposite] = delta[d];
+        const n = byKey.get(`${t.row + dr},${t.col + dc}`);
+        if (!n || !rotateDirs(n.baseDirs, n.rotation).includes(opposite)) ok = false;
+      }
+      if (ok) count++;
+    }
+    return count;
+  }
+
+  function isInferredComplete() {
+    return connectedTerminalCount() === 3;
+  }
+
+  function syncState() {
+    const stateTiles = tiles.map(t => {
+      const dirs = rotateDirs(t.baseDirs, t.rotation);
+      t.element.dataset.row = String(t.row);
+      t.element.dataset.col = String(t.col);
+      t.element.dataset.baseDirs = t.baseDirs;
+      t.element.dataset.dirs = dirs;
+      t.element.dataset.rotation = String(t.rotation);
+      t.element.dataset.locked = String(t.locked);
+      t.element.dataset.connectedTerminal = String(t.locked && dirs.length > 0);
+      return {
+        row: t.row,
+        col: t.col,
+        baseDirs: t.baseDirs,
+        dirs,
+        rotation: t.rotation,
+        locked: t.locked
+      };
+    });
+    const terminalCount = connectedTerminalCount();
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      moves,
+      maxShownMoves: 24,
+      won: false,
+      inferredAllTerminalsConnected: isInferredComplete(),
+      connectedTerminals: terminalCount,
+      lockedTiles: tiles.filter(t => t.locked).map(t => ({ row: t.row, col: t.col })),
+      tiles: stateTiles
+    };
+    moveCounter.textContent = String(moves);
+    stateText.textContent = JSON.stringify(window.__GAME_STATE__);
+  }
+
+  function makeSegment(cls) {
+    const seg = document.createElement('span');
+    seg.className = `segment ${cls.toLowerCase()}`;
+    seg.dataset.direction = cls;
+    return seg;
+  }
+
+  function makeTile(row, col, baseDirs) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tile';
+    btn.setAttribute('aria-label', `pipe ${row},${col}`);
+    btn.style.gridColumn = String(col + 1);
+    btn.style.gridRow = String(row + 1);
+
+    const locked = LOCKED.has(`${row},${col}`);
+    if (locked) btn.classList.add('locked');
+
+    const pipe = document.createElement('span');
+    pipe.className = 'pipe-shape';
+    pipe.dataset.part = 'pipe-shape';
+    const hub = document.createElement('span');
+    hub.className = 'hub';
+    hub.dataset.part = 'hub';
+    pipe.appendChild(hub);
+    for (const d of sortedDirs(baseDirs)) pipe.appendChild(makeSegment(d));
+    btn.appendChild(pipe);
+
+    const tile = { row, col, baseDirs: sortedDirs(baseDirs), rotation: 0, locked, element: btn, pipe };
+    btn.addEventListener('click', function () {
+      if (tile.locked) {
+        syncState();
+        return;
+      }
+      tile.rotation = (tile.rotation + 1) % 4;
+      tile.pipe.style.transform = `rotate(${tile.rotation * 90}deg)`;
+      moves += 1;
+      syncState();
+    });
+    btn.addEventListener('mouseenter', function () { btn.classList.add('hovered'); syncState(); });
+    btn.addEventListener('mouseleave', function () { btn.classList.remove('hovered'); syncState(); });
+    tiles.push(tile);
+    board.appendChild(btn);
+  }
+
+  function resetBoard() {
+    board.innerHTML = '';
+    tiles.length = 0;
+    moves = 0;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) makeTile(r, c, INITIAL[r][c]);
+    }
+    syncState();
+  }
+
+  window.__resetReplicaGame = resetBoard;
+  resetBoard();
+})();
+</script>
+</body>
+</html>

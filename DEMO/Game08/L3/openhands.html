@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_3</title>
+<style>
+  :root{
+    --page-bg:#0e1420;
+    --panel-bg:#16202f;
+    --pipe:#38bdf8;
+    --pipe-win:#34d399;
+    --cp-purple:#a68af8;
+    --cp-green:#2fd37f;
+    --btn-bg:#1e2c40;
+    --status:#8fa3bd;
+    --hover:#1e2c41;
+  }
+  html,body{margin:0;padding:0;background:var(--page-bg);font-family:-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;}
+  #app{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding-top:12px;box-sizing:border-box;}
+  #badge{background:#1b2740;color:#5fa8e0;font-size:12px;font-weight:600;padding:3px 12px;border-radius:6px;letter-spacing:.5px;}
+  #panel{margin-top:14px;background:var(--panel-bg);border-radius:14px;padding:22px;box-shadow:0 0 0 1px #223049 inset;}
+  #statusbar{display:flex;align-items:center;gap:16px;justify-content:flex-start;height:44px;margin-bottom:6px;padding-left:108px;box-sizing:border-box;}
+  #resetBtn{background:var(--btn-bg);color:#e6ecf5;border:none;border-radius:10px;padding:9px 20px;font-size:16px;cursor:pointer;font-weight:500;}
+  #resetBtn:hover{background:#26364e;}
+  #statusText{color:var(--status);font-size:17px;white-space:nowrap;}
+  #statusText.win{color:var(--pipe-win);font-weight:600;}
+  #board{position:relative;display:grid;grid-template-columns:repeat(6,83px);grid-template-rows:repeat(6,83px);}
+  .cell{position:relative;width:83px;height:83px;cursor:pointer;}
+  .cell .hl{position:absolute;inset:6px;border-radius:12px;background:transparent;}
+  .cell:hover .hl{background:var(--hover);}
+  .cell .svgwrap svg{position:absolute;inset:0;width:83px;height:83px;display:block;}
+  .cell .marker{position:absolute;top:6px;right:8px;width:12px;height:12px;pointer-events:none;overflow:visible;}
+  .cell .marker svg{display:block;width:12px;height:12px;}
+  /* checkpoint frame */
+  .cell.cp .frame{position:absolute;inset:5px;border:2px solid var(--cp-purple);border-radius:12px;pointer-events:none;}
+  .cell.cp.done .frame{border-color:var(--cp-green);}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="badge">Game8_3</div>
+  <div id="panel">
+    <div id="statusbar">
+      <button id="resetBtn">重置</button>
+      <span id="statusText"></span>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  const N=6;
+  const CHECKPOINTS=[[2,0],[3,3],[5,5]]; // [col,row]
+  // initial arm directions per cell, indexed [row][col]
+  const INIT=[
+    ["D","D","R","U","ULR","UR"],
+    ["L","L","DL","ULR","UDLR","ULR"],
+    ["U","D","D","D","UD","R"],
+    ["UDL","DLR","UDL","U","L","U"],
+    ["DR","UDR","DLR","DR","UDR","ULR"],
+    ["L","LR","DR","UL","UL","L"]
+  ];
+  const CW={U:"R",R:"D",D:"L",L:"U"};
+  function normalize(s){return ["U","D","L","R"].filter(d=>s.includes(d)).join("");}
+  function rotCW(s){return normalize(s.split("").map(d=>CW[d]).join(""));}
+
+  // state
+  let dirs;            // dirs[r][c] = current arm string
+  let cpDone;          // set of "c,r" checkpoints clicked at least once
+  const board=document.getElementById("board");
+  const statusText=document.getElementById("statusText");
+  const cellEls=[];    // cellEls[r][c]
+
+  function isCheckpoint(c,r){return CHECKPOINTS.some(p=>p[0]===c&&p[1]===r);}
+
+  function connectedCount(){
+    let cnt=0;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const s=dirs[r][c];
+      if(c<N-1 && s.includes("R") && dirs[r][c+1].includes("L")) cnt+=2;
+      if(r<N-1 && s.includes("D") && dirs[r+1][c].includes("U")) cnt+=2;
+    }
+    return cnt;
+  }
+  function totalArms(){
+    let t=0;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++) t+=dirs[r][c].length;
+    return t;
+  }
+
+  // build svg pipe for a set of directions, colored by win state
+  function pipeSVG(s,win){
+    const col=win?"var(--pipe-win)":"var(--pipe)";
+    const cx=41.5,cy=41.5,w=11,r=w/2, dot=10.5;
+    const parts=[];
+    // arms as rounded rects from center to edge
+    const arm={
+      U:`<rect x="${cx-r}" y="0" width="${w}" height="${cy}" rx="${r}" fill="${col}"/>`,
+      D:`<rect x="${cx-r}" y="${cy}" width="${w}" height="${83-cy}" rx="${r}" fill="${col}"/>`,
+      L:`<rect x="0" y="${cy-r}" width="${cx}" height="${w}" rx="${r}" fill="${col}"/>`,
+      R:`<rect x="${cx}" y="${cy-r}" width="${83-cx}" height="${w}" rx="${r}" fill="${col}"/>`
+    };
+    for(const d of s) parts.push(arm[d]);
+    // center dot
+    parts.push(`<circle cx="${cx}" cy="${cy}" r="${dot}" fill="${col}"/>`);
+    return `<svg viewBox="0 0 83 83">${parts.join("")}</svg>`;
+  }
+
+  function markerSVG(kind){ // kind: 'diamond' or 'check'
+    if(kind==="diamond")
+      return `<svg viewBox="0 0 12 12"><path d="M6 1 L11 6 L6 11 L1 6 Z" fill="none" stroke="var(--cp-purple)" stroke-width="1.3"/></svg>`;
+    return `<svg viewBox="0 0 12 12"><path d="M2 6.5 L5 9.5 L10.5 3" fill="none" stroke="var(--cp-green)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+
+  function buildBoard(){
+    board.innerHTML="";
+    for(let r=0;r<N;r++){
+      cellEls[r]=[];
+      for(let c=0;c<N;c++){
+        const el=document.createElement("div");
+        el.className="cell";
+        el.dataset.col=c; el.dataset.row=r;
+        el.innerHTML=`<div class="hl"></div><div class="svgwrap"></div>`;
+        if(isCheckpoint(c,r)){
+          el.classList.add("cp");
+          const f=document.createElement("div"); f.className="frame"; el.appendChild(f);
+          const m=document.createElement("div"); m.className="marker"; el.appendChild(m);
+        }
+        el.addEventListener("click",()=>onCellClick(c,r));
+        board.appendChild(el);
+        cellEls[r][c]=el;
+      }
+    }
+  }
+
+  function render(){
+    const conn=connectedCount(), tot=totalArms();
+    const won=(conn===tot);
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const el=cellEls[r][c];
+      el.querySelector(".svgwrap").innerHTML=pipeSVG(dirs[r][c],won);
+      el.dataset.dirs=dirs[r][c];
+      if(isCheckpoint(c,r)){
+        const done=cpDone.has(c+","+r);
+        el.classList.toggle("done",done);
+        el.querySelector(".marker").innerHTML=markerSVG(done?"check":"diamond");
+      }
+    }
+    const cpCount=cpDone.size;
+    if(won){
+      statusText.className="win";
+      statusText.textContent="🎉 完成!";
+    }else{
+      statusText.className="";
+      statusText.textContent=`${conn}/${tot} · 检查点 ${cpCount}/${CHECKPOINTS.length} · Playing`;
+    }
+    updateGameState(conn,tot,won);
+  }
+
+  function onCellClick(c,r){
+    dirs[r][c]=rotCW(dirs[r][c]);
+    if(isCheckpoint(c,r)) cpDone.add(c+","+r);
+    render();
+  }
+
+  function reset(){
+    dirs=INIT.map(row=>row.map(s=>normalize(s)));
+    cpDone=new Set();
+    render();
+  }
+
+  function updateGameState(conn,tot,won){
+    const pieces=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      pieces.push({row:r,col:c,dirs:dirs[r][c],arms:dirs[r][c].length,
+                   checkpoint:isCheckpoint(c,r),
+                   checkpointDone:isCheckpoint(c,r)&&cpDone.has(c+","+r)});
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      pieces:pieces,
+      checkpoints:CHECKPOINTS.map(p=>({col:p[0],row:p[1],done:cpDone.has(p[0]+","+p[1])})),
+      connected:conn, totalArms:tot,
+      checkpointsDone:cpDone.size, checkpointsTotal:CHECKPOINTS.length,
+      won:won, status: won?"完成":"Playing"
+    };
+  }
+
+  document.getElementById("resetBtn").addEventListener("click",reset);
+  buildBoard();
+  reset();
+})();
+</script>
+</body>
+</html>

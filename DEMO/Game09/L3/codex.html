@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Game9_3</title>
+<style>
+  :root{
+    --page:#0d1117; --panel:#161b26; --panel-border:#232a38;
+    --board:#0a0e17; --pipe:#64748b; --lit:#22d3ee; --src:#3b82f6;
+    --btn:#1d2536; --btn-border:#2b3448; --muted:#8ea2be;
+    --hover:#141a28;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;margin:0;}
+  body{
+    background:var(--page);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+    padding-top:24px;color:#cbd5e1;
+  }
+  .title{
+    background:#1e2a3d;color:#6ba3e0;font-weight:700;font-size:14px;
+    padding:4px 12px;border-radius:8px;letter-spacing:.5px;margin-bottom:8px;
+  }
+  .panel{
+    background:var(--panel);border:1px solid var(--panel-border);border-radius:14px;
+    padding:20px;width:548px;box-shadow:0 20px 60px rgba(0,0,0,.45);
+  }
+  .head{display:flex;align-items:center;gap:16px;justify-content:center;margin-bottom:14px;}
+  #reset{
+    background:var(--btn);border:1px solid var(--btn-border);color:#cbd5e1;
+    font-size:15px;padding:8px 18px;border-radius:8px;cursor:pointer;
+  }
+  #reset:hover{background:#243049;}
+  #status{font-size:15px;color:var(--muted);white-space:nowrap;}
+  #status.playing{color:var(--muted);}
+  #status.win{color:#4ade80;font-weight:600;}
+  #status.fail{color:#f05252;font-weight:600;}
+  #board{
+    position:relative;background:var(--board);border-radius:10px;
+    display:grid;grid-template-columns:repeat(7,1fr);grid-template-rows:repeat(7,1fr);
+    width:508px;height:508px;margin:0 auto;
+  }
+  .cell{position:relative;cursor:pointer;}
+  #board.locked .cell{cursor:default;}
+  .cell .hl{
+    position:absolute;inset:6px;border-radius:10px;background:transparent;
+    transition:background .05s;pointer-events:none;
+  }
+  .cell:hover .hl{background:var(--hover);}
+  #board.locked .cell:hover .hl{background:transparent;}
+  .cell svg{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;}
+  .cell.src .core{fill:var(--src);}
+  #board.faded{opacity:.55;filter:saturate(.6);}
+</style>
+</head>
+<body>
+  <div class="title">Game9_3</div>
+  <div class="panel">
+    <div class="head">
+      <button id="reset">重置</button>
+      <div id="status" class="playing"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  const N=7;
+  // Direction bits: U=1,R=2,D=4,L=8
+  const U=1,R=2,D=4,L=8;
+  const DIRS=[
+    {b:U,dr:-1,dc:0,opp:D},
+    {b:R,dr:0,dc:1,opp:L},
+    {b:D,dr:1,dc:0,opp:U},
+    {b:L,dr:0,dc:-1,opp:R},
+  ];
+  function parse(s){let m=0;for(const ch of s){if(ch==='U')m|=U;if(ch==='R')m|=R;if(ch==='D')m|=D;if(ch==='L')m|=L;}return m;}
+  // Initial fixed level (0-based rows/cols). Source at (3,3).
+  const INIT=[
+    ["RD","U","UR","RL","UR","D","UL"],
+    ["URD","RD","UR","DL","DL","UD","URL"],
+    ["D","RD","DL","UD","UL","L","UD"],
+    ["UL","UD","UR","L","URD","UD","UR"],
+    ["RL","RD","RDL","D","UL","UL","L"],
+    ["RL","UD","RL","UL","DL","RL","RL"],
+    ["UL","UL","DL","DL","UL","URL","UR"],
+  ].map(row=>row.map(parse));
+  const SRC={r:3,c:3};
+  const START_MOVES=90;
+
+  // Rotate mask 90deg clockwise: U->R,R->D,D->L,L->U
+  function rotCW(m){
+    let r=0;
+    if(m&U)r|=R; if(m&R)r|=D; if(m&D)r|=L; if(m&L)r|=U;
+    return r;
+  }
+
+  let masks, moves, status; // status: 'playing'|'win'|'fail'
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+
+  function connected(){
+    // BFS from source over mutually-connected edges
+    const lit=Array.from({length:N},()=>Array(N).fill(false));
+    const stack=[[SRC.r,SRC.c]]; lit[SRC.r][SRC.c]=true;
+    while(stack.length){
+      const [r,c]=stack.pop(); const m=masks[r][c];
+      for(const d of DIRS){
+        if(!(m&d.b)) continue;
+        const nr=r+d.dr, nc=c+d.dc;
+        if(nr<0||nr>=N||nc<0||nc>=N) continue;
+        if(lit[nr][nc]) continue;
+        if(masks[nr][nc]&d.opp){ lit[nr][nc]=true; stack.push([nr,nc]); }
+      }
+    }
+    return lit;
+  }
+
+  function pipeSVG(mask,isSrc){
+    // cell viewBox 100x100, center 50,50; stubs radiate from center, big node dot at center
+    const lw=15;
+    const bit={U:U,R:R,D:D,L:L};
+    const reach={U:[50,4],R:[96,50],D:[50,96],L:[4,50]};
+    let parts='';
+    for(const k of ["U","R","D","L"]){
+      if(mask&bit[k]){
+        const [x,y]=reach[k];
+        parts+=`<line x1="50" y1="50" x2="${x}" y2="${y}" stroke="var(--wire)" stroke-width="${lw}" stroke-linecap="round"/>`;
+      }
+    }
+    // every non-source piece has a filled node circle at the center
+    const dot = isSrc ? '' : `<circle cx="50" cy="50" r="11" fill="var(--wire)"/>`;
+    const srcRect = isSrc ? `<rect x="34" y="34" width="32" height="32" rx="6" fill="var(--src)"/>` : '';
+    return `<svg viewBox="0 0 100 100" preserveAspectRatio="none">
+      ${parts}${dot}${srcRect}
+    </svg>`;
+  }
+
+  function maskToStr(m){let s='';if(m&U)s+='U';if(m&R)s+='R';if(m&D)s+='D';if(m&L)s+='L';return s||'o';}
+
+  function build(){
+    boardEl.innerHTML='';
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=document.createElement('div');
+      cell.className='cell'+((r===SRC.r&&c===SRC.c)?' src':'');
+      cell.dataset.row=r; cell.dataset.col=c;
+      const hl=document.createElement('div'); hl.className='hl'; cell.appendChild(hl);
+      const svgWrap=document.createElement('div'); svgWrap.className='svgwrap';
+      cell.appendChild(svgWrap);
+      cell.addEventListener('click',()=>onCell(r,c));
+      boardEl.appendChild(cell);
+    }
+  }
+
+  function cellAt(r,c){ return boardEl.children[r*N+c]; }
+
+  function render(){
+    const lit=connected();
+    let litCount=0;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=cellAt(r,c);
+      const isSrc=(r===SRC.r&&c===SRC.c);
+      const isLit=lit[r][c];
+      if(isLit)litCount++;
+      const wire=isLit?'var(--lit)':'var(--pipe)';
+      cell.style.setProperty('--wire',wire);
+      cell.dataset.dirs=maskToStr(masks[r][c]);
+      cell.dataset.lit=isLit?'1':'0';
+      cell.querySelector('.svgwrap').innerHTML=pipeSVG(masks[r][c],isSrc);
+    }
+    // status
+    boardEl.classList.toggle('locked', status==='fail');
+    boardEl.classList.toggle('faded', status==='fail');
+    if(status==='win'){
+      statusEl.className='win'; statusEl.textContent='🎉 完成!';
+    } else if(status==='fail'){
+      statusEl.className='fail'; statusEl.textContent='✗ 失败! 剩余步数不足';
+    } else {
+      statusEl.className='playing'; statusEl.textContent=litCount+'/49 · 剩余: '+moves+' · Playing';
+    }
+    updateState(lit,litCount);
+  }
+
+  function updateState(lit,litCount){
+    const cells=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      cells.push({row:r,col:c,dirs:maskToStr(masks[r][c]),lit:!!lit[r][c],source:(r===SRC.r&&c===SRC.c)});
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      source:{row:SRC.r,col:SRC.c},
+      moves_left:moves, connected:litCount, total:N*N,
+      status:status, // playing/win/fail
+      won: status==='win', failed: status==='fail',
+      cells:cells
+    };
+  }
+
+  function evaluateStatus(){
+    const lit=connected();
+    let cnt=0; for(let r=0;r<N;r++)for(let c=0;c<N;c++) if(lit[r][c])cnt++;
+    if(cnt===N*N){ status='win'; }
+    else if(moves<=0){ status='fail'; }
+    else { status='playing'; }
+  }
+
+  function onCell(r,c){
+    if(status==='fail') return; // locked
+    masks[r][c]=rotCW(masks[r][c]);
+    moves-=1;
+    evaluateStatus();
+    render();
+  }
+
+  function reset(){
+    masks=INIT.map(row=>row.slice());
+    moves=START_MOVES;
+    status='playing';
+    evaluateStatus();
+    render();
+  }
+
+  document.getElementById('reset').addEventListener('click',reset);
+  build();
+  reset();
+})();
+</script>
+</body>
+</html>

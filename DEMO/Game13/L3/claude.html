@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game13-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef1f5;
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: #2b3646;
+  }
+  #layout {
+    position: relative;
+    width: 1280px; height: 720px;
+  }
+  #title {
+    position: absolute;
+    left: 215px; top: 208px;
+    font-size: 28px; font-weight: 400; color: #2b3646;
+    margin: 0;
+  }
+  #restart {
+    position: absolute;
+    left: 985px; top: 203px;
+    background: #1f2d3d; color: #fff;
+    border: none; border-radius: 8px;
+    font-size: 15px; padding: 11px 20px;
+    cursor: pointer;
+  }
+  #restart:hover { background: #29394c; }
+
+  #pegs {
+    position: absolute;
+    left: 215px; top: 274px;
+    display: flex;
+    gap: 20px;
+  }
+  .peg-wrap { display: flex; flex-direction: column; align-items: center; }
+  .peg {
+    position: relative;
+    width: 152px; height: 214px;
+    background: #f5f7fa;
+    border: 1px solid #e5e9f0;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  .peg:hover { border-color: #b9c4d2; }
+  .peg.selected {
+    background: #fdf4e6;
+    border: 2px solid #c05a1a;
+  }
+  .peg.locked-board { cursor: default; }
+  .rod {
+    position: absolute;
+    left: 50%; transform: translateX(-50%);
+    top: 26px; width: 6px; height: 168px;
+    background: #9aa7b5; border-radius: 3px;
+  }
+  .base {
+    position: absolute;
+    left: 50%; transform: translateX(-50%);
+    bottom: 18px; width: 118px; height: 7px;
+    background: #9aa7b5; border-radius: 4px;
+  }
+  .disks {
+    position: absolute;
+    left: 0; right: 0; bottom: 25px;
+    display: flex; flex-direction: column-reverse;
+    align-items: center; gap: 4px;
+    z-index: 2;
+  }
+  .disk {
+    height: 24px; border-radius: 5px;
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 700; font-size: 13px;
+    box-shadow: 0 1px 1px rgba(0,0,0,0.15);
+  }
+  .disk .lock { margin-left: 5px; font-size: 12px; }
+  .peg-label {
+    margin-top: 12px;
+    font-size: 14px; color: #6b7684;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .flag { color: #12796e; font-size: 14px; }
+
+  #panel {
+    position: absolute;
+    left: 875px; top: 262px;
+    padding-left: 28px;
+    border-left: 1px solid #d5dbe3;
+    min-width: 200px;
+    height: 170px;
+  }
+  .lbl {
+    font-size: 12px; letter-spacing: 1.5px;
+    color: #7b8794; font-weight: 600;
+    margin-top: 4px;
+  }
+  #status-val { font-size: 26px; font-weight: 700; margin: 6px 0 22px 0; }
+  #moves-val { font-size: 22px; font-weight: 400; margin: 6px 0 0 0; }
+  #msg { color: #d64545; font-size: 13px; margin-top: 14px; height: 16px; }
+</style>
+</head>
+<body>
+<div id="layout">
+  <h1 id="title">Game13-3</h1>
+  <button id="restart">Restart</button>
+  <div id="pegs"></div>
+  <div id="panel">
+    <div class="lbl">STATUS</div>
+    <div id="status-val">Playing</div>
+    <div class="lbl">MOVES</div>
+    <div id="moves-val">0</div>
+    <div id="msg"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var GOAL = 2; // peg index C
+  var DISK_COLORS = { 1:'#2f6ad9', 2:'#12796e', 3:'#b34d0e', 4:'#7c3aed' };
+  var DISK_WIDTH  = { 1:64, 2:86, 3:108, 4:130 };
+  var LOCKED_DISK = 4;
+
+  var state;
+  function initState() {
+    state = {
+      rows: 4,
+      pegs: [ [4,3,2,1], [], [] ], // each peg bottom->top
+      selected: null,
+      moves: 0,
+      status: 'Playing',
+      message: ''
+    };
+  }
+  initState();
+
+  var pegsEl = document.getElementById('pegs');
+  var statusEl = document.getElementById('status-val');
+  var movesEl = document.getElementById('moves-val');
+  var msgEl = document.getElementById('msg');
+
+  function topDisk(p) { return p.length ? p[p.length - 1] : null; }
+
+  // locked disk 4 can move only if it's exposed (top) AND goal peg C is empty
+  function lockedDiskMovable() {
+    for (var i = 0; i < 3; i++) {
+      var t = topDisk(state.pegs[i]);
+      if (t === LOCKED_DISK) {
+        return state.pegs[GOAL].length === 0;
+      }
+    }
+    return false;
+  }
+  // show lock icon: disk4 not on goal peg AND cannot currently move
+  function lockIconVisible() {
+    if (pegContainsBase(GOAL)) return false; // disk4 already on goal peg
+    return !lockedDiskMovable();
+  }
+  function pegContainsBase(i) {
+    return state.pegs[i].length > 0 && state.pegs[i][0] === LOCKED_DISK;
+  }
+
+  function isSolved() {
+    var c = state.pegs[GOAL];
+    return c.length === 4 && c[0] === 4 && c[1] === 3 && c[2] === 2 && c[3] === 1;
+  }
+
+  function render() {
+    pegsEl.innerHTML = '';
+    var labels = ['A', 'B', 'C'];
+    var showLock = lockIconVisible();
+    for (var i = 0; i < 3; i++) {
+      var wrap = document.createElement('div');
+      wrap.className = 'peg-wrap';
+
+      var peg = document.createElement('div');
+      peg.className = 'peg';
+      peg.setAttribute('data-peg', i);
+      if (state.selected === i) peg.classList.add('selected');
+      if (state.status === 'Solved') peg.classList.add('locked-board');
+
+      var rod = document.createElement('div'); rod.className = 'rod';
+      var base = document.createElement('div'); base.className = 'base';
+      var disks = document.createElement('div'); disks.className = 'disks';
+
+      for (var d = 0; d < state.pegs[i].length; d++) {
+        var num = state.pegs[i][d];
+        var disk = document.createElement('div');
+        disk.className = 'disk';
+        disk.setAttribute('data-disk', num);
+        disk.style.background = DISK_COLORS[num];
+        disk.style.width = DISK_WIDTH[num] + 'px';
+        disk.appendChild(document.createTextNode(String(num)));
+        if (num === LOCKED_DISK && showLock) {
+          var lk = document.createElement('span');
+          lk.className = 'lock';
+          lk.textContent = '🔒';
+          disk.appendChild(lk);
+          disk.setAttribute('data-locked', 'true');
+        }
+        disks.appendChild(disk);
+      }
+
+      peg.appendChild(rod);
+      peg.appendChild(base);
+      peg.appendChild(disks);
+
+      var lab = document.createElement('div');
+      lab.className = 'peg-label';
+      lab.appendChild(document.createTextNode(labels[i]));
+      if (i === GOAL) {
+        var fl = document.createElement('span');
+        fl.className = 'flag';
+        fl.textContent = '⚑'; // flag
+        lab.appendChild(fl);
+      }
+
+      wrap.appendChild(peg);
+      wrap.appendChild(lab);
+      pegsEl.appendChild(wrap);
+    }
+
+    statusEl.textContent = state.status;
+    movesEl.textContent = String(state.moves);
+    msgEl.textContent = state.message;
+    updateGlobalState();
+  }
+
+  function canPlace(disk, targetIdx) {
+    // locked disk special rule
+    if (disk === LOCKED_DISK) {
+      if (state.pegs[GOAL].length !== 0) return false; // C must be empty
+    }
+    var t = topDisk(state.pegs[targetIdx]);
+    if (t === null) return true;          // empty peg
+    return t > disk;                      // larger disk below (larger number)
+  }
+
+  function handlePegClick(idx) {
+    if (state.status === 'Solved') return; // board locked
+    state.message = '';
+
+    if (state.selected === null) {
+      // need to pick up from this peg
+      if (state.pegs[idx].length === 0) {
+        state.message = 'Invalid move';
+        render();
+        return;
+      }
+      state.selected = idx;
+      render();
+      return;
+    }
+
+    // a source is selected
+    if (idx === state.selected) {
+      state.selected = null; // deselect
+      render();
+      return;
+    }
+
+    var src = state.selected;
+    var disk = topDisk(state.pegs[src]);
+    if (disk !== null && canPlace(disk, idx)) {
+      state.pegs[src].pop();
+      state.pegs[idx].push(disk);
+      state.moves += 1;
+      state.selected = null;
+      if (isSolved()) state.status = 'Solved';
+      render();
+    } else {
+      state.message = 'Invalid move';
+      state.selected = null;
+      render();
+    }
+  }
+
+  pegsEl.addEventListener('click', function (e) {
+    var el = e.target;
+    while (el && el !== pegsEl && !el.hasAttribute('data-peg')) el = el.parentNode;
+    if (el && el.hasAttribute && el.hasAttribute('data-peg')) {
+      handlePegClick(parseInt(el.getAttribute('data-peg'), 10));
+    }
+  });
+
+  document.getElementById('restart').addEventListener('click', function () {
+    initState();
+    render();
+  });
+
+  function updateGlobalState() {
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: 3,
+      pegLabels: ['A', 'B', 'C'],
+      goalPeg: GOAL,
+      // pegs: bottom->top disk numbers per peg
+      pegs: state.pegs.map(function (p) { return p.slice(); }),
+      // disks with coordinates: pegIndex + height index from bottom (0-based)
+      disks: (function () {
+        var arr = [];
+        for (var i = 0; i < 3; i++) {
+          for (var h = 0; h < state.pegs[i].length; h++) {
+            arr.push({ size: state.pegs[i][h], peg: i, height: h });
+          }
+        }
+        return arr;
+      })(),
+      selected: state.selected,
+      lockedDisk: LOCKED_DISK,
+      lockedDiskMovable: lockedDiskMovable(),
+      lockVisible: lockIconVisible(),
+      moves: state.moves,
+      status: state.status,
+      solved: state.status === 'Solved',
+      message: state.message
+    };
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Solitaire</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+    width: 1280px;
+    height: 720px;
+    background: #000;
+    overflow: hidden;
+}
+#game-container {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+    background: #000;
+}
+/* Title */
+#title-area {
+    position: absolute;
+    top: 209px;
+    left: 0;
+    width: 100%;
+    height: 23px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    color: #e8e8e8;
+    font-size: 15px;
+    font-weight: bold;
+    letter-spacing: 4px;
+    font-family: Arial, sans-serif;
+}
+/* Foundation piles - y=200-230, x positions match original */
+.foundation-slot {
+    position: absolute;
+    top: 200px;
+    width: 39px;
+    height: 24px;
+    border: 1px solid #555;
+    border-radius: 2px;
+    background: #111;
+}
+.foundation-slot .card-face {
+    position: absolute;
+    top: 0; left: 0;
+    width: 39px; height: 24px;
+    background: #fff;
+    border: 1px solid #888;
+    border-radius: 2px;
+}
+/* Tableau area */
+.tableau-column {
+    position: absolute;
+    top: 260px;
+    width: 39px;
+    min-height: 24px;
+}
+.tableau-card {
+    position: absolute;
+    width: 39px;
+    height: 24px;
+    border-radius: 2px;
+    border: 1px solid #888;
+    cursor: pointer;
+    background: #fff;
+}
+.tableau-card.selected {
+    outline: 2px solid #ff0;
+    outline-offset: 1px;
+    z-index: 100;
+}
+/* Stock bottom - y=493-516 */
+.stock-pile {
+    position: absolute;
+    top: 493px;
+    width: 39px;
+    height: 24px;
+    cursor: pointer;
+}
+.stock-card-back {
+    position: absolute;
+    width: 39px;
+    height: 24px;
+    border-radius: 2px;
+    background: linear-gradient(135deg, #e8e8e8, #fcfcfc, #e0e0e0, #f8f8f8, #e8e8e8);
+    border: 1px solid #bbb;
+}
+.stock-card-back:nth-child(1) { top: 0; left: 0; }
+.stock-card-back:nth-child(2) { top: 1px; left: 1px; }
+.stock-card-back:nth-child(3) { top: 2px; left: 2px; }
+.stock-empty {
+    position: absolute;
+    top: 0; left: 0;
+    width: 39px; height: 24px;
+    border-radius: 2px;
+    background: #111;
+    border: 1px dashed #444;
+}
+/* Card face */
+.card-face {
+    position: relative;
+    width: 39px;
+    height: 24px;
+    background: #fff;
+    border: 1px solid #888;
+    border-radius: 2px;
+    overflow: hidden;
+}
+.card-face .rank {
+    position: absolute;
+    top: 0; left: 2px;
+    font-size: 7px;
+    font-weight: bold;
+    line-height: 1;
+}
+.card-face .suit-top {
+    position: absolute;
+    top: 0; right: 2px;
+    font-size: 7px;
+    line-height: 1;
+    font-weight: bold;
+}
+.card-face .suit-center {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 12px;
+    font-weight: bold;
+}
+.card-face.red { color: #d00; }
+.card-face.blue { color: #00d; }
+#message-area {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    color: #fff;
+    font-size: 28px;
+    font-weight: bold;
+    text-align: center;
+    display: none;
+    z-index: 500;
+    background: rgba(0,0,0,0.85);
+    padding: 20px 40px;
+    border-radius: 8px;
+    font-family: Arial, sans-serif;
+}
+#message-area.visible { display: block; }
+</style>
+</head>
+<body>
+<div id="game-container">
+    <div id="title-area">SOLITAIRE</div>
+    <div id="message-area"></div>
+</div>
+
+<script>
+const SUITS = ['hearts', 'diamonds', 'clubs', 'spades'];
+const SUIT_COLORS = { hearts: 'red', diamonds: 'red', clubs: 'blue', spades: 'blue' };
+const SUIT_SYMBOLS = { hearts: '♥', diamonds: '♦', clubs: '♣', spades: '♠' };
+const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+
+// X positions for the 4 columns - matching original game layout
+const COL_X = [310, 440, 570, 700]; // centers of the 4 columns
+
+let gameState = {
+    foundations: [[], [], [], []],
+    tableau: [[], [], [], []],
+    stock: [[], [], [], []],
+    selected: null,
+    won: false,
+    moves: 0
+};
+
+function createDeck() {
+    let deck = [];
+    for (let suit of SUITS)
+        for (let rank of RANKS)
+            deck.push({ suit, rank, color: SUIT_COLORS[suit] });
+    return deck;
+}
+
+function shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+}
+
+function initGame() {
+    const deck = shuffle(createDeck());
+    for (let i = 0; i < 4; i++)
+        gameState.stock[i] = deck.slice(i * 13, (i + 1) * 13);
+    gameState.foundations = [[], [], [], []];
+    gameState.tableau = [[], [], [], []];
+    gameState.selected = null;
+    gameState.won = false;
+    gameState.moves = 0;
+    renderAll();
+    updateGameState();
+}
+
+function drawFromStock(colIdx) {
+    if (gameState.won || gameState.stock[colIdx].length === 0) return;
+    gameState.tableau[colIdx].push(gameState.stock[colIdx].pop());
+    gameState.moves++;
+    gameState.selected = null;
+    renderAll();
+    updateGameState();
+    checkWin();
+}
+
+function selectCard(colIdx, cardIdx) {
+    if (gameState.won) return;
+    if (gameState.selected) {
+        const s = gameState.selected;
+        if (s.colIdx === colIdx && s.cardIdx === cardIdx) {
+            gameState.selected = null;
+        } else if (canMoveTableau(s.colIdx, s.cardIdx, colIdx)) {
+            moveTableau(s.colIdx, s.cardIdx, colIdx);
+            gameState.selected = null;
+            gameState.moves++;
+        } else {
+            gameState.selected = { colIdx, cardIdx };
+        }
+    } else {
+        gameState.selected = { colIdx, cardIdx };
+    }
+    renderAll();
+    updateGameState();
+    checkWin();
+}
+
+function canMoveTableau(fromCol, cardIdx, toCol) {
+    if (fromCol === toCol) return false;
+    const fromCards = gameState.tableau[fromCol];
+    if (cardIdx < 0 || cardIdx >= fromCards.length) return false;
+    const toCards = gameState.tableau[toCol];
+    if (toCards.length === 0) return true;
+    const mov = fromCards[cardIdx], top = toCards[toCards.length - 1];
+    if (top.color === mov.color) return false;
+    return RANKS.indexOf(top.rank) === RANKS.indexOf(mov.rank) + 1;
+}
+
+function moveTableau(fromCol, cardIdx, toCol) {
+    const cards = gameState.tableau[fromCol].slice(cardIdx);
+    gameState.tableau[fromCol] = gameState.tableau[fromCol].slice(0, cardIdx);
+    gameState.tableau[toCol] = gameState.tableau[toCol].concat(cards);
+}
+
+function tryMoveToFoundation(colIdx) {
+    if (gameState.won) return;
+    const cards = gameState.tableau[colIdx];
+    if (cards.length === 0) return;
+    const idx = cards.length - 1, card = cards[idx];
+    for (let i = 0; i < 4; i++) {
+        const f = gameState.foundations[i];
+        if (f.length === 0 && card.rank === 'A') {
+            moveToFoundation(colIdx, idx, i); return;
+        }
+        if (f.length > 0 && f[f.length-1].suit === card.suit &&
+            RANKS.indexOf(card.rank) === RANKS.indexOf(f[f.length-1].rank) + 1) {
+            moveToFoundation(colIdx, idx, i); return;
+        }
+    }
+}
+
+function moveToFoundation(colIdx, cardIdx, fIdx) {
+    if (cardIdx !== gameState.tableau[colIdx].length - 1) return;
+    gameState.foundations[fIdx].push(gameState.tableau[colIdx].pop());
+    gameState.moves++;
+    gameState.selected = null;
+    renderAll();
+    updateGameState();
+    checkWin();
+}
+
+function checkWin() {
+    let total = 0;
+    for (let i = 0; i < 4; i++) total += gameState.foundations[i].length;
+    if (total === 52) {
+        gameState.won = true;
+        const msg = document.getElementById('message-area');
+        msg.textContent = 'You Win!';
+        msg.classList.add('visible');
+    }
+}
+
+function makeCardFace(card) {
+    const el = document.createElement('div');
+    el.className = 'card-face';
+    const cls = card.color === 'red' ? 'red' : 'blue';
+    el.innerHTML = `<span class="rank ${cls}">${card.rank}</span><span class="suit-top ${cls}">${SUIT_SYMBOLS[card.suit]}</span><span class="suit-center ${cls}">${SUIT_SYMBOLS[card.suit]}</span>`;
+    return el;
+}
+
+function renderAll() {
+    const container = document.getElementById('game-container');
+    // Remove old elements
+    document.querySelectorAll('.foundation-slot, .tableau-column, .stock-pile').forEach(el => el.remove());
+    const msg = document.getElementById('message-area');
+    if (msg) {
+        msg.style.display = gameState.won ? 'block' : 'none';
+        if (gameState.won) msg.classList.add('visible');
+        else msg.classList.remove('visible');
+    }
+
+    // Foundation slots
+    for (let i = 0; i < 4; i++) {
+        const slot = document.createElement('div');
+        slot.className = 'foundation-slot';
+        slot.style.left = COL_X[i] + 'px';
+        if (gameState.foundations[i].length > 0) {
+            const face = makeCardFace(gameState.foundations[i][gameState.foundations[i].length - 1]);
+            slot.appendChild(face);
+        }
+        const fIdx = i;
+        slot.addEventListener('click', () => {
+            if (gameState.selected) {
+                const s = gameState.selected;
+                const cards = gameState.tableau[s.colIdx];
+                if (s.cardIdx === cards.length - 1) {
+                    const c = cards[s.cardIdx], f = gameState.foundations[fIdx];
+                    if ((f.length === 0 && c.rank === 'A') || (f.length > 0 && f[f.length-1].suit === c.suit && RANKS.indexOf(c.rank) === RANKS.indexOf(f[f.length-1].rank) + 1))
+                        moveToFoundation(s.colIdx, s.cardIdx, fIdx);
+                }
+            }
+        });
+        container.appendChild(slot);
+    }
+
+    // Tableau columns
+    for (let i = 0; i < 4; i++) {
+        const col = document.createElement('div');
+        col.className = 'tableau-column';
+        col.style.left = COL_X[i] + 'px';
+        const cards = gameState.tableau[i];
+        for (let j = 0; j < cards.length; j++) {
+            const cardEl = document.createElement('div');
+            cardEl.className = 'tableau-card';
+            cardEl.style.top = (j * 5) + 'px';
+            const face = makeCardFace(cards[j]);
+            cardEl.appendChild(face);
+            if (gameState.selected && gameState.selected.colIdx === i && gameState.selected.cardIdx === j)
+                cardEl.classList.add('selected');
+            const ci = i, cj = j;
+            cardEl.addEventListener('click', (e) => { e.stopPropagation(); selectCard(ci, cj); });
+            cardEl.addEventListener('dblclick', (e) => { e.stopPropagation(); tryMoveToFoundation(ci); });
+            col.appendChild(cardEl);
+        }
+        col.addEventListener('click', (e) => {
+            if (e.target === col && gameState.selected && canMoveTableau(gameState.selected.colIdx, gameState.selected.cardIdx, i)) {
+                moveTableau(gameState.selected.colIdx, gameState.selected.cardIdx, i);
+                gameState.selected = null;
+                gameState.moves++;
+                renderAll();
+                updateGameState();
+                checkWin();
+            }
+        });
+        container.appendChild(col);
+    }
+
+    // Stock piles
+    for (let i = 0; i < 4; i++) {
+        const pile = document.createElement('div');
+        pile.className = 'stock-pile';
+        pile.style.left = COL_X[i] + 'px';
+        const cnt = gameState.stock[i].length;
+        for (let j = 0; j < Math.min(cnt, 3); j++) {
+            const back = document.createElement('div');
+            back.className = 'stock-card-back';
+            pile.appendChild(back);
+        }
+        if (cnt === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'stock-empty';
+            pile.appendChild(empty);
+        }
+        const ci = i;
+        pile.addEventListener('click', () => drawFromStock(ci));
+        container.appendChild(pile);
+    }
+}
+
+function updateGameState() {
+    window.__GAME_STATE__ = {
+        foundations: gameState.foundations.map(f => f.map(c => ({ suit: c.suit, rank: c.rank, color: c.color }))),
+        tableau: gameState.tableau.map(t => t.map(c => ({ suit: c.suit, rank: c.rank, color: c.color }))),
+        stockCounts: gameState.stock.map(s => s.length),
+        moves: gameState.moves,
+        won: gameState.won,
+        selected: gameState.selected
+    };
+}
+
+initGame();
+</script>
+</body>
+</html>

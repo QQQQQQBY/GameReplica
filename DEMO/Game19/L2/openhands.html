@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game19-2</title>
+<style>
+  :root{
+    --panel-bg:#eef2f6;
+    --title:#243b53;
+    --navy:#243b53;
+    --cell-border:#cbd5e1;
+    --prefill-bg:#d7e0ec;
+    --prefill-border:#b3c2d6;
+    --ineq:#b45309;
+    --sel-border:#b45309;
+    --sel-bg:#fdf3e3;
+    --label:#829ab1;
+  }
+  html,body{margin:0;padding:0;background:#ffffff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #app{background:var(--panel-bg);padding:24px 40px 40px;box-sizing:border-box;min-height:340px;}
+  .topbar{display:flex;justify-content:space-between;align-items:flex-start;}
+  .title{font-size:30px;color:var(--title);font-weight:400;line-height:1.2;}
+  .restart{background:var(--navy);color:#fff;border:none;border-radius:8px;
+           padding:10px 18px;font-size:16px;cursor:pointer;}
+  .layout{display:flex;align-items:flex-start;margin-top:14px;}
+  .board-wrap{flex:0 0 auto;}
+  /* board grid: cells with gaps that hold inequality symbols */
+  .board{display:grid;
+    grid-template-columns:repeat(4, 58px);
+    grid-template-rows:repeat(4, 58px);
+    column-gap:24px;row-gap:24px;position:relative;}
+  .cell{width:58px;height:58px;box-sizing:border-box;background:#fff;
+        border:2px solid var(--cell-border);border-radius:8px;
+        display:flex;align-items:center;justify-content:center;
+        font-size:26px;color:#243b53;cursor:pointer;user-select:none;}
+  .cell.prefilled{background:var(--prefill-bg);border-color:var(--prefill-border);cursor:default;}
+  .cell.selected{border-color:var(--sel-border);background:var(--sel-bg);}
+  /* inequality symbols positioned absolutely inside board relative to cells */
+  .ineq{position:absolute;color:var(--ineq);font-weight:700;font-size:20px;
+        pointer-events:none;line-height:1;}
+  .ineq.h{transform:translateY(-50%);}      /* horizontal < in a column gap */
+  .ineq.v{transform:translateX(-50%);}      /* vertical v in a row gap */
+
+  .divider{width:1px;align-self:stretch;background:#cfd8e3;margin:0 28px;min-height:220px;}
+  .side{min-width:210px;}
+  .lbl{font-size:12px;letter-spacing:.08em;color:var(--label);text-transform:uppercase;margin-bottom:4px;}
+  .status{font-size:24px;color:#243b53;margin-bottom:22px;}
+  .keypad{display:flex;gap:10px;flex-wrap:wrap;max-width:210px;}
+  .key{width:44px;height:44px;background:var(--navy);color:#fff;border:none;border-radius:8px;
+       font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+  .key.clear{background:#7f1d1d;}
+  .invalid{color:#c0392b;font-size:14px;margin-top:12px;min-height:18px;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="topbar">
+    <div class="title">Game19-2</div>
+    <button class="restart" id="restart">Restart</button>
+  </div>
+  <div class="layout">
+    <div class="board-wrap">
+      <div class="board" id="board"></div>
+    </div>
+    <div class="divider"></div>
+    <div class="side">
+      <div class="lbl">Status</div>
+      <div class="status" id="status">Playing</div>
+      <div class="lbl">Keypad</div>
+      <div class="keypad" id="keypad">
+        <button class="key" data-num="1">1</button>
+        <button class="key" data-num="2">2</button>
+        <button class="key" data-num="3">3</button>
+        <button class="key" data-num="4">4</button>
+        <button class="key clear" data-clear="1">&times;</button>
+      </div>
+      <div class="invalid" id="invalid"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  var ROWS=4, COLS=4;
+  // prefilled clues: {r,c,val}
+  var CLUES=[{r:1,c:0,v:3},{r:2,c:0,v:2},{r:2,c:3,v:4},{r:3,c:0,v:1}];
+  // inequalities: type 'h' means left<right between (r,c)-(r,c+1); 'v' means top>bottom between (r,c)-(r+1,c)
+  // We store the relation as "greater" side. Represent generically as pairs with operator.
+  // hLeftLess: (r,c) < (r,c+1)  ; vTopGreater: (r,c) > (r+1,c)
+  var INEQ=[
+    {type:'v', r:0, c:0}, // (0,0) > (1,0)
+    {type:'v', r:0, c:1}, // (0,1) > (1,1)
+    {type:'h', r:1, c:1}, // (1,1) < (1,2)
+    {type:'v', r:1, c:1}, // (1,1) > (2,1)
+    {type:'h', r:3, c:2}  // (3,2) < (3,3)
+  ];
+
+  var CELL=58, GAP=24, STEP=CELL+GAP; // 82
+
+  var state={
+    rows:ROWS, cols:COLS,
+    grid:[],            // values 0=empty
+    prefilled:[],       // boolean
+    selected:null,      // {row,col} or null
+    solved:false,
+    inequalities:INEQ.map(function(q){return {type:q.type,row:q.r,col:q.c};})
+  };
+  window.__GAME_STATE__=state;
+
+  function initState(){
+    state.grid=[];state.prefilled=[];
+    for(var r=0;r<ROWS;r++){
+      var row=[],pr=[];
+      for(var c=0;c<COLS;c++){row.push(0);pr.push(false);}
+      state.grid.push(row);state.prefilled.push(pr);
+    }
+    CLUES.forEach(function(cl){state.grid[cl.r][cl.c]=cl.v;state.prefilled[cl.r][cl.c]=true;});
+    state.selected=null;
+    state.solved=false;
+  }
+
+  var boardEl=document.getElementById('board');
+  var statusEl=document.getElementById('status');
+  var invalidEl=document.getElementById('invalid');
+  var cellEls=[];
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cellEls=[];
+    for(var r=0;r<ROWS;r++){
+      var rowEls=[];
+      for(var c=0;c<COLS;c++){
+        var el=document.createElement('div');
+        el.className='cell';
+        el.setAttribute('data-row',r);
+        el.setAttribute('data-col',c);
+        (function(rr,cc){el.addEventListener('click',function(){onCellClick(rr,cc);});})(r,c);
+        boardEl.appendChild(el);
+        rowEls.push(el);
+      }
+      cellEls.push(rowEls);
+    }
+    // inequality symbols
+    INEQ.forEach(function(q){
+      var s=document.createElement('div');
+      if(q.type==='h'){
+        s.className='ineq h';
+        s.textContent='<';
+        // between (r,c) and (r,c+1): horizontal center of gap, vertical center of cell row
+        var left=q.c*STEP + CELL + GAP/2;
+        var top=q.r*STEP + CELL/2;
+        s.style.left=left+'px';
+        s.style.top=top+'px';
+        s.style.marginLeft='-4px';
+      }else{
+        s.className='ineq v';
+        s.textContent='v';
+        // between (r,c) and (r+1,c): vertical center of gap, horizontal center of cell col
+        var left2=q.c*STEP + CELL/2;
+        var top2=q.r*STEP + CELL + GAP/2;
+        s.style.left=left2+'px';
+        s.style.top=top2+'px';
+        s.style.marginTop='-8px';
+      }
+      boardEl.appendChild(s);
+    });
+  }
+
+  function render(){
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var el=cellEls[r][c];
+        var v=state.grid[r][c];
+        el.textContent=v?String(v):'';
+        el.className='cell'+(state.prefilled[r][c]?' prefilled':'')+
+          ((state.selected && state.selected.row===r && state.selected.col===c)?' selected':'');
+      }
+    }
+    statusEl.textContent=state.solved?'Solved':'Playing';
+    window.__GAME_STATE__=state;
+  }
+
+  function clearInvalid(){invalidEl.textContent='';}
+  function showInvalid(){invalidEl.textContent='Invalid move';}
+
+  function onCellClick(r,c){
+    if(state.solved)return;
+    clearInvalid();
+    state.selected={row:r,col:c};
+    render();
+  }
+
+  function setNumber(n){
+    if(state.solved)return;
+    var sel=state.selected;
+    if(!sel)return;
+    if(state.prefilled[sel.row][sel.col]){showInvalid();return;}
+    clearInvalid();
+    state.grid[sel.row][sel.col]=n;
+    checkSolved();
+    render();
+  }
+
+  function clearCell(){
+    if(state.solved)return;
+    var sel=state.selected;
+    if(!sel)return;
+    if(state.prefilled[sel.row][sel.col]){showInvalid();return;}
+    clearInvalid();
+    state.grid[sel.row][sel.col]=0;
+    render();
+  }
+
+  function checkSolved(){
+    // all filled 1..4
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){if(!state.grid[r][c])return;}
+    // rows
+    for(var r2=0;r2<ROWS;r2++){var seen={};for(var c2=0;c2<COLS;c2++){var v=state.grid[r2][c2];if(seen[v])return;seen[v]=1;}}
+    // cols
+    for(var c3=0;c3<COLS;c3++){var seen2={};for(var r3=0;r3<ROWS;r3++){var v2=state.grid[r3][c3];if(seen2[v2])return;seen2[v2]=1;}}
+    // inequalities
+    for(var i=0;i<INEQ.length;i++){
+      var q=INEQ[i];
+      if(q.type==='h'){ if(!(state.grid[q.r][q.c] < state.grid[q.r][q.c+1])) return; }
+      else{ if(!(state.grid[q.r][q.c] > state.grid[q.r+1][q.c])) return; }
+    }
+    state.solved=true;
+  }
+
+  document.getElementById('keypad').addEventListener('click',function(e){
+    var t=e.target.closest('button');
+    if(!t)return;
+    if(t.hasAttribute('data-clear')){clearCell();}
+    else if(t.hasAttribute('data-num')){setNumber(parseInt(t.getAttribute('data-num'),10));}
+  });
+
+  document.getElementById('restart').addEventListener('click',function(){
+    initState();clearInvalid();render();
+  });
+
+  // clicking outside board clears selection? original: clicking blank does nothing to selection.
+  // Keep simple: no-op.
+
+  initState();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

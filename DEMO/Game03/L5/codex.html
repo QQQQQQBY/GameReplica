@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game3-5</title>
+<style>
+  :root{
+    --bg:#eef2f6;
+    --clue:#243b53;
+    --clue-text:#aab6c4;
+    --hidden:#e4afaf;
+    --empty:#f4f7fb;
+    --fill:#0f172a;
+    --marked:#f8fafc;
+    --marked-border:#cbd5e1;
+    --marked-x:#94a3b8;
+    --error:#ef4444;
+    --line:#64748b;
+    --accent:#f59e0b;
+    --btn:#243b53;
+    --sel-ring:#93c5fd;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#0f172a;}
+  .wrap{padding:6px 40px;}
+  .topbar{display:flex;justify-content:space-between;align-items:flex-start;}
+  h1{font-size:30px;font-weight:800;margin:0 0 4px;color:#1e293b;}
+  #restart{background:rgba(30,41,59,.55);color:#fff;border:none;border-radius:10px;padding:12px 26px;font-size:16px;cursor:pointer;}
+  #restart:hover{background:rgba(30,41,59,.72);}
+  .layout{display:flex;align-items:flex-start;gap:40px;margin-top:8px;}
+
+  .board{display:grid;}
+  .cellrow{display:flex;}
+  /* clue cells */
+  .clue{background:var(--clue);color:var(--clue-text);display:flex;align-items:center;justify-content:center;font-weight:700;border:2px solid transparent;}
+  .clue.hidden{background:var(--hidden);color:#7f1d1d;cursor:pointer;}
+  .clue.hl{border-color:var(--accent);background:#33506e;}
+  .colclue{width:47px;height:58px;flex-direction:column;line-height:1.15;font-size:12px;letter-spacing:.5px;}
+  .rowclue{width:104px;height:47px;flex-direction:row;gap:6px;justify-content:flex-end;padding-right:12px;font-size:14px;}
+  .corner{width:104px;height:58px;background:transparent;}
+
+  .cell{width:47px;height:47px;background:var(--empty);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;cursor:pointer;font-weight:800;user-select:none;}
+  .cell.fill{background:var(--fill);}
+  .cell.mark{background:var(--marked);}
+  .cell.mark::after{content:"X";color:var(--marked-x);font-size:18px;font-weight:800;}
+  .cell.mark{border:2px solid var(--marked-border);}
+  .cell.error{background:var(--error);color:#fff;}
+  .cell.error::after{content:"!";}
+  .cell.given{cursor:default;}
+  .cell.givenempty{background:var(--marked);border:2px solid var(--marked-border);}
+
+  .panel{min-width:180px;}
+  .status-label{color:#94a3b8;font-size:12px;letter-spacing:1px;font-weight:700;}
+  #statusText{font-size:26px;font-weight:800;margin:6px 0 14px;}
+  .stat{font-size:16px;margin:6px 0;color:#334155;}
+  .modes{margin-top:14px;display:flex;flex-direction:column;gap:12px;}
+  .mode{background:var(--btn);color:#fff;border:2px solid transparent;border-radius:10px;padding:12px 0;font-size:16px;cursor:pointer;}
+  .mode.selected{outline:3px solid var(--sel-ring);outline-offset:0;background:#2c4a67;}
+  .locked .cell{cursor:default;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <h1>Game3-5</h1>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="layout">
+    <div id="board" class="board"></div>
+    <div class="panel">
+      <div class="status-label">STATUS</div>
+      <div id="statusText">Playing</div>
+      <div class="stat" id="errText">Errors: 0 / 6</div>
+      <div class="stat" id="revText">Reveal: 2</div>
+      <div class="modes">
+        <button class="mode" data-mode="fill">Fill</button>
+        <button class="mode" data-mode="mark">Mark Empty</button>
+        <button class="mode" data-mode="reveal">Reveal Clue</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const N=12;
+  // Solution: 1 = filled
+  const SOL=[
+    "...#######..",
+    "..##....###.",
+    ".##.####..##",
+    "##..#..#..##",
+    "#..###.##..#",
+    "#.##.##.##.#",
+    "#.##.##.##.#",
+    "#..##.###..#",
+    "##..#..#..##",
+    ".##.####..##",
+    "..##....###.",
+    "...#######..",
+  ].map(r=>r.split('').map(c=>c==='#'?1:0));
+
+  // clues: null means hidden at start
+  const ROWCLUE=[[7],[2,3],[2,4,2],[2,1,1,2],[1,3,2,1],[1,2,2,2,1],[1,2,2,2,1],[1,2,3,1],[2,1,1,2],[2,4,2],[2,3],[7]];
+  const COLCLUE=[[6],[2,2],[2,2,2],[2,4,2],[1,3,3,1],[1,1,3,1,1],[1,1,3,1,1],[1,3,3,1],[2,4,2],[2,2,2],[3,3],[8]];
+  const ROW_HIDDEN=new Set([2,5,6,9]);
+  const COL_HIDDEN=new Set([3,5,6,8]);
+
+  const GIVEN_FILL=[[0,3],[0,9],[5,0],[6,11],[11,8]];
+  const GIVEN_EMPTY=[[1,0],[3,2],[4,1],[7,10],[10,7]];
+
+  const MAX_ERRORS=6;
+  const MAX_REVEAL=2;
+
+  let mode='fill';
+  let errors=0;
+  let reveal=MAX_REVEAL;
+  let status='Playing'; // Playing / Solved / Game Over
+  // cell state: 'empty','fill','mark','error'
+  let cells; // 12x12 objects
+  let rowRevealed, colRevealed;
+
+  const boardEl=document.getElementById('board');
+  const statusText=document.getElementById('statusText');
+  const errText=document.getElementById('errText');
+  const revText=document.getElementById('revText');
+
+  function isGivenFill(r,c){return GIVEN_FILL.some(g=>g[0]===r&&g[1]===c);}
+  function isGivenEmpty(r,c){return GIVEN_EMPTY.some(g=>g[0]===r&&g[1]===c);}
+
+  function init(){
+    mode='fill'; errors=0; reveal=MAX_REVEAL; status='Playing';
+    cells=[];
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){
+        let st='empty';
+        if(isGivenFill(r,c)) st='fill';
+        else if(isGivenEmpty(r,c)) st='givenempty';
+        row.push(st);
+      }
+      cells.push(row);
+    }
+    rowRevealed=ROWCLUE.map((_,i)=>!ROW_HIDDEN.has(i));
+    colRevealed=COLCLUE.map((_,i)=>!COL_HIDDEN.has(i));
+    render();
+  }
+
+  function lineSolved(){
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      if(SOL[r][c]===1 && cells[r][c]!=='fill') return false;
+    }
+    return true;
+  }
+
+  function selectMode(m){
+    if(status!=='Playing') { /* modes still selectable but board locked */ }
+    mode=m; render();
+  }
+
+  function clickCell(r,c){
+    if(status!=='Playing') return;
+    const cur=cells[r][c];
+    if(cur==='fill' && isGivenFill(r,c)) return; // locked given
+    if(mode==='fill'){
+      if(cur==='fill'){ cells[r][c]='empty'; }
+      else if(cur==='error'){ /* leave, or allow re-eval */ cells[r][c]='empty'; }
+      else {
+        if(SOL[r][c]===1){ cells[r][c]='fill'; }
+        else { cells[r][c]='error'; errors++; }
+      }
+    } else if(mode==='mark'){
+      if(cur==='mark'){ cells[r][c]= isGivenEmpty(r,c)?'givenempty':'empty'; }
+      else if(cur==='fill'){ /* cannot mark a filled(correct) cell -> ignore */ }
+      else { cells[r][c]='mark'; }
+    }
+    evaluate();
+    render();
+  }
+
+  function clickClue(kind,idx){
+    if(status!=='Playing') return;
+    if(mode!=='reveal') return;
+    if(reveal<=0) return;
+    if(kind==='row'){ if(rowRevealed[idx]) return; rowRevealed[idx]=true; reveal--; }
+    else { if(colRevealed[idx]) return; colRevealed[idx]=true; reveal--; }
+    render();
+  }
+
+  function evaluate(){
+    if(errors>=MAX_ERRORS){ status='Game Over'; }
+    else if(lineSolved()){ status='Solved'; }
+  }
+
+  function render(){
+    boardEl.innerHTML='';
+    const solved = status==='Solved';
+    // header row: corner + column clues
+    const headerRow=document.createElement('div');
+    headerRow.className='cellrow';
+    const corner=document.createElement('div'); corner.className='corner'; headerRow.appendChild(corner);
+    for(let c=0;c<N;c++){
+      const cc=document.createElement('div');
+      cc.className='clue colclue';
+      const edgeHL = (c===0||c===N-1);
+      if(colRevealed[c] || solved){
+        COLCLUE[c].forEach(n=>{const s=document.createElement('span');s.textContent=n;cc.appendChild(s);});
+        if(edgeHL || solved) cc.classList.add('hl');
+      } else {
+        cc.classList.add('hidden'); cc.textContent='?';
+      }
+      cc.dataset.col=c;
+      cc.addEventListener('click',()=>clickClue('col',c));
+      headerRow.appendChild(cc);
+    }
+    boardEl.appendChild(headerRow);
+
+    for(let r=0;r<N;r++){
+      const rowEl=document.createElement('div'); rowEl.className='cellrow';
+      const rc=document.createElement('div'); rc.className='clue rowclue';
+      const edgeHL=(r===0||r===N-1);
+      if(rowRevealed[r] || solved){
+        ROWCLUE[r].forEach(n=>{const s=document.createElement('span');s.textContent=n;rc.appendChild(s);});
+        if(edgeHL||solved) rc.classList.add('hl');
+      } else { rc.classList.add('hidden'); rc.textContent='?'; }
+      rc.dataset.row=r;
+      rc.addEventListener('click',()=>clickClue('row',r));
+      rowEl.appendChild(rc);
+
+      for(let c=0;c<N;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        const st=cells[r][c];
+        if(st==='fill') cell.classList.add('fill');
+        else if(st==='mark') cell.classList.add('mark');
+        else if(st==='error') cell.classList.add('error');
+        else if(st==='givenempty') cell.classList.add('givenempty');
+        if(isGivenFill(r,c)) cell.classList.add('given');
+        cell.dataset.row=r; cell.dataset.col=c; cell.dataset.state=st;
+        cell.addEventListener('click',()=>clickCell(r,c));
+        rowEl.appendChild(cell);
+      }
+      boardEl.appendChild(rowEl);
+    }
+
+    statusText.textContent=status;
+    errText.textContent='Errors: '+errors+' / '+MAX_ERRORS;
+    revText.textContent='Reveal: '+reveal;
+    document.querySelectorAll('.mode').forEach(b=>{
+      b.classList.toggle('selected', b.dataset.mode===mode);
+    });
+    boardEl.classList.toggle('locked', status!=='Playing');
+    updateState();
+  }
+
+  function updateState(){
+    const grid=cells.map(row=>row.map(st=> st==='fill'?1: (st==='error'?'error':0)));
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      status:status,
+      errors:errors, maxErrors:MAX_ERRORS,
+      reveal:reveal, maxReveal:MAX_REVEAL,
+      mode:mode,
+      cells: cells.map((row,r)=>row.map((st,c)=>({row:r,col:c,state:st, given: isGivenFill(r,c)?'fill':(isGivenEmpty(r,c)?'empty':null), solution: SOL[r][c]}))),
+      filled: (function(){const a=[];for(let r=0;r<N;r++)for(let c=0;c<N;c++)if(cells[r][c]==='fill')a.push({row:r,col:c});return a;})(),
+      errorsCells:(function(){const a=[];for(let r=0;r<N;r++)for(let c=0;c<N;c++)if(cells[r][c]==='error')a.push({row:r,col:c});return a;})(),
+      marks:(function(){const a=[];for(let r=0;r<N;r++)for(let c=0;c<N;c++)if(cells[r][c]==='mark')a.push({row:r,col:c});return a;})(),
+      rowClues: ROWCLUE.map((cl,i)=>({index:i, revealed:rowRevealed[i], clue: rowRevealed[i]?cl:null})),
+      colClues: COLCLUE.map((cl,i)=>({index:i, revealed:colRevealed[i], clue: colRevealed[i]?cl:null})),
+      solution: SOL,
+      won: status==='Solved',
+      lost: status==='Game Over'
+    };
+  }
+
+  document.querySelectorAll('.mode').forEach(b=>{
+    b.addEventListener('click',()=>selectMode(b.dataset.mode));
+  });
+  document.getElementById('restart').addEventListener('click',init);
+
+  init();
+})();
+</script>
+</body>
+</html>

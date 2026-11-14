@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 4-4</title>
+<style>
+  :root{
+    --bg:#1a2130;
+    --panel:#232f3f;
+    --panel-border:#31405433;
+    --lit:#e8a820;
+    --lit-dot:#ffe066;
+    --unlit:#2e3d4f;
+    --wall:#3a4555;
+    --goal-lit:#a89050;
+    --btn:#3a4555;
+    --btn-border:#5a6575;
+    --text:#ffffff;
+    --label:#9aa7b5;
+    --gap:#1c2735;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:"Inter","Nunito","Segoe UI",system-ui,-apple-system,sans-serif;
+    min-height:100vh;
+    -webkit-font-smoothing:antialiased;
+  }
+  #app{
+    max-width:640px;
+    margin:0 auto;
+    padding:16px 8px 40px;
+  }
+  #topbar{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    padding:0 4px 14px;
+  }
+  #title{
+    font-size:38px;
+    font-weight:500;
+    letter-spacing:0.5px;
+    margin:0;
+  }
+  #controls{display:flex;gap:12px;}
+  .btn{
+    background:var(--btn);
+    color:var(--text);
+    border:1px solid var(--btn-border);
+    border-radius:8px;
+    padding:9px 18px;
+    font-size:16px;
+    font-family:inherit;
+    cursor:pointer;
+    transition:filter .12s ease;
+  }
+  .btn:hover:not(:disabled){filter:brightness(1.15);}
+  .btn:disabled{opacity:0.45;cursor:default;color:#c9d2dc;}
+
+  #panel{
+    background:var(--panel);
+    border:1px solid var(--panel-border);
+    border-radius:14px;
+    padding:14px;
+  }
+  #board{
+    display:grid;
+    grid-template-columns:repeat(6,1fr);
+    grid-template-rows:repeat(6,1fr);
+    gap:8px;
+    aspect-ratio:1/1;
+  }
+  .cell{
+    position:relative;
+    border-radius:10px;
+    background:var(--unlit);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    cursor:pointer;
+    user-select:none;
+    aspect-ratio:1/1;
+  }
+  .cell.lit{background:var(--lit);}
+  .cell.unlit{background:var(--unlit);}
+  /* bright dot for lit normal cells */
+  .cell.lit:not(.goal)::after{
+    content:"";
+    width:34%;
+    height:34%;
+    border-radius:50%;
+    background:var(--lit-dot);
+    box-shadow:0 0 6px 2px #ffe06655;
+  }
+  /* wall */
+  .cell.wall{
+    background:
+      repeating-linear-gradient(45deg,#3a4555 0 8px,#434f60 8px 16px);
+    cursor:default;
+  }
+  .cell.wall .diamond{
+    width:30%;
+    height:30%;
+    border:2px solid #c3ccd6;
+    transform:rotate(45deg);
+    border-radius:3px;
+  }
+  /* goal cell */
+  .cell.goal.lit{background:var(--goal-lit);}
+  .cell.goal.unlit{background:var(--unlit);}
+  .cell.goal .cap{
+    width:48%;
+    height:48%;
+    display:block;
+  }
+  .cell.goal.lit .cap-fill{fill:#3a3320;stroke:#3a3320;}
+  .cell.goal.unlit .cap-fill{fill:none;stroke:#9aa7b5;stroke-width:6;}
+
+  #statusbar{
+    margin-top:12px;
+    background:var(--panel);
+    border:1px solid var(--panel-border);
+    border-radius:10px;
+    padding:12px 16px;
+    display:flex;
+    justify-content:space-between;
+    font-size:15px;
+    color:var(--label);
+  }
+  #statusbar b{color:#fff;font-weight:700;margin-left:4px;}
+  #board.locked .cell{cursor:default;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <h1 id="title">Game 4-4</h1>
+    <div id="controls">
+      <button id="undoBtn" class="btn" disabled>Undo</button>
+      <button id="restartBtn" class="btn">Restart</button>
+    </div>
+  </div>
+  <div id="panel">
+    <div id="board"></div>
+  </div>
+  <div id="statusbar">
+    <div>Status:<b id="statusText">Playing</b></div>
+    <div>Moves:<b id="movesText">0 / 22</b></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var ROWS=6, COLS=6, MOVE_LIMIT=22;
+
+  // Fixed level layout (0-based). Observed from original game.
+  var WALLS = [[1,1],[2,3],[3,4],[4,2]];
+  var GOALS = [[4,4],[5,3]];
+  // Initial unlit (dark) non-wall cells; everything else non-wall starts lit.
+  var INITIAL_UNLIT = [[0,3],[1,4],[3,1],[4,3],[5,0],[5,4],[5,5]];
+
+  function key(r,c){return r+","+c;}
+  var wallSet={}, goalSet={}, unlitInit={};
+  WALLS.forEach(function(p){wallSet[key(p[0],p[1])]=true;});
+  GOALS.forEach(function(p){goalSet[key(p[0],p[1])]=true;});
+  INITIAL_UNLIT.forEach(function(p){unlitInit[key(p[0],p[1])]=true;});
+
+  // state
+  var lit;        // 2D array of booleans; null for walls
+  var moves;
+  var status;     // "Playing" | "You win!" | "Failed"
+  var history;    // stack of prior lit-snapshots for undo
+
+  var boardEl=document.getElementById("board");
+  var undoBtn=document.getElementById("undoBtn");
+  var restartBtn=document.getElementById("restartBtn");
+  var statusText=document.getElementById("statusText");
+  var movesText=document.getElementById("movesText");
+  var cellEls={}; // key -> element
+
+  function isWall(r,c){return !!wallSet[key(r,c)];}
+  function isGoal(r,c){return !!goalSet[key(r,c)];}
+
+  function buildInitial(){
+    var g=[];
+    for(var r=0;r<ROWS;r++){
+      var row=[];
+      for(var c=0;c<COLS;c++){
+        if(isWall(r,c)){ row.push(null); }
+        else { row.push(!unlitInit[key(r,c)]); } // lit unless in initial unlit list
+      }
+      g.push(row);
+    }
+    return g;
+  }
+
+  function cloneGrid(g){
+    return g.map(function(row){return row.slice();});
+  }
+
+  function init(){
+    lit=buildInitial();
+    moves=0;
+    status="Playing";
+    history=[];
+    renderStructure();
+    renderState();
+  }
+
+  function renderStructure(){
+    boardEl.innerHTML="";
+    cellEls={};
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var el=document.createElement("div");
+        el.className="cell";
+        el.setAttribute("data-row",r);
+        el.setAttribute("data-col",c);
+        if(isWall(r,c)){
+          el.classList.add("wall");
+          var d=document.createElement("div");
+          d.className="diamond";
+          el.appendChild(d);
+        } else if(isGoal(r,c)){
+          el.classList.add("goal");
+          el.innerHTML +=
+            '<svg class="cap" viewBox="0 0 100 100" aria-hidden="true">'+
+            '<path class="cap-fill" d="M10 40 L50 22 L90 40 L50 58 Z"/>'+
+            '<path class="cap-fill" d="M28 50 L28 68 Q50 80 72 68 L72 50" fill="none"/>'+
+            '</svg>';
+        }
+        (function(rr,cc,elm){
+          elm.addEventListener("click",function(){ onCellClick(rr,cc); });
+        })(r,c,el);
+        boardEl.appendChild(el);
+        cellEls[key(r,c)]=el;
+      }
+    }
+  }
+
+  function renderState(){
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var el=cellEls[key(r,c)];
+        if(isWall(r,c)) continue;
+        el.classList.remove("lit","unlit");
+        el.classList.add(lit[r][c]?"lit":"unlit");
+      }
+    }
+    statusText.textContent=status;
+    movesText.textContent=moves+" / "+MOVE_LIMIT;
+    var over=(status!=="Playing");
+    undoBtn.disabled = over || history.length===0;
+    if(over){ boardEl.classList.add("locked"); }
+    else { boardEl.classList.remove("locked"); }
+    updateGameState();
+  }
+
+  var NB=[[-1,0],[1,0],[0,-1],[0,1]];
+
+  function applyToggle(r,c){
+    // toggle self + orthogonal non-wall neighbors
+    if(isWall(r,c)) return;
+    lit[r][c]=!lit[r][c];
+    for(var i=0;i<NB.length;i++){
+      var nr=r+NB[i][0], nc=c+NB[i][1];
+      if(nr<0||nr>=ROWS||nc<0||nc>=COLS) continue;
+      if(isWall(nr,nc)) continue;
+      lit[nr][nc]=!lit[nr][nc];
+    }
+  }
+
+  function checkWin(){
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        if(isWall(r,c)) continue;
+        if(lit[r][c]) return false; // any lit cell means not won
+      }
+    }
+    return true;
+  }
+
+  function onCellClick(r,c){
+    if(status!=="Playing") return;     // locked after game over
+    if(isWall(r,c)) return;            // walls not clickable
+    history.push(cloneGrid(lit));
+    applyToggle(r,c);
+    moves++;
+    if(checkWin()){
+      status="You win!";
+    } else if(moves>=MOVE_LIMIT){
+      status="Failed";
+    }
+    renderState();
+  }
+
+  function onUndo(){
+    if(status!=="Playing") return;
+    if(history.length===0) return;
+    lit=history.pop();
+    moves=Math.max(0,moves-1);
+    renderState();
+  }
+
+  function onRestart(){
+    lit=buildInitial();
+    moves=0;
+    status="Playing";
+    history=[];
+    renderState();
+  }
+
+  undoBtn.addEventListener("click",onUndo);
+  restartBtn.addEventListener("click",onRestart);
+
+  function updateGameState(){
+    var cells=[];
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var type = isWall(r,c) ? "wall" : (isGoal(r,c) ? "goal" : "normal");
+        cells.push({
+          row:r, col:c,
+          type:type,
+          lit: isWall(r,c) ? null : lit[r][c]
+        });
+      }
+    }
+    window.__GAME_STATE__={
+      rows:ROWS,
+      cols:COLS,
+      moves:moves,
+      moveLimit:MOVE_LIMIT,
+      status:status,           // "Playing" | "You win!" | "Failed"
+      won: status==="You win!",
+      failed: status==="Failed",
+      gameOver: status!=="Playing",
+      walls: WALLS.map(function(p){return {row:p[0],col:p[1]};}),
+      goals: GOALS.map(function(p){return {row:p[0],col:p[1],lit:lit[p[0]][p[1]]};}),
+      cells:cells
+    };
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

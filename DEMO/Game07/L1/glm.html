@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>药丸连接</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 1280px;
+    height: 720px;
+    overflow: hidden;
+    background: #EEF1F4;
+    font-family: "Comic Sans MS", "Segoe Script", "Bradley Hand", cursive;
+  }
+  body { position: relative; top: 0; left: 0; }
+  #app { position: absolute !important; top: 0 !important; left: 0 !important; }
+  #app {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+    background: #EEF1F4;
+  }
+
+  /* ---------- White card ---------- */
+  #card {
+    position: absolute;
+    left: 346px;
+    top: 46px;
+    width: 587px;   /* 346..933 */
+    height: 670px;  /* 46..716 */
+    background: #FFFFFF;
+    border-radius: 14px;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.06);
+  }
+
+  /* ---------- Header (inside card, top) ---------- */
+  #title {
+    position: absolute;
+    top: 22px;   /* card-local: card top 46 -> abs 68? but original title at y=22-38 abs; card starts y=46. So title is ABOVE card top. Need abs positioning */
+    /* Use absolute on #app instead */
+    display: none;
+  }
+  .hdr { position: absolute; left: 0; top: 0; width: 1280px; height: 143px; pointer-events: none; }
+
+  #titleAbs {
+    position: absolute;
+    top: 22px;
+    left: 597px;
+    width: 86px;
+    height: 16px;
+    color: #2B6CB0;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    line-height: 16px;
+    font-family: "Comic Sans MS", cursive;
+    white-space: nowrap;
+    transform: rotate(-2deg);
+  }
+  #logoAbs {
+    position: absolute;
+    top: 48px;
+    left: 626px;
+    width: 26px;
+    height: 18px;
+  }
+  #subtitleAbs {
+    position: absolute;
+    top: 97px;
+    left: 617px;
+    width: 50px;
+    height: 13px;
+    color: #282222;
+    font-size: 13px;
+    font-family: "Comic Sans MS", cursive;
+    transform: rotate(-1deg);
+  }
+
+  /* ---------- Inner panel (5x5 board bg) ---------- */
+  #panel {
+    position: absolute;
+    left: 360px;
+    top: 143px;
+    width: 558px;
+    height: 558px;
+    background: #DFE4EA;
+    border-radius: 6px;
+  }
+
+  /* ---------- Pills (absolute on #app) ---------- */
+  .pill {
+    position: absolute;
+    width: 94px;
+    height: 94px;
+    border-radius: 50%;
+    background: #FFFFFF;
+    border: 3px solid #2C3037;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 3;
+  }
+  .pill.selected { border-color: #2C6CB0; }
+  .pill.done { border-color: #209D56; }
+  .mark { width: 32px; height: 26px; pointer-events: none; }
+
+  /* connection bars layer (absolute) */
+  #connections {
+    position: absolute;
+    left: 0; top: 0;
+    width: 1280px;
+    height: 720px;
+    pointer-events: none;
+    z-index: 2;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="card"></div>
+  <div id="panel"></div>
+
+  <div id="titleAbs">WATER</div>
+  <svg id="logoAbs" viewBox="0 0 52 36" xmlns="http://www.w3.org/2000/svg">
+    <g fill="none" stroke="#222222" stroke-width="2.2" stroke-linecap="round">
+      <rect x="6" y="8" width="16" height="20" rx="8" ry="8" transform="rotate(-35 14 18)"/>
+      <rect x="30" y="8" width="16" height="20" rx="8" ry="8" transform="rotate(-35 38 18)"/>
+      <line x1="20" y1="14" x2="32" y2="22"/>
+    </g>
+  </svg>
+  <div id="subtitleAbs">9</div>
+
+  <div id="connections"></div>
+</div>
+
+<script>
+(function(){
+  var COLS = 4, ROWS = 4;
+  var CELL = 112;
+  var RADIUS = 47;   // pill radius (half of 94)
+  var app = document.getElementById('app');
+  var connLayer = document.getElementById('connections');
+
+  // initial pills: pill center abs coords (matches original)
+  var INITIAL = [
+    {r:0,c:0,val:2, cx:415, cy:310},
+    {r:0,c:3,val:2, cx:751, cy:310},
+    {r:1,c:1,val:7, cx:527, cy:422},
+    {r:2,c:0,val:7, cx:415, cy:534},
+    {r:3,c:1,val:2, cx:527, cy:646},
+    {r:3,c:3,val:2, cx:751, cy:646}
+  ];
+
+  var pills = [];
+  var pillAt = {};
+  var connections = [];
+  var connSet = {};
+  var selected = null;
+
+  function markSVG(val){
+    var dark = '#1A1D22';
+    if (val === 2){
+      return '<svg class="mark" viewBox="0 0 32 26" xmlns="http://www.w3.org/2000/svg">'+
+        '<path d="M6 7 Q16 1 26 7 Q24 13 16 16 Q8 19 6 25 L26 25" fill="none" stroke="'+dark+'" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    } else {
+      var brown='#854722';
+      return '<svg class="mark" viewBox="0 0 32 26" xmlns="http://www.w3.org/2000/svg">'+
+        '<path d="M5 5 L27 5 M26 6 L8 25" fill="none" stroke="'+dark+'" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'+
+        '<path d="M14 5 L24 5" stroke="'+brown+'" stroke-width="1" opacity="0.6"/></svg>';
+    }
+  }
+
+  function buildPills(){
+    INITIAL.forEach(function(p){
+      var el = document.createElement('div');
+      el.className='pill';
+      el.innerHTML = markSVG(p.val);
+      el.style.left = (p.cx - RADIUS)+'px';
+      el.style.top = (p.cy - RADIUS)+'px';
+      el.dataset.r = p.r; el.dataset.c = p.c; el.dataset.val = p.val;
+      el.dataset.cx = p.cx; el.dataset.cy = p.cy;
+      el.addEventListener('click', onPillClick);
+      app.appendChild(el);
+      var obj = {r:p.r, c:p.c, val:p.val, cx:p.cx, cy:p.cy, el:el};
+      pills.push(obj);
+      pillAt[p.r+','+p.c] = obj;
+    });
+  }
+
+  function connKey(a,b){
+    var ka = a.r+','+a.c, kb = b.r+','+b.c;
+    return ka < kb ? ka+'|'+kb : kb+'|'+ka;
+  }
+  function neighborsOf(p){
+    var res=[];
+    for (var k in pillAt){
+      var o = pillAt[k];
+      if (o===p) continue;
+      if (o.r===p.r || o.c===p.c) res.push(o);
+    }
+    return res;
+  }
+  function isConnected(a,b){
+    return connSet[connKey(a,b)]===true;
+  }
+  function pathClear(a,b){
+    if (a.r!==b.r && a.c!==b.c) return false;
+    for (var k in pillAt){
+      var o=pillAt[k];
+      if (o===a||o===b) continue;
+      if (a.r===b.r && o.r===a.r && ((o.c>a.c&&o.c<b.c)||(o.c<a.c&&o.c>b.c))) return false;
+      if (a.c===b.c && o.c===a.c && ((o.r>a.r&&o.r<b.r)||(o.r<a.r&&o.r>b.r))) return false;
+    }
+    return true;
+  }
+
+  function onPillClick(e){
+    var el = e.currentTarget;
+    var r = +el.dataset.r, c = +el.dataset.c;
+    var p = pillAt[r+','+c];
+    if (selected===null){
+      select(p);
+    } else if (selected===p){
+      deselect();
+    } else {
+      var s = selected;
+      if ((s.r===p.r||s.c===p.c) && pathClear(s,p) && !isConnected(s,p)){
+        addConnection(s,p);
+        deselect();
+      } else if (s.r!==p.r && s.c!==p.c){
+        // not same row/col -> reselect
+        deselect();
+        select(p);
+      } else {
+        // same row/col but blocked or already connected -> deselect (matches original: clicking another valid-axis pill when blocked -> just deselects)
+        deselect();
+      }
+    }
+    render();
+    syncState();
+  }
+  function select(p){ selected=p; }
+  function deselect(){ selected=null; }
+  function addConnection(a,b){
+    var k=connKey(a,b);
+    if (connSet[k]) return;
+    connSet[k]=true;
+    connections.push({a:a,b:b});
+  }
+
+  function updateDone(){
+    pills.forEach(function(p){
+      var nb = neighborsOf(p);
+      var allConnected = nb.length>0 && nb.every(function(o){ return isConnected(p,o); });
+      if (allConnected){ p.el.classList.add('done'); }
+      else { p.el.classList.remove('done'); }
+    });
+  }
+
+  function render(){
+    pills.forEach(function(p){
+      if (selected===p) p.el.classList.add('selected');
+      else p.el.classList.remove('selected');
+    });
+    connLayer.innerHTML='';
+    connections.forEach(function(cn){
+      var a=cn.a, b=cn.b;
+      var horiz = (a.r===b.r);
+      var bar=document.createElement('div');
+      bar.style.position='absolute';
+      bar.style.background='#33383F';
+      if (horiz){
+        var x0=Math.min(a.cx,b.cx), x1=Math.max(a.cx,b.cx);
+        bar.style.left=(x0)+'px';
+        bar.style.top=(a.cy-1)+'px';
+        bar.style.width=(x1-x0)+'px';
+        bar.style.height='2px';
+      } else {
+        var y0=Math.min(a.cy,b.cy), y1=Math.max(a.cy,b.cy);
+        bar.style.left=(a.cx-1)+'px';
+        bar.style.top=(y0)+'px';
+        bar.style.width='2px';
+        bar.style.height=(y1-y0)+'px';
+      }
+      connLayer.appendChild(bar);
+    });
+    updateDone();
+  }
+
+  function syncState(){
+    var state = {
+      rows: ROWS,
+      cols: COLS,
+      pills: pills.map(function(p){
+        return {
+          row: p.r, col: p.c, val: p.val,
+          selected: selected===p,
+          done: p.el.classList.contains('done')
+        };
+      }),
+      connections: connections.map(function(cn){
+        return {a:{row:cn.a.r,col:cn.a.c}, b:{row:cn.b.r,col:cn.b.c}};
+      }),
+      selected: selected ? {row:selected.r,col:selected.c} : null,
+      allDone: pills.every(function(p){ return p.el.classList.contains('done'); })
+    };
+    window.__GAME_STATE__ = state;
+  }
+
+  buildPills();
+  render();
+  syncState();
+})();
+</script>
+</body>
+</html>

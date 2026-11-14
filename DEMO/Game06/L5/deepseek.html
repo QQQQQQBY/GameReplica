@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280, height=720">
+<title>Water Sort Puzzle</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #121416;
+  width: 1280px;
+  height: 720px;
+  overflow: hidden;
+  font-family: Arial, sans-serif;
+  position: relative;
+}
+
+#game-container {
+  position: relative;
+  width: 1280px;
+  height: 720px;
+}
+
+/* Title */
+#title {
+  position: absolute;
+  top: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 2px;
+}
+.title-dot { width: 4px; height: 4px; border-radius: 50%; }
+
+/* Tube rack */
+.tube {
+  position: absolute;
+  cursor: pointer;
+  transition: top 0.05s;
+  z-index: 10;
+}
+.tube.selected { z-index: 20; }
+.tube-body {
+  position: relative;
+  width: 100%;
+  border: 1px solid #c8c6bd;
+  border-top: none;
+  border-radius: 0 0 4px 4px;
+  background: rgba(200, 198, 189, 0.15);
+  overflow: hidden;
+}
+.tube-neck {
+  position: absolute;
+  top: -4px;
+  left: 2px;
+  right: 2px;
+  height: 6px;
+  border: 1px solid #c8c6bd;
+  border-bottom: none;
+  border-radius: 3px 3px 0 0;
+  background: rgba(200, 198, 189, 0.1);
+}
+.liquid-layer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid rgba(0,0,0,0.2);
+}
+
+/* Green dots */
+.green-dot {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #00ff00;
+  z-index: 5;
+}
+
+/* Connecting lines */
+.connector {
+  position: absolute;
+  background: #c8c6bd;
+  z-index: 1;
+}
+
+/* Balls */
+.ball {
+  position: absolute;
+  border-radius: 50%;
+  z-index: 5;
+}
+.ball-inner {
+  position: absolute;
+  border-radius: 50%;
+  top: 15%;
+  left: 20%;
+  width: 35%;
+  height: 30%;
+  background: rgba(255,255,255,0.3);
+}
+
+/* Bottom text */
+#bottom-text {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 3px;
+}
+.bottom-dot { width: 5px; height: 5px; border-radius: 50%; }
+</style>
+</head>
+<body>
+<div id="game-container">
+  <div id="title"></div>
+  <div id="tubes-container"></div>
+  <div id="lines-container"></div>
+  <div id="balls-container"></div>
+  <div id="bottom-text"></div>
+</div>
+
+<script>
+// ============ GAME STATE ============
+const TUBE_COUNT = 42;
+const TUBE_WIDTH = 10;
+const TUBE_HEIGHT = 22;
+const TUBE_GAP = 2;
+const TUBE_BASE_Y = 85;
+const TUBE_SELECTED_OFFSET = -15;
+const LAYER_HEIGHT = 5;
+const MAX_LAYERS = 4;
+
+// Color definitions
+const COLORS = {
+  RED:     { r: 220, g: 30,  b: 30,  name: 'red' },
+  BLUE:    { r: 30,  g: 30,  b: 220, name: 'blue' },
+  GREEN:   { r: 30,  g: 200, b: 30,  name: 'green' },
+  CYAN:    { r: 30,  g: 220, b: 220, name: 'cyan' },
+  YELLOW:  { r: 220, g: 220, b: 30,  name: 'yellow' },
+  PURPLE:  { r: 150, g: 30,  b: 180, name: 'purple' },
+  ORANGE:  { r: 240, g: 120, b: 20,  name: 'orange' },
+  PINK:    { r: 240, g: 120, b: 180, name: 'pink' },
+  LIME:    { r: 150, g: 220, b: 30,  name: 'lime' },
+  TEAL:    { r: 30,  g: 180, b: 160, name: 'teal' },
+  BROWN:   { r: 140, g: 90,  b: 40,  name: 'brown' },
+  DARKGREEN: { r: 20, g: 100, b: 20, name: 'darkgreen' },
+  WHITE:   { r: 230, g: 230, b: 230, name: 'white' },
+  GRAY:    { r: 150, g: 150, b: 150, name: 'gray' },
+  MAGENTA: { r: 220, g: 30,  b: 200, name: 'magenta' },
+  NAVY:    { r: 20,  g: 20,  b: 100, name: 'navy' },
+  OLIVE:   { r: 120, g: 130, b: 20,  name: 'olive' },
+  MAROON:  { r: 120, g: 20,  b: 20,  name: 'maroon' },
+  SKY:     { r: 120, g: 200, b: 240, name: 'sky' },
+  GOLD:    { r: 220, g: 180, b: 40,  name: 'gold' },
+};
+
+// Tube positions (x center of each tube)
+const tubePositions = [
+  335, 397, 402, 412, 417, 506, 519, 535, 613, 635,
+  638, 642, 647, 656, 664, 672, 679, 683, 697, 710,
+  730, 744, 751, 761, 770, 778, 787, 796, 802, 812,
+  815, 819, 825, 833, 841, 849, 857, 865, 871, 878,
+  892, 944
+];
+
+// Initial liquid configuration (each tube's layers from bottom to top)
+// Each layer is a color key from COLORS
+const initialLiquids = [
+  [], // 335 - empty
+  ['BROWN','CYAN','PINK','BROWN'], // 397
+  ['SKY','PURPLE','CYAN','NAVY','SKY','NAVY'], // 402 - 6 layers?
+  ['CYAN','PINK','BROWN','MAROON'], // 412
+  ['PINK','DARKGREEN','NAVY'], // 417
+  ['WHITE','GRAY','YELLOW','CYAN','GRAY'], // 506
+  ['LIME','PURPLE','WHITE','CYAN','PINK','NAVY'], // 519
+  ['RED','PURPLE','CYAN','NAVY'], // 535
+  ['BROWN','DARKGREEN','BLUE','PINK','LIME','ORANGE','CYAN'], // 613
+  ['NAVY','LIME','CYAN','YELLOW','BROWN'], // 635
+  ['WHITE','TEAL','CYAN','GRAY','GOLD'], // 638
+  ['NAVY','CYAN','BLUE','GOLD','PURPLE','SKY','WHITE'], // 642
+  ['CYAN','BLUE','GOLD','PURPLE','WHITE'], // 647
+  ['BLUE','CYAN','PURPLE','RED'], // 656
+  ['BROWN','BLUE','PINK','CYAN','NAVY','MAGENTA','WHITE'], // 664
+  ['CYAN','BLUE','YELLOW','WHITE'], // 672
+  ['RED','MAROON','CYAN','PINK','RED','MAROON'], // 679
+  ['WHITE','PURPLE','CYAN','OLIVE','BLUE'], // 683
+  ['NAVY','LIME','YELLOW','PURPLE','OLIVE'], // 697
+  ['TEAL','PINK','BLUE','PURPLE','SKY','LIME','GOLD'], // 710
+  ['NAVY','RED','YELLOW','BLUE','GOLD','SKY','WHITE'], // 730
+  ['RED','YELLOW','BLUE','LIME','RED','YELLOW'], // 744
+  ['YELLOW','BLUE','LIME','WHITE'], // 751
+  ['BROWN','TEAL','RED','GOLD','CYAN','PINK','LIME'], // 761
+  ['BROWN','TEAL','GOLD','TEAL','WHITE','PINK'], // 770
+  ['BLUE','CYAN','PURPLE','RED'], // 778
+  ['BROWN','PURPLE','BLUE','LIME','PINK','YELLOW','NAVY'], // 787
+  ['BROWN','PURPLE','RED','YELLOW','CYAN','GOLD'], // 796
+  ['WHITE','CYAN','PINK','YELLOW','WHITE','CYAN','NAVY'], // 802
+  ['NAVY','RED','WHITE','PINK','OLIVE','WHITE','CYAN'], // 812
+  ['WHITE','TEAL','PURPLE','GRAY','GOLD'], // 815
+  ['NAVY','PURPLE','BLUE','CYAN','RED','PURPLE','RED'], // 819
+  ['BLUE','PINK','GOLD','YELLOW'], // 825
+  ['CYAN','TEAL','CYAN','YELLOW'], // 833
+  ['BROWN','RED','PINK','PURPLE','RED','YELLOW'], // 841
+  ['WHITE','GREEN','YELLOW','CYAN'], // 849
+  ['BROWN','RED','PURPLE','CYAN','RED','GOLD'], // 857
+  ['NAVY','YELLOW','WHITE','OLIVE','SKY','WHITE'], // 865
+  ['NAVY','CYAN','YELLOW','CYAN','PURPLE','BLUE','GOLD'], // 871
+  ['NAVY','CYAN','YELLOW','TEAL','PINK','GOLD','WHITE'], // 878
+  ['WHITE','PURPLE','LIME','RED','LIME','YELLOW','RED'], // 892
+  [], // 944 - empty
+];
+
+// Normalize: each tube has at most MAX_LAYERS
+function normalizeLiquids() {
+  for (let i = 0; i < initialLiquids.length; i++) {
+    if (initialLiquids[i].length > MAX_LAYERS) {
+      initialLiquids[i] = initialLiquids[i].slice(0, MAX_LAYERS);
+    }
+  }
+}
+normalizeLiquids();
+
+// Game state
+let gameState = {
+  tubes: [],
+  selectedTube: -1,
+  won: false,
+  moves: 0,
+};
+
+function initState() {
+  gameState.tubes = initialLiquids.map(layers => [...layers]);
+  gameState.selectedTube = -1;
+  gameState.won = false;
+  gameState.moves = 0;
+}
+
+// ============ RENDERING ============
+const tubesContainer = document.getElementById('tubes-container');
+const linesContainer = document.getElementById('lines-container');
+const ballsContainer = document.getElementById('balls-container');
+
+function renderTube(idx) {
+  const cx = tubePositions[idx];
+  const layers = gameState.tubes[idx];
+  const isSelected = gameState.selectedTube === idx;
+  const topY = TUBE_BASE_Y + (isSelected ? TUBE_SELECTED_OFFSET : 0);
+
+  let el = document.getElementById('tube-' + idx);
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'tube-' + idx;
+    el.className = 'tube';
+    el.style.left = (cx - TUBE_WIDTH/2) + 'px';
+    el.style.width = TUBE_WIDTH + 'px';
+    el.style.height = (TUBE_HEIGHT + 8) + 'px';
+    el.addEventListener('click', () => onTubeClick(idx));
+
+    const neck = document.createElement('div');
+    neck.className = 'tube-neck';
+    el.appendChild(neck);
+
+    const body = document.createElement('div');
+    body.className = 'tube-body';
+    body.style.height = TUBE_HEIGHT + 'px';
+    body.style.top = '4px';
+    el.appendChild(body);
+
+    tubesContainer.appendChild(el);
+  }
+
+  el.style.top = topY + 'px';
+  if (isSelected) el.classList.add('selected');
+  else el.classList.remove('selected');
+
+  // Render liquid layers
+  const body = el.querySelector('.tube-body');
+  body.innerHTML = '';
+  const layerH = TUBE_HEIGHT / MAX_LAYERS;
+  for (let i = 0; i < layers.length; i++) {
+    const colorKey = layers[i];
+    const color = COLORS[colorKey];
+    if (!color) continue;
+    const layer = document.createElement('div');
+    layer.className = 'liquid-layer';
+    layer.style.bottom = (i * layerH) + 'px';
+    layer.style.height = layerH + 'px';
+    layer.style.backgroundColor = `rgb(${color.r},${color.g},${color.b})`;
+    layer.style.borderTop = '1px solid rgba(0,0,0,0.2)';
+    body.appendChild(layer);
+  }
+}
+
+function renderGreenDots() {
+  // Remove existing
+  document.querySelectorAll('.green-dot').forEach(d => d.remove());
+  [335, 944].forEach(cx => {
+    const dot = document.createElement('div');
+    dot.className = 'green-dot';
+    dot.style.left = (cx - 3) + 'px';
+    dot.style.top = '85px';
+    tubesContainer.appendChild(dot);
+  });
+}
+
+function renderConnectingLines() {
+  linesContainer.innerHTML = '';
+
+  // Main vertical trunks
+  const leftTrunkX = 383;
+  const rightTrunkX = 434;
+  const trunkTop = 100;
+  const trunkBottom = 140;
+
+  // Left trunk
+  const lt = document.createElement('div');
+  lt.className = 'connector';
+  lt.style.left = leftTrunkX + 'px';
+  lt.style.top = trunkTop + 'px';
+  lt.style.width = '2px';
+  lt.style.height = (trunkBottom - trunkTop) + 'px';
+  linesContainer.appendChild(lt);
+
+  // Right trunk
+  const rt = document.createElement('div');
+  rt.className = 'connector';
+  rt.style.left = rightTrunkX + 'px';
+  rt.style.top = trunkTop + 'px';
+  rt.style.width = '2px';
+  rt.style.height = (trunkBottom - trunkTop) + 'px';
+  linesContainer.appendChild(rt);
+
+  // Horizontal lines from tubes to trunks
+  for (let i = 0; i < tubePositions.length; i++) {
+    const cx = tubePositions[i];
+    const targetX = cx < 410 ? leftTrunkX : rightTrunkX;
+    const tubeBottom = TUBE_BASE_Y + TUBE_HEIGHT + 4;
+    const hLine = document.createElement('div');
+    hLine.className = 'connector';
+    const x1 = Math.min(cx, targetX);
+    const x2 = Math.max(cx, targetX);
+    hLine.style.left = x1 + 'px';
+    hLine.style.top = (tubeBottom + 8) + 'px';
+    hLine.style.width = (x2 - x1) + 'px';
+    hLine.style.height = '1px';
+    hLine.style.opacity = '0.5';
+    linesContainer.appendChild(hLine);
+  }
+
+  // Horizontal bridge at top
+  const bridge = document.createElement('div');
+  bridge.className = 'connector';
+  bridge.style.left = leftTrunkX + 'px';
+  bridge.style.top = '100px';
+  bridge.style.width = (rightTrunkX - leftTrunkX) + 'px';
+  bridge.style.height = '2px';
+  linesContainer.appendChild(bridge);
+}
+
+function renderBalls() {
+  ballsContainer.innerHTML = '';
+
+  // Ball rows: (y, [x positions with colors])
+  const ballRows = [
+    { y: 175, balls: [
+      { x: 672, color: 'RED' }, { x: 737, color: 'RED' },
+    ]},
+    { y: 240, balls: [
+      { x: 672, color: 'PURPLE' }, { x: 867, color: 'YELLOW' },
+    ]},
+    { y: 305, balls: [
+      { x: 672, color: 'YELLOW' }, { x: 867, color: 'BLUE' },
+    ]},
+    { y: 370, balls: [
+      { x: 477, color: 'RED' }, { x: 542, color: 'BLUE' },
+    ]},
+    { y: 430, balls: [
+      { x: 401, color: 'DARKGREEN' }, { x: 423, color: 'LIME' },
+    ]},
+    { y: 560, balls: [
+      { x: 410, color: 'CYAN' }, { x: 542, color: 'CYAN' },
+    ]},
+    { y: 625, balls: [
+      { x: 667, color: 'BLUE' }, { x: 677, color: 'PURPLE' },
+      { x: 856, color: 'DARKGREEN' }, { x: 878, color: 'LIME' },
+    ]},
+  ];
+
+  const ballRadius = 19;
+
+  ballRows.forEach(row => {
+    row.balls.forEach((b, bi) => {
+      const ball = document.createElement('div');
+      ball.className = 'ball';
+      ball.style.left = (b.x - ballRadius) + 'px';
+      ball.style.top = (row.y - ballRadius) + 'px';
+      ball.style.width = (ballRadius * 2) + 'px';
+      ball.style.height = (ballRadius * 2) + 'px';
+
+      const color = COLORS[b.color];
+      ball.style.background = `radial-gradient(circle at 35% 30%, rgba(255,255,255,0.4), rgb(${color.r},${color.g},${color.b}) 60%, rgba(0,0,0,0.3))`;
+
+      const inner = document.createElement('div');
+      inner.className = 'ball-inner';
+      ball.appendChild(inner);
+
+      ballsContainer.appendChild(ball);
+
+      // Horizontal connector between balls in same row
+      if (bi < row.balls.length - 1) {
+        const nextB = row.balls[bi + 1];
+        const conn = document.createElement('div');
+        conn.className = 'connector';
+        conn.style.left = (b.x + ballRadius) + 'px';
+        conn.style.top = row.y + 'px';
+        conn.style.width = (nextB.x - b.x - ballRadius * 2) + 'px';
+        conn.style.height = '2px';
+        ballsContainer.appendChild(conn);
+      }
+    });
+  });
+
+  // Vertical connectors between rows
+  const rowYs = ballRows.map(r => r.y);
+  const leftPathX = 383;
+  const rightPathX = 434;
+
+  for (let i = 0; i < rowYs.length - 1; i++) {
+    const y1 = rowYs[i];
+    const y2 = rowYs[i + 1];
+    // Left path
+    const vl = document.createElement('div');
+    vl.className = 'connector';
+    vl.style.left = leftPathX + 'px';
+    vl.style.top = y1 + 'px';
+    vl.style.width = '2px';
+    vl.style.height = (y2 - y1) + 'px';
+    ballsContainer.appendChild(vl);
+
+    // Right path
+    const vr = document.createElement('div');
+    vr.className = 'connector';
+    vr.style.left = rightPathX + 'px';
+    vr.style.top = y1 + 'px';
+    vr.style.width = '2px';
+    vr.style.height = (y2 - y1) + 'px';
+    ballsContainer.appendChild(vr);
+
+    // Horizontal connectors from vertical trunks to balls
+    const row1 = ballRows[i];
+    const row2 = ballRows[i + 1];
+    [row1, row2].forEach((row, ri) => {
+      const ry = ri === 0 ? y1 : y2;
+      row.balls.forEach(b => {
+        const targetX = b.x < 500 ? leftPathX : rightPathX;
+        const conn = document.createElement('div');
+        conn.className = 'connector';
+        const x1 = Math.min(b.x, targetX);
+        const x2 = Math.max(b.x, targetX);
+        conn.style.left = x1 + 'px';
+        conn.style.top = ry + 'px';
+        conn.style.width = (x2 - x1) + 'px';
+        conn.style.height = '1px';
+        conn.style.opacity = '0.5';
+        ballsContainer.appendChild(conn);
+      });
+    });
+  }
+}
+
+function renderTitle() {
+  const title = document.getElementById('title');
+  title.innerHTML = '';
+  // RGB sequence
+  const rgbSeq = 'RGB'.repeat(20);
+  for (let i = 0; i < rgbSeq.length; i++) {
+    const dot = document.createElement('div');
+    dot.className = 'title-dot';
+    if (rgbSeq[i] === 'R') dot.style.backgroundColor = '#ff0000';
+    else if (rgbSeq[i] === 'G') dot.style.backgroundColor = '#00ff00';
+    else dot.style.backgroundColor = '#0000ff';
+    title.appendChild(dot);
+  }
+}
+
+function renderBottomText() {
+  const bt = document.getElementById('bottom-text');
+  bt.innerHTML = '';
+  const rgbSeq = 'RGB'.repeat(15);
+  for (let i = 0; i < rgbSeq.length; i++) {
+    const dot = document.createElement('div');
+    dot.className = 'bottom-dot';
+    if (rgbSeq[i] === 'R') dot.style.backgroundColor = '#ff0000';
+    else if (rgbSeq[i] === 'G') dot.style.backgroundColor = '#00ff00';
+    else dot.style.backgroundColor = '#0000ff';
+    bt.appendChild(dot);
+  }
+}
+
+// ============ GAME LOGIC ============
+function onTubeClick(idx) {
+  if (gameState.won) return;
+
+  const selected = gameState.selectedTube;
+
+  if (selected === -1) {
+    // Select this tube if it has liquid
+    if (gameState.tubes[idx].length > 0) {
+      gameState.selectedTube = idx;
+    }
+  } else if (selected === idx) {
+    // Deselect
+    gameState.selectedTube = -1;
+  } else {
+    // Try to pour from selected to idx
+    pourLiquid(selected, idx);
+  }
+
+  renderAll();
+  updateGameState();
+}
+
+function pourLiquid(fromIdx, toIdx) {
+  const fromTube = gameState.tubes[fromIdx];
+  const toTube = gameState.tubes[toIdx];
+
+  if (fromTube.length === 0) {
+    gameState.selectedTube = -1;
+    return;
+  }
+
+  const topColor = fromTube[fromTube.length - 1];
+
+  // Check if pour is valid
+  if (toTube.length >= MAX_LAYERS) {
+    // Target tube is full
+    gameState.selectedTube = -1;
+    return;
+  }
+
+  if (toTube.length > 0 && toTube[toTube.length - 1] !== topColor) {
+    // Top colors don't match
+    gameState.selectedTube = -1;
+    return;
+  }
+
+  // Pour all consecutive matching layers
+  let pourCount = 0;
+  while (fromTube.length > 0 && fromTube[fromTube.length - 1] === topColor && toTube.length < MAX_LAYERS) {
+    toTube.push(fromTube.pop());
+    pourCount++;
+  }
+
+  gameState.moves++;
+  gameState.selectedTube = -1;
+
+  // Check win condition
+  checkWin();
+}
+
+function checkWin() {
+  for (let i = 0; i < gameState.tubes.length; i++) {
+    const tube = gameState.tubes[i];
+    if (tube.length === 0) continue;
+    if (tube.length !== MAX_LAYERS) {
+      // Not all tubes need to be full - some can be empty
+      // Check if all layers are the same color
+      const firstColor = tube[0];
+      for (let j = 1; j < tube.length; j++) {
+        if (tube[j] !== firstColor) return;
+      }
+    } else {
+      const firstColor = tube[0];
+      for (let j = 1; j < tube.length; j++) {
+        if (tube[j] !== firstColor) return;
+      }
+    }
+  }
+  gameState.won = true;
+}
+
+function updateGameState() {
+  window.__GAME_STATE__ = {
+    tubes: gameState.tubes.map((tube, idx) => ({
+      index: idx,
+      x: tubePositions[idx],
+      layers: [...tube],
+      layerCount: tube.length,
+      isSelected: gameState.selectedTube === idx,
+    })),
+    selectedTube: gameState.selectedTube,
+    moves: gameState.moves,
+    won: gameState.won,
+    tubeCount: TUBE_COUNT,
+    maxLayers: MAX_LAYERS,
+  };
+}
+
+function renderAll() {
+  for (let i = 0; i < TUBE_COUNT; i++) {
+    renderTube(i);
+  }
+  renderGreenDots();
+  renderConnectingLines();
+  renderBalls();
+  updateGameState();
+}
+
+// ============ INITIALIZATION ============
+function init() {
+  initState();
+  renderTitle();
+  renderBottomText();
+  renderAll();
+  updateGameState();
+}
+
+init();
+</script>
+</body>
+</html>

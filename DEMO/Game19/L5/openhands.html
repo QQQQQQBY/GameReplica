@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game19-5</title>
+<style>
+  :root{
+    --page-bg:#eef1f6;
+    --cell-border:#cbc4f0;
+    --diag-bg:#f0edfe;
+    --given-bg:#ccd6e2;
+    --given-border:#9aa9bd;
+    --sel-border:#e08a3c;
+    --sel-bg:#fff7e6;
+    --wrong-bg:#ffdede;
+    --wrong-border:#d24b4b;
+    --wrong-text:#c0392b;
+    --num:#243247;
+    --ineq:#c2571f;
+    --navy:#2b3a55;
+    --navy-dark:#22314e;
+    --red:#8b1a1a;
+    --label:#8a93a6;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#1f2a3a;
+    min-height:100vh;
+  }
+  #app{display:flex;padding:40px 0 0 40px;gap:40px;}
+  #left{position:relative;}
+  #header{display:flex;align-items:center;justify-content:space-between;width:520px;margin-bottom:24px;}
+  #title{font-size:28px;font-weight:700;color:var(--num);}
+  #restart{
+    background:var(--navy-dark);color:#fff;border:none;border-radius:8px;
+    padding:12px 20px;font-size:16px;cursor:pointer;font-weight:500;
+  }
+  #restart:hover{background:#2c3f63;}
+
+  #board{position:relative;display:grid;grid-template-columns:repeat(6,64px);grid-template-rows:repeat(6,64px);gap:18px;}
+  .cell{
+    position:relative;width:64px;height:64px;border-radius:10px;background:#ffffff;
+    border:2px solid var(--cell-border);display:flex;align-items:center;justify-content:center;
+    font-size:24px;font-weight:600;color:var(--num);cursor:pointer;user-select:none;
+  }
+  .cell.diag{background:var(--diag-bg);}
+  .cell.given{background:var(--given-bg);border-color:var(--given-border);color:var(--num);cursor:default;}
+  .cell.selected{border-color:var(--sel-border);background:var(--sel-bg);}
+  /* wrong state dominates selection (matches original: error cells stay red) */
+  .cell.wrong{background:var(--wrong-bg)!important;border-color:var(--wrong-border)!important;color:var(--wrong-text)!important;}
+
+  /* inequality signs */
+  .ineq{position:absolute;color:var(--ineq);font-weight:700;font-size:20px;line-height:1;pointer-events:none;z-index:5;}
+  .ineq.h{top:50%;transform:translate(-50%,-50%);}
+  .ineq.v{left:50%;transform:translate(-50%,-50%);}
+
+  #panel{display:flex;align-items:stretch;}
+  #divider{width:1px;background:#d3d9e2;margin-right:28px;}
+  #info{min-width:180px;}
+  .label{font-size:12px;letter-spacing:.08em;color:var(--label);font-weight:600;margin-top:22px;}
+  .label:first-child{margin-top:4px;}
+  #status{font-size:26px;font-weight:700;color:var(--num);margin-top:4px;}
+  #errors{font-size:22px;color:var(--num);margin-top:4px;}
+  #keypad{display:grid;grid-template-columns:repeat(4,52px);gap:10px;margin-top:8px;}
+  .key{
+    width:52px;height:52px;border-radius:8px;background:var(--navy);color:#fff;border:none;
+    font-size:20px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;
+  }
+  .key:hover{background:#3a4d70;}
+  .key.erase{background:var(--red);}
+  .key.erase:hover{background:#a52222;}
+  #gameover{color:#c0392b;font-weight:600;margin-top:16px;font-size:15px;display:none;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="left">
+    <div id="header">
+      <div id="title">Game19-5</div>
+      <button id="restart">Restart</button>
+    </div>
+    <div id="board"></div>
+  </div>
+  <div id="panel">
+    <div id="divider"></div>
+    <div id="info">
+      <div class="label">STATUS</div>
+      <div id="status">Playing</div>
+      <div class="label">ERRORS</div>
+      <div id="errors">0 / 5</div>
+      <div class="label">KEYPAD</div>
+      <div id="keypad"></div>
+      <div id="gameover">Game Over</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const N = 6;
+  const MAX_ERRORS = 5;
+
+  // Fixed target solution (0-based rows), observed from the original game.
+  const SOLUTION = [
+    [6,4,1,5,3,2],
+    [3,1,6,2,5,4],
+    [2,3,5,1,4,6],
+    [1,2,3,4,6,5],
+    [5,6,4,3,2,1],
+    [4,5,2,6,1,3],
+  ];
+
+  // Given/locked cells: "r,c" -> value
+  const GIVENS = {"1,2":6, "2,3":1, "3,5":5, "5,0":4, "5,4":1};
+
+  // Diagonal-highlighted cells (non-given cells on the two diagonals).
+  const DIAG = new Set();
+  for(let i=0;i<N;i++){ DIAG.add(i+","+i); DIAG.add(i+","+(N-1-i)); }
+
+  // Inequalities.
+  // Horizontal: {r, c, cmp} between (r,c) and (r,c+1). cmp '>' means left>right, '<' means left<right.
+  const H_INEQ = [
+    {r:0,c:1,cmp:'>'},
+    {r:0,c:3,cmp:'>'},
+    {r:2,c:4,cmp:'<'},
+    {r:4,c:1,cmp:'>'},
+    {r:5,c:0,cmp:'<'},
+    {r:5,c:3,cmp:'>'},
+  ];
+  // Vertical: {r, c, cmp} between (r,c) top and (r+1,c) bottom. '∧' top<bottom, '∨' top>bottom.
+  const V_INEQ = [
+    {r:0,c:2,cmp:'∧'},
+    {r:2,c:3,cmp:'∧'},
+    {r:4,c:1,cmp:'∨'},
+    {r:4,c:3,cmp:'∧'},
+  ];
+
+  const CELL=64, GAP=18, STEP=CELL+GAP;
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const errorsEl = document.getElementById('errors');
+  const gameoverEl = document.getElementById('gameover');
+  const keypadEl = document.getElementById('keypad');
+
+  // state
+  let state;
+  function freshState(){
+    const grid=[];
+    for(let r=0;r<N;r++){grid.push([]);for(let c=0;c<N;c++){
+      const key=r+","+c;
+      grid[r].push(GIVENS.hasOwnProperty(key)? GIVENS[key] : 0);
+    }}
+    return {rows:N, cols:N, grid, wrong:[], selected:null, errors:0, status:'playing', won:false, gameOver:false};
+  }
+
+  const cellEls = {};
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const key=r+","+c;
+        const d=document.createElement('div');
+        d.className='cell';
+        d.dataset.row=r; d.dataset.col=c;
+        if(DIAG.has(key)) d.classList.add('diag');
+        if(GIVENS.hasOwnProperty(key)){ d.classList.add('given'); }
+        d.addEventListener('click', ()=>onCellClick(r,c));
+        boardEl.appendChild(d);
+        cellEls[key]=d;
+      }
+    }
+    // inequality signs positioned absolutely over the board
+    H_INEQ.forEach(iq=>{
+      const s=document.createElement('div');
+      s.className='ineq h';
+      s.textContent=iq.cmp;
+      const x = iq.c*STEP + CELL + GAP/2;   // midpoint between col c and c+1
+      const y = iq.r*STEP + CELL/2;
+      s.style.left=x+'px'; s.style.top=y+'px';
+      boardEl.appendChild(s);
+    });
+    V_INEQ.forEach(iq=>{
+      const s=document.createElement('div');
+      s.className='ineq v';
+      s.textContent=iq.cmp;
+      const x = iq.c*STEP + CELL/2;
+      const y = iq.r*STEP + CELL + GAP/2;   // midpoint between row r and r+1
+      s.style.left=x+'px'; s.style.top=y+'px';
+      boardEl.appendChild(s);
+    });
+  }
+
+  function buildKeypad(){
+    keypadEl.innerHTML='';
+    [1,2,3,4,5,6].forEach(n=>{
+      const b=document.createElement('button');
+      b.className='key'; b.textContent=n;
+      b.addEventListener('click',()=>onKey(n));
+      keypadEl.appendChild(b);
+    });
+    const x=document.createElement('button');
+    x.className='key erase'; x.textContent='×';
+    x.addEventListener('click',()=>onErase());
+    keypadEl.appendChild(x);
+  }
+
+  function isGiven(r,c){ return GIVENS.hasOwnProperty(r+","+c); }
+  function isWrong(r,c){ return state.wrong.some(w=>w.row===r&&w.col===c); }
+
+  function onCellClick(r,c){
+    if(state.gameOver||state.won) return;
+    if(isGiven(r,c)) return;
+    state.selected={row:r,col:c};
+    render();
+  }
+
+  function onKey(n){
+    if(state.gameOver||state.won) return;
+    if(!state.selected) return;
+    const {row:r,col:c}=state.selected;
+    if(isGiven(r,c)) return;
+    state.grid[r][c]=n;
+    // remove any prior wrong flag for this cell
+    state.wrong=state.wrong.filter(w=>!(w.row===r&&w.col===c));
+    if(n!==SOLUTION[r][c]){
+      state.wrong.push({row:r,col:c});
+      state.errors++;
+      if(state.errors>=MAX_ERRORS){
+        state.errors=MAX_ERRORS;
+        state.gameOver=true; state.status='gameover'; state.selected=null;
+      }
+    }
+    checkWin();
+    render();
+  }
+
+  function onErase(){
+    if(state.gameOver||state.won) return;
+    if(!state.selected) return;
+    const {row:r,col:c}=state.selected;
+    if(isGiven(r,c)) return;
+    state.grid[r][c]=0;
+    // erasing removes the value & wrong flag but does NOT reduce error count
+    state.wrong=state.wrong.filter(w=>!(w.row===r&&w.col===c));
+    render();
+  }
+
+  function checkWin(){
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      if(state.grid[r][c]!==SOLUTION[r][c]) return;
+    }
+    state.won=true; state.status='solved'; state.selected=null;
+  }
+
+  function restart(){
+    state=freshState();
+    render();
+  }
+
+  function render(){
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const key=r+","+c;
+        const el=cellEls[key];
+        const v=state.grid[r][c];
+        el.textContent = v? v : '';
+        el.classList.remove('selected','wrong');
+        if(!isGiven(r,c)){
+          if(isWrong(r,c)) el.classList.add('wrong');
+          if(state.selected && state.selected.row===r && state.selected.col===c) el.classList.add('selected');
+        }
+      }
+    }
+    errorsEl.textContent = state.errors + ' / ' + MAX_ERRORS;
+    if(state.status==='solved') statusEl.textContent='Solved';
+    else if(state.status==='gameover') statusEl.textContent='Game Over';
+    else statusEl.textContent='Playing';
+    gameoverEl.style.display = (state.status==='gameover')? 'block':'none';
+    updateGlobalState();
+  }
+
+  function updateGlobalState(){
+    window.__GAME_STATE__ = {
+      rows:N, cols:N,
+      grid: state.grid.map(row=>row.slice()),
+      given: Object.keys(GIVENS).map(k=>{const [r,c]=k.split(',').map(Number);return {row:r,col:c,value:GIVENS[k]};}),
+      diagonalCells: Array.from(DIAG).map(k=>{const[r,c]=k.split(',').map(Number);return {row:r,col:c};}),
+      inequalities: {
+        horizontal: H_INEQ.map(i=>({row:i.r,col:i.c,cmp:i.cmp})),
+        vertical: V_INEQ.map(i=>({row:i.r,col:i.c,cmp:i.cmp}))
+      },
+      selected: state.selected? {row:state.selected.row,col:state.selected.col}:null,
+      wrong: state.wrong.map(w=>({row:w.row,col:w.col})),
+      errors: state.errors,
+      maxErrors: MAX_ERRORS,
+      status: state.status,          // 'playing' | 'solved' | 'gameover'
+      won: state.won,
+      gameOver: state.gameOver
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click', restart);
+
+  buildBoard();
+  buildKeypad();
+  restart();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pipe Connect</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #0e1420;
+    color: #c8d0dc;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+  }
+  .panel {
+    background: #16202f;
+    border-radius: 16px;
+    padding: 28px 36px 36px;
+    box-shadow: 0 0 0 1px rgba(35, 50, 71, 0.9), 0 20px 60px rgba(0,0,0,0.45);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+  }
+  .title {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #9eb0c8;
+    text-align: center;
+    line-height: 1.2;
+  }
+  .status {
+    font-size: 13px;
+    color: #6b7c94;
+    min-height: 1.2em;
+  }
+  .status.win {
+    color: #22c55e;
+    font-weight: 600;
+    font-size: 15px;
+  }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(6, 72px);
+    grid-template-rows: repeat(6, 72px);
+    gap: 4px;
+    background: #0b121c;
+    padding: 8px;
+    border-radius: 12px;
+  }
+  .cell {
+    width: 72px;
+    height: 72px;
+    position: relative;
+    background: #0a0f18;
+    border-radius: 8px;
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .cell:hover {
+    box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.28);
+  }
+  .cell.terminal .pad {
+    position: absolute;
+    inset: 8px;
+    border-radius: 16px;
+    background: #a78bfa;
+    z-index: 0;
+    transition: background 0.05s linear;
+  }
+  .cell.terminal.activated .pad {
+    background: #22c55e;
+  }
+  .pipe {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+  }
+  .pipe .arm {
+    position: absolute;
+    background: #38bdf8;
+    border-radius: 4px;
+  }
+  .pipe .hub {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 18px;
+    height: 18px;
+    margin: -9px 0 0 -9px;
+    background: #38bdf8;
+    border-radius: 4px;
+  }
+  /* arms extend from center to edges */
+  .pipe .arm.N {
+    left: 50%; width: 14px; margin-left: -7px;
+    top: 0; height: calc(50% + 7px);
+  }
+  .pipe .arm.S {
+    left: 50%; width: 14px; margin-left: -7px;
+    bottom: 0; height: calc(50% + 7px);
+  }
+  .pipe .arm.W {
+    top: 50%; height: 14px; margin-top: -7px;
+    left: 0; width: calc(50% + 7px);
+  }
+  .pipe .arm.E {
+    top: 50%; height: 14px; margin-top: -7px;
+    right: 0; width: calc(50% + 7px);
+  }
+  .overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(8, 12, 20, 0.55);
+    align-items: center;
+    justify-content: center;
+    z-index: 20;
+  }
+  .overlay.show { display: flex; }
+  .modal {
+    background: #1a2536;
+    border: 1px solid #2a3a52;
+    border-radius: 14px;
+    padding: 28px 40px;
+    text-align: center;
+    box-shadow: 0 16px 48px rgba(0,0,0,0.5);
+  }
+  .modal h2 {
+    color: #22c55e;
+    font-size: 28px;
+    margin-bottom: 10px;
+  }
+  .modal p { color: #8fa0b8; margin-bottom: 18px; }
+  .modal button {
+    background: #38bdf8;
+    color: #0e1420;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 22px;
+    font-weight: 700;
+    cursor: pointer;
+    font-size: 14px;
+  }
+  .modal button:hover { filter: brightness(1.08); }
+</style>
+</head>
+<body>
+  <div class="panel">
+    <div class="title" id="title">Pipe Connect</div>
+    <div class="status" id="status">Connect the terminals</div>
+    <div class="board" id="board" aria-label="pipe board"></div>
+  </div>
+  <div class="overlay" id="overlay">
+    <div class="modal">
+      <h2>You Win!</h2>
+      <p>All terminals are connected.</p>
+      <button type="button" id="restartBtn">Play Again</button>
+    </div>
+  </div>
+<script>
+(function () {
+  const N = 'N', E = 'E', S = 'S', W = 'W';
+  const ROT = { N: E, E: S, S: W, W: N };
+  const OPP = { N: S, S: N, E: W, W: E };
+  const DELTA = { N: [-1, 0], S: [1, 0], E: [0, 1], W: [0, -1] };
+  const ROWS = 6, COLS = 6;
+
+  // Initial orientations as direction sets (from observation)
+  const INITIAL = [
+    [['S'], ['S'], ['E'], ['N'], ['N', 'E', 'W'], ['N', 'E']],
+    [['W'], ['W'], ['S', 'W'], ['N', 'E', 'W'], ['N', 'S', 'E', 'W'], ['N', 'E', 'W']],
+    [['N'], ['S'], ['S'], ['S'], ['N', 'S'], ['E']],
+    [['N', 'S', 'W'], ['S', 'E', 'W'], ['N', 'S', 'W'], ['N'], ['W'], ['N']],
+    [['S', 'E'], ['N', 'S', 'E'], ['S', 'E', 'W'], ['S', 'E'], ['N', 'S', 'E'], ['N', 'E', 'W']],
+    [['W'], ['E', 'W'], ['S', 'E'], ['N', 'W'], ['N', 'W'], ['W']],
+  ];
+
+  const TERMINALS = [
+    { r: 0, c: 2 },
+    { r: 3, c: 3 },
+    { r: 5, c: 5 },
+  ];
+
+  function isTerminal(r, c) {
+    return TERMINALS.some((t) => t.r === r && t.c === c);
+  }
+
+  function cloneDirs(d) {
+    return d.slice().sort();
+  }
+
+  function rotateDirs(dirs) {
+    return dirs.map((d) => ROT[d]).sort();
+  }
+
+  /** @type {{dirs: string[], activated: boolean, terminal: boolean}[][]} */
+  let grid = [];
+  let won = false;
+  let moves = 0;
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const overlayEl = document.getElementById('overlay');
+  const restartBtn = document.getElementById('restartBtn');
+
+  function buildInitial() {
+    grid = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) {
+        row.push({
+          dirs: cloneDirs(INITIAL[r][c]),
+          activated: false,
+          terminal: isTerminal(r, c),
+        });
+      }
+      grid.push(row);
+    }
+    won = false;
+    moves = 0;
+  }
+
+  function renderPipe(pipeEl, dirs) {
+    pipeEl.innerHTML = '';
+    const hub = document.createElement('div');
+    hub.className = 'hub';
+    pipeEl.appendChild(hub);
+    dirs.forEach((d) => {
+      const arm = document.createElement('div');
+      arm.className = 'arm ' + d;
+      pipeEl.appendChild(arm);
+    });
+  }
+
+  function createBoard() {
+    boardEl.innerHTML = '';
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.row = String(r);
+        cell.dataset.col = String(c);
+        cell.setAttribute('role', 'button');
+        cell.tabIndex = 0;
+
+        const g = grid[r][c];
+        if (g.terminal) {
+          cell.classList.add('terminal');
+          if (g.activated) cell.classList.add('activated');
+          const pad = document.createElement('div');
+          pad.className = 'pad';
+          cell.appendChild(pad);
+        }
+
+        const pipe = document.createElement('div');
+        pipe.className = 'pipe';
+        pipe.dataset.dirs = g.dirs.join('');
+        renderPipe(pipe, g.dirs);
+        cell.appendChild(pipe);
+
+        cell.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          onCellClick(r, c);
+        });
+        cell.addEventListener('contextmenu', (ev) => ev.preventDefault());
+
+        boardEl.appendChild(cell);
+      }
+    }
+  }
+
+  function updateCellDOM(r, c) {
+    const idx = r * COLS + c;
+    const cell = boardEl.children[idx];
+    if (!cell) return;
+    const g = grid[r][c];
+    cell.classList.toggle('terminal', g.terminal);
+    cell.classList.toggle('activated', g.terminal && g.activated);
+    let pad = cell.querySelector('.pad');
+    if (g.terminal) {
+      if (!pad) {
+        pad = document.createElement('div');
+        pad.className = 'pad';
+        cell.insertBefore(pad, cell.firstChild);
+      }
+    } else if (pad) {
+      pad.remove();
+    }
+    const pipe = cell.querySelector('.pipe');
+    pipe.dataset.dirs = g.dirs.join('');
+    renderPipe(pipe, g.dirs);
+  }
+
+  function neighborsConnected(r, c) {
+    const res = [];
+    const dirs = grid[r][c].dirs;
+    for (const d of dirs) {
+      const [dr, dc] = DELTA[d];
+      const nr = r + dr;
+      const nc = c + dc;
+      if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
+      if (grid[nr][nc].dirs.includes(OPP[d])) {
+        res.push([nr, nc]);
+      }
+    }
+    return res;
+  }
+
+  /** Every internal pipe end must meet a matching opposite end; edge leaks OK. */
+  function noInternalOpen() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        for (const d of grid[r][c].dirs) {
+          const [dr, dc] = DELTA[d];
+          const nr = r + dr;
+          const nc = c + dc;
+          if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue; // edge leak allowed
+          if (!grid[nr][nc].dirs.includes(OPP[d])) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** Each terminal's single opening must connect into a neighbor. */
+  function allTerminalsMatched() {
+    return TERMINALS.every((t) => {
+      const dirs = grid[t.r][t.c].dirs;
+      if (!dirs.length) return false;
+      return neighborsConnected(t.r, t.c).length > 0;
+    });
+  }
+
+  function isSolved() {
+    return noInternalOpen() && allTerminalsMatched();
+  }
+
+  function countActivated() {
+    return TERMINALS.filter((t) => grid[t.r][t.c].activated).length;
+  }
+
+  function updateStatus() {
+    if (won) {
+      statusEl.textContent = 'You Win!';
+      statusEl.classList.add('win');
+      overlayEl.classList.add('show');
+    } else {
+      statusEl.classList.remove('win');
+      const a = countActivated();
+      statusEl.textContent = a === 0
+        ? 'Rotate pipes · seal every joint'
+        : `Activated ${a}/3 · moves ${moves}`;
+      overlayEl.classList.remove('show');
+    }
+  }
+
+  function checkWin() {
+    if (isSolved()) {
+      won = true;
+      // activate all terminals on win for visual consistency
+      TERMINALS.forEach((t) => {
+        grid[t.r][t.c].activated = true;
+        updateCellDOM(t.r, t.c);
+      });
+    }
+    updateStatus();
+    syncState();
+  }
+
+  function onCellClick(r, c) {
+    if (won) return;
+    const g = grid[r][c];
+    g.dirs = rotateDirs(g.dirs);
+    if (g.terminal) g.activated = true;
+    moves += 1;
+    updateCellDOM(r, c);
+    checkWin();
+  }
+
+  function restart() {
+    buildInitial();
+    createBoard();
+    updateStatus();
+    syncState();
+  }
+
+  function syncState() {
+    const cells = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const g = grid[r][c];
+        cells.push({
+          row: r,
+          col: c,
+          dirs: g.dirs.slice(),
+          terminal: g.terminal,
+          activated: g.activated,
+        });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      cells,
+      terminals: TERMINALS.map((t) => ({
+        row: t.r,
+        col: t.c,
+        activated: grid[t.r][t.c].activated,
+        dirs: grid[t.r][t.c].dirs.slice(),
+      })),
+      moves,
+      won,
+      activatedCount: countActivated(),
+    };
+  }
+
+  restartBtn.addEventListener('click', () => restart());
+
+  // init
+  buildInitial();
+  createBoard();
+  updateStatus();
+  syncState();
+})();
+</script>
+</body>
+</html>

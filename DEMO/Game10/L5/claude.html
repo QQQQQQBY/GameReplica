@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_5</title>
+<style>
+  html,body{margin:0;padding:0;background:#f5f5f5;font-family:Arial,"Helvetica Neue",Helvetica,sans-serif;}
+  #wrap{position:relative;width:1280px;min-height:720px;margin:0 auto;}
+  #title{position:absolute;top:16px;left:0;width:1280px;text-align:center;font-size:22px;font-weight:bold;color:#1a1a1a;}
+  #card{position:absolute;left:407px;top:52px;width:465px;height:466px;background:#ffffff;border-radius:14px;box-shadow:0 1px 3px rgba(0,0,0,0.08);}
+  #board{position:absolute;left:45px;top:46px;width:374px;height:374px;}
+  .cell{position:absolute;width:34px;height:34px;box-sizing:border-box;}
+  .cell.inside{background:#fff5d7;}
+  .cell .clue{position:absolute;left:0;top:0;width:34px;height:34px;display:flex;align-items:center;justify-content:center;
+       font-size:15px;font-weight:bold;color:#222f67;}
+  .sym{position:absolute;left:0;top:0;width:34px;height:34px;display:flex;align-items:center;justify-content:center;font-size:19px;line-height:1;pointer-events:none;}
+  .star{color:#b8860b;}
+  .star.inside{color:#0a7a2a;}
+  .tri{color:#888888;}
+  .tri.inside{color:#cc0000;}
+  .dot{position:absolute;width:3px;height:3px;background:#333333;border-radius:1px;transform:translate(-50%,-50%);}
+  /* edges */
+  .edge{position:absolute;z-index:5;}
+  .edge.h{height:16px;width:34px;transform:translateY(-8px);cursor:pointer;}
+  .edge.v{width:16px;height:34px;transform:translateX(-8px);cursor:pointer;}
+  .edge .bar{position:absolute;background:transparent;}
+  .edge.h .bar{left:2px;right:2px;top:7px;height:3px;width:auto;}
+  .edge.v .bar{top:2px;bottom:2px;left:7px;width:3px;height:auto;}
+  .edge.line-user .bar{background:#1a1a1a;}
+  .edge.line-given .bar{background:#1a6fd0;}
+  .edge .xm{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:15px;font-weight:bold;line-height:1;display:none;}
+  .edge.x-user .xm{display:block;color:#cc0000;}
+  .edge.x-given .xm{display:block;color:#99aaaa;}
+  #status{position:absolute;top:528px;left:0;width:1280px;text-align:center;font-size:15px;color:#8a8a8a;}
+  #status.won{color:#0a7a2a;font-weight:bold;}
+  #counters{position:absolute;top:560px;left:0;width:1280px;text-align:center;font-size:14px;color:#666;}
+  #counters .lab{color:#555;}
+  #counters .num{color:#b8794f;font-weight:bold;}
+  #counters .grp{margin:0 14px;}
+  #btnwrap{position:absolute;top:592px;left:0;width:1280px;text-align:center;}
+  #reset{font-size:14px;color:#333;background:#fff;border:1px solid #ccc;border-radius:6px;padding:7px 18px;cursor:pointer;}
+  #reset:hover{background:#f3f3f3;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="title">Game10_5</div>
+  <div id="card"><div id="board"></div></div>
+  <div id="status">Playing</div>
+  <div id="counters"></div>
+  <div id="btnwrap"><button id="reset">重置</button></div>
+</div>
+<script>
+(function(){
+  "use strict";
+  var R=11, C=11;            // cells
+  var DR=R+1, DC=C+1;        // dots (12x12)
+  var STEP=34;
+  var SEG_TOTAL=64;
+
+  // ---- puzzle data ----
+  var clues={};              // "r,c" -> value
+  [[0,1,0],[0,3,3],[0,5,0],[0,9,0],
+   [1,0,1],[1,2,2],[1,3,1],[1,6,0],[1,7,1],[1,10,0],
+   [2,0,3],[2,2,1],[2,4,1],[2,6,2],[2,10,0],
+   [3,2,1],[3,5,1],[3,7,0],[3,8,2],
+   [4,1,2],[4,2,2],[4,5,0],[4,6,0],[4,7,1],[4,8,3],[4,9,0],[4,10,1],
+   [5,1,2],[5,2,1],[5,3,1],[5,4,0],[5,8,2],[5,9,3],
+   [6,1,1],[6,2,1],[6,4,0],[6,8,0],[6,10,2],
+   [7,0,1],[7,1,1],[7,2,1],[7,6,0],[7,8,0],
+   [8,2,0],[8,6,2],[8,8,0],[8,9,0],[8,10,2],
+   [9,0,0],[9,2,0],[9,3,0],[9,4,1],[9,7,3],[9,9,0],
+   [10,0,0],[10,1,0],[10,2,0],[10,3,0],[10,4,0],[10,5,0],[10,8,1]
+  ].forEach(function(a){clues[a[0]+","+a[1]]=a[2];});
+
+  var treasures=[[2,7],[5,6],[6,7],[9,8]];   // stars
+  var forbidden=[[0,6],[2,5],[5,0],[9,5]];   // triangles
+
+  // given (immutable) edges
+  var givenLineV={};   // key "r,k" vertical line
+  [[0,4],[4,4],[8,11]].forEach(function(a){givenLineV[a[0]+","+a[1]]=true;});
+  var givenLineH={};   // key "r,c" horizontal line
+  [[4,2],[7,0],[11,9]].forEach(function(a){givenLineH[a[0]+","+a[1]]=true;});
+  var givenXV={};
+  [[0,2],[1,6],[4,0],[6,4],[8,8]].forEach(function(a){givenXV[a[0]+","+a[1]]=true;});
+  var givenXH={};
+  [[1,6],[4,6],[7,8],[10,1]].forEach(function(a){givenXH[a[0]+","+a[1]]=true;});
+
+  // dynamic edge state: 'none' | 'line' | 'x'   (user edits only; given ones fixed)
+  // vertical edges V[r][k]: r=0..R-1, k=0..DC-1
+  // horizontal edges H[r][c]: r=0..DR-1, c=0..C-1
+  var stateV={}, stateH={};   // keys "r,k" -> 'line'|'x' (absent => none)
+
+  function vLine(r,k){return givenLineV[r+","+k]||stateV[r+","+k]==='line';}
+  function hLine(r,c){return givenLineH[r+","+c]||stateH[r+","+c]==='line';}
+  function vGiven(r,k){return givenLineV[r+","+k]||givenXV[r+","+k];}
+  function hGiven(r,c){return givenLineH[r+","+c]||givenXH[r+","+c];}
+
+  // ---- DOM build ----
+  var board=document.getElementById('board');
+  var cellEls=[], vEls={}, hEls={};
+
+  for(var r=0;r<R;r++){for(var c=0;c<C;c++){
+    var d=document.createElement('div');
+    d.className='cell';
+    d.style.left=(c*STEP)+'px'; d.style.top=(r*STEP)+'px';
+    d.setAttribute('data-r',r); d.setAttribute('data-c',c);
+    // clue
+    var key=r+","+c;
+    if(clues[key]!==undefined){
+      var cl=document.createElement('div'); cl.className='clue'; cl.textContent=clues[key];
+      d.appendChild(cl);
+    }
+    board.appendChild(d);
+    cellEls.push(d);
+  }}
+  // symbols (separate layer so they sit above fill; non-interactive)
+  function addSym(list,cls){
+    list.forEach(function(a){
+      var s=document.createElement('div'); s.className='sym '+cls;
+      s.style.left=(a[1]*STEP)+'px'; s.style.top=(a[0]*STEP)+'px';
+      s.setAttribute('data-r',a[0]); s.setAttribute('data-c',a[1]);
+      s.textContent=(cls==='star')?'★':'▲';
+      board.appendChild(s); a.el=s;
+    });
+  }
+  addSym(treasures,'star');
+  addSym(forbidden,'tri');
+
+  // dots
+  for(var dr=0;dr<DR;dr++){for(var dc=0;dc<DC;dc++){
+    var dt=document.createElement('div'); dt.className='dot';
+    dt.style.left=(dc*STEP)+'px'; dt.style.top=(dr*STEP)+'px';
+    board.appendChild(dt);
+  }}
+
+  // edge elements
+  function mkEdge(cls,x,y,r,c,o){
+    var e=document.createElement('div'); e.className='edge '+cls;
+    e.style.left=x+'px'; e.style.top=y+'px';
+    e.setAttribute('data-r',r); e.setAttribute('data-c',c); e.setAttribute('data-o',o);
+    var bar=document.createElement('div'); bar.className='bar'; e.appendChild(bar);
+    var xm=document.createElement('div'); xm.className='xm'; xm.textContent='✕'; e.appendChild(xm);
+    board.appendChild(e);
+    return e;
+  }
+  for(var r=0;r<R;r++){for(var k=0;k<DC;k++){
+    vEls[r+","+k]=mkEdge('v', k*STEP, r*STEP, r, k, 'v');
+  }}
+  for(var r=0;r<DR;r++){for(var c=0;c<C;c++){
+    hEls[r+","+c]=mkEdge('h', c*STEP, r*STEP, r, c, 'h');
+  }}
+
+  // ---- geometry / hit testing ----
+  function boardXY(clientX,clientY){
+    var b=board.getBoundingClientRect();
+    return {x:clientX-b.left, y:clientY-b.top};
+  }
+  // returns {o:'v'|'h', r, k/c} nearest edge or null
+  function pickEdge(px,py){
+    var col=Math.floor(px/STEP), row=Math.floor(py/STEP);
+    if(col<0||col>=C||row<0||row>=R){
+      // allow clicks slightly outside to still map to border edges
+      col=Math.max(0,Math.min(C-1,col)); row=Math.max(0,Math.min(R-1,row));
+    }
+    var fx=px-col*STEP, fy=py-row*STEP;
+    var dh=Math.min(fy,STEP-fy);   // distance to nearest horizontal line
+    var dv=Math.min(fx,STEP-fx);   // distance to nearest vertical line
+    var THR=STEP*0.55;
+    if(dh<=dv){
+      var rr=(fy<STEP/2)?row:row+1;
+      if(dh<=THR) return {o:'h', r:rr, c:col};
+    }else{
+      var kk=(fx<STEP/2)?col:col+1;
+      if(dv<=THR) return {o:'v', r:row, k:kk};
+    }
+    return null;
+  }
+
+  function toggleEdge(pick,right){
+    if(!pick) return;
+    if(pick.o==='v'){
+      var key=pick.r+","+pick.k;
+      if(vGiven(pick.r,pick.k)) return;      // immutable
+      var cur=stateV[key]||'none';
+      var nxt = right ? (cur==='x'?'none':'x') : (cur==='line'?'none':'line');
+      if(nxt==='none') delete stateV[key]; else stateV[key]=nxt;
+    }else{
+      var key2=pick.r+","+pick.c;
+      if(hGiven(pick.r,pick.c)) return;
+      var cur2=stateH[key2]||'none';
+      var nxt2 = right ? (cur2==='x'?'none':'x') : (cur2==='line'?'none':'line');
+      if(nxt2==='none') delete stateH[key2]; else stateH[key2]=nxt2;
+    }
+  }
+
+  // ---- inside test (even-odd horizontal ray to the left) ----
+  function inside(r,c){
+    var cnt=0;
+    for(var k=0;k<=c;k++){ if(vLine(r,k)) cnt++; }
+    return (cnt%2)===1;
+  }
+
+  // ---- win check ----
+  function cluesSatisfied(){
+    for(var key in clues){
+      var p=key.split(','), r=+p[0], c=+p[1];
+      var n=0;
+      if(hLine(r,c)) n++;
+      if(hLine(r+1,c)) n++;
+      if(vLine(r,c)) n++;
+      if(vLine(r,c+1)) n++;
+      if(n!==clues[key]) return false;
+    }
+    return true;
+  }
+  function isSingleLoop(){
+    // degree per dot
+    var deg={}; var edges=[];
+    function inc(dr,dc){var k=dr+","+dc;deg[k]=(deg[k]||0)+1;}
+    for(var r=0;r<R;r++)for(var k=0;k<DC;k++) if(vLine(r,k)){inc(r,k);inc(r+1,k);edges.push(['v',r,k]);}
+    for(var r2=0;r2<DR;r2++)for(var c=0;c<C;c++) if(hLine(r2,c)){inc(r2,c);inc(r2,c+1);edges.push(['h',r2,c]);}
+    if(edges.length===0) return false;
+    for(var dk in deg){ if(deg[dk]!==2 && deg[dk]!==0) return false; }
+    // union-find over active dots
+    var parent={};
+    function find(a){while(parent[a]!==a){parent[a]=parent[parent[a]];a=parent[a];}return a;}
+    function uni(a,b){a=find(a);b=find(b);if(a!==b)parent[a]=b;}
+    for(var dk2 in deg){ parent[dk2]=dk2; }
+    edges.forEach(function(e){
+      if(e[0]==='v'){uni(e[1]+","+e[2], (e[1]+1)+","+e[2]);}
+      else{uni(e[1]+","+e[2], e[1]+","+(e[2]+1));}
+    });
+    var roots={};
+    for(var dk3 in deg){ if(deg[dk3]===2) roots[find(dk3)]=1; }
+    return Object.keys(roots).length===1;
+  }
+
+  // ---- render ----
+  var statusEl=document.getElementById('status');
+  var countersEl=document.getElementById('counters');
+
+  function edgeClass(o,r,i){
+    if(o==='v'){
+      if(givenLineV[r+","+i]) return 'v line-given';
+      if(givenXV[r+","+i]) return 'v x-given';
+      var s=stateV[r+","+i];
+      if(s==='line') return 'v line-user';
+      if(s==='x') return 'v x-user';
+      return 'v';
+    }else{
+      if(givenLineH[r+","+i]) return 'h line-given';
+      if(givenXH[r+","+i]) return 'h x-given';
+      var s2=stateH[r+","+i];
+      if(s2==='line') return 'h line-user';
+      if(s2==='x') return 'h x-user';
+      return 'h';
+    }
+  }
+
+  function render(){
+    // cells inside fill
+    var insideMap={};
+    for(var r=0;r<R;r++)for(var c=0;c<C;c++){ insideMap[r+","+c]=inside(r,c); }
+    cellEls.forEach(function(d){
+      var r=+d.getAttribute('data-r'), c=+d.getAttribute('data-c');
+      if(insideMap[r+","+c]) d.classList.add('inside'); else d.classList.remove('inside');
+    });
+    // symbols
+    var tIn=0;
+    treasures.forEach(function(a){
+      var ins=insideMap[a[0]+","+a[1]];
+      if(ins){a.el.classList.add('inside');tIn++;} else a.el.classList.remove('inside');
+    });
+    var fOut=0;
+    forbidden.forEach(function(a){
+      var ins=insideMap[a[0]+","+a[1]];
+      if(ins) a.el.classList.add('inside'); else {a.el.classList.remove('inside');fOut++;}
+    });
+    // edges
+    for(var r2=0;r2<R;r2++)for(var k=0;k<DC;k++){ vEls[r2+","+k].className='edge '+edgeClass('v',r2,k); }
+    for(var r3=0;r3<DR;r3++)for(var c2=0;c2<C;c2++){ hEls[r3+","+c2].className='edge '+edgeClass('h',r3,c2); }
+    // counters
+    var segCount=0;
+    for(var r4=0;r4<R;r4++)for(var k2=0;k2<DC;k2++) if(vLine(r4,k2)) segCount++;
+    for(var r5=0;r5<DR;r5++)for(var c3=0;c3<C;c3++) if(hLine(r5,c3)) segCount++;
+
+    var won = (tIn===treasures.length) && (fOut===forbidden.length) && isSingleLoop() && cluesSatisfied();
+
+    countersEl.innerHTML =
+      '<span class="grp"><span class="lab">线段 </span><span class="num">'+segCount+'</span><span class="lab"> / '+SEG_TOTAL+'</span></span>'+
+      '<span class="grp"><span class="lab">宝藏在环内 </span><span class="num">'+tIn+'/'+treasures.length+'</span></span>'+
+      '<span class="grp"><span class="lab">禁区在环外 </span><span class="num">'+fOut+'/'+forbidden.length+'</span></span>';
+
+    if(won){ statusEl.textContent='完成！'; statusEl.classList.add('won'); }
+    else { statusEl.textContent='Playing'; statusEl.classList.remove('won'); }
+
+    // expose state
+    window.__GAME_STATE__={
+      rows:R, cols:C, step:STEP,
+      status: won?'won':'playing', won:won,
+      segmentCount:segCount, segmentTotal:SEG_TOTAL,
+      treasuresInside:tIn, treasuresTotal:treasures.length,
+      forbiddenOutside:fOut, forbiddenTotal:forbidden.length,
+      treasures:treasures.map(function(a){return {row:a[0],col:a[1],inside:insideMap[a[0]+","+a[1]]};}),
+      forbidden:forbidden.map(function(a){return {row:a[0],col:a[1],inside:insideMap[a[0]+","+a[1]]};}),
+      clues:Object.keys(clues).map(function(key){var p=key.split(",");return {row:+p[0],col:+p[1],value:clues[key]};}),
+      insideGrid:(function(){var g=[];for(var r=0;r<R;r++){var row=[];for(var c=0;c<C;c++)row.push(insideMap[r+","+c]?1:0);g.push(row);}return g;})(),
+      vEdges:(function(){var o={};for(var r=0;r<R;r++)for(var k=0;k<DC;k++){var st=givenLineV[r+","+k]?'given-line':(givenXV[r+","+k]?'given-x':(stateV[r+","+k]||'none'));o[r+","+k]=st;}return o;})(),
+      hEdges:(function(){var o={};for(var r=0;r<DR;r++)for(var c=0;c<C;c++){var st=givenLineH[r+","+c]?'given-line':(givenXH[r+","+c]?'given-x':(stateH[r+","+c]||'none'));o[r+","+c]=st;}return o;})()
+    };
+  }
+
+  // ---- events ----
+  function handle(ev,right){
+    if(window.__GAME_STATE__ && window.__GAME_STATE__.won) return;   // locked after win
+    var p=boardXY(ev.clientX, ev.clientY);
+    var pick=pickEdge(p.x,p.y);
+    if(pick){ toggleEdge(pick,right); render(); }
+  }
+  board.addEventListener('click', function(ev){ handle(ev,false); });
+  board.addEventListener('contextmenu', function(ev){ ev.preventDefault(); handle(ev,true); });
+
+  document.getElementById('reset').addEventListener('click', function(){
+    stateV={}; stateH={}; render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

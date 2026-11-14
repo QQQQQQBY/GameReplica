@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Game9_3</title>
+<style>
+  :root{
+    --page:#0d1117; --panel:#161b26; --board:#080b11;
+    --pipe:#64748b; --lit:#22d3ee; --src:#3b82f6;
+    --pipe-dim:#3a4657; --lit-dim:#2b6b78; --src-dim:#274a86;
+    --txt:#cbd5e1; --sel:#1e2636;
+  }
+  html,body{margin:0;height:100%;background:var(--page);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;align-items:flex-start;justify-content:center;}
+  #wrap{margin-top:20px;display:flex;flex-direction:column;align-items:center;}
+  #title{color:#93c5fd;background:#182033;border-radius:8px;padding:3px 12px;
+    font-size:13px;font-weight:700;margin-bottom:8px;}
+  #panel{background:var(--panel);border:1px solid #232a38;border-radius:14px;
+    padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.4);}
+  #bar{display:flex;align-items:center;gap:18px;margin-bottom:14px;padding:0 6px;height:38px;}
+  #reset{background:#1e2636;color:#e5e7eb;border:1px solid #2b3446;border-radius:10px;
+    padding:8px 16px;font-size:15px;cursor:pointer;}
+  #reset:hover{background:#26304380;}
+  #status{color:var(--txt);font-size:15px;}
+  #status.win{color:#38bdf8;font-weight:700;}
+  #status.lose{color:#f4513c;font-weight:700;}
+  #board{position:relative;background:var(--board);border-radius:4px;}
+  .cell{position:absolute;box-sizing:border-box;}
+  .selbox{position:absolute;border-radius:10px;background:var(--sel);opacity:0;pointer-events:none;transition:none;}
+  /* pipe drawing inside a cell */
+  .pipe{position:absolute;inset:0;cursor:pointer;}
+  .arm{position:absolute;background:var(--pipe);border-radius:7px;}
+  .node{position:absolute;border-radius:50%;background:var(--pipe);}
+  .cell.lit .arm,.cell.lit .node{background:var(--lit);}
+  .cell.src .arm{background:var(--src);}
+  .cell.src .node{background:var(--src);}
+  .cell.src .srcbox{position:absolute;border-radius:6px;background:var(--src);}
+  /* dimmed (lose) state */
+  #board.dim .arm,#board.dim .node{background:var(--pipe-dim);}
+  #board.dim .cell.lit .arm,#board.dim .cell.lit .node{background:var(--lit-dim);}
+  #board.dim .cell.src .arm,#board.dim .cell.src .node,#board.dim .cell.src .srcbox{background:var(--src-dim);}
+  #board.locked .pipe{cursor:default;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="title">Game9_3</div>
+  <div id="panel">
+    <div id="bar">
+      <button id="reset">重置</button>
+      <div id="status"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  "use strict";
+  const N=1,E=2,S=4,W=8;
+  const ROWS=7, COLS=7, CELL=74, MOVES=90;
+  const SRC={row:3,col:3};
+  // initial orientations bitmask (N=1,E=2,S=4,W=8) by [row][col]
+  const INIT=[
+    [6,1,3,10,3,4,9],
+    [7,6,3,12,12,5,11],
+    [4,6,12,5,9,8,5],
+    [9,5,3,8,7,5,3],
+    [10,6,14,4,9,9,8],
+    [10,5,10,9,12,10,10],
+    [9,9,12,12,9,11,3]
+  ];
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const resetBtn=document.getElementById('reset');
+  board.style.width=(COLS*CELL)+'px';
+  board.style.height=(ROWS*CELL)+'px';
+
+  let masks, moves, status, cells, selbox, sel;
+
+  function rotCW(m){
+    let n=0;
+    if(m&N)n|=E; if(m&E)n|=S; if(m&S)n|=W; if(m&W)n|=N;
+    return n;
+  }
+
+  // build DOM
+  function build(){
+    board.innerHTML='';
+    selbox=document.createElement('div');
+    selbox.className='selbox';
+    board.appendChild(selbox);
+    cells=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.style.left=(c*CELL)+'px';
+        cell.style.top=(r*CELL)+'px';
+        cell.style.width=CELL+'px';
+        cell.style.height=CELL+'px';
+        cell.dataset.row=r; cell.dataset.col=c;
+
+        const pipe=document.createElement('div');
+        pipe.className='pipe';
+        // arms + node
+        const mkArm=(dir)=>{const a=document.createElement('div');a.className='arm';a.dataset.dir=dir;pipe.appendChild(a);return a;};
+        cell._arms={N:mkArm('N'),E:mkArm('E'),S:mkArm('S'),W:mkArm('W')};
+        const node=document.createElement('div');node.className='node';pipe.appendChild(node);
+        cell._node=node;
+        const srcbox=document.createElement('div');srcbox.className='srcbox';pipe.appendChild(srcbox);
+        cell._srcbox=srcbox;
+
+        pipe.addEventListener('click',()=>onClick(r,c));
+        cell.appendChild(pipe);
+        board.appendChild(cell);
+        row.push(cell);
+      }
+      cells.push(row);
+    }
+    layoutArms();
+  }
+
+  function layoutArms(){
+    const W_=13;           // pipe width
+    const NODE=20;         // joint node diameter
+    const half=CELL/2;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const cell=cells[r][c];
+      const a=cell._arms;
+      // vertical arms (N,S): width W_, centered horizontally
+      a.N.style.width=W_+'px'; a.N.style.left=(half-W_/2)+'px';
+      a.N.style.top='0px'; a.N.style.height=(half+2)+'px';
+      a.S.style.width=W_+'px'; a.S.style.left=(half-W_/2)+'px';
+      a.S.style.top=(half-2)+'px'; a.S.style.height=(half+2)+'px';
+      // horizontal arms (E,W)
+      a.W.style.height=W_+'px'; a.W.style.top=(half-W_/2)+'px';
+      a.W.style.left='0px'; a.W.style.width=(half+2)+'px';
+      a.E.style.height=W_+'px'; a.E.style.top=(half-W_/2)+'px';
+      a.E.style.left=(half-2)+'px'; a.E.style.width=(half+2)+'px';
+      // node
+      cell._node.style.width=NODE+'px';cell._node.style.height=NODE+'px';
+      cell._node.style.left=(half-NODE/2)+'px';cell._node.style.top=(half-NODE/2)+'px';
+      // src box
+      const SB=26;
+      cell._srcbox.style.width=SB+'px';cell._srcbox.style.height=SB+'px';
+      cell._srcbox.style.left=(half-SB/2)+'px';cell._srcbox.style.top=(half-SB/2)+'px';
+    }
+    // selbox size
+    selbox.style.width=(CELL-8)+'px';selbox.style.height=(CELL-8)+'px';
+  }
+
+  // connectivity: BFS from source
+  function computeLit(){
+    const opp={N:S,E:W,S:N,W:E};
+    const delta={N:[-1,0],E:[0,1],S:[1,0],W:[0,-1]};
+    const dbit={N:N,E:E,S:S,W:W};
+    const lit=Array.from({length:ROWS},()=>Array(COLS).fill(false));
+    const q=[[SRC.row,SRC.col]];
+    lit[SRC.row][SRC.col]=true;
+    while(q.length){
+      const [r,c]=q.shift();
+      const m=masks[r][c];
+      for(const d of ['N','E','S','W']){
+        if(m&dbit[d]){
+          const nr=r+delta[d][0], nc=c+delta[d][1];
+          if(nr<0||nr>=ROWS||nc<0||nc>=COLS)continue;
+          if(lit[nr][nc])continue;
+          if(masks[nr][nc]&opp[d]){lit[nr][nc]=true;q.push([nr,nc]);}
+        }
+      }
+    }
+    return lit;
+  }
+
+  function render(){
+    const lit=computeLit();
+    let count=0;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const cell=cells[r][c];
+      const m=masks[r][c];
+      const a=cell._arms;
+      a.N.style.display=(m&N)?'block':'none';
+      a.E.style.display=(m&E)?'block':'none';
+      a.S.style.display=(m&S)?'block':'none';
+      a.W.style.display=(m&W)?'block':'none';
+      const isSrc=(r===SRC.row&&c===SRC.col);
+      cell.classList.toggle('src',isSrc);
+      // node visible when it's a joint (>=2 arms) or endpoint end; show node for joints and endpoints
+      const armCount=((m&N)?1:0)+((m&E)?1:0)+((m&S)?1:0)+((m&W)?1:0);
+      cell._node.style.display=(armCount>=1)?'block':'none';
+      cell._srcbox.style.display=isSrc?'block':'none';
+      const isLit=lit[r][c];
+      cell.classList.toggle('lit',isLit);
+      if(isLit)count++;
+      cell.dataset.mask=m;
+      cell.dataset.lit=isLit?'1':'0';
+    }
+    // selection box
+    if(sel){
+      selbox.style.opacity='1';
+      selbox.style.left=(sel.col*CELL+4)+'px';
+      selbox.style.top=(sel.row*CELL+4)+'px';
+    } else {
+      selbox.style.opacity='0';
+    }
+    // status
+    board.classList.toggle('dim',status==='lose');
+    board.classList.toggle('locked',status!=='playing');
+    statusEl.className='';
+    if(status==='playing'){
+      statusEl.textContent=count+'/49 · 剩余: '+moves+' · Playing';
+    } else if(status==='win'){
+      statusEl.className='win';
+      statusEl.textContent='🎉 完成!';
+    } else {
+      statusEl.className='lose';
+      statusEl.textContent='✕ 失败! 剩余步数不足';
+    }
+    updateState(count,lit);
+  }
+
+  function updateState(count,lit){
+    const tiles=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const m=masks[r][c];
+      tiles.push({row:r,col:c,mask:m,
+        arms:{N:!!(m&N),E:!!(m&E),S:!!(m&S),W:!!(m&W)},
+        lit:lit[r][c],
+        source:(r===SRC.row&&c===SRC.col)});
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS, total:ROWS*COLS,
+      source:{row:SRC.row,col:SRC.col},
+      moves_left:moves, connected:count,
+      status:status,           // 'playing' | 'win' | 'lose'
+      won:status==='win', lost:status==='lose',
+      selected:sel?{row:sel.row,col:sel.col}:null,
+      tiles:tiles
+    };
+  }
+
+  function onClick(r,c){
+    if(status!=='playing')return;
+    sel={row:r,col:c};
+    masks[r][c]=rotCW(masks[r][c]);
+    moves--;
+    render();
+    // evaluate end conditions after move
+    const count=window.__GAME_STATE__.connected;
+    if(count===ROWS*COLS){status='win';render();}
+    else if(moves<=0){status='lose';render();}
+  }
+
+  function reset(){
+    masks=INIT.map(row=>row.slice());
+    moves=MOVES;
+    status='playing';
+    sel=null;
+    render();
+  }
+
+  resetBtn.addEventListener('click',reset);
+
+  build();
+  reset();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game21-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef2f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: #1f2937;
+  }
+  #app {
+    max-width: 868px;
+    margin: 150px auto 0;
+    padding: 0 4px;
+  }
+  #header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 22px;
+  }
+  #title { font-size: 30px; font-weight: 500; color: #1f2937; }
+  #restart {
+    background: #243b53; color: #fff; border: none;
+    font-size: 16px; padding: 12px 20px; border-radius: 8px;
+    cursor: pointer;
+  }
+  #restart:hover { background: #2d4a68; }
+  #body { display: flex; justify-content: space-between; align-items: flex-start; }
+
+  #board {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(5, 64px);
+    grid-template-rows: repeat(5, 64px);
+    border: 3px solid #334155;
+    background: #334155;
+    gap: 0;
+  }
+  .cell {
+    position: relative;
+    background: #f4f7fb;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 26px;
+    color: #1f2937;
+    cursor: pointer;
+    /* default thin light borders between same-cage cells */
+    border-right: 1px solid #d6dde6;
+    border-bottom: 1px solid #d6dde6;
+    user-select: none;
+  }
+  .cell.given { background: #d7e0ec; font-weight: 700; cursor: default; }
+  .cell.selected { outline: 3px solid #2563eb; outline-offset: -3px; z-index: 5; }
+  /* thick cage boundary borders */
+  .cell.bt { border-top: 3px solid #334155; }
+  .cell.bl { border-left: 3px solid #334155; }
+  .cell.br { border-right: 3px solid #334155; }
+  .cell.bb { border-bottom: 3px solid #334155; }
+  .cage-label {
+    position: absolute;
+    top: 2px; left: 4px;
+    font-size: 11px;
+    line-height: 1;
+    color: #667085;
+    font-weight: 400;
+  }
+  .cell.given .cage-label { color: #667085; font-weight: 400; }
+  .cell .val { pointer-events: none; }
+
+  #sidebar {
+    border-left: 1px solid #cbd3dd;
+    padding-left: 20px;
+    width: 200px;
+    min-height: 200px;
+  }
+  .section-label {
+    font-size: 12px; letter-spacing: 1px;
+    color: #98a2b3; font-weight: 600;
+    margin-bottom: 6px;
+  }
+  #status-text { font-size: 26px; font-weight: 500; margin-bottom: 28px; color: #1f2937; }
+  #keypad {
+    display: grid;
+    grid-template-columns: repeat(3, 56px);
+    grid-template-rows: repeat(2, 56px);
+    gap: 10px;
+    margin-top: 6px;
+  }
+  .key {
+    background: #d8e0ea; border: none; border-radius: 8px;
+    font-size: 20px; color: #1f2937; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .key:hover { background: #cbd5e1; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <div id="title">Game21-3</div>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="body">
+    <div id="board"></div>
+    <div id="sidebar">
+      <div class="section-label">STATUS</div>
+      <div id="status-text">Playing</div>
+      <div class="section-label">KEYPAD</div>
+      <div id="keypad"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const ROWS = 5, COLS = 5;
+
+  // Cage definitions: op in {add,mul,sub,div,given}, cells 0-based [row,col]
+  const cages = [
+    { op: 'mul', target: 10, cells: [[0,0],[0,1],[0,2]] },
+    { op: 'add', target: 8,  cells: [[0,3],[1,2],[1,3]] },
+    { op: 'sub', target: 2,  cells: [[0,4],[1,4]] },
+    { op: 'add', target: 9,  cells: [[1,0],[2,0],[3,0]] },
+    { op: 'add', target: 8,  cells: [[1,1],[2,1]] },
+    { op: 'mul', target: 30, cells: [[2,2],[2,3],[3,2]] },
+    { op: 'mul', target: 15, cells: [[2,4],[3,4],[4,4]] },
+    { op: 'mul', target: 8,  cells: [[3,1],[4,1]] },
+    { op: 'div', target: 5,  cells: [[3,3],[4,3]] },
+    { op: 'given', target: 1, cells: [[4,0]] },
+    { op: 'given', target: 4, cells: [[4,2]] },
+  ];
+
+  const opSymbol = { add:'+', mul:'×', sub:'−', div:'÷' };
+
+  // build per-cell metadata
+  const cageOf = {};      // "r,c" -> cage index
+  const labelCell = {};   // cage index -> [r,c] of top-left-most cell
+  const givens = {};      // "r,c" -> value
+
+  cages.forEach((cg, ci) => {
+    // top-left-most = smallest row, then smallest col
+    let best = cg.cells[0];
+    cg.cells.forEach(([r,c]) => {
+      if (r < best[0] || (r === best[0] && c < best[1])) best = [r,c];
+      cageOf[r+','+c] = ci;
+    });
+    labelCell[ci] = best;
+    if (cg.op === 'given') givens[cg.cells[0][0]+','+cg.cells[0][1]] = cg.target;
+  });
+
+  // game state
+  const state = {
+    rows: ROWS, cols: COLS,
+    cages: cages.map(c => ({ op: c.op, target: c.target, cells: c.cells.map(x => x.slice()) })),
+    given: Object.assign({}, givens),
+    values: Array.from({length: ROWS}, () => Array(COLS).fill(null)),
+    selected: null,
+    status: 'playing',
+    solved: false,
+  };
+  // initialize givens into values
+  Object.keys(givens).forEach(k => {
+    const [r,c] = k.split(',').map(Number);
+    state.values[r][c] = givens[k];
+  });
+
+  window.__GAME_STATE__ = state;
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status-text');
+  const cellEls = {};
+
+  function cageLabelText(ci) {
+    const cg = cages[ci];
+    if (cg.op === 'given') return String(cg.target);
+    return String(cg.target) + opSymbol[cg.op];
+  }
+
+  function buildBoard() {
+    boardEl.innerHTML = '';
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const key = r+','+c;
+        const ci = cageOf[key];
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        cell.dataset.cage = ci;
+        const isGiven = state.given.hasOwnProperty(key);
+        if (isGiven) cell.classList.add('given');
+        // thick borders where neighbor is a different cage or grid edge
+        if (r === 0 || cageOf[(r-1)+','+c] !== ci) cell.classList.add('bt');
+        if (c === 0 || cageOf[r+','+(c-1)] !== ci) cell.classList.add('bl');
+        if (c === COLS-1 || cageOf[r+','+(c+1)] !== ci) cell.classList.add('br');
+        if (r === ROWS-1 || cageOf[(r+1)+','+c] !== ci) cell.classList.add('bb');
+        // cage label on top-left-most cell of cage
+        const lc = labelCell[ci];
+        if (lc[0] === r && lc[1] === c) {
+          const lbl = document.createElement('span');
+          lbl.className = 'cage-label';
+          lbl.textContent = cageLabelText(ci);
+          cell.appendChild(lbl);
+        }
+        const val = document.createElement('span');
+        val.className = 'val';
+        cell.appendChild(val);
+        cell.addEventListener('click', () => onCellClick(r, c));
+        boardEl.appendChild(cell);
+        cellEls[key] = cell;
+      }
+    }
+  }
+
+  function render() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const key = r+','+c;
+        const cell = cellEls[key];
+        const v = state.values[r][c];
+        cell.querySelector('.val').textContent = v == null ? '' : String(v);
+        cell.dataset.value = v == null ? '' : String(v);
+        const sel = state.selected && state.selected[0] === r && state.selected[1] === c;
+        cell.classList.toggle('selected', !!sel);
+      }
+    }
+    statusEl.textContent = state.solved ? 'Solved' : 'Playing';
+  }
+
+  function onCellClick(r, c) {
+    if (state.solved) return;
+    const key = r+','+c;
+    if (state.given.hasOwnProperty(key)) return; // given cells locked
+    state.selected = [r, c];
+    render();
+  }
+
+  function placeValue(v) {
+    if (state.solved) return;
+    if (!state.selected) return;
+    const [r, c] = state.selected;
+    if (state.given.hasOwnProperty(r+','+c)) return;
+    state.values[r][c] = v;
+    checkSolved();
+    render();
+  }
+
+  function clearValue() {
+    if (state.solved) return;
+    if (!state.selected) return;
+    const [r, c] = state.selected;
+    if (state.given.hasOwnProperty(r+','+c)) return;
+    state.values[r][c] = null;
+    render();
+  }
+
+  function checkSolved() {
+    // all filled
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (state.values[r][c] == null) return setSolved(false);
+    // latin square rows/cols
+    for (let i = 0; i < ROWS; i++) {
+      const row = new Set(), col = new Set();
+      for (let j = 0; j < COLS; j++) { row.add(state.values[i][j]); col.add(state.values[j][i]); }
+      if (row.size !== COLS || col.size !== ROWS) return setSolved(false);
+    }
+    // cage constraints
+    for (const cg of cages) {
+      const vals = cg.cells.map(([r,c]) => state.values[r][c]);
+      if (!cageOk(cg, vals)) return setSolved(false);
+    }
+    setSolved(true);
+  }
+
+  function cageOk(cg, vals) {
+    switch (cg.op) {
+      case 'given': return vals[0] === cg.target;
+      case 'add': return vals.reduce((a,b)=>a+b,0) === cg.target;
+      case 'mul': return vals.reduce((a,b)=>a*b,1) === cg.target;
+      case 'sub': return Math.abs(vals[0]-vals[1]) === cg.target;
+      case 'div': {
+        const hi = Math.max(vals[0],vals[1]), lo = Math.min(vals[0],vals[1]);
+        return lo !== 0 && hi % lo === 0 && hi/lo === cg.target;
+      }
+    }
+    return false;
+  }
+
+  function setSolved(v) {
+    state.solved = v;
+    state.status = v ? 'solved' : 'playing';
+    if (v) state.selected = null;
+  }
+
+  function restart() {
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        state.values[r][c] = state.given.hasOwnProperty(r+','+c) ? state.given[r+','+c] : null;
+    state.selected = null;
+    state.solved = false;
+    state.status = 'playing';
+    render();
+  }
+
+  // keypad
+  const keypad = document.getElementById('keypad');
+  [['1',1],['2',2],['3',3],['4',4],['5',5],['×','clear']].forEach(([label, action]) => {
+    const b = document.createElement('button');
+    b.className = 'key';
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      if (action === 'clear') clearValue(); else placeValue(action);
+    });
+    keypad.appendChild(b);
+  });
+
+  document.getElementById('restart').addEventListener('click', restart);
+
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

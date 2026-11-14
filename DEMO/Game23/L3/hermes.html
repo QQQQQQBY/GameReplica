@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game23_3</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:linear-gradient(160deg,#eeece2 0%,#e6e8dc 50%,#e2eada 100%);
+    display:flex;flex-direction:row;height:100vh;overflow:hidden;color:#20251f;
+  }
+  #panel{
+    width:518px;box-sizing:border-box;padding:44px 38px 44px 192px;flex:0 0 518px;
+    display:flex;flex-direction:column;justify-content:center;gap:12px;
+  }
+  #title{font-size:46px;font-weight:800;letter-spacing:-1px;margin:0 0 6px 0;color:#20251f;}
+  #status{
+    background:#fbf7e6;border:1px solid #e6dcbf;border-radius:10px;
+    padding:12px 16px;font-size:22px;font-weight:700;color:#3a3a30;width:288px;box-sizing:border-box;
+  }
+  .info{font-size:15px;font-weight:600;color:#7c7c72;line-height:1.4;margin:0;max-width:340px;}
+  #restart{
+    margin-top:8px;background:#d35c42;color:#fff;font-weight:700;font-size:18px;
+    border:none;border-radius:10px;padding:12px 22px;cursor:pointer;width:auto;align-self:flex-start;
+  }
+  #restart:hover{background:#c4553d;}
+  #boardWrap{flex:1;position:relative;overflow:hidden;}
+  #board{
+    position:absolute;top:52px;left:0;
+    display:grid;
+    grid-template-columns:repeat(8,95px);
+    grid-template-rows:repeat(8,98px);
+  }
+  .cell{position:relative;width:95px;height:98px;box-sizing:border-box;}
+  .cell.light{background:#e8d8aa;}
+  .cell.dark{background:#476650;}
+  .cell.selected{background:#e0b94e;}
+  .piece{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:70px;height:70px;border-radius:50%;
+    box-shadow:0 3px 4px rgba(0,0,0,0.35), inset 0 3px 5px rgba(255,255,255,0.25), inset 0 -4px 6px rgba(0,0,0,0.35);
+  }
+  .piece.black{background:radial-gradient(circle at 36% 30%,#4a4a48 0%,#2a2a28 45%,#141412 100%);}
+  .piece.white{background:radial-gradient(circle at 36% 30%,#ffffff 0%,#f6f2e6 45%,#e2dcc8 100%);}
+  .piece.king::after{
+    content:"\2605";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    font-size:30px;line-height:1;
+  }
+  .piece.black.king::after{color:#e0c060;}
+  .piece.white.king::after{color:#b08a2a;}
+  .dot{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:26px;height:26px;border-radius:50%;background:#75a264;pointer-events:none;
+  }
+</style>
+</head>
+<body>
+  <div id="panel">
+    <h1 id="title">Game23_3</h1>
+    <div id="status">Playing</div>
+    <p class="info" id="infoPlayer">Current player: black</p>
+    <p class="info" id="infoRules">Rules: Mandatory capture &middot; continuous jumps &middot; promotion and kings</p>
+    <p class="info" id="infoCap">Capture required: no &middot; Chain: none</p>
+    <p class="info" id="infoKings">Kings on board: 0</p>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="boardWrap">
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=8, COLS=8;
+  const boardEl=document.getElementById('board');
+
+  // state
+  let grid;          // grid[r][c] = null | {color:'black'|'white', king:bool}
+  let current;       // 'black' | 'white'
+  let selected;      // {r,c} | null
+  let legalMoves;    // array of {r,c,captures:[{r,c}], from:{r,c}}
+  let captureRequired;
+  let chainActive;   // null or {r,c} piece that must continue jumping
+  let over;          // false | winner string
+
+  function initGrid(){
+    grid=[];
+    for(let r=0;r<ROWS;r++){grid.push(new Array(COLS).fill(null));}
+    // black rows 0,1,2 on dark squares; white rows 5,6,7 on dark squares
+    for(let r=0;r<3;r++){
+      for(let c=0;c<COLS;c++){ if(isDark(r,c)) grid[r][c]={color:'black',king:false}; }
+    }
+    for(let r=5;r<8;r++){
+      for(let c=0;c<COLS;c++){ if(isDark(r,c)) grid[r][c]={color:'white',king:false}; }
+    }
+  }
+
+  function isDark(r,c){ return ((r+c)%2)===1; } // dark squares hold pieces
+
+  function reset(){
+    initGrid();
+    current='black';
+    selected=null;
+    legalMoves=[];
+    chainActive=null;
+    over=false;
+    captureRequired=hasAnyCapture(current);
+    render();
+    updateState();
+  }
+
+  function inBounds(r,c){ return r>=0&&r<ROWS&&c>=0&&c<COLS; }
+
+  // directions a piece can move
+  function dirsFor(p){
+    if(p.king) return [[-1,-1],[-1,1],[1,-1],[1,1]];
+    if(p.color==='black') return [[1,-1],[1,1]];   // black moves down
+    return [[-1,-1],[-1,1]];                        // white moves up
+  }
+
+  // get moves for a single piece; if capturesOnly, return only jump moves
+  function movesForPiece(r,c,capturesOnly){
+    const p=grid[r][c];
+    if(!p) return [];
+    const out=[];
+    const dirs=dirsFor(p);
+    // captures
+    for(const [dr,dc] of dirs){
+      const mr=r+dr, mc=c+dc;      // adjacent
+      const lr=r+2*dr, lc=c+2*dc;  // landing
+      if(inBounds(lr,lc) && grid[lr][lc]===null){
+        const mid=inBounds(mr,mc)?grid[mr][mc]:null;
+        if(mid && mid.color!==p.color){
+          out.push({r:lr,c:lc,captures:[{r:mr,c:mc}],from:{r,c}});
+        }
+      }
+    }
+    if(capturesOnly) return out;
+    // simple moves (only when not capturesOnly)
+    for(const [dr,dc] of dirs){
+      const nr=r+dr, nc=c+dc;
+      if(inBounds(nr,nc) && grid[nr][nc]===null){
+        out.push({r:nr,c:nc,captures:[],from:{r,c}});
+      }
+    }
+    return out;
+  }
+
+  function hasAnyCapture(color){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const p=grid[r][c];
+      if(p&&p.color===color){
+        if(movesForPiece(r,c,true).length>0) return true;
+      }
+    }
+    return false;
+  }
+
+  // legal moves for a piece under mandatory-capture rule / chain
+  function legalForPiece(r,c){
+    const p=grid[r][c];
+    if(!p||p.color!==current) return [];
+    if(chainActive){
+      if(chainActive.r!==r||chainActive.c!==c) return [];
+      return movesForPiece(r,c,true);
+    }
+    if(captureRequired){
+      return movesForPiece(r,c,true);
+    }
+    return movesForPiece(r,c,false);
+  }
+
+  function selectPiece(r,c){
+    const moves=legalForPiece(r,c);
+    if(moves.length===0){ return false; }
+    selected={r,c};
+    legalMoves=moves;
+    return true;
+  }
+
+  function applyMove(mv){
+    const from=selected;
+    const p=grid[from.r][from.c];
+    grid[from.r][from.c]=null;
+    // remove captured
+    for(const cap of mv.captures){ grid[cap.r][cap.c]=null; }
+    grid[mv.r][mv.c]=p;
+    let promoted=false;
+    // promotion
+    if(!p.king){
+      if(p.color==='black'&&mv.r===ROWS-1){p.king=true;promoted=true;}
+      if(p.color==='white'&&mv.r===0){p.king=true;promoted=true;}
+    }
+    // chain: continue if this was a capture and further captures exist (and not just promoted)
+    if(mv.captures.length>0 && !promoted){
+      const more=movesForPiece(mv.r,mv.c,true);
+      if(more.length>0){
+        selected={r:mv.r,c:mv.c};
+        legalMoves=more;
+        chainActive={r:mv.r,c:mv.c};
+        captureRequired=true;
+        checkOver();
+        render(); updateState();
+        return;
+      }
+    }
+    // end turn
+    chainActive=null;
+    selected=null;
+    legalMoves=[];
+    current=(current==='black')?'white':'black';
+    captureRequired=hasAnyCapture(current);
+    checkOver();
+    render(); updateState();
+  }
+
+  function checkOver(){
+    // a player with no pieces or no legal moves loses
+    for(const color of ['black','white']){
+      let pieces=0, moves=0;
+      for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+        const p=grid[r][c];
+        if(p&&p.color===color){pieces++; moves+=movesForPiece(r,c,false).length+movesForPiece(r,c,true).length;}
+      }
+      if(pieces===0||moves===0){
+        // the OTHER color wins; only declare when it's that color's turn coming up
+        over=(color==='black')?'white':'black';
+        return;
+      }
+    }
+    over=false;
+  }
+
+  function onCellClick(r,c){
+    if(over) return;
+    // if clicking a legal destination
+    if(selected){
+      const mv=legalMoves.find(m=>m.r===r&&m.c===c);
+      if(mv){ applyMove(mv); return; }
+    }
+    // if in a forced chain, ignore clicks other than the chain piece's destinations
+    if(chainActive) return;
+    // clicking own piece -> (re)select
+    const p=grid[r][c];
+    if(p&&p.color===current){
+      selectPiece(r,c);
+      render(); updateState();
+      return;
+    }
+    // otherwise: no-op (do not deselect an existing selection)
+  }
+
+  function render(){
+    boardEl.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement('div');
+        cell.className='cell '+(isDark(r,c)?'dark':'light');
+        cell.dataset.row=r; cell.dataset.col=c;
+        if(selected&&selected.r===r&&selected.c===c) cell.classList.add('selected');
+        const p=grid[r][c];
+        if(p){
+          const pe=document.createElement('div');
+          pe.className='piece '+p.color+(p.king?' king':'');
+          pe.dataset.color=p.color;
+          pe.dataset.king=p.king?'true':'false';
+          cell.appendChild(pe);
+        }
+        if(selected && legalMoves.some(m=>m.r===r&&m.c===c)){
+          const dot=document.createElement('div');
+          dot.className='dot';
+          cell.appendChild(dot);
+        }
+        cell.addEventListener('click',function(){ onCellClick(r,c); });
+        boardEl.appendChild(cell);
+      }
+    }
+    // panel
+    document.getElementById('infoPlayer').textContent='Current player: '+current;
+    document.getElementById('infoCap').innerHTML='Capture required: '+(captureRequired?'yes':'no')+' &middot; Chain: '+(chainActive?'active':'none');
+    let kings=0;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){const p=grid[r][c]; if(p&&p.king)kings++;}
+    document.getElementById('infoKings').textContent='Kings on board: '+kings;
+    document.getElementById('status').textContent = over ? (over.charAt(0).toUpperCase()+over.slice(1)+' wins!') : 'Playing';
+  }
+
+  function updateState(){
+    const pieces=[];
+    let kings=0;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const p=grid[r][c];
+      if(p){ pieces.push({row:r,col:c,color:p.color,king:p.king}); if(p.king)kings++; }
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      currentPlayer:current,
+      pieces:pieces,
+      selected:selected?{row:selected.r,col:selected.c}:null,
+      legalMoves:legalMoves.map(m=>({row:m.r,col:m.c,captures:m.captures.map(x=>({row:x.r,col:x.c}))})),
+      captureRequired:captureRequired,
+      chain: chainActive?{row:chainActive.r,col:chainActive.c}:null,
+      kingsOnBoard:kings,
+      over: over?true:false,
+      winner: over?over:null,
+      status: over ? (over+' wins') : 'Playing'
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click',reset);
+  reset();
+})();
+</script>
+</body>
+</html>

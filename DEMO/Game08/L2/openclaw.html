@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_2</title>
+<style>
+  :root{
+    --bg:#0c1420;
+    --panel:#111a29;
+    --panel-border:#1e2a3d;
+    --board:#0a0f18;
+    --pipe:#38bdf8;
+    --pipe-win:#2db786;
+    --orange:#de900c;
+    --node:#38bdf8;
+    --text:#9fb0c3;
+    --btn:#1b2637;
+    --hover:#1c2740;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;align-items:center;justify-content:center;min-height:100vh;
+    color:var(--text);
+  }
+  #wrap{position:relative;}
+  #badge{
+    position:absolute;top:-14px;left:50%;transform:translateX(-50%);
+    background:rgba(56,189,248,0.14);color:#7cc6f0;
+    font-size:13px;font-weight:600;padding:3px 12px;border-radius:10px;
+    border:1px solid rgba(56,189,248,0.25);white-space:nowrap;z-index:2;
+  }
+  #panel{
+    background:var(--panel);
+    border:1px solid var(--panel-border);
+    border-radius:16px;
+    padding:18px;
+    width:520px;
+    box-shadow:0 20px 60px rgba(0,0,0,0.5);
+  }
+  #header{
+    display:flex;align-items:center;gap:22px;
+    padding:8px 10px 18px 10px;
+  }
+  #resetBtn{
+    background:var(--btn);
+    color:#cdd8e6;
+    border:1px solid #26324a;
+    border-radius:9px;
+    padding:9px 18px;
+    font-size:15px;
+    cursor:pointer;
+  }
+  #resetBtn:hover{background:#22314a;}
+  #status{font-size:15px;color:var(--text);}
+  #status.win{color:var(--pipe-win);font-weight:600;}
+  #board{
+    background:var(--board);
+    border:1px solid #141d2b;
+    border-radius:10px;
+    display:grid;
+    grid-template-columns:repeat(5,90px);
+    grid-template-rows:repeat(5,90px);
+    padding:6px;
+  }
+  .cell{
+    position:relative;
+    width:90px;height:90px;
+    cursor:pointer;
+    border-radius:8px;
+  }
+  .cell:hover{background:var(--hover);}
+  .cell.marked{
+    outline:2px solid var(--orange);
+    outline-offset:-4px;
+    border-radius:12px;
+  }
+  /* pipe pieces */
+  .arm{
+    position:absolute;
+    background:var(--pipe);
+    border-radius:8px;
+  }
+  .node{
+    position:absolute;
+    background:var(--node);
+    border-radius:50%;
+  }
+  /* thickness */
+  /* arm dims set inline in JS via classes below */
+  .cell.win .arm,.cell.win .node{background:var(--pipe-win);}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="badge">Game8_2</div>
+  <div id="panel">
+    <div id="header">
+      <button id="resetBtn">重置</button>
+      <span id="status">18/42 · Playing</span>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  const N=5;
+  const U=1,R=2,D=4,L=8;
+  // shape (arm bitmask) for INITIAL orientation of each cell, row-major
+  // from observed initial board
+  const initStr=[
+    ["UL","UDL","R","U","UR"],
+    ["R","R","UR","UL","LR"],
+    ["R","L","R","DL","DL"],
+    ["U","UD","LR","UDR","DL"],
+    ["D","UD","LR","UL","U"]
+  ];
+  const MARKED=[[2,0],[3,2],[4,4]];
+  function parse(s){let m=0;if(s.includes('U'))m|=U;if(s.includes('D'))m|=D;if(s.includes('L'))m|=L;if(s.includes('R'))m|=R;return m;}
+  function rotCW(m){let n=0;if(m&U)n|=R;if(m&R)n|=D;if(m&D)n|=L;if(m&L)n|=U;return n;}
+  const initMask=initStr.map(row=>row.map(parse));
+
+  // state: current mask per cell
+  let cur=initMask.map(r=>r.slice());
+
+  const CELL=90, HALF=45, TH=16; // pipe thickness
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const cellEls=[];
+
+  function armCount(m){let c=0;if(m&U)c++;if(m&D)c++;if(m&L)c++;if(m&R)c++;return c;}
+
+  function isMarked(r,c){return MARKED.some(p=>p[0]===r&&p[1]===c);}
+
+  function buildCell(r,c){
+    const el=document.createElement('div');
+    el.className='cell'+(isMarked(r,c)?' marked':'');
+    el.dataset.row=r;el.dataset.col=c;
+    el.addEventListener('click',()=>{cur[r][c]=rotCW(cur[r][c]);renderCell(r,c);updateStatus();});
+    board.appendChild(el);
+    return el;
+  }
+
+  function dirStr(m){return ((m&U)?'U':'')+((m&D)?'D':'')+((m&L)?'L':'')+((m&R)?'R':'');}
+
+  function renderCell(r,c){
+    const el=cellEls[r][c];
+    // clear pipe children (keep none else)
+    el.querySelectorAll('.arm,.node').forEach(n=>n.remove());
+    const m=cur[r][c];
+    const cnt=armCount(m);
+    const cx=HALF,cy=HALF;
+    // arms
+    function addArm(dir){
+      const a=document.createElement('div');
+      a.className='arm';
+      if(dir===U){a.style.width=TH+'px';a.style.height=(HALF+TH/2)+'px';a.style.left=(cx-TH/2)+'px';a.style.top=(cy-HALF)+'px';}
+      else if(dir===D){a.style.width=TH+'px';a.style.height=(HALF+TH/2)+'px';a.style.left=(cx-TH/2)+'px';a.style.top=(cy-TH/2)+'px';}
+      else if(dir===L){a.style.height=TH+'px';a.style.width=(HALF+TH/2)+'px';a.style.top=(cy-TH/2)+'px';a.style.left=(cx-HALF)+'px';}
+      else if(dir===R){a.style.height=TH+'px';a.style.width=(HALF+TH/2)+'px';a.style.top=(cy-TH/2)+'px';a.style.left=(cx-TH/2)+'px';}
+      el.appendChild(a);
+    }
+    [U,D,L,R].forEach(dir=>{if(m&dir)addArm(dir);});
+    // center node
+    const node=document.createElement('div');
+    node.className='node';
+    let ns = (cnt===1)? 28 : 18; // endpoint big dot
+    node.style.width=ns+'px';node.style.height=ns+'px';
+    node.style.left=(cx-ns/2)+'px';node.style.top=(cy-ns/2)+'px';
+    el.appendChild(node);
+    // data attrs
+    el.dataset.dirs=dirStr(m);
+    el.dataset.arms=cnt;
+  }
+
+  function countConnected(){
+    let cnt=0;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const m=cur[r][c];
+      // check right edge with (r,c+1)
+      if(c<N-1){const rn=cur[r][c+1];if((m&R)&&(rn&L))cnt+=2;}
+      // check down edge with (r+1,c)
+      if(r<N-1){const dn=cur[r+1][c];if((m&D)&&(dn&U))cnt+=2;}
+    }
+    return cnt;
+  }
+
+  function totalArms(){let t=0;for(let r=0;r<N;r++)for(let c=0;c<N;c++)t+=armCount(initMask[r][c]);return t;}
+  const TOTAL=totalArms(); // 42
+
+  function updateStatus(){
+    const n=countConnected();
+    const won=(n===TOTAL);
+    if(won){
+      statusEl.textContent='🎉 完成!';
+      statusEl.classList.add('win');
+    }else{
+      statusEl.textContent=n+'/'+TOTAL+' · Playing';
+      statusEl.classList.remove('win');
+    }
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      cellEls[r][c].classList.toggle('win',won);
+    }
+    syncState(n,won);
+  }
+
+  function syncState(n,won){
+    const cells=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      cells.push({row:r,col:c,dirs:dirStr(cur[r][c]),arms:armCount(cur[r][c]),marked:isMarked(r,c)});
+    }
+    window.__GAME_STATE__={
+      rows:N,cols:N,
+      total:TOTAL,
+      connected:n,
+      won:won,
+      status: won?'complete':'playing',
+      marked:MARKED.map(p=>({row:p[0],col:p[1]})),
+      cells:cells
+    };
+  }
+
+  function reset(){
+    cur=initMask.map(r=>r.slice());
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++)renderCell(r,c);
+    updateStatus();
+  }
+
+  // build grid
+  for(let r=0;r<N;r++){cellEls.push([]);for(let c=0;c<N;c++){cellEls[r].push(buildCell(r,c));}}
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++)renderCell(r,c);
+  updateStatus();
+
+  document.getElementById('resetBtn').addEventListener('click',reset);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game8_4</title>
+<style>
+  :root{
+    --bg:#0d1420;
+    --panel:#111a28;
+    --board:#0a0f1a;
+    --pipe:#3aa0e8;
+    --pipe-dark:#2b7bbf;
+    --orange:#e0912f;
+    --red:#e8544b;
+    --text:#8b99ad;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;}
+  body{
+    margin:0;background:var(--bg);color:#c9d4e3;
+    font-family:"Segoe UI",-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;align-items:center;
+    min-height:100vh;
+  }
+  .title-pill{
+    margin:22px 0 12px;padding:5px 14px;border-radius:9px;
+    background:rgba(58,120,190,.18);border:1px solid rgba(90,140,200,.25);
+    color:#8ab6e6;font-size:13px;font-weight:600;letter-spacing:.5px;
+  }
+  .panel{
+    background:var(--panel);border:1px solid rgba(70,90,120,.25);
+    border-radius:16px;padding:16px;width:540px;
+    box-shadow:0 10px 40px rgba(0,0,0,.4);
+  }
+  .statusbar{
+    display:flex;align-items:center;gap:14px;
+    padding:6px 6px 16px;justify-content:center;
+  }
+  #resetBtn{
+    background:#1b2942;color:#cdd9ea;border:1px solid rgba(120,150,190,.3);
+    border-radius:9px;padding:9px 20px;font-size:15px;cursor:pointer;
+  }
+  #resetBtn:hover{background:#22314c;}
+  #status{color:var(--text);font-size:14px;}
+  #toast{color:#e6c07a;}
+  .board{
+    position:relative;background:var(--board);border-radius:12px;
+    display:grid;gap:0;margin:0 auto;
+    grid-template-columns:repeat(6,1fr);
+    grid-template-rows:repeat(6,1fr);
+    width:504px;height:504px;padding:6px;
+  }
+  .cell{
+    position:relative;width:100%;height:100%;
+  }
+  .cell.clickable{cursor:pointer;}
+  .cell .hl{
+    position:absolute;inset:6px;border-radius:8px;background:transparent;
+    pointer-events:none;
+  }
+  .cell.hover .hl{background:rgba(120,150,190,.10);}
+  .cell.locked{ }
+  .cell.locked .frame{
+    position:absolute;inset:6px;border:2px solid var(--orange);border-radius:10px;pointer-events:none;
+  }
+  .cell.gate .frame{
+    position:absolute;inset:6px;border:2px solid var(--red);border-radius:10px;pointer-events:none;
+  }
+  .cell.gate .gatelabel{
+    position:absolute;top:8px;right:11px;color:#fff;font-size:11px;pointer-events:none;
+  }
+  .cell.source .srcbg{
+    position:absolute;inset:6px;border-radius:8px;background:rgba(120,95,20,.28);pointer-events:none;
+  }
+  .cell.source .bolt{
+    position:absolute;top:22%;left:26%;color:#f2c33a;font-size:20px;pointer-events:none;
+  }
+  svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;}
+  .arm{stroke:var(--pipe);stroke-width:12;stroke-linecap:round;fill:none;}
+  .cap{fill:var(--pipe);}
+  .win #status{color:#7fd18a;}
+</style>
+</head>
+<body>
+  <div class="title-pill">Game8_4</div>
+  <div class="panel" id="panel">
+    <div class="statusbar">
+      <button id="resetBtn">重置</button>
+      <span id="status"></span>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+
+<script>
+"use strict";
+/* ------------------------------------------------------------------
+   Game8_4 — pipe rotation puzzle (black-box replica)
+   6x6 grid. Each cell has a pipe with a set of arms (U/D/L/R).
+   Clicking a rotatable cell rotates arms 90° counter-clockwise
+   (cycle observed: down -> right -> up -> left).
+   Counter X/62 = number of arm-endpoints that are matched with a
+   neighbouring arm pointing back. Locked (orange) & gate (red) cells
+   cannot rotate. Source cell (lightning) is fixed too.
+-------------------------------------------------------------------*/
+
+const ROWS=6, COLS=6;
+const DIRS=["U","R","D","L"];              // clockwise order
+const DELTA={U:[-1,0],R:[0,1],D:[1,0],L:[0,-1]};
+const OPP={U:"D",D:"U",L:"R",R:"L"};
+
+// Board definition.
+// arms: array of directions present in the CURRENT initial orientation.
+// type: "" normal (rotatable), "locked", "gate", "source", "empty".
+// Layout approximates the observed original (row,col 0-based).
+const LAYOUT = [
+  // row 0
+  [ {arms:["D"]}, {arms:["R"],type:"locked"}, {arms:["U","D","L"]}, {arms:["L","R"]}, {arms:["U","D"]}, {arms:["U"]} ],
+  // row 1
+  [ {arms:["R"]}, {arms:["R"]}, {arms:["L","D"],type:"gate"}, {arms:["L","R"],type:"locked"}, {arms:["L"]}, {arms:[],type:"empty"} ],
+  // row 2
+  [ {arms:["U","R"]}, {arms:["U","D"]}, {arms:["L","R"],type:"locked"}, {arms:["L","R","D"],type:"locked"}, {arms:["L"],type:"locked"}, {arms:["L","U"]} ],
+  // row 3
+  [ {arms:["U"]}, {arms:["U"]}, {arms:["L","R"]}, {arms:["L","R"]}, {arms:["L","D"]}, {arms:["U","D"]} ],
+  // row 4
+  [ {arms:["R"],type:"source"}, {arms:["L","R"]}, {arms:["U","L","R"]}, {arms:["L","R"],type:"locked"}, {arms:["U","D"]}, {arms:["U","D"]} ],
+  // row 5
+  [ {arms:["R"]}, {arms:["U","R"],type:"gate"}, {arms:["U","L","R"]}, {arms:["L"]}, {arms:["L","R","D"]}, {arms:["L"]} ],
+];
+
+let cells = [];   // model
+let boardEl = document.getElementById("board");
+let statusEl = document.getElementById("status");
+let toastTimer=null;
+
+function rotateCCW(dir){ // counter-clockwise: U->L->D->R->U
+  const map={U:"L",L:"D",D:"R",R:"U"};
+  return map[dir];
+}
+
+function initModel(){
+  cells=[];
+  for(let r=0;r<ROWS;r++){
+    const row=[];
+    for(let c=0;c<COLS;c++){
+      const def=LAYOUT[r][c];
+      row.push({
+        r,c,
+        type:def.type||"",
+        arms:(def.arms||[]).slice(),
+        initArms:(def.arms||[]).slice(),
+      });
+    }
+    cells.push(row);
+  }
+}
+
+function isRotatable(cell){
+  return cell.type==="" && cell.arms.length>0;
+}
+
+function computeMatched(){
+  let matched=0, total=0;
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const cell=cells[r][c];
+    for(const a of cell.arms){
+      total++;
+      const [dr,dc]=DELTA[a];
+      const nr=r+dr, nc=c+dc;
+      if(nr<0||nr>=ROWS||nc<0||nc>=COLS) continue;
+      const nb=cells[nr][nc];
+      if(nb.arms.includes(OPP[a])) matched++;
+    }
+  }
+  return {matched,total};
+}
+
+function armPath(dir){
+  // from cell center (50,50) to edge midpoint, viewBox 100x100
+  const ends={U:[50,0],D:[50,100],L:[0,50],R:[100,50]};
+  const e=ends[dir];
+  return `M50 50 L${e[0]} ${e[1]}`;
+}
+
+function render(){
+  boardEl.innerHTML="";
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const cell=cells[r][c];
+    const el=document.createElement("div");
+    el.className="cell";
+    el.dataset.row=r; el.dataset.col=c;
+    el.dataset.type=cell.type||"pipe";
+    el.dataset.arms=cell.arms.join("");
+
+    const hl=document.createElement("div"); hl.className="hl"; el.appendChild(hl);
+
+    if(cell.type==="source"){
+      el.classList.add("source");
+      const bg=document.createElement("div"); bg.className="srcbg"; el.appendChild(bg);
+    }
+    if(cell.type==="locked") el.classList.add("locked");
+    if(cell.type==="gate") el.classList.add("gate");
+
+    // pipe svg
+    if(cell.arms.length>0){
+      const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+      svg.setAttribute("viewBox","0 0 100 100");
+      for(const a of cell.arms){
+        const p=document.createElementNS("http://www.w3.org/2000/svg","path");
+        p.setAttribute("class","arm");
+        p.setAttribute("d",armPath(a));
+        svg.appendChild(p);
+      }
+      // center node
+      const dot=document.createElementNS("http://www.w3.org/2000/svg","circle");
+      dot.setAttribute("class","cap");dot.setAttribute("cx","50");dot.setAttribute("cy","50");dot.setAttribute("r","8");
+      svg.appendChild(dot);
+      // endpoint cap ball for single-arm tiles
+      if(cell.arms.length===1){
+        const ends={U:[50,8],D:[50,92],L:[8,50],R:[92,50]};
+        const e=ends[cell.arms[0]];
+        const ball=document.createElementNS("http://www.w3.org/2000/svg","circle");
+        ball.setAttribute("class","cap");ball.setAttribute("cx",e[0]);ball.setAttribute("cy",e[1]);ball.setAttribute("r","9");
+        svg.appendChild(ball);
+      }
+      el.appendChild(svg);
+    }
+
+    if(cell.type==="locked" || cell.type==="gate"){
+      const fr=document.createElement("div"); fr.className="frame"; el.appendChild(fr);
+    }
+    if(cell.type==="gate"){
+      const lb=document.createElement("div"); lb.className="gatelabel"; lb.textContent="关"; el.appendChild(lb);
+    }
+    if(cell.type==="source"){
+      const bolt=document.createElement("div"); bolt.className="bolt"; bolt.textContent="⚡"; el.appendChild(bolt);
+    }
+
+    if(isRotatable(cell)) el.classList.add("clickable");
+
+    el.addEventListener("click",()=>onCellClick(r,c));
+    el.addEventListener("mouseenter",()=>{ el.classList.add("hover"); });
+    el.addEventListener("mouseleave",()=>{ el.classList.remove("hover"); });
+
+    boardEl.appendChild(el);
+  }
+  updateStatus();
+  updateGameState();
+}
+
+function showToast(msg){
+  const {matched,total}=computeMatched();
+  statusEl.innerHTML=`<span id="toast">${msg}</span> · ${matched}/${total} · 闸门关闭 · Playing`;
+  if(toastTimer) clearTimeout(toastTimer);
+  toastTimer=setTimeout(updateStatus,1400);
+}
+
+function updateStatus(){
+  const {matched,total}=computeMatched();
+  const won = matched===total && total>0;
+  if(won){
+    document.body.classList.add("win");
+    statusEl.textContent=`${matched}/${total} · 闸门开启 · Solved`;
+  }else{
+    document.body.classList.remove("win");
+    statusEl.textContent=`${matched}/${total} · 闸门关闭 · Playing`;
+  }
+}
+
+function onCellClick(r,c){
+  const cell=cells[r][c];
+  if(cell.type==="locked"){ showToast("锁定格不可旋转"); updateGameState(); return; }
+  if(cell.type==="gate"){ showToast("闸门关闭"); updateGameState(); return; }
+  if(cell.type==="source"){ updateGameState(); return; }
+  if(cell.arms.length===0){ updateGameState(); return; }
+  // rotate CCW
+  cell.arms=cell.arms.map(rotateCCW);
+  render();
+}
+
+function resetGame(){
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    cells[r][c].arms=cells[r][c].initArms.slice();
+  }
+  render();
+}
+
+function updateGameState(){
+  const {matched,total}=computeMatched();
+  const grid=[];
+  for(let r=0;r<ROWS;r++){
+    const row=[];
+    for(let c=0;c<COLS;c++){
+      const cell=cells[r][c];
+      row.push({row:r,col:c,type:cell.type||"pipe",arms:cell.arms.slice()});
+    }
+    grid.push(row);
+  }
+  window.__GAME_STATE__={
+    rows:ROWS, cols:COLS,
+    matched, total,
+    gateOpen: matched===total && total>0,
+    won: matched===total && total>0,
+    status: (matched===total&&total>0)?"闸门开启":"闸门关闭",
+    phase: (matched===total&&total>0)?"Solved":"Playing",
+    source: findType("source"),
+    locked: findAllType("locked"),
+    gates: findAllType("gate"),
+    cells: grid,
+  };
+}
+function findType(t){for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)if(cells[r][c].type===t)return {row:r,col:c};return null;}
+function findAllType(t){const o=[];for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)if(cells[r][c].type===t)o.push({row:r,col:c});return o;}
+
+document.getElementById("resetBtn").addEventListener("click",resetGame);
+
+initModel();
+render();
+</script>
+</body>
+</html>

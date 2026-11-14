@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_2</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    background: #0e1420;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;
+  }
+  body {
+    display: flex; align-items: flex-start; justify-content: center;
+  }
+  #panel {
+    position: relative;
+    margin-top: 29px;
+    width: 533px;
+    background: #16202f;
+    border-radius: 18px;
+    padding: 14px 16px 20px 16px;
+    box-shadow: 0 8px 40px rgba(0,0,0,0.4);
+  }
+  #badge {
+    position: absolute;
+    top: -8px; left: 50%; transform: translateX(-50%);
+    background: #1b2740;
+    border: 1px solid #35507a;
+    color: #9fc0e8;
+    font-size: 13px;
+    padding: 3px 12px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  #topbar {
+    display: flex; align-items: center; gap: 16px;
+    height: 40px; margin: 6px 0 12px 0;
+  }
+  #resetBtn {
+    background: #1a2438;
+    border: 1px solid #35507a;
+    color: #ffffff;
+    font-size: 14px;
+    padding: 6px 14px;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  #resetBtn:hover { background: #223052; }
+  #status {
+    color: #9fc0e8;
+    font-size: 15px;
+    letter-spacing: 0.5px;
+  }
+  #board {
+    position: relative;
+    width: 500px; height: 500px;
+    background: #0a0f18;
+    border-radius: 10px;
+    margin: 0 auto;
+  }
+  .cell {
+    position: absolute;
+    width: 100px; height: 100px;
+    cursor: pointer;
+  }
+  .cell.locked { cursor: default; }
+  .cell .lockring {
+    position: absolute;
+    inset: 8px;
+    border: 3px solid #f5a623;
+    border-radius: 14px;
+    pointer-events: none;
+    box-sizing: border-box;
+  }
+  .cell svg { display: block; width: 100%; height: 100%; }
+  .pipe { stroke: #38bdf8; }
+  .cap  { fill: #38bdf8; }
+  body.solved .pipe { stroke: #34d399; }
+  body.solved .cap  { fill: #34d399; }
+</style>
+</head>
+<body>
+  <div id="panel">
+    <div id="badge">Game8_2</div>
+    <div id="topbar">
+      <button id="resetBtn">重置</button>
+      <div id="status"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  const N = 5;
+  const CELL = 100;
+  // direction bits: U=1 R=2 D=4 L=8
+  const U=1,R=2,D=4,L=8;
+  const DIRS=[U,R,D,L];
+  const DVEC={ [U]:[-1,0], [R]:[0,1], [D]:[1,0], [L]:[0,-1] };
+  const OPP ={ [U]:D, [R]:L, [D]:U, [L]:R };
+
+  // Initial (scrambled) board, from observation. Each entry = bitmask of connection dirs.
+  // rows top->bottom, cols left->right, 0-based.
+  function m(s){ let v=0; if(s.includes('U'))v|=U; if(s.includes('R'))v|=R; if(s.includes('D'))v|=D; if(s.includes('L'))v|=L; return v; }
+  const INITIAL = [
+    ['UL','UDL','R','U','UR'],
+    ['R','R','UR','UL','RL'],
+    ['R','L','R','DL','DL'],
+    ['U','UD','RL','URD','DL'],
+    ['D','UD','RL','UL','U'],
+  ].map(row=>row.map(m));
+
+  const LOCKED = [[2,0],[3,2],[4,4]];
+  function isLocked(r,c){ return LOCKED.some(p=>p[0]===r&&p[1]===c); }
+
+  // piece type from bitmask (rotation-invariant shape)
+  function pieceType(mask){
+    const n = countBits(mask);
+    if(n===1) return 'endpoint';
+    if(n===3) return 'tjunction';
+    if(n===2){
+      // straight if the two dirs are opposite
+      if(mask===(U|D) || mask===(L|R)) return 'straight';
+      return 'elbow';
+    }
+    if(n===4) return 'cross';
+    return 'empty';
+  }
+  function countBits(x){ let n=0; while(x){n+=x&1;x>>=1;} return n; }
+
+  // rotate a bitmask 90deg clockwise: U->R->D->L->U
+  function rotCW(mask){
+    let out=0;
+    if(mask&U) out|=R;
+    if(mask&R) out|=D;
+    if(mask&D) out|=L;
+    if(mask&L) out|=U;
+    return out;
+  }
+
+  // ----- state -----
+  let board; // 2D array of bitmask (current orientation)
+
+  function reset(){
+    board = INITIAL.map(row=>row.slice());
+    render();
+  }
+
+  // count connected stubs (each matched half counted): X in X/42
+  function connectedStubs(){
+    let cnt=0;
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const mask=board[r][c];
+      for(const d of DIRS){
+        if(mask&d){
+          const [dr,dc]=DVEC[d]; const nr=r+dr, nc=c+dc;
+          if(nr>=0&&nr<N&&nc>=0&&nc<N && (board[nr][nc]&OPP[d])) cnt++;
+        }
+      }
+    }
+    return cnt;
+  }
+  function totalStubs(){
+    let t=0;
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++) t+=countBits(board[r][c]);
+    return t;
+  }
+
+  // ----- SVG pipe rendering (per-cell) -----
+  function pipeSVG(mask){
+    const cx=50, cy=50, half=50, w=16;
+    const type=pieceType(mask);
+    let parts=[];
+    // draw a rounded segment from center to each connected edge
+    for(const d of DIRS){
+      if(mask&d){
+        let x2=cx,y2=cy;
+        if(d===U) y2=0; else if(d===D) y2=100; else if(d===L) x2=0; else if(d===R) x2=100;
+        parts.push(`<line class="pipe" x1="${cx}" y1="${cy}" x2="${x2}" y2="${y2}" stroke-width="${w}" stroke-linecap="round"/>`);
+      }
+    }
+    // center hub for junctions/elbows so bends look smooth
+    parts.push(`<circle class="cap" cx="${cx}" cy="${cy}" r="${w/2}"/>`);
+    // endpoint cap: a larger round node at the CENTER (opposite/terminal end)
+    if(type==='endpoint'){
+      parts.push(`<circle class="cap" cx="${cx}" cy="${cy}" r="13"/>`);
+    }
+    return `<svg viewBox="0 0 100 100" preserveAspectRatio="none">${parts.join('')}</svg>`;
+  }
+
+  function dirsString(mask){
+    return DIRS.filter(d=>mask&d).map(d=>({[U]:'U',[R]:'R',[D]:'D',[L]:'L'}[d])).join('') || '';
+  }
+
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+
+  function render(){
+    boardEl.innerHTML='';
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const mask=board[r][c];
+      const cell=document.createElement('div');
+      cell.className='cell'+(isLocked(r,c)?' locked':'');
+      cell.style.left=(c*CELL)+'px';
+      cell.style.top=(r*CELL)+'px';
+      cell.dataset.row=r;
+      cell.dataset.col=c;
+      cell.dataset.type=pieceType(mask);
+      cell.dataset.dirs=dirsString(mask);
+      cell.dataset.locked=isLocked(r,c)?'true':'false';
+      cell.innerHTML=pipeSVG(mask)+(isLocked(r,c)?'<div class="lockring"></div>':'');
+      boardEl.appendChild(cell);
+    }
+    updateStatus();
+    updateGameState();
+  }
+
+  const total=totalStubs.bind ? null : null;
+
+  function isWon(){
+    // won when every stub is connected (X === total)
+    return connectedStubs()===totalStubs();
+  }
+
+  function updateStatus(){
+    const x=connectedStubs(), t=totalStubs();
+    if(x===t){
+      statusEl.textContent='🎉 完成!';
+      document.body.classList.add('solved');
+    } else {
+      statusEl.textContent=x+'/'+t+' · Playing';
+      document.body.classList.remove('solved');
+    }
+  }
+
+  function updateGameState(){
+    const cells=[];
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const mask=board[r][c];
+      cells.push({
+        row:r, col:c,
+        type:pieceType(mask),
+        dirs:dirsString(mask),
+        connections:{
+          up:!!(mask&U), right:!!(mask&R), down:!!(mask&D), left:!!(mask&L)
+        },
+        locked:isLocked(r,c)
+      });
+    }
+    const x=connectedStubs(), t=totalStubs();
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      cells:cells,
+      connected:x,
+      total:t,
+      won:(x===t),
+      status:(x===t)?'complete':'playing'
+    };
+  }
+
+  // ----- input -----
+  boardEl.addEventListener('click',function(e){
+    const cell=e.target.closest('.cell');
+    if(!cell) return;
+    const r=+cell.dataset.row, c=+cell.dataset.col;
+    if(isLocked(r,c)) return;            // E1: locked cells don't rotate
+    board[r][c]=rotCW(board[r][c]);       // C2: rotate 90deg CW
+    render();
+  });
+  // E4: right click does nothing (prevent context menu, no rotation)
+  boardEl.addEventListener('contextmenu',function(e){ e.preventDefault(); });
+
+  document.getElementById('resetBtn').addEventListener('click',function(){ reset(); }); // C4
+
+  // E3: keyboard has no effect -> we simply do not bind any key handler.
+
+  reset();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game 10-3</title>
+<style>
+  :root {
+    --page-bg: #f5f5f5;
+    --ink: #111;
+    --line: #111;
+    --mark: #cc0000;
+    --dot: #333;
+    --panel: #fff;
+    --cell: 46px;
+    --board: 432px;
+    --grid-start-x: 8px;
+    --grid-start-y: 6px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--page-bg);
+    font-family: Arial, Helvetica, sans-serif;
+    color: var(--ink);
+    user-select: none;
+  }
+
+  .game-shell {
+    width: 432px;
+    margin: 22px auto 0;
+    text-align: center;
+  }
+
+  h1 {
+    margin: 0 0 -7px;
+    font-size: 30px;
+    line-height: 1;
+    font-weight: 800;
+    letter-spacing: .2px;
+    color: #1a1a1a;
+    text-shadow: 1px 0 0 #1a6fd0;
+  }
+
+  .board {
+    position: relative;
+    width: var(--board);
+    height: var(--board);
+    background: var(--panel);
+    border: 1px solid #e9e9e9;
+    box-shadow: 0 0 0 1px #efefef inset;
+    margin: 0 auto;
+  }
+
+  .cell {
+    position: absolute;
+    width: var(--cell);
+    height: var(--cell);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 18px;
+    line-height: 1;
+    color: #111;
+    z-index: 2;
+  }
+
+  .dot {
+    position: absolute;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--dot);
+    transform: translate(-50%, -50%);
+    z-index: 5;
+  }
+
+  .edge {
+    position: absolute;
+    z-index: 4;
+    cursor: pointer;
+  }
+
+  .edge.horizontal {
+    height: 18px;
+    width: var(--cell);
+    transform: translate(0, -9px);
+  }
+
+  .edge.vertical {
+    width: 18px;
+    height: var(--cell);
+    transform: translate(-9px, 0);
+  }
+
+  .edge::before,
+  .edge::after { content: ""; position: absolute; pointer-events: none; }
+
+  .edge.horizontal.line::before {
+    left: 0;
+    right: 0;
+    top: 7px;
+    height: 4px;
+    background: var(--line);
+    border-radius: 1px;
+  }
+
+  .edge.vertical.line::before {
+    top: 0;
+    bottom: 0;
+    left: 7px;
+    width: 4px;
+    background: var(--line);
+    border-radius: 1px;
+  }
+
+  .edge.xmark::before,
+  .edge.xmark::after {
+    width: 17px;
+    height: 3px;
+    background: var(--mark);
+    border-radius: 1px;
+    left: 50%;
+    top: 50%;
+    transform-origin: center;
+  }
+
+  .edge.xmark::before { transform: translate(-50%, -50%) rotate(45deg); }
+  .edge.xmark::after { transform: translate(-50%, -50%) rotate(-45deg); }
+
+  .status {
+    margin-top: 10px;
+    font-size: 26px;
+    line-height: 1.05;
+    font-weight: 700;
+    color: #111;
+  }
+
+  .restart {
+    margin-top: 15px;
+    height: 33px;
+    min-width: 146px;
+    padding: 2px 18px 3px;
+    border: 2px solid #111;
+    background: #fff;
+    color: #111;
+    font-size: 20px;
+    font-weight: 800;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .restart:active { transform: translateY(1px); }
+</style>
+</head>
+<body>
+  <main class="game-shell" aria-label="Game 10-3 Slitherlink board">
+    <h1>Game 10-3</h1>
+    <section id="board" class="board" aria-label="9 by 9 puzzle board"></section>
+    <div id="status" class="status">Playing</div>
+    <button id="restart" class="restart" type="button">Restart</button>
+  </main>
+
+<script>
+(function () {
+  "use strict";
+
+  const rows = 9;
+  const cols = 9;
+  const cell = 46;
+  const startX = 8;
+  const startY = 6;
+  const clues = [
+    [null, null, null, null, null, null, null, null, null],
+    [null, null, 0,    1,    null, null, null, 1,    null],
+    [null, null, 1,    2,    null, 0,    null, null, null],
+    [null, 1,    1,    1,    null, null, 2,    0,    null],
+    [null, null, 3,    1,    0,    null, 2,    0,    null],
+    [null, 2,    null, 0,    null, 0,    3,    null, null],
+    [null, 2,    null, 1,    1,    1,    2,    null, null],
+    [null, null, 1,    1,    2,    3,    null, 0,    null],
+    [null, null, null, null, null, null, null, null, null]
+  ];
+
+  const board = document.getElementById("board");
+  const statusEl = document.getElementById("status");
+  const restart = document.getElementById("restart");
+  const horizontal = [];
+  const vertical = [];
+
+  function keyFor(kind, row, col) { return kind + "-" + row + "-" + col; }
+
+  function makeState() {
+    return {
+      rows,
+      cols,
+      clues: clues.map(row => row.slice()),
+      horizontalEdges: Array.from({ length: rows + 1 }, () => Array(cols).fill("empty")),
+      verticalEdges: Array.from({ length: rows }, () => Array(cols + 1).fill("empty")),
+      lineEdges: [],
+      xEdges: [],
+      status: "playing",
+      won: false
+    };
+  }
+
+  let game = makeState();
+
+  function vertexX(col) { return startX + col * cell; }
+  function vertexY(row) { return startY + row * cell; }
+
+  function createCell(row, col, value) {
+    const el = document.createElement("div");
+    el.className = "cell";
+    el.dataset.row = row;
+    el.dataset.col = col;
+    el.dataset.value = value === null ? "" : String(value);
+    el.style.left = (startX + col * cell) + "px";
+    el.style.top = (startY + row * cell) + "px";
+    el.textContent = value === null ? "" : String(value);
+    board.appendChild(el);
+  }
+
+  function createDot(row, col) {
+    const el = document.createElement("span");
+    el.className = "dot";
+    el.dataset.row = row;
+    el.dataset.col = col;
+    el.style.left = vertexX(col) + "px";
+    el.style.top = vertexY(row) + "px";
+    board.appendChild(el);
+  }
+
+  function applyEdgeClass(el, value) {
+    el.classList.toggle("line", value === "line");
+    el.classList.toggle("xmark", value === "x");
+    el.dataset.state = value;
+  }
+
+  function createEdge(kind, row, col) {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = "edge " + (kind === "h" ? "horizontal" : "vertical");
+    el.setAttribute("aria-label", (kind === "h" ? "horizontal" : "vertical") + " edge " + row + "," + col);
+    el.dataset.kind = kind;
+    el.dataset.row = row;
+    el.dataset.col = col;
+    el.dataset.state = "empty";
+    el.style.border = "0";
+    el.style.padding = "0";
+    el.style.background = "transparent";
+    if (kind === "h") {
+      el.style.left = vertexX(col) + "px";
+      el.style.top = vertexY(row) + "px";
+      horizontal[row][col] = el;
+    } else {
+      el.style.left = vertexX(col) + "px";
+      el.style.top = vertexY(row) + "px";
+      vertical[row][col] = el;
+    }
+
+    el.addEventListener("click", function (event) {
+      event.preventDefault();
+      setEdge(kind, row, col, currentValue(kind, row, col) === "line" ? "empty" : "line");
+    });
+
+    el.addEventListener("contextmenu", function (event) {
+      event.preventDefault();
+      setEdge(kind, row, col, currentValue(kind, row, col) === "x" ? "empty" : "x");
+    });
+
+    board.appendChild(el);
+  }
+
+  function currentValue(kind, row, col) {
+    return kind === "h" ? game.horizontalEdges[row][col] : game.verticalEdges[row][col];
+  }
+
+  function setEdge(kind, row, col, value) {
+    if (kind === "h") {
+      game.horizontalEdges[row][col] = value;
+      applyEdgeClass(horizontal[row][col], value);
+    } else {
+      game.verticalEdges[row][col] = value;
+      applyEdgeClass(vertical[row][col], value);
+    }
+    evaluate();
+    syncGameState();
+  }
+
+  function resetGame() {
+    game = makeState();
+    for (let r = 0; r < rows + 1; r++) {
+      for (let c = 0; c < cols; c++) applyEdgeClass(horizontal[r][c], "empty");
+    }
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols + 1; c++) applyEdgeClass(vertical[r][c], "empty");
+    }
+    statusEl.textContent = "Playing";
+    syncGameState();
+  }
+
+  function evaluate() {
+    const lineEdges = [];
+    const xEdges = [];
+    for (let r = 0; r < rows + 1; r++) {
+      for (let c = 0; c < cols; c++) {
+        const value = game.horizontalEdges[r][c];
+        if (value === "line") lineEdges.push({ kind: "h", row: r, col: c });
+        if (value === "x") xEdges.push({ kind: "h", row: r, col: c });
+      }
+    }
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols + 1; c++) {
+        const value = game.verticalEdges[r][c];
+        if (value === "line") lineEdges.push({ kind: "v", row: r, col: c });
+        if (value === "x") xEdges.push({ kind: "v", row: r, col: c });
+      }
+    }
+    game.lineEdges = lineEdges;
+    game.xEdges = xEdges;
+    game.won = isSolved(lineEdges);
+    game.status = "playing";
+    statusEl.textContent = "Playing";
+  }
+
+  function isSolved(lineEdges) {
+    if (lineEdges.length === 0) return false;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (clues[r][c] === null) continue;
+        let count = 0;
+        if (game.horizontalEdges[r][c] === "line") count++;
+        if (game.horizontalEdges[r + 1][c] === "line") count++;
+        if (game.verticalEdges[r][c] === "line") count++;
+        if (game.verticalEdges[r][c + 1] === "line") count++;
+        if (count !== clues[r][c]) return false;
+      }
+    }
+
+    const degree = new Map();
+    const parent = new Map();
+    function id(r, c) { return r + "," + c; }
+    function addDegree(r, c) { degree.set(id(r, c), (degree.get(id(r, c)) || 0) + 1); }
+    function find(x) {
+      if (!parent.has(x)) parent.set(x, x);
+      if (parent.get(x) !== x) parent.set(x, find(parent.get(x)));
+      return parent.get(x);
+    }
+    function unite(a, b) {
+      const ra = find(a), rb = find(b);
+      if (ra !== rb) parent.set(rb, ra);
+    }
+
+    for (const edge of lineEdges) {
+      if (edge.kind === "h") {
+        const a = id(edge.row, edge.col);
+        const b = id(edge.row, edge.col + 1);
+        addDegree(edge.row, edge.col);
+        addDegree(edge.row, edge.col + 1);
+        unite(a, b);
+      } else {
+        const a = id(edge.row, edge.col);
+        const b = id(edge.row + 1, edge.col);
+        addDegree(edge.row, edge.col);
+        addDegree(edge.row + 1, edge.col);
+        unite(a, b);
+      }
+    }
+    for (const d of degree.values()) if (d !== 2) return false;
+    const roots = new Set(Array.from(degree.keys()).map(find));
+    return roots.size === 1;
+  }
+
+  function syncGameState() {
+    const cells = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) cells.push({ row: r, col: c, clue: clues[r][c] });
+    }
+    const vertices = [];
+    for (let r = 0; r <= rows; r++) {
+      for (let c = 0; c <= cols; c++) vertices.push({ row: r, col: c });
+    }
+    window.__GAME_STATE__ = {
+      rows,
+      cols,
+      cellSize: cell,
+      cells,
+      vertices,
+      clues: clues.map(row => row.slice()),
+      horizontalEdges: game.horizontalEdges.map(row => row.slice()),
+      verticalEdges: game.verticalEdges.map(row => row.slice()),
+      lineEdges: game.lineEdges.map(e => Object.assign({}, e)),
+      xEdges: game.xEdges.map(e => Object.assign({}, e)),
+      status: game.status,
+      won: game.won
+    };
+  }
+
+  function build() {
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) createCell(r, c, clues[r][c]);
+    }
+    for (let r = 0; r < rows + 1; r++) {
+      horizontal[r] = [];
+      for (let c = 0; c < cols; c++) createEdge("h", r, c);
+    }
+    for (let r = 0; r < rows; r++) {
+      vertical[r] = [];
+      for (let c = 0; c < cols + 1; c++) createEdge("v", r, c);
+    }
+    for (let r = 0; r <= rows; r++) {
+      for (let c = 0; c <= cols; c++) createDot(r, c);
+    }
+    restart.addEventListener("click", resetGame);
+    restart.addEventListener("contextmenu", event => event.preventDefault());
+    syncGameState();
+  }
+
+  build();
+}());
+</script>
+</body>
+</html>

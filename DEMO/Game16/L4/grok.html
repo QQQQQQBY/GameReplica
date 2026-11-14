@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Toads &amp; Frogs</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background: #eef2f6;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1f2937;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+  }
+  .app {
+    width: min(980px, 96vw);
+    display: grid;
+    grid-template-columns: 1fr 200px;
+    gap: 28px;
+    align-items: start;
+    padding: 24px 12px;
+  }
+  .main { min-width: 0; }
+  h1 {
+    font-size: 28px;
+    font-weight: 700;
+    color: #1f2937;
+    letter-spacing: -0.02em;
+    margin: 0 0 18px 4px;
+  }
+  .board {
+    display: flex;
+    gap: 6px;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+  }
+  .cell {
+    width: 62px;
+    height: 75px;
+    border-radius: 10px;
+    background: #e7f0e7;
+    border: 1px solid #d5e0d8;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: default;
+    position: relative;
+    flex: 0 0 62px;
+  }
+  .cell.has-piece { cursor: pointer; }
+  .cell.has-piece:hover { filter: brightness(0.98); }
+  .piece {
+    width: 40px;
+    height: 48px;
+    border-radius: 14px 14px 18px 18px;
+    position: relative;
+    box-shadow: inset 0 -3px 0 rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.08);
+  }
+  .piece.toad {
+    background: linear-gradient(180deg, #3cb07a 0%, #2f9e63 55%, #278a55 100%);
+  }
+  .piece.frog {
+    background: linear-gradient(180deg, #b97742 0%, #a3622a 55%, #8d5323 100%);
+  }
+  .piece::before {
+    content: "";
+    position: absolute;
+    left: 8px; right: 8px; top: 14px;
+    height: 14px;
+    border-radius: 8px;
+    background: rgba(255,255,255,0.55);
+  }
+  .piece::after {
+    content: "";
+    position: absolute;
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: #1f2937;
+    top: 17px; left: 12px;
+    box-shadow: 14px 0 0 #1f2937;
+  }
+  .side {
+    padding-top: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .new-game {
+    align-self: flex-end;
+    background: #2f3b4f;
+    color: #f8fafc;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 16px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgba(15,23,42,0.2);
+  }
+  .new-game:hover { background: #3a475c; }
+  .new-game:active { transform: translateY(1px); }
+  .status {
+    color: #1f2937;
+    font-size: 15px;
+    line-height: 1.35;
+  }
+  .status .label { font-weight: 700; }
+  .status .value {
+    font-size: 28px;
+    font-weight: 700;
+    margin-top: 2px;
+    color: #1f2937;
+  }
+  .rules {
+    font-size: 13px;
+    line-height: 1.45;
+    color: #4b5563;
+    max-width: 180px;
+  }
+  .won-banner {
+    margin-top: 14px;
+    font-weight: 700;
+    color: #166534;
+    min-height: 1.2em;
+    font-size: 16px;
+  }
+  @media (max-width: 820px) {
+    .app { grid-template-columns: 1fr; }
+    .side { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  }
+</style>
+</head>
+<body>
+  <div class="app">
+    <div class="main">
+      <h1>Toads &amp; Frogs</h1>
+      <div id="board" class="board" aria-label="game board"></div>
+      <div id="wonBanner" class="won-banner"></div>
+    </div>
+    <aside class="side">
+      <button id="newGame" class="new-game" type="button">New Game</button>
+      <div class="status">
+        <div class="label">Moves</div>
+        <div id="moves" class="value">0</div>
+      </div>
+      <div class="rules">
+        Click a piece to move it forward into an empty square, or jump over one (or two) adjacent pieces into an empty square. Greens move right; browns move left. Swap sides to win.
+      </div>
+    </aside>
+  </div>
+<script>
+(function () {
+  const SIZE = 10;
+  const EMPTY = '.';
+  const TOAD = 'T'; // green, moves right
+  const FROG = 'F'; // brown, moves left
+
+  function initialBoard() {
+    return [TOAD, TOAD, TOAD, TOAD, EMPTY, EMPTY, FROG, FROG, FROG, FROG];
+  }
+
+  function wonBoard(board) {
+    // Browns left, empties middle, greens right
+    return board.join('') === 'FFFF..TTTT';
+  }
+
+  const state = {
+    board: initialBoard(),
+    moves: 0,
+    won: false,
+    size: SIZE
+  };
+
+  const boardEl = document.getElementById('board');
+  const movesEl = document.getElementById('moves');
+  const wonBanner = document.getElementById('wonBanner');
+  const newGameBtn = document.getElementById('newGame');
+
+  function syncGlobal() {
+    const cells = state.board.map((v, i) => ({
+      index: i,
+      value: v === TOAD ? 'toad' : v === FROG ? 'frog' : 'empty'
+    }));
+    window.__GAME_STATE__ = {
+      size: SIZE,
+      board: state.board.slice(),
+      cells,
+      toads: state.board.map((v, i) => v === TOAD ? i : -1).filter(i => i >= 0),
+      frogs: state.board.map((v, i) => v === FROG ? i : -1).filter(i => i >= 0),
+      empties: state.board.map((v, i) => v === EMPTY ? i : -1).filter(i => i >= 0),
+      moves: state.moves,
+      won: state.won
+    };
+  }
+
+  /** Prefer slide, then jump over 1, then jump over 2. */
+  function findMove(index) {
+    const b = state.board;
+    const p = b[index];
+    if (p === EMPTY) return null;
+    if (p === TOAD) {
+      // slide right
+      if (index + 1 < SIZE && b[index + 1] === EMPTY) return index + 1;
+      // jump 1
+      if (index + 2 < SIZE && b[index + 1] !== EMPTY && b[index + 2] === EMPTY) return index + 2;
+      // jump 2
+      if (
+        index + 3 < SIZE &&
+        b[index + 1] !== EMPTY &&
+        b[index + 2] !== EMPTY &&
+        b[index + 3] === EMPTY
+      ) return index + 3;
+    } else if (p === FROG) {
+      if (index - 1 >= 0 && b[index - 1] === EMPTY) return index - 1;
+      if (index - 2 >= 0 && b[index - 1] !== EMPTY && b[index - 2] === EMPTY) return index - 2;
+      if (
+        index - 3 >= 0 &&
+        b[index - 1] !== EMPTY &&
+        b[index - 2] !== EMPTY &&
+        b[index - 3] === EMPTY
+      ) return index - 3;
+    }
+    return null;
+  }
+
+  function tryMove(index) {
+    if (state.won) return false;
+    const dest = findMove(index);
+    if (dest === null) return false;
+    const b = state.board.slice();
+    b[dest] = b[index];
+    b[index] = EMPTY;
+    state.board = b;
+    state.moves += 1;
+    state.won = wonBoard(state.board);
+    render();
+    return true;
+  }
+
+  function reset() {
+    state.board = initialBoard();
+    state.moves = 0;
+    state.won = false;
+    render();
+  }
+
+  function render() {
+    boardEl.innerHTML = '';
+    state.board.forEach((v, i) => {
+      const cell = document.createElement('div');
+      cell.className = 'cell' + (v !== EMPTY ? ' has-piece' : '');
+      cell.dataset.index = String(i);
+      cell.dataset.piece = v === TOAD ? 'toad' : v === FROG ? 'frog' : 'empty';
+      if (v === TOAD || v === FROG) {
+        const piece = document.createElement('div');
+        piece.className = 'piece ' + (v === TOAD ? 'toad' : 'frog');
+        piece.setAttribute('aria-label', v === TOAD ? 'toad' : 'frog');
+        cell.appendChild(piece);
+      }
+      cell.addEventListener('click', () => tryMove(i));
+      boardEl.appendChild(cell);
+    });
+    movesEl.textContent = String(state.moves);
+    wonBanner.textContent = state.won ? 'Solved!' : '';
+    syncGlobal();
+  }
+
+  newGameBtn.addEventListener('click', reset);
+  render();
+})();
+</script>
+</body>
+</html>

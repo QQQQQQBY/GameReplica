@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game6_2</title>
+<style>
+  html,body{margin:0;padding:0;background:#0b0e14;color:#c8cfdb;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #root{min-height:100vh;display:flex;flex-direction:column;align-items:center;}
+  #titleTag{margin-top:28px;background:#2b3446;color:#aeb9cc;font-size:12px;font-weight:600;
+    padding:3px 10px;border-radius:8px;letter-spacing:.5px;}
+  #card{margin-top:16px;background:#121826;border:1px solid #232c3d;border-radius:14px;
+    box-shadow:0 8px 40px rgba(0,0,0,.5);padding:22px 26px;}
+  #statusBar{display:flex;align-items:center;gap:34px;height:44px;margin-bottom:14px;padding:0 6px;}
+  #resetBtn{background:#1b2333;color:#d6deea;border:1px solid #33405a;border-radius:9px;
+    font-size:15px;padding:9px 20px;cursor:pointer;}
+  #resetBtn:hover{background:#222c40;}
+  #phase{color:#9aa6b6;font-size:15px;}
+  #stats{color:#9aa6b6;font-size:15px;white-space:nowrap;}
+  #stats b{color:#c8cfdb;font-weight:600;}
+  #board{position:relative;background:#0c1017;border:1px solid #263041;border-radius:4px;}
+  .cell{position:absolute;box-sizing:border-box;border:1px solid #1c2431;}
+  .path-seg{position:absolute;background:#888;border-radius:3px;pointer-events:none;}
+  .dot{position:absolute;border-radius:50%;pointer-events:none;z-index:3;}
+  .arrow{position:absolute;display:flex;align-items:center;justify-content:center;
+    pointer-events:none;color:#e8a91e;font-size:30px;line-height:1;z-index:4;font-weight:400;}
+</style>
+</head>
+<body>
+<div id="root">
+  <div id="titleTag">Game6_2</div>
+  <div id="card">
+    <div id="statusBar">
+      <button id="resetBtn">重置</button>
+      <span id="phase">Playing</span>
+      <span id="stats"></span>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  "use strict";
+  var ROWS=6, COLS=6, CELL=80, GAP=0;
+  var COLORS={
+    P:"#a855f7", O:"#eab308", G:"#22c55e", B:"#3b82f6", R:"#ef4444"
+  };
+  // Level definition (row,col) 0-based
+  var DOTS={
+    P:[[0,3],[3,4]],
+    O:[[3,5],[5,5]],
+    G:[[4,3],[5,3]],
+    B:[[4,4],[5,4]],
+    R:[[5,1],[5,2]]
+  };
+  // arrows: key "r,c" -> direction [dr,dc]
+  var ARROWS={
+    "0,0":[0,1],   // right
+    "2,0":[-1,0],  // up
+    "2,4":[0,1]    // right
+  };
+  var ARROW_CHAR={ "0,1":"\u2192","0,-1":"\u2190","-1,0":"\u2191","1,0":"\u2193" };
+
+  var board=document.getElementById("board");
+  var phaseEl=document.getElementById("phase");
+  var statsEl=document.getElementById("stats");
+  var resetBtn=document.getElementById("resetBtn");
+
+  board.style.width=(COLS*CELL)+"px";
+  board.style.height=(ROWS*CELL)+"px";
+
+  // state
+  var paths={};      // color -> array of [r,c] starting at DOTS[color][0]
+  var active=null;   // currently selected color
+  var invalid=0;
+  var cellOwner=[];  // cellOwner[r][c] = color or null
+
+  function key(r,c){return r+","+c;}
+  function inBounds(r,c){return r>=0&&r<ROWS&&c>=0&&c<COLS;}
+  function isDot(r,c){
+    for(var col in DOTS){
+      var d=DOTS[col];
+      if((d[0][0]===r&&d[0][1]===c)||(d[1][0]===r&&d[1][1]===c)) return col;
+    }
+    return null;
+  }
+  function dotIndex(col,r,c){
+    var d=DOTS[col];
+    if(d[0][0]===r&&d[0][1]===c) return 0;
+    if(d[1][0]===r&&d[1][1]===c) return 1;
+    return -1;
+  }
+
+  function resetState(){
+    paths={}; active=null; invalid=0;
+    for(var col in DOTS) paths[col]=[];
+    rebuildOwners();
+    render();
+  }
+
+  function rebuildOwners(){
+    cellOwner=[];
+    for(var r=0;r<ROWS;r++){cellOwner.push([]);for(var c=0;c<COLS;c++)cellOwner[r].push(null);}
+    for(var col in paths){
+      var p=paths[col];
+      for(var i=0;i<p.length;i++) cellOwner[p[i][0]][p[i][1]]=col;
+    }
+    // dots always "occupied" by their color for coverage/owner purposes
+    for(var cc in DOTS){
+      var d=DOTS[cc];
+      if(cellOwner[d[0][0]][d[0][1]]===null) cellOwner[d[0][0]][d[0][1]]=cc;
+      if(cellOwner[d[1][0]][d[1][1]]===null) cellOwner[d[1][0]][d[1][1]]=cc;
+    }
+  }
+
+  function coverageCount(){
+    var n=0;
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++) if(cellOwner[r][c]!==null) n++;
+    return n;
+  }
+  function isConnected(col){
+    var p=paths[col];
+    if(p.length<1) return false;
+    var d=DOTS[col];
+    var head=p[0], tail=p[p.length-1];
+    var startsAtDot=(head[0]===d[0][0]&&head[1]===d[0][1])||(head[0]===d[1][0]&&head[1]===d[1][1]);
+    var endsAtOther=false;
+    // path must start at one dot and end at the other dot
+    var atA0=(head[0]===d[0][0]&&head[1]===d[0][1]);
+    if(atA0){ endsAtOther=(tail[0]===d[1][0]&&tail[1]===d[1][1]); }
+    else { endsAtOther=(tail[0]===d[0][0]&&tail[1]===d[0][1]); }
+    return startsAtDot && endsAtOther && p.length>=2;
+  }
+  function connectedCount(){
+    var n=0;
+    for(var col in DOTS) if(isConnected(col)) n++;
+    return n;
+  }
+
+  function markInvalid(){ invalid++; render(); }
+
+  // click handling on a cell (r,c)
+  function handleCell(r,c){
+    var dotColor=isDot(r,c);
+    // Case 1: clicking a dot of a DIFFERENT color than the active one -> select/start that color.
+    if(dotColor && dotColor!==active){
+      paths[dotColor]=[[r,c]];
+      active=dotColor;
+      rebuildOwners(); render(); return;
+    }
+    // Case 2: clicking the ACTIVE color's own start dot -> clear that path.
+    if(dotColor && dotColor===active){
+      var pa=paths[active];
+      if(pa.length>=1 && pa[0][0]===r && pa[0][1]===c){
+        paths[active]=[[r,c]]; // reset back to just the start dot (re-select)
+        rebuildOwners(); render(); return;
+      }
+      // else: it's the OTHER endpoint dot of the active color -> fall through and treat
+      // as an extension target (valid only if adjacent + arrow-direction ok).
+    }
+    // No active selection yet: clicking a non-dot empty cell is invalid.
+    if(active===null){ markInvalid(); return; }
+    var p=paths[active];
+    if(p.length===0){ markInvalid(); return; }
+    // If cell already part of active path -> truncate to there.
+    var idxIn=-1;
+    for(var i=0;i<p.length;i++) if(p[i][0]===r&&p[i][1]===c){ idxIn=i; break; }
+    if(idxIn>=0){
+      paths[active]=p.slice(0,idxIn+1);
+      rebuildOwners(); render(); return;
+    }
+    // Extend: target must be orthogonally adjacent to tail.
+    var tail=p[p.length-1];
+    var dr=r-tail[0], dc=c-tail[1];
+    var adj=(Math.abs(dr)+Math.abs(dc))===1;
+    if(!adj){ markInvalid(); return; }
+    // Arrow constraint at tail: must leave tail in the arrow direction.
+    var ar=ARROWS[key(tail[0],tail[1])];
+    if(ar && (ar[0]!==dr||ar[1]!==dc)){ markInvalid(); return; }
+    // Target must not be owned by another color's path.
+    var owner=cellOwner[r][c];
+    if(owner!==null && owner!==active){ markInvalid(); return; }
+    // Cannot step onto a dot that is not this color.
+    var tgtDot=isDot(r,c);
+    if(tgtDot && tgtDot!==active){ markInvalid(); return; }
+    p.push([r,c]);
+    rebuildOwners(); render(); return;
+  }
+
+  // ------- rendering -------
+  function render(){
+    board.innerHTML="";
+    // cells (clickable)
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var cell=document.createElement("div");
+        cell.className="cell";
+        cell.style.left=(c*CELL)+"px";
+        cell.style.top=(r*CELL)+"px";
+        cell.style.width=CELL+"px";
+        cell.style.height=CELL+"px";
+        cell.setAttribute("data-row",r);
+        cell.setAttribute("data-col",c);
+        (function(rr,cc){ cell.addEventListener("click",function(){handleCell(rr,cc);}); })(r,c);
+        board.appendChild(cell);
+      }
+    }
+    // path segments
+    var THK=Math.round(CELL*0.42);
+    for(var col in paths){
+      var p=paths[col];
+      var color=COLORS[col];
+      for(var i=0;i<p.length;i++){
+        // node square at each cell
+        var node=document.createElement("div");
+        node.className="path-seg path-node";
+        node.style.background=color;
+        var cx=p[i][1]*CELL+CELL/2, cy=p[i][0]*CELL+CELL/2;
+        node.style.left=(cx-THK/2)+"px";
+        node.style.top=(cy-THK/2)+"px";
+        node.style.width=THK+"px";
+        node.style.height=THK+"px";
+        node.setAttribute("data-color",col);
+        node.setAttribute("data-row",p[i][0]);
+        node.setAttribute("data-col",p[i][1]);
+        board.appendChild(node);
+        // connector to previous
+        if(i>0){
+          var pr=p[i-1];
+          var px=pr[1]*CELL+CELL/2, py=pr[0]*CELL+CELL/2;
+          var seg=document.createElement("div");
+          seg.className="path-seg path-link";
+          seg.style.background=color;
+          var minx=Math.min(cx,px), miny=Math.min(cy,py);
+          if(py===cy){ // horizontal
+            seg.style.left=minx+"px"; seg.style.top=(cy-THK/2)+"px";
+            seg.style.width=Math.abs(cx-px)+"px"; seg.style.height=THK+"px";
+          }else{ // vertical
+            seg.style.left=(cx-THK/2)+"px"; seg.style.top=miny+"px";
+            seg.style.width=THK+"px"; seg.style.height=Math.abs(cy-py)+"px";
+          }
+          board.appendChild(seg);
+        }
+      }
+    }
+    // dots
+    var DR=Math.round(CELL*0.7);
+    for(var cc2 in DOTS){
+      var d=DOTS[cc2];
+      for(var k=0;k<2;k++){
+        var dot=document.createElement("div");
+        dot.className="dot";
+        dot.style.background=COLORS[cc2];
+        var dx=d[k][1]*CELL+CELL/2, dy=d[k][0]*CELL+CELL/2;
+        dot.style.left=(dx-DR/2)+"px";
+        dot.style.top=(dy-DR/2)+"px";
+        dot.style.width=DR+"px";
+        dot.style.height=DR+"px";
+        dot.setAttribute("data-color",cc2);
+        dot.setAttribute("data-row",d[k][0]);
+        dot.setAttribute("data-col",d[k][1]);
+        board.appendChild(dot);
+      }
+    }
+    // arrows (drawn on top)
+    for(var ak in ARROWS){
+      var parts=ak.split(","); var ar=+parts[0], ac=+parts[1];
+      var dir=ARROWS[ak];
+      var a=document.createElement("div");
+      a.className="arrow";
+      a.style.left=(ac*CELL)+"px";
+      a.style.top=(ar*CELL)+"px";
+      a.style.width=CELL+"px";
+      a.style.height=CELL+"px";
+      a.textContent=ARROW_CHAR[dir[0]+","+dir[1]];
+      a.setAttribute("data-row",ar);
+      a.setAttribute("data-col",ac);
+      board.appendChild(a);
+    }
+    updateStatus();
+    updateGameState();
+  }
+
+  function updateStatus(){
+    var conn=connectedCount();
+    var cov=coverageCount();
+    var won=(conn===5 && cov===ROWS*COLS);
+    phaseEl.textContent = won ? "Solved" : "Playing";
+    statsEl.innerHTML="连通 <b>"+conn+"/5</b> · 覆盖 <b>"+cov+"/36</b>  无效操作 <b>"+invalid+"</b>";
+  }
+
+  function updateGameState(){
+    var pathsOut={};
+    for(var col in paths){
+      pathsOut[col]=paths[col].map(function(x){return {row:x[0],col:x[1]};});
+    }
+    var dotsOut=[];
+    for(var col in DOTS){
+      dotsOut.push({color:col,a:{row:DOTS[col][0][0],col:DOTS[col][0][1]},b:{row:DOTS[col][1][0],col:DOTS[col][1][1]}});
+    }
+    var arrowsOut=[];
+    for(var ak in ARROWS){
+      var parts=ak.split(","); var dir=ARROWS[ak];
+      arrowsOut.push({row:+parts[0],col:+parts[1],dr:dir[0],dc:dir[1],
+        symbol:ARROW_CHAR[dir[0]+","+dir[1]]});
+    }
+    var conn=connectedCount(), cov=coverageCount();
+    var connectedColors={};
+    for(var col in DOTS) connectedColors[col]=isConnected(col);
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      dots:dotsOut,
+      arrows:arrowsOut,
+      paths:pathsOut,
+      connectedColors:connectedColors,
+      activeColor:active,
+      connected:conn,
+      connectedTotal:5,
+      covered:cov,
+      coveredTotal:ROWS*COLS,
+      invalidMoves:invalid,
+      phase:(conn===5&&cov===ROWS*COLS)?"Solved":"Playing",
+      won:(conn===5&&cov===ROWS*COLS)
+    };
+  }
+
+  resetBtn.addEventListener("click", function(){ resetState(); });
+
+  resetState();
+})();
+</script>
+</body>
+</html>

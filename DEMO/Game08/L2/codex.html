@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game8_2</title>
+<style>
+  :root{
+    --page-bg:#0e1420;
+    --card-bg:#0c121c;
+    --board-bg:#0a0f18;
+    --pipe:#38bdf8;
+    --pipe-win:#34d399;
+    --amber:#f59e0b;
+    --btn-bg:#1f2c3f;
+    --text:#c7d2df;
+    --muted:#94a3b8;
+    --hover:rgba(255,255,255,0.05);
+    --cell:100px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--page-bg);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    min-height:100vh;
+  }
+  #tag{
+    background:#2a3a52;color:#9cc2e6;font-weight:700;font-size:13px;
+    padding:4px 12px;border-radius:8px;margin-bottom:10px;letter-spacing:.5px;
+  }
+  #card{
+    background:var(--card-bg);
+    border:1px solid #1a2536;
+    border-radius:14px;
+    padding:22px;
+    box-shadow:0 10px 40px rgba(0,0,0,.45);
+  }
+  #bar{display:flex;align-items:center;gap:18px;margin-bottom:16px;padding:0 4px;}
+  #resetBtn{
+    background:var(--btn-bg);color:var(--text);
+    border:1px solid #2b3a52;border-radius:8px;
+    padding:9px 18px;font-size:15px;cursor:pointer;
+  }
+  #resetBtn:hover{background:#26374f;}
+  #status{font-size:15px;color:var(--muted);}
+  #status.won{color:var(--pipe-win);font-weight:600;}
+  #board{
+    position:relative;
+    background:var(--board-bg);
+    border-radius:8px;
+    display:grid;
+    grid-template-columns:repeat(5,var(--cell));
+    grid-template-rows:repeat(5,var(--cell));
+    padding:2px;
+  }
+  .tile{
+    position:relative;
+    width:var(--cell);height:var(--cell);
+    cursor:pointer;
+    border-radius:12px;
+  }
+  .tile.locked{cursor:default;box-shadow:inset 0 0 0 2px var(--amber);}
+  .tile:hover{background:var(--hover);}
+  /* pipe arms: each arm is a bar from center to an edge */
+  .arm{
+    position:absolute;background:var(--pipe);border-radius:9px;
+  }
+  .arm.N{width:18px;height:calc(50% + 9px);left:calc(50% - 9px);top:0;}
+  .arm.S{width:18px;height:calc(50% + 9px);left:calc(50% - 9px);bottom:0;}
+  .arm.E{height:18px;width:calc(50% + 9px);top:calc(50% - 9px);right:0;}
+  .arm.W{height:18px;width:calc(50% + 9px);top:calc(50% - 9px);left:0;}
+  /* center hub */
+  .hub{
+    position:absolute;width:18px;height:18px;border-radius:9px;
+    left:calc(50% - 9px);top:calc(50% - 9px);background:var(--pipe);
+  }
+  /* endpoint cap (bigger dot at the arm tip) */
+  .cap{
+    position:absolute;width:30px;height:30px;border-radius:50%;
+    background:var(--pipe);
+  }
+  .cap.N{left:calc(50% - 15px);top:-2px;}
+  .cap.S{left:calc(50% - 15px);bottom:-2px;}
+  .cap.E{top:calc(50% - 15px);right:-2px;}
+  .cap.W{top:calc(50% - 15px);left:-2px;}
+  #board.won .arm,#board.won .hub,#board.won .cap{background:var(--pipe-win);}
+</style>
+</head>
+<body>
+  <div id="tag">Game8_2</div>
+  <div id="card">
+    <div id="bar">
+      <button id="resetBtn">重置</button>
+      <span id="status">18/42 · Playing</span>
+    </div>
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  const N=5, TOTAL_ARMS=42;
+  const DIRS=["N","E","S","W"];
+  // initial arm sets (direction letters) per cell, from observation
+  const INIT=[
+    [["N","W"],["N","S","W"],["E"],["N"],["N","E"]],
+    [["E"],["E"],["N","E"],["N","W"],["E","W"]],
+    [["E"],["W"],["E"],["S","W"],["S","W"]],
+    [["N"],["N","S"],["E","W"],["N","E","S"],["S","W"]],
+    [["S"],["N","S"],["E","W"],["N","W"],["N"]]
+  ];
+  const LOCKED=new Set(["2,0","3,2","4,4"]);
+  const DELTA={N:[-1,0],E:[0,1],S:[1,0],W:[0,-1]};
+  const OPP={N:"S",S:"N",E:"W",W:"E"};
+
+  function toMask(arr){let m=0;arr.forEach(d=>m|=1<<DIRS.indexOf(d));return m;}
+  function rotMask(m,k){let r=0;for(let i=0;i<4;i++){if(m>>i&1)r|=1<<((i+k)%4);}return r;}
+  function maskDirs(m){return DIRS.filter((d,i)=>m>>i&1);}
+  function armCount(m){let c=0;for(let i=0;i<4;i++)c+=m>>i&1;return c;}
+  function shapeType(cnt,dirs){
+    if(cnt===1)return "end";
+    if(cnt===2){
+      if((dirs.includes("N")&&dirs.includes("S"))||(dirs.includes("E")&&dirs.includes("W")))return "line";
+      return "elbow";
+    }
+    if(cnt===3)return "tee";
+    return "cross";
+  }
+
+  const board=document.getElementById("board");
+  const statusEl=document.getElementById("status");
+  const resetBtn=document.getElementById("resetBtn");
+
+  // state: mask per cell
+  let state=[];
+  const tileEls=[];
+
+  function initState(){
+    state=INIT.map(row=>row.map(c=>toMask(c)));
+  }
+
+  function buildTiles(){
+    board.innerHTML="";
+    for(let r=0;r<N;r++){
+      tileEls[r]=[];
+      for(let c=0;c<N;c++){
+        const t=document.createElement("div");
+        t.className="tile";
+        t.dataset.row=r; t.dataset.col=c;
+        if(LOCKED.has(r+","+c)){t.classList.add("locked");t.dataset.locked="true";}
+        t.addEventListener("click",()=>onTileClick(r,c));
+        board.appendChild(t);
+        tileEls[r][c]=t;
+      }
+    }
+  }
+
+  function renderTile(r,c){
+    const t=tileEls[r][c];
+    const m=state[r][c];
+    const dirs=maskDirs(m);
+    const cnt=armCount(m);
+    const type=shapeType(cnt,dirs);
+    // clear pipe children (keep none; arms rebuilt)
+    t.querySelectorAll(".arm,.hub,.cap").forEach(e=>e.remove());
+    dirs.forEach(d=>{
+      const a=document.createElement("div");
+      a.className="arm "+d;
+      t.appendChild(a);
+    });
+    const hub=document.createElement("div");
+    hub.className="hub";
+    t.appendChild(hub);
+    if(type==="end"){
+      const cap=document.createElement("div");
+      cap.className="cap "+dirs[0];
+      t.appendChild(cap);
+    }
+    t.dataset.type=type;
+    t.dataset.dirs=dirs.join("");
+  }
+
+  function computeMatched(){
+    let matched=0;
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        maskDirs(state[r][c]).forEach(d=>{
+          const nr=r+DELTA[d][0], nc=c+DELTA[d][1];
+          if(nr<0||nc<0||nr>=N||nc>=N)return;
+          if(state[nr][nc]>>DIRS.indexOf(OPP[d])&1)matched++;
+        });
+      }
+    }
+    return matched;
+  }
+
+  function render(){
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++)renderTile(r,c);
+    const matched=computeMatched();
+    const won=matched===TOTAL_ARMS;
+    if(won){
+      statusEl.textContent="🎉 完成!";
+      statusEl.classList.add("won");
+      board.classList.add("won");
+    }else{
+      statusEl.textContent=matched+"/"+TOTAL_ARMS+" · Playing";
+      statusEl.classList.remove("won");
+      board.classList.remove("won");
+    }
+    updateGameState(matched,won);
+  }
+
+  function updateGameState(matched,won){
+    const cells=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const m=state[r][c];
+      const dirs=maskDirs(m);
+      cells.push({
+        row:r,col:c,
+        dirs:dirs,
+        type:shapeType(armCount(m),dirs),
+        locked:LOCKED.has(r+","+c)
+      });
+    }
+    window.__GAME_STATE__={
+      rows:N,cols:N,
+      totalArms:TOTAL_ARMS,
+      matched:matched,
+      won:won,
+      status:won?"completed":"playing",
+      locked:[...LOCKED].map(s=>{const[a,b]=s.split(",");return{row:+a,col:+b};}),
+      cells:cells
+    };
+  }
+
+  function onTileClick(r,c){
+    if(LOCKED.has(r+","+c))return;
+    state[r][c]=rotMask(state[r][c],1); // clockwise 90
+    render();
+  }
+
+  function reset(){
+    initState();
+    render();
+  }
+
+  resetBtn.addEventListener("click",reset);
+
+  initState();
+  buildTiles();
+  render();
+})();
+</script>
+</body>
+</html>

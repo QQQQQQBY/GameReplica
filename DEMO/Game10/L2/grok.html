@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Slitherlink</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #f5f5f5;
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    padding-top: 20px;
+    min-height: 720px;
+  }
+  h1.title {
+    color: #0a3d89;
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    margin-bottom: 28px;
+    line-height: 1.1;
+    height: 28px;
+  }
+  .board-wrap {
+    position: relative;
+    width: 322px;  /* 46*6 + pad */
+    height: 322px;
+  }
+  #board {
+    position: relative;
+    width: 322px;
+    height: 322px;
+  }
+  /* grid origin: first vertex at (23,23) so edges have room */
+  .vertex {
+    position: absolute;
+    width: 6px;
+    height: 6px;
+    margin-left: -3px;
+    margin-top: -3px;
+    border-radius: 50%;
+    background: #333333;
+    z-index: 5;
+    pointer-events: none;
+  }
+  .cell-num {
+    position: absolute;
+    width: 46px;
+    height: 46px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    font-weight: 600;
+    color: #3a3a3a;
+    z-index: 2;
+    pointer-events: none;
+  }
+  .edge {
+    position: absolute;
+    z-index: 3;
+    cursor: pointer;
+    background: transparent;
+  }
+  .edge.h {
+    height: 18px;
+    margin-top: -9px;
+  }
+  .edge.v {
+    width: 18px;
+    margin-left: -9px;
+  }
+  .edge .line {
+    position: absolute;
+    background: transparent;
+    border-radius: 2px;
+    pointer-events: none;
+  }
+  .edge.h .line {
+    left: 4px;
+    right: 4px;
+    top: 50%;
+    height: 4px;
+    margin-top: -2px;
+  }
+  .edge.v .line {
+    top: 4px;
+    bottom: 4px;
+    left: 50%;
+    width: 4px;
+    margin-left: -2px;
+  }
+  .edge[data-state="line"] .line {
+    background: #222222;
+  }
+  .edge[data-state="given"] .line {
+    background: #1a6fd0;
+    height: 5px;
+    margin-top: -2.5px;
+  }
+  .edge.v[data-state="given"] .line {
+    width: 5px;
+    margin-left: -2.5px;
+    height: auto;
+  }
+  .edge[data-state="x"] .line {
+    background: transparent;
+  }
+  .edge .xmark {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    color: #d11a1a;
+    font-size: 16px;
+    font-weight: 800;
+    line-height: 1;
+  }
+  .edge[data-state="x"] .xmark {
+    display: flex;
+  }
+  .edge[data-state="given"] {
+    cursor: default;
+  }
+
+  .status {
+    margin-top: 36px;
+    min-height: 28px;
+    height: 28px;
+    font-size: 18px;
+    font-weight: 600;
+    color: #8a8680;
+    letter-spacing: 0.5px;
+    text-align: center;
+  }
+  .status.won {
+    color: #0a7a2a;
+    font-size: 22px;
+    background: linear-gradient(90deg, #0a7a2a 0%, #1a9a6a 35%, #e9c46a 65%, #e76f51 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    font-weight: 800;
+  }
+
+  #clear-btn {
+    margin-top: 22px;
+    min-width: 58px;
+    height: 32px;
+    padding: 0 14px;
+    border: 1px solid #999999;
+    border-radius: 6px;
+    background: #ffffff;
+    color: #333333;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: none;
+  }
+  #clear-btn:hover {
+    background: #eeeeee;
+  }
+  #clear-btn:active {
+    background: #e4e4e4;
+  }
+</style>
+</head>
+<body>
+  <h1 class="title">Slitherlink</h1>
+  <div class="board-wrap">
+    <div id="board" aria-label="Slitherlink board"></div>
+  </div>
+  <div id="status" class="status">Playing</div>
+  <button id="clear-btn" type="button">Clear</button>
+
+<script>
+(function () {
+  const SIZE = 6;
+  const GAP = 46;
+  const ORIGIN = 23; // pixel position of vertex (0,0)
+
+  // G2 numbers
+  const NUMS = [
+    [0, 1, 2, null, 1, null],
+    [1, 2, 1, null, 1, 0],
+    [3, null, 0, null, 1, null],
+    [null, 1, 0, 1, 2, null],
+    [1, 2, null, 0, null, 2],
+    [0, 1, 2, 2, null, null],
+  ];
+
+  // Given edges: set of keys
+  // H: h-r-c  horizontal edge at row r (0..SIZE), col c (0..SIZE-1)
+  // V: v-r-c  vertical edge at row r (0..SIZE-1), col c (0..SIZE)
+  const GIVEN = new Set([
+    'h-3-0',
+    'v-0-2',
+    'v-4-1',
+  ]);
+
+  /** @type {Record<string,'empty'|'line'|'x'|'given'>} */
+  const edges = {};
+  /** @type {Record<string, HTMLElement>} */
+  const edgeEls = {};
+
+  const board = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const clearBtn = document.getElementById('clear-btn');
+
+  function vx(c) { return ORIGIN + c * GAP; }
+  function vy(r) { return ORIGIN + r * GAP; }
+
+  function initEdges() {
+    for (let r = 0; r <= SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const k = `h-${r}-${c}`;
+        edges[k] = GIVEN.has(k) ? 'given' : 'empty';
+      }
+    }
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c <= SIZE; c++) {
+        const k = `v-${r}-${c}`;
+        edges[k] = GIVEN.has(k) ? 'given' : 'empty';
+      }
+    }
+  }
+
+  function buildBoard() {
+    board.innerHTML = '';
+
+    // cells / numbers
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const n = NUMS[r][c];
+        if (n === null) continue;
+        const el = document.createElement('div');
+        el.className = 'cell-num';
+        el.dataset.row = String(r);
+        el.dataset.col = String(c);
+        el.dataset.value = String(n);
+        el.textContent = String(n);
+        el.style.left = (vx(c)) + 'px';
+        el.style.top = (vy(r)) + 'px';
+        board.appendChild(el);
+      }
+    }
+
+    // horizontal edges
+    for (let r = 0; r <= SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const k = `h-${r}-${c}`;
+        const el = document.createElement('div');
+        el.className = 'edge h';
+        el.dataset.key = k;
+        el.dataset.orient = 'h';
+        el.dataset.r = String(r);
+        el.dataset.c = String(c);
+        el.style.left = vx(c) + 'px';
+        el.style.top = vy(r) + 'px';
+        el.style.width = GAP + 'px';
+        const line = document.createElement('div');
+        line.className = 'line';
+        const xmark = document.createElement('div');
+        xmark.className = 'xmark';
+        xmark.textContent = '×';
+        el.appendChild(line);
+        el.appendChild(xmark);
+        board.appendChild(el);
+        edgeEls[k] = el;
+        bindEdge(el, k);
+      }
+    }
+
+    // vertical edges
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c <= SIZE; c++) {
+        const k = `v-${r}-${c}`;
+        const el = document.createElement('div');
+        el.className = 'edge v';
+        el.dataset.key = k;
+        el.dataset.orient = 'v';
+        el.dataset.r = String(r);
+        el.dataset.c = String(c);
+        el.style.left = vx(c) + 'px';
+        el.style.top = vy(r) + 'px';
+        el.style.height = GAP + 'px';
+        const line = document.createElement('div');
+        line.className = 'line';
+        const xmark = document.createElement('div');
+        xmark.className = 'xmark';
+        xmark.textContent = '×';
+        el.appendChild(line);
+        el.appendChild(xmark);
+        board.appendChild(el);
+        edgeEls[k] = el;
+        bindEdge(el, k);
+      }
+    }
+
+    // vertices on top
+    for (let r = 0; r <= SIZE; r++) {
+      for (let c = 0; c <= SIZE; c++) {
+        const el = document.createElement('div');
+        el.className = 'vertex';
+        el.dataset.row = String(r);
+        el.dataset.col = String(c);
+        el.style.left = vx(c) + 'px';
+        el.style.top = vy(r) + 'px';
+        board.appendChild(el);
+      }
+    }
+
+    paintAll();
+  }
+
+  function bindEdge(el, key) {
+    el.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      onLeft(key);
+    });
+    el.addEventListener('contextmenu', function (ev) {
+      ev.preventDefault();
+      onRight(key);
+    });
+  }
+
+  function onLeft(key) {
+    const st = edges[key];
+    if (st === 'given') return;
+    if (st === 'empty' || st === 'x') {
+      edges[key] = 'line';
+    } else if (st === 'line') {
+      edges[key] = 'empty';
+    }
+    paintEdge(key);
+    updateWin();
+    syncState();
+  }
+
+  function onRight(key) {
+    const st = edges[key];
+    if (st === 'given') return;
+    if (st === 'empty' || st === 'line') {
+      edges[key] = 'x';
+    } else if (st === 'x') {
+      edges[key] = 'empty';
+    }
+    paintEdge(key);
+    updateWin();
+    syncState();
+  }
+
+  function paintEdge(key) {
+    const el = edgeEls[key];
+    if (!el) return;
+    el.dataset.state = edges[key];
+  }
+
+  function paintAll() {
+    Object.keys(edges).forEach(paintEdge);
+  }
+
+  function isLine(key) {
+    const st = edges[key];
+    return st === 'line' || st === 'given';
+  }
+
+  function cellCount(r, c) {
+    let s = 0;
+    if (isLine(`h-${r}-${c}`)) s++;
+    if (isLine(`h-${r + 1}-${c}`)) s++;
+    if (isLine(`v-${r}-${c}`)) s++;
+    if (isLine(`v-${r}-${c + 1}`)) s++;
+    return s;
+  }
+
+  function numbersSatisfied() {
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const n = NUMS[r][c];
+        if (n === null) continue;
+        if (cellCount(r, c) !== n) return false;
+      }
+    }
+    return true;
+  }
+
+  function singleLoop() {
+    // Build adjacency of vertices with lines
+    /** @type {Map<string, string[]>} */
+    const adj = new Map();
+    function add(a, b) {
+      if (!adj.has(a)) adj.set(a, []);
+      if (!adj.has(b)) adj.set(b, []);
+      adj.get(a).push(b);
+      adj.get(b).push(a);
+    }
+    function vid(r, c) { return r + ',' + c; }
+
+    for (let r = 0; r <= SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        if (isLine(`h-${r}-${c}`)) add(vid(r, c), vid(r, c + 1));
+      }
+    }
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c <= SIZE; c++) {
+        if (isLine(`v-${r}-${c}`)) add(vid(r, c), vid(r + 1, c));
+      }
+    }
+
+    const verts = Array.from(adj.keys());
+    if (verts.length === 0) return false;
+    for (const v of verts) {
+      if (adj.get(v).length !== 2) return false;
+    }
+    // BFS connectivity
+    const start = verts[0];
+    const seen = new Set([start]);
+    const q = [start];
+    while (q.length) {
+      const u = q.shift();
+      for (const w of adj.get(u)) {
+        if (!seen.has(w)) {
+          seen.add(w);
+          q.push(w);
+        }
+      }
+    }
+    return seen.size === verts.length;
+  }
+
+  function isWon() {
+    return numbersSatisfied() && singleLoop();
+  }
+
+  function updateWin() {
+    if (isWon()) {
+      statusEl.textContent = 'Solved!';
+      statusEl.classList.add('won');
+    } else {
+      statusEl.textContent = 'Playing';
+      statusEl.classList.remove('won');
+    }
+  }
+
+  function clearUser() {
+    Object.keys(edges).forEach((k) => {
+      if (edges[k] !== 'given') edges[k] = 'empty';
+    });
+    paintAll();
+    updateWin();
+    syncState();
+  }
+
+  clearBtn.addEventListener('click', clearUser);
+  // prevent context menu on board background
+  board.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  function edgeList(kind) {
+    const out = [];
+    if (kind === 'h') {
+      for (let r = 0; r <= SIZE; r++) {
+        for (let c = 0; c < SIZE; c++) {
+          const k = `h-${r}-${c}`;
+          out.push({
+            r, c,
+            state: edges[k],
+            given: GIVEN.has(k),
+          });
+        }
+      }
+    } else {
+      for (let r = 0; r < SIZE; r++) {
+        for (let c = 0; c <= SIZE; c++) {
+          const k = `v-${r}-${c}`;
+          out.push({
+            r, c,
+            state: edges[k],
+            given: GIVEN.has(k),
+          });
+        }
+      }
+    }
+    return out;
+  }
+
+  function numbersMatrix() {
+    return NUMS.map((row) => row.map((n) => n));
+  }
+
+  function syncState() {
+    const hStates = [];
+    for (let r = 0; r <= SIZE; r++) {
+      const row = [];
+      for (let c = 0; c < SIZE; c++) {
+        const st = edges[`h-${r}-${c}`];
+        row.push(st === 'line' || st === 'given' ? 1 : st === 'x' ? -1 : 0);
+      }
+      hStates.push(row);
+    }
+    const vStates = [];
+    for (let r = 0; r < SIZE; r++) {
+      const row = [];
+      for (let c = 0; c <= SIZE; c++) {
+        const st = edges[`v-${r}-${c}`];
+        row.push(st === 'line' || st === 'given' ? 1 : st === 'x' ? -1 : 0);
+      }
+      vStates.push(row);
+    }
+
+    const clues = [];
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        if (NUMS[r][c] !== null) {
+          clues.push({ row: r, col: c, value: NUMS[r][c], edges: cellCount(r, c) });
+        }
+      }
+    }
+
+    window.__GAME_STATE__ = {
+      rows: SIZE,
+      cols: SIZE,
+      gap: GAP,
+      numbers: numbersMatrix(),
+      clues,
+      horizontal: hStates,
+      vertical: vStates,
+      edges: {
+        horizontal: edgeList('h'),
+        vertical: edgeList('v'),
+      },
+      given: Array.from(GIVEN),
+      won: isWon(),
+      status: isWon() ? 'Solved!' : 'Playing',
+    };
+  }
+
+  initEdges();
+  buildBoard();
+  updateWin();
+  syncState();
+})();
+</script>
+</body>
+</html>

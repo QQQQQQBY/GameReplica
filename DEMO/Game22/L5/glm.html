@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Game22_5</title>
+<meta name="viewport" content="width=1280, initial-scale=1.0, user-scalable=no">
+<style>
+  html,body{margin:0;padding:0;background:#000000;width:1280px;height:720px;overflow:hidden;}
+  #stage{position:relative;width:1280px;height:720px;background:#000000;overflow:hidden;}
+  .obj{position:absolute;width:48px;height:48px;pointer-events:none;}
+  .px{position:absolute;width:3px;height:3px;box-sizing:border-box;}
+  .white{background:#ffffff;}
+  .magenta{background:#ff00ff;}
+  .green{background:#00ff00;}
+  .cell{position:absolute;width:44px;height:44px;transform:translate(-50%,-50%);cursor:crosshair;z-index:5;}
+</style>
+</head>
+<body>
+<div id="stage"></div><div style="position:absolute;top:0;left:0;width:1280px;height:50px;background:#ff8800;z-index:9999;"></div>
+<script>
+(function(){
+  // Grid geometry: 11 cols x 11 rows, left-top at (221,120), spacing 47px.
+  var COLS=11, ROWS=11;
+  var X0=221, Y0=120, STEP=47;
+  var OBJ_HALF=24;
+  var PLACE_RADIUS=22;
+
+  // Exact pixel centers of the 37 fixed base objects (observed).
+  var BASE_CENTERS=[
+    [222,122],[226,499],[227,590],[228,221],[228,409],[253,117],[273,452],[275,221],[275,362],[289,120],
+    [322,362],[322,503],[367,405],[367,499],[368,543],[369,269],[369,456],[414,311],[416,221],[416,362],
+    [461,452],[461,499],[510,315],[555,266],[557,174],[557,503],[602,218],[602,311],[602,358],[602,499],
+    [603,590],[604,269],[604,409],[650,168],[651,221],[651,409],[651,456]
+  ];
+
+  // White outline pixels ({} braces shape), relative to object center.
+  var WHITE=[
+    [-4,-16],[-3,-16],[-2,-16],[-1,-16],[0,-16],[1,-16],[-6,-15],[-5,-15],[-4,-15],[3,-15],[4,-15],[5,-15],[6,-15],[7,-15],
+    [-8,-14],[-7,-14],[-6,-14],[8,-14],[9,-14],[-9,-13],[-8,-13],[-7,-13],[3,-13],[4,-13],[5,-13],[6,-13],[7,-13],[10,-13],[11,-13],
+    [-10,-12],[-9,-12],[-8,-12],[7,-12],[8,-12],[9,-12],[10,-12],[11,-12],[-11,-11],[-10,-11],[11,-11],[12,-11],[13,-11],
+    [-12,-10],[-11,-10],[14,-10],[15,-10],[-13,-9],[-11,-9],[14,-9],[16,-9],[-13,-8],[-12,-8],[15,-8],[16,-8],
+    [-14,-7],[-13,-7],[16,-7],[17,-7],[-14,-6],[17,-6],[-15,-5],[-14,-5],[17,-5],[18,-5],[-15,-4],[-14,-4],[17,-4],[18,-4],
+    [-15,-3],[18,-3],[-15,-2],[18,-2],[-15,-1],[18,-1],[-15,0],[18,0],[-14,1],[-12,1],[-14,2],[-12,2],[15,2],[-14,3],[-12,3],[15,3],
+    [-12,4],[15,4],[-14,5],[-12,5],[15,5],[-12,6],[-11,6],[14,6],[15,6],[-12,7],[-11,7],[-11,8],[-10,8],[13,8],[14,8],
+    [-9,9],[12,9],[-11,10],[-10,10],[11,10],[13,10],[-9,11],[-7,11],[10,11],[12,11],[-8,12],[-6,12],[9,12],[11,12],
+    [-9,13],[-8,13],[-7,13],[7,13],[8,13],[9,13],[10,13],[-7,14],[-6,14],[-5,14],[-4,14],[2,14],[3,14],[4,14],[5,14],[6,14],[7,14],
+    [-7,15],[-6,15],[-3,15],[-2,15],[-5,16],[-4,16],[-4,17],[-3,17],[-2,17],[-1,17],[0,17],[1,17]
+  ];
+  var STATE1_M=[[5,-14],[-10,-12],[10,-11],[8,-10],[-9,-9],[-14,-8],[13,-8],[-15,-7],[14,-7],
+                [-12,10],[11,10],[-11,11],[10,11],[-10,12],[9,12],[-9,13],[-10,15],[-7,15],[-10,16]];
+  var STATE1_G=[[-24,-21],[-23,-21],[24,-21],[8,-9]];
+  var STATE2_M=[[-7,-14],[5,-14],[-9,-13],[10,-12],[-12,-11],[-11,-11],[-13,-10],[-12,-10],[11,-10],
+                [-13,-9],[12,-9],[13,-4],[-13,7],[-12,9],[-15,11],[14,11],[-14,12],[13,12],
+                [-13,13],[12,13],[-11,14],[11,14],[10,15],[-9,16],[-9,17],[-7,17],[-7,18]];
+  var STATE2_G=[[-24,-21],[-23,-21],[23,-21],[24,-21],[9,-13],[11,-11],[-9,-9],[-13,-4],[13,-3],
+                [-14,7],[-13,8],[-12,10],[4,15]];
+
+  function gridPt(col,row){ return { x: X0 + col*STEP, y: Y0 + row*STEP }; }
+
+  // Model: list of objects {x,y,state,fixed,key}. fixed base objects start at state1.
+  var objects=[];            // each: {x,y,state,fixed,key}
+  function buildState(){
+    objects=[];
+    BASE_CENTERS.forEach(function(c,i){
+      objects.push({x:c[0], y:c[1], state:1, fixed:true, key:'base'+i});
+    });
+  }
+  function renderObjectEl(o){
+    var el=document.createElement('div');
+    el.className='obj';
+    el.style.left=(o.x-OBJ_HALF)+'px';
+    el.style.top=(o.y-OBJ_HALF)+'px';
+    el.dataset.state=o.state; el.dataset.fixed=o.fixed;
+    el.dataset.cx=o.x; el.dataset.cy=o.y;
+    var i;
+    for(i=0;i<WHITE.length;i++){
+      var w=WHITE[i];
+      var d=document.createElement('div'); d.className='px white';
+      d.style.left=(OBJ_HALF+w[0])+'px'; d.style.top=(OBJ_HALF+w[1])+'px'; el.appendChild(d);
+    }
+    var dots = o.state===1 ? {m:STATE1_M,g:STATE1_G} : {m:STATE2_M,g:STATE2_G};
+    for(i=0;i<dots.m.length;i++){
+      var d2=document.createElement('div'); d2.className='px magenta';
+      d2.style.left=(OBJ_HALF+dots.m[i][0])+'px'; d2.style.top=(OBJ_HALF+dots.m[i][1])+'px'; el.appendChild(d2);
+    }
+    for(i=0;i<dots.g.length;i++){
+      var d3=document.createElement('div'); d3.className='px green';
+      d3.style.left=(OBJ_HALF+dots.g[i][0])+'px'; d3.style.top=(OBJ_HALF+dots.g[i][1])+'px'; el.appendChild(d3);
+    }
+    return el;
+  }
+  function renderAll(){
+    var stage=document.getElementById('stage');
+    stage.innerHTML='';
+    objects.forEach(function(o){
+      if(o.state===0) return;
+      stage.appendChild(renderObjectEl(o));
+    });
+    // click cells over all grid intersections
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        (function(r,c){
+          var p=gridPt(c,r);
+          var cell=document.createElement('div');
+          cell.className='cell';
+          cell.style.left=p.x+'px'; cell.style.top=p.y+'px';
+          cell.addEventListener('click', function(ev){ handleClick(p.x,p.y); });
+          stage.appendChild(cell);
+        })(r,c);
+      }
+    }
+    updateGameState();
+  }
+  function dist2(ax,ay,bx,by){ var dx=ax-bx, dy=ay-by; return dx*dx+dy*dy; }
+  function handleClick(x,y){
+    // find object whose center is within PLACE_RADIUS
+    var hit=-1;
+    for(var i=0;i<objects.length;i++){
+      if(dist2(x,y,objects[i].x,objects[i].y) <= PLACE_RADIUS*PLACE_RADIUS){ hit=i; break; }
+    }
+    if(hit>=0){
+      var o=objects[hit];
+      if(o.fixed){ return; }                  // fixed base object: no change
+      o.state = o.state===1 ? 2 : 0;          // cycle 1 -> 2 -> 0
+      if(o.state===0){ objects.splice(hit,1); }
+    } else {
+      // empty: only place if click is within the drawable grid area and far from objects
+      if(x < X0-30 || x > X0+(COLS-1)*STEP+30 || y < Y0-30 || y > Y0+(ROWS-1)*STEP+30){ return; }
+      for(var j=0;j<objects.length;j++){
+        if(dist2(x,y,objects[j].x,objects[j].y) <= PLACE_RADIUS*PLACE_RADIUS){ return; }
+      }
+      objects.push({x:Math.round(x), y:Math.round(y), state:1, fixed:false, key:'u'+Date.now()});
+    }
+    renderAll();
+  }
+  function updateGameState(){
+    window.__GAME_STATE__={
+      cols:COLS, rows:ROWS, x0:X0, y0:Y0, step:STEP, placeRadius:PLACE_RADIUS,
+      objects:objects.filter(function(o){return o.state>0;}).map(function(o){
+        return {x:o.x, y:o.y, state:o.state, fixed:o.fixed, key:o.key};
+      }),
+      objectCount:objects.filter(function(o){return o.state>0;}).length
+    };
+  }
+  window.__resetGame=function(){ buildState(); renderAll(); };
+  try{
+    buildState();
+    renderAll();
+  }catch(e){
+    var dbg=document.createElement('div');
+    dbg.style.cssText='position:absolute;top:0;left:0;color:red;font-size:20px;background:#fff;z-index:9999;';
+    dbg.textContent='ERR: '+e.message+' @ '+e.stack;
+    document.body.appendChild(dbg);
+  }
+  // debug: show counts
+  var dbg2=document.createElement('div');
+  dbg2.style.cssText='position:absolute;top:600px;left:0;color:lime;font-size:18px;background:#000;z-index:9999;';
+  var pxcount=document.querySelectorAll('.px').length;
+  var objcount=document.querySelectorAll('.obj').length;
+  dbg2.textContent='objs='+objects.length+' renderedObj='+objcount+' pxDivs='+pxcount+' whiteLen='+WHITE.length;
+  document.body.appendChild(dbg2);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_5</title>
+<style>
+  :root{
+    --bg:#0d1117;
+    --panel:#161b22;
+    --board:#0a0d12;
+    --wall:#8b95a5;
+    --obstacle:#3a4152;
+    --start:#3b82f6;
+    --tail:#22d3ee;
+    --path:#22d3ee;
+    --text:#c9d1d9;
+    --muted:#8b949e;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+    padding-top:22px;gap:14px;
+  }
+  #title-badge{
+    background:#1f3050;color:#7fb0ff;font-weight:700;font-size:13px;
+    padding:4px 12px;border-radius:8px;letter-spacing:.5px;
+  }
+  #panel{
+    background:var(--panel);
+    border:1px solid #21262d;
+    border-radius:14px;
+    padding:16px;
+    width:520px;
+  }
+  #statusbar{
+    display:flex;align-items:center;gap:14px;
+    padding:6px 8px 14px 8px;
+  }
+  #reset-btn{
+    background:#1c2230;color:var(--text);
+    border:1px solid #3a4658;border-radius:8px;
+    padding:8px 16px;font-size:14px;cursor:pointer;
+  }
+  #reset-btn:hover{background:#242c3c;}
+  #status-text{color:var(--muted);font-size:14px;}
+  #board-wrap{position:relative;}
+  #board{
+    position:relative;
+    background:var(--board);
+    border-radius:4px;
+    width:483px;height:483px;
+    overflow:hidden;
+  }
+  .cell{
+    position:absolute;
+  }
+  .obstacle{
+    position:absolute;
+    background:var(--obstacle);
+    border-radius:9px;
+    z-index:2;
+  }
+  .wall-h,.wall-v{
+    position:absolute;
+    background:var(--wall);
+    border-radius:4px;
+    z-index:1;
+  }
+  .node{
+    position:absolute;
+    background:var(--wall);
+    border-radius:50%;
+    z-index:1;
+  }
+  .path-seg{
+    position:absolute;
+    background:var(--path);
+    border-radius:3px;
+    z-index:3;
+  }
+  #start-piece{
+    position:absolute;
+    background:var(--start);
+    border-radius:5px;
+    z-index:5;
+  }
+  #tail{
+    position:absolute;
+    background:var(--tail);
+    border-radius:3px;
+    z-index:4;
+  }
+  .hl{
+    position:absolute;
+    background:rgba(58,65,82,0.55);
+    border-radius:8px;
+    z-index:1;
+    pointer-events:none;
+  }
+</style>
+</head>
+<body>
+  <div id="title-badge">Game9_5</div>
+  <div id="panel">
+    <div id="statusbar">
+      <button id="reset-btn">重置</button>
+      <span id="status-text">1/58 · 剩余: 120 · Playing</span>
+    </div>
+    <div id="board-wrap">
+      <div id="board"></div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  // ---- Grid model ----
+  // 9x9 grid of cells. Walls are stored as edges between adjacent cells.
+  // A cell can be blocked (obstacle) -> not walkable.
+  const COLS = 9, ROWS = 9;
+  const BOARD_PX = 483;
+  const CELL = BOARD_PX / COLS; // ~53.6
+  const NODE = 9;      // node dot diameter
+  const WALL_T = 6;    // wall thickness
+
+  const START = {col:5, row:4};
+  const START_BUDGET = 120;
+  const TARGET = 58;
+
+  // Obstacles (col,row) observed: right-top, left-mid vertical (2), right-mid, bottom-center
+  const OBSTACLES = [
+    {col:8,row:0},
+    {col:3,row:3},{col:3,row:4},
+    {col:8,row:3},
+    {col:5,row:8}
+  ];
+
+  // Wall edges: between cell (c,r) and neighbor. We define horizontal-wall (blocks vertical move)
+  // and vertical-wall (blocks horizontal move). Reconstructed to resemble the original maze.
+  // vWalls[r][c] === true means a wall on the RIGHT edge of cell (c,r) (blocks c<->c+1 move).
+  // hWalls[r][c] === true means a wall on the BOTTOM edge of cell (c,r) (blocks r<->r+1 move).
+  const vWalls = mkGrid(ROWS, COLS, false);
+  const hWalls = mkGrid(ROWS, COLS, false);
+
+  // A hand-built maze (approximation of observed layout). Border is implicitly closed.
+  // vertical wall segments (right edges): [c,r]
+  const V = [
+    [0,1],[0,4],[0,6],
+    [1,0],[1,2],[1,5],[1,7],
+    [2,1],[2,3],[2,6],
+    [3,0],[3,5],[3,7],
+    [4,2],[4,4],[4,6],[4,8],
+    [5,0],[5,3],[5,6],
+    [6,1],[6,4],[6,7],
+    [7,2],[7,5],[7,0]
+  ];
+  const H = [
+    [1,0],[3,0],[6,0],
+    [0,1],[4,1],[7,1],
+    [2,2],[5,2],[8,2],
+    [1,3],[6,3],
+    [3,4],[7,4],
+    [0,5],[4,5],[8,5],
+    [2,6],[5,6],
+    [1,7],[4,7],[7,7]
+  ];
+  V.forEach(([c,r])=>{ if(c<COLS-1 && r<ROWS) vWalls[r][c]=true; });
+  H.forEach(([c,r])=>{ if(r<ROWS-1 && c<COLS) hWalls[r][c]=true; });
+
+  function mkGrid(rows,cols,val){
+    const g=[];for(let r=0;r<rows;r++){g.push(new Array(cols).fill(val));}return g;
+  }
+  function isObstacle(c,r){
+    return OBSTACLES.some(o=>o.col===c&&o.row===r);
+  }
+  function inBounds(c,r){return c>=0&&c<COLS&&r>=0&&r<ROWS;}
+  function walkable(c,r){return inBounds(c,r)&&!isObstacle(c,r);}
+
+  function canMove(c,r,dc,dr){
+    const nc=c+dc, nr=r+dr;
+    if(!walkable(nc,nr)) return false;
+    if(dc===1) return !vWalls[r][c];
+    if(dc===-1) return !vWalls[r][c-1];
+    if(dr===1) return !hWalls[r][c];
+    if(dr===-1) return !hWalls[r-1][c];
+    return false;
+  }
+
+  // BFS shortest path from START to target cell, returns array of {col,row} or null.
+  function findPath(tc,tr){
+    if(!walkable(tc,tr)) return null;
+    if(tc===START.col&&tr===START.row) return [{col:START.col,row:START.row}];
+    const key=(c,r)=>r*COLS+c;
+    const prev={};
+    const seen=new Set([key(START.col,START.row)]);
+    let q=[{c:START.col,r:START.row}];
+    const dirs=[[1,0],[-1,0],[0,1],[0,-1]];
+    while(q.length){
+      const nq=[];
+      for(const {c,r} of q){
+        for(const [dc,dr] of dirs){
+          if(!canMove(c,r,dc,dr)) continue;
+          const nc=c+dc,nr=r+dr,k=key(nc,nr);
+          if(seen.has(k)) continue;
+          seen.add(k);prev[k]={c,r};
+          if(nc===tc&&nr===tr){
+            // reconstruct
+            const path=[];let cur={c:nc,r:nr};
+            while(cur){path.push({col:cur.c,row:cur.r});
+              const p=prev[key(cur.c,cur.r)];cur=p?{c:p.c,r:p.r}:null;}
+            path.reverse();return path;
+          }
+          nq.push({c:nc,r:nr});
+        }
+      }
+      q=nq;
+    }
+    return null;
+  }
+
+  // ---- State ----
+  const state = {
+    rows:ROWS, cols:COLS,
+    start:{row:START.row,col:START.col},
+    obstacles:OBSTACLES.map(o=>({row:o.row,col:o.col})),
+    path:[{row:START.row,col:START.col}],
+    length:1,
+    target:TARGET,
+    budget:START_BUDGET,
+    won:false,
+    status:"Playing"
+  };
+  window.__GAME_STATE__ = state;
+
+  // ---- Rendering ----
+  const board = document.getElementById('board');
+  const statusText = document.getElementById('status-text');
+
+  function cx(c){return c*CELL + CELL/2;}
+  function cy(r){return r*CELL + CELL/2;}
+
+  function renderStatic(){
+    board.innerHTML='';
+    // nodes at cell centers where walls meet (draw node dots on wall corners for pipe look)
+    // Draw wall segments between adjacent cell centers.
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        // right wall
+        if(c<COLS-1 && vWalls[r][c]){
+          const w=document.createElement('div');
+          w.className='wall-v';
+          w.style.left=(cx(c)-WALL_T/2)+'px';
+          w.style.top=(cy(r)-WALL_T/2)+'px';
+          w.style.width=(CELL+WALL_T)+'px';
+          w.style.height=WALL_T+'px';
+          w.dataset.type='wall-h-seg';
+          board.appendChild(w);
+        }
+        // bottom wall
+        if(r<ROWS-1 && hWalls[r][c]){
+          const w=document.createElement('div');
+          w.className='wall-h';
+          w.style.left=(cx(c)-WALL_T/2)+'px';
+          w.style.top=(cy(r)-WALL_T/2)+'px';
+          w.style.width=WALL_T+'px';
+          w.style.height=(CELL+WALL_T)+'px';
+          w.dataset.type='wall-v-seg';
+          board.appendChild(w);
+        }
+      }
+    }
+    // node dots at cell centers that have any wall touching them (pipe joints)
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const touch = (c<COLS-1&&vWalls[r][c]) || (c>0&&vWalls[r][c-1]) ||
+                      (r<ROWS-1&&hWalls[r][c]) || (r>0&&hWalls[r-1][c]);
+        if(touch){
+          const n=document.createElement('div');
+          n.className='node';
+          n.style.left=(cx(c)-NODE/2)+'px';
+          n.style.top=(cy(r)-NODE/2)+'px';
+          n.style.width=NODE+'px';
+          n.style.height=NODE+'px';
+          board.appendChild(n);
+        }
+      }
+    }
+    // obstacles
+    OBSTACLES.forEach(o=>{
+      const el=document.createElement('div');
+      el.className='obstacle';
+      el.style.left=(o.col*CELL+3)+'px';
+      el.style.top=(o.row*CELL+3)+'px';
+      el.style.width=(CELL-6)+'px';
+      el.style.height=(CELL-6)+'px';
+      el.dataset.col=o.col;el.dataset.row=o.row;el.dataset.role='obstacle';
+      board.appendChild(el);
+    });
+  }
+
+  let pathEls=[];
+  let hlEl=null;
+  let startEl=null, tailEl=null;
+
+  function clearDynamic(){
+    pathEls.forEach(e=>e.remove());pathEls=[];
+    if(startEl){startEl.remove();startEl=null;}
+    if(tailEl){tailEl.remove();tailEl=null;}
+  }
+
+  function renderPath(){
+    clearDynamic();
+    const p=state.path;
+    // draw connecting segments between consecutive path cells
+    for(let i=0;i<p.length-1;i++){
+      const a=p[i],b=p[i+1];
+      const seg=document.createElement('div');
+      seg.className='path-seg';
+      const x1=cx(a.col),y1=cy(a.row),x2=cx(b.col),y2=cy(b.row);
+      const t=8;
+      if(y1===y2){ // horizontal
+        seg.style.left=(Math.min(x1,x2)-t/2)+'px';
+        seg.style.top=(y1-t/2)+'px';
+        seg.style.width=(Math.abs(x2-x1)+t)+'px';
+        seg.style.height=t+'px';
+      }else{
+        seg.style.left=(x1-t/2)+'px';
+        seg.style.top=(Math.min(y1,y2)-t/2)+'px';
+        seg.style.width=t+'px';
+        seg.style.height=(Math.abs(y2-y1)+t)+'px';
+      }
+      seg.dataset.role='path';
+      board.appendChild(seg);pathEls.push(seg);
+    }
+    // start piece at START
+    startEl=document.createElement('div');
+    startEl.id='start-piece';
+    const s=state.start;
+    const sz=Math.round(CELL*0.5);
+    startEl.style.width=sz+'px';startEl.style.height=sz+'px';
+    startEl.style.left=(cx(s.col)-sz/2)+'px';
+    startEl.style.top=(cy(s.row)-sz/2)+'px';
+    startEl.dataset.role='start';
+    startEl.dataset.col=s.col;startEl.dataset.row=s.row;
+    board.appendChild(startEl);
+    // tail stub: point toward first path step, or right if no path
+    tailEl=document.createElement('div');
+    tailEl.id='tail';
+    let dir={dc:1,dr:0};
+    if(p.length>1){ dir={dc:p[1].col-s.col, dr:p[1].row-s.row}; }
+    const tl=Math.round(CELL*0.35), tt=7;
+    if(dir.dr===0){
+      tailEl.style.height=tt+'px';tailEl.style.width=tl+'px';
+      tailEl.style.top=(cy(s.row)-tt/2)+'px';
+      tailEl.style.left=(dir.dc>=0?cx(s.col)+sz/2-4:cx(s.col)-sz/2-tl+4)+'px';
+    }else{
+      tailEl.style.width=tt+'px';tailEl.style.height=tl+'px';
+      tailEl.style.left=(cx(s.col)-tt/2)+'px';
+      tailEl.style.top=(dir.dr>0?cy(s.row)+sz/2-4:cy(s.row)-sz/2-tl+4)+'px';
+    }
+    board.appendChild(tailEl);
+  }
+
+  function updateStatus(){
+    statusText.textContent = state.length + "/" + TARGET + " · 剩余: " + state.budget + " · " + state.status;
+  }
+
+  function syncState(){
+    state.length = state.path.length;
+    updateStatus();
+    window.__GAME_STATE__ = state;
+  }
+
+  function showHighlight(c,r){
+    if(hlEl) hlEl.remove();
+    hlEl=document.createElement('div');
+    hlEl.className='hl';
+    hlEl.style.left=(c*CELL+3)+'px';
+    hlEl.style.top=(r*CELL+3)+'px';
+    hlEl.style.width=(CELL-6)+'px';
+    hlEl.style.height=(CELL-6)+'px';
+    board.appendChild(hlEl);
+  }
+
+  // ---- Interaction ----
+  function pxToCell(px,py){
+    const c=Math.floor(px/CELL), r=Math.floor(py/CELL);
+    return {c,r};
+  }
+  // detect whether a click landed on a wall segment (near a wall) -> ignore w/o cost
+  function isWallClick(px,py){
+    // check proximity to any wall segment center-lines
+    const c=Math.floor(px/CELL), r=Math.floor(py/CELL);
+    if(!inBounds(c,r)) return false;
+    const lx=px-c*CELL, ly=py-r*CELL;
+    const near=WALL_T; // tolerance
+    // right wall of this cell
+    if(c<COLS-1&&vWalls[r][c] && Math.abs(lx-CELL)<near) return true;
+    if(c>0&&vWalls[r][c-1] && Math.abs(lx-0)<near) return true;
+    if(r<ROWS-1&&hWalls[r][c] && Math.abs(ly-CELL)<near) return true;
+    if(r>0&&hWalls[r-1][c] && Math.abs(ly-0)<near) return true;
+    return false;
+  }
+
+  board.addEventListener('click',function(ev){
+    if(state.won) return;
+    if(state.budget<=0){ state.status="No Moves"; syncState(); return; }
+    const rect=board.getBoundingClientRect();
+    const px=ev.clientX-rect.left, py=ev.clientY-rect.top;
+    const {c,r}=pxToCell(px,py);
+    if(!inBounds(c,r)) return;
+    // clicking on a wall segment: ignored, no cost (E1)
+    if(isWallClick(px,py)) return;
+    // clicking obstacle: no path, no cost visual, but treat as invalid cell (E3) - no path
+    // valid black cell click -> costs a budget (D2)
+    showHighlight(c,r);
+    state.budget = Math.max(0, state.budget-1);
+    if(!isObstacle(c,r)){
+      const path=findPath(c,r);
+      if(path){ state.path=path; renderPath(); }
+      // if unreachable, path unchanged (E2)
+    }
+    if(state.budget<=0){ state.status="No Moves"; }
+    syncState();
+  });
+
+  document.getElementById('reset-btn').addEventListener('click',function(){
+    resetGame();
+  });
+
+  function resetGame(){
+    if(hlEl){hlEl.remove();hlEl=null;}
+    state.path=[{row:START.row,col:START.col}];
+    state.length=1;
+    state.budget=START_BUDGET;
+    state.won=false;
+    state.status="Playing";
+    renderPath();
+    syncState();
+  }
+
+  // init
+  renderStatic();
+  renderPath();
+  syncState();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Game10-5</title>
+<style>
+  :root{
+    --bg:#f3f5f7;
+    --line:#8b9bb4;
+    --node-ring:#243250;
+    --black:#1a2233;
+    --blue:#3b6fe0;
+    --card:#ffffff;
+    --label:#5b6472;
+    --value:#1f2733;
+    --btn:#2b3a55;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--value);}
+  .wrap{max-width:1180px;margin:0 auto;padding:24px 32px;}
+  .topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;}
+  .title{font-size:30px;font-weight:700;color:#2b3340;margin:0;}
+  .restart{background:var(--btn);color:#fff;border:none;border-radius:8px;
+    padding:12px 22px;font-size:16px;font-weight:600;cursor:pointer;}
+  .restart:hover{filter:brightness(1.08);}
+  .main{display:flex;gap:36px;align-items:flex-start;}
+  .card{background:var(--card);border:1px solid #e3e8ee;border-radius:14px;
+    box-shadow:0 1px 3px rgba(0,0,0,.05);padding:24px;}
+  .board-card{flex:0 0 auto;}
+  #board{position:relative;}
+  .link{position:absolute;background:var(--line);border-radius:3px;}
+  .link.h{height:16px;transform:translateY(-8px);}
+  .link.v{width:16px;transform:translateX(-8px);}
+  .node{position:absolute;width:30px;height:30px;border-radius:50%;
+    transform:translate(-50%,-50%);background:#fff;border:4px solid var(--node-ring);
+    cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:3;}
+  .node .inner{width:14px;height:14px;border-radius:50%;border:1px solid #e9ecef;}
+  .node.black{background:#fff;}
+  .node.black .inner{background:var(--black);border:3px solid #fff;
+    width:18px;height:18px;box-shadow:0 0 0 1px var(--node-ring);}
+  .node.blue{background:#fff;}
+  .node.blue .inner{background:var(--blue);border:3px solid #dfe9ff;
+    width:18px;height:18px;box-shadow:0 0 0 1px var(--node-ring);}
+  .node.mill{box-shadow:0 0 0 3px #46c46a;}
+  .node.removable{box-shadow:0 0 0 3px #e0524a;}
+  .node.selected{box-shadow:0 0 0 3px #f2b207;}
+  .node.target{box-shadow:0 0 0 6px rgba(90,150,240,.35);}
+  /* status panel */
+  .status{flex:1 1 auto;max-width:380px;padding:12px 6px 6px 22px;
+    border-left:1px solid #e3e8ee;}
+  .status .hdr{color:var(--label);font-size:13px;letter-spacing:1px;
+    text-transform:uppercase;margin-bottom:6px;}
+  .status .playing{font-size:26px;font-weight:700;margin:0 0 14px 0;}
+  .row{display:flex;justify-content:space-between;align-items:center;
+    padding:14px 4px;border-bottom:1px solid #eef1f4;}
+  .row .k{color:var(--label);font-size:15px;}
+  .row .v{color:var(--value);font-size:15px;font-weight:700;}
+  .msg{margin-top:14px;color:#c0392b;font-weight:600;font-size:16px;min-height:20px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <h1 class="title">Game10-5</h1>
+    <button class="restart" id="restart">Restart</button>
+  </div>
+  <div class="main">
+    <div class="card board-card">
+      <div id="board"></div>
+    </div>
+    <div class="status">
+      <div class="hdr">Status</div>
+      <div class="playing" id="playing">Playing</div>
+      <div class="row"><span class="k">Current</span><span class="v" id="v-current">Black</span></div>
+      <div class="row"><span class="k">Phase</span><span class="v" id="v-phase">Placing</span></div>
+      <div class="row"><span class="k">Black to place</span><span class="v" id="v-bplace">9</span></div>
+      <div class="row"><span class="k">Blue to place</span><span class="v" id="v-uplace">9</span></div>
+      <div class="row"><span class="k">Black pieces</span><span class="v" id="v-bpieces">0</span></div>
+      <div class="row"><span class="k">Blue pieces</span><span class="v" id="v-upieces">0</span></div>
+      <div class="row"><span class="k">Can fly</span><span class="v" id="v-fly">Black no / Blue no</span></div>
+      <div class="row"><span class="k">No-capture half moves</span><span class="v" id="v-half">0 / 20</span></div>
+      <div class="msg" id="msg"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  "use strict";
+  // ---- Geometry: 7x7 grid, 24 valid intersections ----
+  var BOARD_PX = 560;               // board drawing size
+  var PAD = 32;                     // padding to first ring
+  var STEP = (BOARD_PX - 2*PAD) / 6;// distance per grid unit
+  function gx(col){ return PAD + col*STEP; }
+  function gy(row){ return PAD + row*STEP; }
+
+  var VALID = [
+    [0,0],[0,3],[0,6],[3,6],[6,6],[6,3],[6,0],[3,0],
+    [1,1],[1,3],[1,5],[3,5],[5,5],[5,3],[5,1],[3,1],
+    [2,2],[2,3],[2,4],[3,4],[4,4],[4,3],[4,2],[3,2]
+  ];
+  var MILLS = [
+    [[0,0],[0,3],[0,6]],[[0,6],[3,6],[6,6]],[[6,6],[6,3],[6,0]],[[6,0],[3,0],[0,0]],
+    [[1,1],[1,3],[1,5]],[[1,5],[3,5],[5,5]],[[5,5],[5,3],[5,1]],[[5,1],[3,1],[1,1]],
+    [[2,2],[2,3],[2,4]],[[2,4],[3,4],[4,4]],[[4,4],[4,3],[4,2]],[[4,2],[3,2],[2,2]],
+    [[0,3],[1,3],[2,3]],[[3,4],[3,5],[3,6]],[[4,3],[5,3],[6,3]],[[3,0],[3,1],[3,2]]
+  ];
+  // adjacency along the board lines
+  var ADJ = {};
+  function key(r,c){ return r+","+c; }
+  function addAdj(a,b){ (ADJ[a]=ADJ[a]||[]).push(b); }
+  MILLS.forEach(function(line){
+    for(var i=0;i<line.length-1;i++){
+      var a=key(line[i][0],line[i][1]), b=key(line[i+1][0],line[i+1][1]);
+      addAdj(a,b); addAdj(b,a);
+    }
+  });
+
+  // ---- State ----
+  var state, nodeEls={};
+
+  function freshState(){
+    var occ={};
+    VALID.forEach(function(p){ occ[key(p[0],p[1])]='empty'; });
+    return {
+      rows:7, cols:7,
+      current:'black',
+      phase:'placing',        // placing | moving | removing
+      toPlace:{black:9, blue:9},
+      pieces:{black:0, blue:0},
+      canFly:{black:false, blue:false},
+      halfMoves:0,
+      occ:occ,                // key -> 'empty'|'black'|'blue'
+      selected:null,          // key of selected piece in moving
+      millKeys:[],            // keys highlighted as mills
+      prevMover:null,         // who made the mill (for removal turn passing)
+      message:'',
+      over:false,
+      winner:null
+    };
+  }
+
+  function opponent(c){ return c==='black'?'blue':'black'; }
+
+  function inMill(k, color){
+    // is node k part of a completed mill of `color`?
+    for(var i=0;i<MILLS.length;i++){
+      var m=MILLS[i], has=false, all=true;
+      for(var j=0;j<3;j++){
+        var kk=key(m[j][0],m[j][1]);
+        if(kk===k) has=true;
+        if(state.occ[kk]!==color) all=false;
+      }
+      if(has&&all) return true;
+    }
+    return false;
+  }
+  function completedMillsFor(k, color){
+    // list of mills (as key-arrays) completed that include k
+    var res=[];
+    for(var i=0;i<MILLS.length;i++){
+      var m=MILLS[i], has=false, all=true, keys=[];
+      for(var j=0;j<3;j++){
+        var kk=key(m[j][0],m[j][1]); keys.push(kk);
+        if(kk===k) has=true;
+        if(state.occ[kk]!==color) all=false;
+      }
+      if(has&&all) res.push(keys);
+    }
+    return res;
+  }
+  function allMillKeys(color){
+    var s={};
+    MILLS.forEach(function(m){
+      if(m.every(function(p){return state.occ[key(p[0],p[1])]===color;})){
+        m.forEach(function(p){ s[key(p[0],p[1])]=true; });
+      }
+    });
+    return s;
+  }
+
+  function countEmptyOf(color){
+    var n=0; for(var k in state.occ){ if(state.occ[k]===color) n++; } return n;
+  }
+
+  function removableKeys(byColor){
+    // opponent pieces that byColor may remove
+    var opp=opponent(byColor);
+    var all=[], mills=allMillKeys(opp);
+    for(var k in state.occ){ if(state.occ[k]===opp) all.push(k); }
+    var nonMill=all.filter(function(k){ return !mills[k]; });
+    return nonMill.length>0 ? nonMill : all; // if all in mills, all removable
+  }
+
+  // ---- Rendering ----
+  function buildBoard(){
+    var board=document.getElementById('board');
+    board.innerHTML='';
+    board.style.width=BOARD_PX+'px';
+    board.style.height=BOARD_PX+'px';
+
+    // draw the three squares (edges) + spokes using link segments between adjacent valid nodes
+    var drawn={};
+    MILLS.forEach(function(line){
+      for(var i=0;i<line.length-1;i++){
+        var A=line[i], B=line[i+1];
+        var kk=key(A[0],A[1])+'-'+key(B[0],B[1]);
+        if(drawn[kk]) continue; drawn[kk]=true;
+        var x1=gx(A[1]), y1=gy(A[0]), x2=gx(B[1]), y2=gy(B[0]);
+        var el=document.createElement('div');
+        if(y1===y2){ // horizontal
+          el.className='link h';
+          el.style.left=Math.min(x1,x2)+'px';
+          el.style.top=y1+'px';
+          el.style.width=Math.abs(x2-x1)+'px';
+        }else{ // vertical
+          el.className='link v';
+          el.style.left=x1+'px';
+          el.style.top=Math.min(y1,y2)+'px';
+          el.style.height=Math.abs(y2-y1)+'px';
+        }
+        board.appendChild(el);
+      }
+    });
+
+    // nodes
+    nodeEls={};
+    VALID.forEach(function(p){
+      var r=p[0], c=p[1], k=key(r,c);
+      var n=document.createElement('div');
+      n.className='node';
+      n.style.left=gx(c)+'px';
+      n.style.top=gy(r)+'px';
+      n.setAttribute('data-row',r);
+      n.setAttribute('data-col',c);
+      n.setAttribute('data-key',k);
+      var inner=document.createElement('div');
+      inner.className='inner';
+      n.appendChild(inner);
+      n.addEventListener('click',function(){ onNodeClick(r,c); });
+      board.appendChild(n);
+      nodeEls[k]=n;
+    });
+  }
+
+  function render(){
+    // nodes
+    VALID.forEach(function(p){
+      var k=key(p[0],p[1]);
+      var n=nodeEls[k];
+      n.classList.remove('black','blue','mill','removable','selected','target');
+      var v=state.occ[k];
+      if(v==='black') n.classList.add('black');
+      else if(v==='blue') n.classList.add('blue');
+      n.setAttribute('data-state', v);
+    });
+    // mill highlights
+    state.millKeys.forEach(function(k){ if(nodeEls[k]) nodeEls[k].classList.add('mill'); });
+    // removable highlights during removing
+    if(state.phase==='removing'){
+      removableKeys(state.current).forEach(function(k){ nodeEls[k].classList.add('removable'); });
+    }
+    // selection + targets during moving
+    if(state.phase==='moving' && state.selected){
+      nodeEls[state.selected].classList.add('selected');
+      legalTargets(state.selected).forEach(function(k){ nodeEls[k].classList.add('target'); });
+    }
+    // status panel
+    document.getElementById('v-current').textContent = cap(state.current);
+    document.getElementById('v-phase').textContent = cap(state.phase);
+    document.getElementById('v-bplace').textContent = state.toPlace.black;
+    document.getElementById('v-uplace').textContent = state.toPlace.blue;
+    document.getElementById('v-bpieces').textContent = state.pieces.black;
+    document.getElementById('v-upieces').textContent = state.pieces.blue;
+    document.getElementById('v-fly').textContent =
+      'Black '+(state.canFly.black?'yes':'no')+' / Blue '+(state.canFly.blue?'yes':'no');
+    document.getElementById('v-half').textContent = state.halfMoves+' / 20';
+    document.getElementById('playing').textContent = state.over ?
+      (state.winner? cap(state.winner)+' wins' : 'Draw') : 'Playing';
+    document.getElementById('msg').textContent = state.message||'';
+    updateGlobal();
+  }
+  function cap(s){ return s.charAt(0).toUpperCase()+s.slice(1); }
+
+  function legalTargets(k){
+    if(state.canFly[state.current]){
+      // fly: any empty node
+      var res=[]; for(var kk in state.occ){ if(state.occ[kk]==='empty') res.push(kk); }
+      return res;
+    }
+    return (ADJ[k]||[]).filter(function(a){ return state.occ[a]==='empty'; });
+  }
+
+  // ---- Turn / phase helpers ----
+  function updateFly(){
+    state.canFly.black = (state.toPlace.black===0 && state.pieces.black===3);
+    state.canFly.blue  = (state.toPlace.blue===0  && state.pieces.blue===3);
+  }
+  function bothPlaced(){ return state.toPlace.black===0 && state.toPlace.blue===0; }
+
+  function afterActionCheckEnd(){
+    // Determine loss for the player who is about to move (state.current) in moving phase
+    if(state.phase!=='moving') return;
+    var mover=state.current;
+    if(state.pieces[mover] < 3){
+      state.over=true; state.winner=opponent(mover);
+      state.message = cap(state.winner)+' wins';
+      return;
+    }
+    // no legal moves?
+    var hasMove=false;
+    for(var k in state.occ){
+      if(state.occ[k]===mover && legalTargets(k).length>0){ hasMove=true; break; }
+    }
+    if(!hasMove){
+      state.over=true; state.winner=opponent(mover);
+      state.message = cap(state.winner)+' wins';
+    }
+  }
+
+  function switchTurn(){
+    state.current = opponent(state.current);
+    if(state.phase==='placing' && bothPlaced()){
+      state.phase='moving';
+    }
+    updateFly();
+    afterActionCheckEnd();
+  }
+
+  function enterRemoving(mover, newMillKeys){
+    state.phase='removing';
+    state.prevMover=mover;
+    state.millKeys=newMillKeys.slice();
+    // current stays as the mover for the removal click
+    state.current=mover;
+    state.message = cap(mover)+' made a mill. Remove one '+cap(opponent(mover))+' piece.';
+  }
+
+  // ---- Click handling ----
+  function onNodeClick(r,c){
+    if(state.over){ return; }
+    var k=key(r,c);
+    state.message='';
+
+    if(state.phase==='removing'){
+      handleRemove(k);
+    }else if(state.phase==='placing'){
+      handlePlace(k);
+    }else if(state.phase==='moving'){
+      handleMoving(k);
+    }
+    render();
+  }
+
+  function handlePlace(k){
+    var mover=state.current;
+    if(state.occ[k]!=='empty'){ state.message='Illegal placement'; return; }
+    state.occ[k]=mover;
+    state.toPlace[mover]--;
+    state.pieces[mover]++;
+    state.halfMoves++;
+    var mills=completedMillsFor(k, mover);
+    if(mills.length>0){
+      var mk={}; mills.forEach(function(m){ m.forEach(function(x){mk[x]=true;});});
+      enterRemoving(mover, Object.keys(mk));
+    }else{
+      switchTurn();
+    }
+  }
+
+  function handleRemove(k){
+    var mover=state.current;              // player performing the removal
+    var opp=opponent(mover);
+    if(state.occ[k]!==opp){ state.message='Illegal removal'; return; }
+    var allowed=removableKeys(mover);
+    if(allowed.indexOf(k)===-1){ state.message='Illegal removal'; return; }
+    state.occ[k]='empty';
+    state.pieces[opp]--;
+    state.halfMoves=0;                    // capture resets counter
+    state.millKeys=[];
+    // return to appropriate phase and pass turn to opponent
+    state.phase = bothPlaced() ? 'moving' : 'placing';
+    switchTurn();
+  }
+
+  function handleMoving(k){
+    var mover=state.current;
+    var v=state.occ[k];
+    if(state.selected===null){
+      if(v===mover){ state.selected=k; }
+      else if(v!=='empty'){ /* clicking opponent: ignore/deselect */ state.selected=null; }
+      return;
+    }
+    // a piece is already selected
+    if(k===state.selected){ state.selected=null; return; }
+    if(v===mover){ state.selected=k; return; } // reselect own piece
+    if(v!=='empty'){ state.message='Illegal move'; return; }
+    // target empty: check legality
+    if(legalTargets(state.selected).indexOf(k)===-1){
+      state.message='Illegal move'; return;
+    }
+    // perform move
+    state.occ[k]=mover;
+    state.occ[state.selected]='empty';
+    var from=state.selected; state.selected=null;
+    state.halfMoves++;
+    var mills=completedMillsFor(k, mover);
+    if(mills.length>0){
+      var mk={}; mills.forEach(function(m){ m.forEach(function(x){mk[x]=true;});});
+      enterRemoving(mover, Object.keys(mk));
+    }else{
+      switchTurn();
+    }
+  }
+
+  // ---- Global state export ----
+  function updateGlobal(){
+    var occArr=VALID.map(function(p){
+      return {row:p[0], col:p[1], value:state.occ[key(p[0],p[1])]};
+    });
+    window.__GAME_STATE__ = {
+      rows:state.rows, cols:state.cols,
+      current:state.current,
+      phase:state.phase,
+      toPlace:{black:state.toPlace.black, blue:state.toPlace.blue},
+      pieces:{black:state.pieces.black, blue:state.pieces.blue},
+      canFly:{black:state.canFly.black, blue:state.canFly.blue},
+      halfMoves:state.halfMoves,
+      halfMovesLimit:20,
+      selected:state.selected,
+      mills:state.millKeys.map(function(k){var a=k.split(',');return {row:+a[0],col:+a[1]};}),
+      nodes:occArr,
+      validPoints:VALID.map(function(p){return {row:p[0],col:p[1]};}),
+      over:state.over,
+      winner:state.winner,
+      message:state.message
+    };
+  }
+
+  function init(){
+    state=freshState();
+    buildBoard();
+    updateFly();
+    render();
+  }
+  document.getElementById('restart').addEventListener('click', function(){ init(); });
+  init();
+})();
+</script>
+</body>
+</html>

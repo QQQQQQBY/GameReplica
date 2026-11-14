@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Color Sokoban</title>
+<style>
+  html,body{margin:0;padding:0;background:#e3ece4;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #app{padding:14px 0;display:flex;flex-direction:column;align-items:center;}
+  #bar{width:645px;max-width:calc(100vw - 40px);display:flex;align-items:center;gap:10px;margin-bottom:14px;}
+  #status{min-width:0;}
+  #status{flex:1;background:#fffaf0;border-radius:10px;padding:14px 18px;color:#20342a;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  #app.won #status{background:#ffe5d8;color:#b0432a;}
+  button.btn{border:none;border-radius:10px;padding:14px 18px;font-size:16px;color:#fff;cursor:pointer;}
+  #undo{background:#4e625d;}
+  #undo:disabled{background:#a1afa9;cursor:default;}
+  #restart{background:#26332f;}
+  #board{--cell:59px;position:relative;display:grid;grid-template-columns:repeat(11,var(--cell));grid-template-rows:repeat(11,var(--cell));background:#2f5d49;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.15);}
+  .cell{position:relative;width:var(--cell);height:var(--cell);box-sizing:border-box;}
+  .wall{background:linear-gradient(135deg,#3f6b55,#356049);}
+  .floor{background:#f2ead8;border:1px solid #2f5d49;}
+  /* object overlay centered in a floor cell */
+  .obj{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;font-weight:700;}
+  .goal-ring{width:40px;height:40px;border-radius:50%;border:3px dashed #999;box-sizing:border-box;background:transparent;}
+  .goal-red{border-color:#d95b52;} .goal-blue{border-color:#5a8fd6;} .goal-gold{border-color:#d8b04a;} .goal-green{border-color:#5fb173;}
+  .box{width:44px;height:44px;border-radius:9px;color:#fff;font-size:22px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.18);}
+  .box-red{background:#c44a41;border:2px solid #7f2c26;}
+  .box-blue{background:#4270b2;border:2px solid #274a7e;}
+  .box-gold{background:#be8b29;border:2px solid #7e5b16;}
+  .box-green{background:#428c5f;border:2px solid #27603c;}
+  .player{width:34px;height:34px;border-radius:50%;background:#fbfcff;border:4px solid #21384a;}
+  .key{width:38px;height:38px;border-radius:50%;background:#d3a62e;border:2px solid #8a6a15;color:#4a3a10;font-size:18px;}
+  .door{width:44px;height:44px;border-radius:9px;color:#fff;font-size:20px;}
+  .door-closed{background:#5f4e8a;border:2px solid #43376b;}
+  .door-open{background:#aed0c3;border:2px solid #2f5d49;color:#2f5d49;}
+  .crate{width:44px;height:44px;border-radius:9px;background:#8f7858;border:2px solid #5f4e39;color:#fff;font-size:20px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.18);}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="bar">
+    <div id="status"></div>
+    <button id="undo" class="btn">Undo</button>
+    <button id="restart" class="btn">Restart</button>
+  </div>
+  <div id="board"></div>
+</div>
+<script>
+const COLS=9, ROWS=9;               // interior playable grid
+const GRID=11;                      // including 1-cell wall border each side
+const COLORS=['red','blue','gold','green'];
+
+function initialState(){
+  return {
+    rows:ROWS, cols:COLS,
+    player:{col:5,row:5},
+    boxes:[
+      {col:0,row:2,color:'red'},
+      {col:2,row:2,color:'blue'},
+      {col:4,row:2,color:'gold'},
+      {col:6,row:2,color:'green'},
+    ],
+    goals:[
+      {col:0,row:0,color:'red'},
+      {col:2,row:0,color:'blue'},
+      {col:4,row:0,color:'gold'},
+      {col:6,row:0,color:'green'},
+    ],
+    crates:[ {col:3,row:5,label:'K'} ],
+    keys:[
+      {col:0,row:4,label:'A'},
+      {col:7,row:4,label:'B'},
+    ],
+    doors:[
+      {col:3,row:1,label:'A',open:false},
+      {col:4,row:6,label:'B',open:false},
+    ],
+    moves:0, pushes:0, won:false,
+  };
+}
+
+let state = initialState();
+let history = [];  // stack of previous states (deep copies) for Undo
+
+function clone(s){ return JSON.parse(JSON.stringify(s)); }
+
+function boxAt(s,c,r){ return s.boxes.find(b=>b.col===c&&b.row===r); }
+function crateAt(s,c,r){ return s.crates.find(b=>b.col===c&&b.row===r); }
+function keyAt(s,c,r){ return s.keys.find(k=>k.col===c&&k.row===r); }
+function doorAt(s,c,r){ return s.doors.find(d=>d.col===c&&d.row===r); }
+function goalAt(s,c,r){ return s.goals.find(g=>g.col===c&&g.row===r); }
+
+function inBounds(c,r){ return c>=0&&c<COLS&&r>=0&&r<ROWS; }
+
+// A cell blocks entry (for player or a pushed object) if: out of bounds,
+// a closed door, another box, or another crate.
+function blocked(s,c,r){
+  if(!inBounds(c,r)) return true;
+  const d=doorAt(s,c,r); if(d && !d.open) return true;
+  if(boxAt(s,c,r)) return true;
+  if(crateAt(s,c,r)) return true;
+  return false;
+}
+
+function keysCollected(s){ return 2 - s.keys.length; }
+function doorsOpen(s){ return s.doors.filter(d=>d.open).length; }
+
+function boxOnMatchingGoal(s,b){
+  const g=goalAt(s,b.col,b.row);
+  return g && g.color===b.color;
+}
+function checkWin(s){
+  const allBoxes = s.boxes.every(b=>boxOnMatchingGoal(s,b));
+  const allKeys = s.keys.length===0;
+  return allBoxes && allKeys;
+}
+
+function move(dc,dr){
+  if(state.won) return;
+  const s=state;
+  const p=s.player;
+  const nc=p.col+dc, nr=p.row+dr;
+  if(!inBounds(nc,nr)){ return; }
+  const d=doorAt(s,nc,nr);
+  if(d && !d.open){ return; }                 // closed door blocks
+  const b=boxAt(s,nc,nr); const cr=crateAt(s,nc,nr);
+  if(b||cr){
+    const bc=nc+dc, br=nr+dr;
+    if(blocked(s,bc,br)) return;              // can't push into wall/door/box/crate
+    // commit push
+    history.push(clone(s));
+    if(b){ b.col=bc; b.row=br; } else { cr.col=bc; cr.row=br; }
+    p.col=nc; p.row=nr;
+    s.moves++; s.pushes++;
+  } else {
+    // plain move onto floor / open door / key
+    history.push(clone(s));
+    p.col=nc; p.row=nr;
+    s.moves++;
+    const k=keyAt(s,nc,nr);
+    if(k){
+      s.keys=s.keys.filter(x=>x!==k);
+      const door=s.doors.find(dd=>dd.label===k.label);
+      if(door) door.open=true;
+    }
+  }
+  if(checkWin(s)) s.won=true;
+  render();
+}
+
+function undo(){
+  if(history.length===0) return;
+  state=history.pop();
+  render();
+}
+function restart(){
+  state=initialState();
+  history=[];
+  render();
+}
+
+const boardEl=document.getElementById('board');
+function buildBoard(){
+  boardEl.innerHTML='';
+  for(let gr=0; gr<GRID; gr++){
+    for(let gc=0; gc<GRID; gc++){
+      const cell=document.createElement('div');
+      const isWall = gc===0||gr===0||gc===GRID-1||gr===GRID-1;
+      cell.className = 'cell '+(isWall?'wall':'floor');
+      if(!isWall){
+        const c=gc-1, r=gr-1;
+        cell.dataset.col=c; cell.dataset.row=r;
+      }
+      boardEl.appendChild(cell);
+    }
+  }
+}
+buildBoard();
+
+function floorCell(c,r){
+  return boardEl.querySelector('.floor[data-col="'+c+'"][data-row="'+r+'"]');
+}
+
+function render(){
+  const s=state;
+  // clear object overlays
+  boardEl.querySelectorAll('.floor').forEach(el=>{ el.innerHTML=''; });
+
+  // goals (dashed rings) drawn first
+  s.goals.forEach(g=>{
+    const cell=floorCell(g.col,g.row); if(!cell) return;
+    const o=document.createElement('div');
+    o.className='obj goal-ring goal-'+g.color;
+    o.dataset.type='goal'; o.dataset.color=g.color;
+    cell.appendChild(o);
+  });
+  // boxes (may sit on a goal -> checkmark)
+  s.boxes.forEach(b=>{
+    const cell=floorCell(b.col,b.row); if(!cell) return;
+    const done=boxOnMatchingGoal(s,b);
+    cell.innerHTML='';   // box covers the ring
+    const o=document.createElement('div');
+    o.className='obj box box-'+b.color;
+    o.dataset.type='box'; o.dataset.color=b.color; o.dataset.done=done?'true':'false';
+    o.textContent = done ? '✓' : '+';
+    cell.appendChild(o);
+  });
+  // crates
+  s.crates.forEach(cr=>{
+    const cell=floorCell(cr.col,cr.row); if(!cell) return;
+    const o=document.createElement('div');
+    o.className='obj crate'; o.dataset.type='crate'; o.textContent=cr.label;
+    cell.appendChild(o);
+  });
+  // keys
+  s.keys.forEach(k=>{
+    const cell=floorCell(k.col,k.row); if(!cell) return;
+    const o=document.createElement('div');
+    o.className='obj key'; o.dataset.type='key'; o.dataset.label=k.label; o.textContent=k.label;
+    cell.appendChild(o);
+  });
+  // doors
+  s.doors.forEach(d=>{
+    const cell=floorCell(d.col,d.row); if(!cell) return;
+    const o=document.createElement('div');
+    o.className='obj door '+(d.open?'door-open':'door-closed');
+    o.dataset.type='door'; o.dataset.label=d.label; o.dataset.open=d.open?'true':'false';
+    o.textContent = d.open ? 'O' : d.label;
+    cell.appendChild(o);
+  });
+  // player (drawn on top)
+  {
+    const cell=floorCell(s.player.col,s.player.row);
+    if(cell){
+      const o=document.createElement('div');
+      o.className='obj player'; o.dataset.type='player';
+      cell.appendChild(o);
+    }
+  }
+
+  // status bar
+  const app=document.getElementById('app');
+  const st=document.getElementById('status');
+  if(s.won){
+    app.classList.add('won');
+    st.textContent='You win! · moves '+s.moves+' · pushes '+s.pushes;
+  } else {
+    app.classList.remove('won');
+    st.textContent='Playing · moves '+s.moves+' · pushes '+s.pushes+
+      ' · keys '+keysCollected(s)+'/2 · doors '+doorsOpen(s)+'/2';
+  }
+  document.getElementById('undo').disabled = history.length===0;
+
+  updateGlobalState();
+}
+
+function updateGlobalState(){
+  const s=state;
+  window.__GAME_STATE__ = {
+    rows:s.rows, cols:s.cols,
+    player:{row:s.player.row, col:s.player.col},
+    boxes:s.boxes.map(b=>({row:b.row,col:b.col,color:b.color,onGoal:boxOnMatchingGoal(s,b)})),
+    goals:s.goals.map(g=>({row:g.row,col:g.col,color:g.color})),
+    crates:s.crates.map(c=>({row:c.row,col:c.col,label:c.label})),
+    keys:s.keys.map(k=>({row:k.row,col:k.col,label:k.label})),
+    doors:s.doors.map(d=>({row:d.row,col:d.col,label:d.label,open:d.open})),
+    moves:s.moves, pushes:s.pushes,
+    keysCollected:keysCollected(s), doorsOpen:doorsOpen(s),
+    won:s.won,
+  };
+}
+
+document.addEventListener('keydown',e=>{
+  const map={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]};
+  if(map[e.key]){ e.preventDefault(); move(map[e.key][0],map[e.key][1]); }
+});
+document.getElementById('undo').addEventListener('click',undo);
+document.getElementById('restart').addEventListener('click',restart);
+// clicking board area gives implicit focus (body already has focus for keys)
+boardEl.addEventListener('click',()=>{ document.body.focus(); });
+
+render();
+</script>
+</body>
+</html>

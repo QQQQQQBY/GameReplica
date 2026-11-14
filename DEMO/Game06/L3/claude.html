@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game6_3</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:1280px; height:720px; background:#0d0f16; overflow:hidden;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif; }
+  #panel { position:absolute; left:345px; top:48px; width:590px; height:644px;
+    background:#161a24; border:1px solid #2a3040; border-radius:14px; }
+  #titlePill { position:absolute; left:603px; top:30px; width:80px; height:18px;
+    background:#2b3550; color:#a7b6e0; font-size:12px; font-weight:600; border-radius:6px;
+    display:flex; align-items:center; justify-content:center; letter-spacing:.5px; }
+  #resetBtn { position:absolute; left:437px; top:70px; width:58px; height:32px;
+    background:#262f44; border:1px solid #39435c; border-radius:8px; color:#cbd5e1;
+    font-size:14px; cursor:pointer; }
+  #resetBtn:hover { background:#2f3a52; }
+  #statusTxt { position:absolute; left:555px; top:78px; font-size:14px; color:#8b93a7; }
+  #stats { position:absolute; left:660px; top:78px; font-size:14px; color:#e5e7eb; white-space:nowrap; }
+  #stats .lab { color:#8b8fc7; }
+  #board { position:absolute; left:381px; top:138px; width:518px; height:518px;
+    border:1px solid #2a2f3e; }
+  .cell { position:absolute; width:74px; height:74px; background:#0c0e15;
+    border:1px solid #20242f; cursor:pointer; }
+  .layer { position:absolute; left:0; top:0; width:518px; height:518px; pointer-events:none; }
+  .basedot { position:absolute; width:44px; height:44px; border-radius:50%;
+    transform:translate(-50%,-50%); z-index:2; }
+  .plink { position:absolute; transform:translate(-50%,-50%); z-index:3; }
+  .pnode { position:absolute; transform:translate(-50%,-50%); z-index:4; }
+  .pend  { position:absolute; width:46px; height:46px; border-radius:50%;
+    transform:translate(-50%,-50%); z-index:5; }
+  .head-arrow { position:absolute; width:0; height:0; transform:translate(-50%,-50%);
+    z-index:6; }
+  .diamond { position:absolute; width:30px; height:30px; transform:translate(-50%,-50%) rotate(45deg);
+    z-index:7; }
+</style>
+</head>
+<body>
+  <div id="panel"></div>
+  <div id="titlePill">Game6_3</div>
+  <button id="resetBtn">重置</button>
+  <div id="statusTxt">Playing</div>
+  <div id="stats"></div>
+  <div id="board">
+    <div class="layer" id="linkLayer"></div>
+    <div class="layer" id="nodeLayer"></div>
+    <div class="layer" id="dotLayer"></div>
+    <div class="layer" id="endLayer"></div>
+    <div class="layer" id="diaLayer"></div>
+  </div>
+
+<script>
+const ROWS=7, COLS=7, CELL=74, HALF=37;
+const COLORS={ red:'#ef4444', purple:'#a855f7', green:'#22c55e', yellow:'#eab308', blue:'#3b82f6' };
+const SAT_GREEN='#4ade80', DIA_STROKE='#f59e0b';
+
+// Fixed level (0-based row,col). Verified by observation.
+const DOTS = {
+  red:    [[0,6],[1,4]],
+  purple: [[1,2],[2,0]],
+  green:  [[2,4],[5,6]],
+  yellow: [[2,2],[3,2]],
+  blue:   [[3,1],[6,6]],
+};
+const DIAMONDS = [ // owner color + cell
+  {color:'purple', r:0, c:1},
+  {color:'red',    r:0, c:5},
+  {color:'yellow', r:2, c:3},
+  {color:'blue',   r:4, c:2},
+  {color:'green',  r:5, c:5},
+];
+const COLOR_LIST = Object.keys(COLORS);
+
+// ---- runtime state ----
+let paths = {};        // color -> array of [r,c]
+let activeColor = null;
+function freshState(){ paths={}; COLOR_LIST.forEach(k=>paths[k]=[]); activeColor=null; }
+freshState();
+
+// ---- helpers ----
+const key=(r,c)=>r+'_'+c;
+function dotAt(r,c){ for(const col of COLOR_LIST){ for(const d of DOTS[col]){ if(d[0]===r&&d[1]===c) return col; } } return null; }
+function diamondAt(r,c){ for(const d of DIAMONDS){ if(d.r===r&&d.c===c) return d; } return null; }
+function pathColorAt(r,c){ for(const col of COLOR_LIST){ for(const p of paths[col]){ if(p[0]===r&&p[1]===c) return col; } } return null; }
+function idxInPath(col,r,c){ const p=paths[col]; for(let i=0;i<p.length;i++){ if(p[i][0]===r&&p[i][1]===c) return i; } return -1; }
+const adj=(a,b)=>Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])===1;
+function isComplete(col){
+  const p=paths[col]; if(p.length<2) return false;
+  const f=p[0], l=p[p.length-1];
+  return dotAt(f[0],f[1])===col && dotAt(l[0],l[1])===col && !(f[0]===l[0]&&f[1]===l[1]);
+}
+
+// ---- click logic ----
+function handleCell(r,c){
+  if(activeColor===null){
+    const d=dotAt(r,c);
+    if(d!==null){ paths[d]=[[r,c]]; activeColor=d; }
+    render(); return;
+  }
+  const col=activeColor;
+  const p=paths[col];
+  const head=p[p.length-1];
+  const idx=idxInPath(col,r,c);
+  if(idx!==-1){
+    // clicked a cell already in current path
+    if(adj(head,[r,c]) && idx<p.length-1){ p.length=idx+1; } // retreat/truncate to it
+    // clicking head itself or non-adjacent in-path cell: no-op
+    render(); return;
+  }
+  // not in path -> possible extension
+  if(!adj(head,[r,c])){ render(); return; } // non-adjacent: ignored
+  const other=pathColorAt(r,c);
+  if(other!==null && other!==col){ render(); return; }          // blocked: other color's path
+  const d=dotAt(r,c);
+  if(d!==null && d!==col){ render(); return; }                  // blocked: other color's dot
+  // valid extension (empty, diamond, or own partner dot)
+  p.push([r,c]);
+  if(d===col){ activeColor=null; }                              // reached partner -> complete
+  render();
+}
+
+function resetGame(){ freshState(); render(); }
+
+// ---- derived counters ----
+function computeCovered(){
+  const s=new Set();
+  for(const col of COLOR_LIST){ for(const cell of DOTS[col]) s.add(key(cell[0],cell[1])); }
+  for(const col of COLOR_LIST){ for(const cell of paths[col]) s.add(key(cell[0],cell[1])); }
+  return s.size;
+}
+function computeCheckpoints(){
+  let n=0;
+  for(const d of DIAMONDS){ if(idxInPath(d.color,d.r,d.c)!==-1) n++; }
+  return n;
+}
+function computeConnected(){ let n=0; for(const col of COLOR_LIST) if(isComplete(col)) n++; return n; }
+
+// ---- rendering ----
+const board=document.getElementById('board');
+const linkLayer=document.getElementById('linkLayer');
+const nodeLayer=document.getElementById('nodeLayer');
+const dotLayer=document.getElementById('dotLayer');
+const endLayer=document.getElementById('endLayer');
+const diaLayer=document.getElementById('diaLayer');
+const statsEl=document.getElementById('stats');
+const statusEl=document.getElementById('statusTxt');
+
+// build static cells once
+for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+  const cell=document.createElement('div');
+  cell.className='cell';
+  cell.style.left=(c*CELL)+'px'; cell.style.top=(r*CELL)+'px';
+  cell.dataset.row=r; cell.dataset.col=c;
+  cell.addEventListener('click',()=>handleCell(r,c));
+  board.appendChild(cell);
+}
+const cx=c=>c*CELL+HALF, cy=r=>r*CELL+HALF;
+
+function render(){
+  linkLayer.innerHTML=''; nodeLayer.innerHTML=''; dotLayer.innerHTML='';
+  endLayer.innerHTML=''; diaLayer.innerHTML='';
+
+  // base dots (all 10) - drawn under path but same color, so continuous
+  for(const col of COLOR_LIST){ for(const d of DOTS[col]){
+    const e=document.createElement('div'); e.className='basedot';
+    e.style.left=cx(d[1])+'px'; e.style.top=cy(d[0])+'px'; e.style.background=COLORS[col];
+    e.dataset.dot=col; e.dataset.row=d[0]; e.dataset.col=d[1];
+    dotLayer.appendChild(e);
+  }}
+
+  // paths: links + nodes + endpoints + head arrow
+  for(const col of COLOR_LIST){
+    const p=paths[col]; if(p.length===0) continue;
+    // links between consecutive cells
+    for(let i=1;i<p.length;i++){
+      const a=p[i-1], b=p[i];
+      const x1=cx(a[1]),y1=cy(a[0]),x2=cx(b[1]),y2=cy(b[0]);
+      const lk=document.createElement('div'); lk.className='plink';
+      lk.style.background=COLORS[col];
+      lk.style.left=((x1+x2)/2)+'px'; lk.style.top=((y1+y2)/2)+'px';
+      if(a[0]===b[0]){ lk.style.width=(CELL)+'px'; lk.style.height='28px'; }
+      else { lk.style.width='28px'; lk.style.height=(CELL)+'px'; }
+      linkLayer.appendChild(lk);
+    }
+    // nodes for interior cells
+    for(let i=0;i<p.length;i++){
+      const cell=p[i];
+      const isEnd = (i===0 || i===p.length-1) && dotAt(cell[0],cell[1])===col;
+      if(isEnd){
+        const e=document.createElement('div'); e.className='pend';
+        e.style.left=cx(cell[1])+'px'; e.style.top=cy(cell[0])+'px'; e.style.background=COLORS[col];
+        endLayer.appendChild(e);
+      } else {
+        const n=document.createElement('div'); n.className='pnode';
+        n.style.width='30px'; n.style.height='30px'; n.style.borderRadius='9px';
+        n.style.background=COLORS[col];
+        n.style.left=cx(cell[1])+'px'; n.style.top=cy(cell[0])+'px';
+        n.dataset.pathColor=col; n.dataset.row=cell[0]; n.dataset.col=cell[1];
+        nodeLayer.appendChild(n);
+      }
+    }
+    // head arrow (only for active, incomplete path with length>=2)
+    if(col===activeColor && p.length>=2){
+      const head=p[p.length-1], prev=p[p.length-2];
+      const dr=head[0]-prev[0], dc=head[1]-prev[1];
+      const ar=document.createElement('div'); ar.className='head-arrow';
+      ar.style.left=cx(head[1])+'px'; ar.style.top=cy(head[0])+'px';
+      const s=9, col2=COLORS[col];
+      if(dc===1){ ar.style.borderTop=s+'px solid transparent'; ar.style.borderBottom=s+'px solid transparent'; ar.style.borderLeft=s+'px solid '+col2; ar.style.marginLeft='4px'; }
+      else if(dc===-1){ ar.style.borderTop=s+'px solid transparent'; ar.style.borderBottom=s+'px solid transparent'; ar.style.borderRight=s+'px solid '+col2; ar.style.marginLeft='-4px'; }
+      else if(dr===1){ ar.style.borderLeft=s+'px solid transparent'; ar.style.borderRight=s+'px solid transparent'; ar.style.borderTop=s+'px solid '+col2; ar.style.marginTop='4px'; }
+      else { ar.style.borderLeft=s+'px solid transparent'; ar.style.borderRight=s+'px solid transparent'; ar.style.borderBottom=s+'px solid '+col2; ar.style.marginTop='-4px'; }
+      endLayer.appendChild(ar);
+    }
+  }
+
+  // diamonds (on top)
+  for(const d of DIAMONDS){
+    const sat = idxInPath(d.color,d.r,d.c)!==-1;
+    const e=document.createElement('div'); e.className='diamond';
+    e.style.left=cx(d.c)+'px'; e.style.top=cy(d.r)+'px';
+    e.dataset.diamond=d.color; e.dataset.row=d.r; e.dataset.col=d.c; e.dataset.satisfied=sat;
+    if(sat){ e.style.background=SAT_GREEN; e.style.border='none'; }
+    else { e.style.background='transparent'; e.style.border='3px solid '+DIA_STROKE; }
+    diaLayer.appendChild(e);
+  }
+
+  // stats + state
+  const connected=computeConnected(), covered=computeCovered(), checkpoints=computeCheckpoints();
+  const won = connected===5 && covered===49 && checkpoints===5;
+  statsEl.innerHTML='<span class="lab">连通</span> '+connected+'/5 · '
+    +'<span class="lab">覆盖</span> '+covered+'/49 &nbsp;'
+    +'<span class="lab">必经点</span> '+checkpoints+'/5';
+  statusEl.textContent = won ? '完成' : 'Playing';
+  statusEl.style.color = won ? '#4ade80' : '#8b93a7';
+
+  updateGlobalState(connected,covered,checkpoints,won);
+}
+
+function updateGlobalState(connected,covered,checkpoints,won){
+  const diamonds = DIAMONDS.map(d=>({color:d.color,row:d.r,col:d.c,satisfied:idxInPath(d.color,d.r,d.c)!==-1}));
+  const dots=[]; for(const col of COLOR_LIST){ for(const d of DOTS[col]) dots.push({color:col,row:d[0],col:d[1]}); }
+  const outPaths={}; for(const col of COLOR_LIST){ outPaths[col]=paths[col].map(p=>({row:p[0],col:p[1]})); }
+  const completed={}; for(const col of COLOR_LIST) completed[col]=isComplete(col);
+  window.__GAME_STATE__={
+    rows:ROWS, cols:COLS,
+    colors:COLOR_LIST,
+    dots:dots,
+    diamonds:diamonds,
+    paths:outPaths,
+    completed:completed,
+    activeColor:activeColor,
+    connected:connected,   // 连通
+    covered:covered,       // 覆盖
+    checkpoints:checkpoints,// 必经点
+    status: won?'完成':'Playing',
+    won:won
+  };
+}
+
+document.getElementById('resetBtn').addEventListener('click',resetGame);
+render();
+</script>
+</body>
+</html>

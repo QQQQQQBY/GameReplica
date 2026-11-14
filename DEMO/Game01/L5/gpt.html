@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Push Puzzle Replica</title>
+<style>
+  :root{
+    --page:#e7efe8;
+    --wall:#24493f;
+    --wall2:#427465;
+    --floor:#f4ecd8;
+    --grid:#24493f;
+    --muted:#6f8179;
+    --cell:59px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--page);font-family:Arial,Helvetica,sans-serif;color:#315c50;}
+  body{display:flex;justify-content:center;align-items:flex-start;}
+  .wrap{width:760px;margin-top:12px;outline:none;}
+  .hud{height:58px;display:flex;align-items:center;justify-content:space-between;padding:0 22px 0 12px;color:#466d61;font-weight:800;letter-spacing:.02em;}
+  .title{font-size:31px;line-height:1;text-shadow:0 1px 0 #fff;}
+  .status{font-size:20px;margin-left:18px;color:#5e7c73;}
+  .leftHud{display:flex;align-items:baseline;}
+  .buttons{display:flex;gap:10px;align-items:center;}
+  .tool{width:58px;height:46px;border:0;border-radius:9px;background:#789286;color:#fbfff9;font-size:27px;font-weight:900;box-shadow:inset 0 -4px 0 rgba(0,0,0,.12);cursor:pointer;}
+  .tool:active{transform:translateY(1px);box-shadow:inset 0 -2px 0 rgba(0,0,0,.16)}
+  .boardFrame{width:calc(var(--cell) * 11);height:calc(var(--cell) * 10);margin:6px auto 0;position:relative;background:var(--grid);border:4px solid var(--grid);box-shadow:0 0 0 1px rgba(0,0,0,.03);}
+  .grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(11,var(--cell));grid-template-rows:repeat(10,var(--cell));gap:0;}
+  .cell{width:var(--cell);height:var(--cell);border-right:3px solid var(--grid);border-bottom:3px solid var(--grid);background:var(--floor);position:relative;}
+  .cell[data-wall="true"]{background:linear-gradient(180deg,#497b6d,#3f7264);}
+  .cell[data-row="0"],.cell[data-row="9"]{background:linear-gradient(180deg,#497b6d,#3f7264);}
+  .objectLayer{position:absolute;inset:0;pointer-events:none;}
+  .obj{position:absolute;width:42px;height:42px;left:calc(var(--col) * var(--cell) + 8px);top:calc(var(--row) * var(--cell) + 8px);border-radius:14px;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 0 rgba(36,73,63,.32), inset 0 4px 0 rgba(255,255,255,.18);transition:left .08s linear,top .08s linear,opacity .08s linear;}
+  .obj:before{content:"";width:17px;height:10px;border-radius:12px;background:rgba(255,255,255,.72);position:absolute;top:8px;left:9px;transform:rotate(-9deg)}
+  .obj:after{content:"";width:19px;height:7px;border-radius:10px;background:rgba(45,43,41,.42);position:absolute;bottom:10px;right:9px;}
+  .target{filter:saturate(.96);}
+  .movable{box-shadow:0 4px 0 rgba(36,73,63,.38), inset 0 4px 0 rgba(255,255,255,.21);}
+  .red{background:#d64d47}.blue{background:#3f77c8}.yellow{background:#d99e28}.green{background:#3c9b6d}.purple{background:#66508f}.brown{background:#9a7b57}
+  .brown:before{background:rgba(255,230,180,.34)}.brown:after{background:rgba(50,40,32,.55)}
+  .player{position:absolute;width:43px;height:43px;left:calc(var(--pcol) * var(--cell) + 8px);top:calc(var(--prow) * var(--cell) + 8px);border-radius:15px;background:#f7faf6;box-shadow:0 4px 0 rgba(36,73,63,.38), inset 0 3px 0 rgba(255,255,255,.9);border:2px solid rgba(36,73,63,.22);transition:left .08s linear,top .08s linear;}
+  .player:before{content:"";position:absolute;left:11px;top:13px;width:5px;height:5px;border-radius:50%;background:#24493f;box-shadow:14px 0 0 #24493f;}
+  .player:after{content:"";position:absolute;left:15px;top:25px;width:12px;height:5px;border-radius:0 0 12px 12px;border-bottom:3px solid #24493f;opacity:.75;}
+  .message{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:18px 32px;border-radius:15px;background:rgba(247,250,246,.96);color:#24493f;font-size:34px;font-weight:900;box-shadow:0 8px 0 rgba(36,73,63,.25);display:none;z-index:5;}
+  .message.show{display:block;}
+</style>
+</head>
+<body>
+  <div class="wrap" id="game" tabindex="0" aria-label="push puzzle game">
+    <div class="hud">
+      <div class="leftHud"><div class="title">Push Puzzle</div><div class="status" id="movesLabel">Moves 0</div></div>
+      <div class="buttons"><button class="tool" id="undoBtn" aria-label="Undo">↶</button><button class="tool" id="resetBtn" aria-label="Restart">↻</button></div>
+    </div>
+    <div class="boardFrame" id="board"><div class="grid" id="grid"></div><div class="objectLayer" id="objects"></div><div class="message" id="message">You Win!</div></div>
+  </div>
+<script>
+(function(){
+  const rows=10, cols=11;
+  const initial={
+    rows, cols, moves:0, won:false,
+    player:{row:6,col:6},
+    targets:[
+      {id:'t-red-1',row:1,col:1,color:'red'}, {id:'t-blue-1',row:1,col:3,color:'blue'},
+      {id:'t-yellow-1',row:1,col:5,color:'yellow'}, {id:'t-green-1',row:1,col:7,color:'green'},
+      {id:'t-purple-1',row:2,col:4,color:'purple'}, {id:'t-yellow-2',row:5,col:1,color:'yellow'},
+      {id:'t-purple-2',row:7,col:5,color:'purple'}
+    ],
+    blocks:[
+      {id:'b-red',row:3,col:1,color:'red',kind:'color'}, {id:'b-blue',row:3,col:3,color:'blue',kind:'color'},
+      {id:'b-yellow-top',row:3,col:5,color:'yellow',kind:'color'}, {id:'b-green',row:3,col:7,color:'green',kind:'color'},
+      {id:'b-yellow-side',row:5,col:8,color:'yellow',kind:'color'}, {id:'box-brown',row:6,col:4,color:'brown',kind:'box'}
+    ],
+    walls:[]
+  };
+  for(let r=0;r<rows;r++) for(let c=0;c<cols;c++) if(r===0||r===rows-1||c===0||c===cols-1) initial.walls.push({row:r,col:c});
+  let state, history=[];
+  const grid=document.getElementById('grid'), layer=document.getElementById('objects'), movesLabel=document.getElementById('movesLabel'), message=document.getElementById('message');
+  function clone(o){return JSON.parse(JSON.stringify(o));}
+  function reset(){state=clone(initial); history=[]; sync();}
+  function wallAt(r,c){return r<0||r>=rows||c<0||c>=cols||state.walls.some(w=>w.row===r&&w.col===c);}
+  function targetAt(r,c){return state.targets.find(t=>t.row===r&&t.col===c);}
+  function blockAt(r,c){return state.blocks.find(b=>b.row===r&&b.col===c);}
+  function occupied(r,c){return blockAt(r,c)||targetAt(r,c)||wallAt(r,c);}
+  function buildGrid(){
+    grid.innerHTML='';
+    for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){
+      const cell=document.createElement('div');
+      cell.className='cell'; cell.dataset.row=r; cell.dataset.col=c; cell.dataset.wall=wallAtStatic(r,c)?'true':'false';
+      grid.appendChild(cell);
+    }
+  }
+  function wallAtStatic(r,c){return r===0||r===rows-1||c===0||c===cols-1;}
+  function makeObj(o,cls){
+    const el=document.createElement('div');
+    el.className=`obj ${cls} ${o.color}`;
+    el.style.setProperty('--row',o.row); el.style.setProperty('--col',o.col);
+    el.dataset.id=o.id; el.dataset.row=o.row; el.dataset.col=o.col; el.dataset.color=o.color; el.dataset.kind=o.kind||cls;
+    return el;
+  }
+  function sync(){
+    if(!grid.children.length) buildGrid();
+    layer.innerHTML='';
+    state.targets.forEach(t=>layer.appendChild(makeObj(t,'target')));
+    state.blocks.forEach(b=>layer.appendChild(makeObj(b,'movable')));
+    const p=document.createElement('div'); p.className='player'; p.style.setProperty('--prow',state.player.row); p.style.setProperty('--pcol',state.player.col); p.dataset.row=state.player.row; p.dataset.col=state.player.col; layer.appendChild(p);
+    movesLabel.textContent='Moves '+state.moves;
+    message.classList.toggle('show',state.won);
+    window.__GAME_STATE__=clone(state);
+  }
+  function tryMove(dr,dc){
+    if(state.won) return;
+    const nr=state.player.row+dr, nc=state.player.col+dc;
+    if(wallAt(nr,nc)) return;
+    const target=targetAt(nr,nc), block=blockAt(nr,nc);
+    if(target && !block) return;
+    if(block){
+      const br=nr+dr, bc=nc+dc;
+      if(wallAt(br,bc) || blockAt(br,bc)) return;
+      const destTarget=targetAt(br,bc);
+      history.push(clone(state));
+      if(destTarget){
+        if(block.kind==='color' && destTarget.color===block.color){
+          state.blocks=state.blocks.filter(b=>b.id!==block.id);
+        } else {
+          history.pop();
+          return;
+        }
+      } else {
+        block.row=br; block.col=bc;
+      }
+      state.player.row=nr; state.player.col=nc; state.moves++;
+      checkWin(); sync(); return;
+    }
+    if(!occupied(nr,nc)){
+      history.push(clone(state));
+      state.player.row=nr; state.player.col=nc; state.moves++;
+      sync();
+    }
+  }
+  function checkWin(){
+    if(state.blocks.filter(b=>b.kind==='color').length===0){state.won=true;}
+  }
+  function undo(){ if(history.length){ state=history.pop(); sync(); } }
+  document.addEventListener('keydown',e=>{
+    const map={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]};
+    if(map[e.key]){e.preventDefault(); tryMove(map[e.key][0],map[e.key][1]);}
+  });
+  document.getElementById('undoBtn').addEventListener('click',undo);
+  document.getElementById('resetBtn').addEventListener('click',reset);
+  document.getElementById('game').addEventListener('click',()=>document.getElementById('game').focus());
+  reset(); setTimeout(()=>document.getElementById('game').focus(),0);
+})();
+</script>
+</body>
+</html>

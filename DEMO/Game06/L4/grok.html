@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Flow</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #12141c;
+    color: #c5cbe0;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #game-root {
+    width: 100%; height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }
+  #hud {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    min-height: 52px;
+  }
+  #title {
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    color: #93c5fd;
+  }
+  #progress {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: center;
+    height: 16px;
+  }
+  .prog-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 2px solid rgba(255,255,255,0.18);
+    background: transparent;
+  }
+  .prog-dot.done {
+    border-color: transparent;
+  }
+  #status {
+    font-size: 12px;
+    color: #8b93ad;
+    min-height: 16px;
+  }
+  #board-wrap {
+    background: #1c1f2b;
+    border-radius: 14px;
+    padding: 10px;
+    box-shadow: 0 10px 36px rgba(0,0,0,0.5);
+  }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(7, 68px);
+    grid-template-rows: repeat(7, 68px);
+    gap: 3px;
+    background: #242836;
+    padding: 3px;
+    border-radius: 10px;
+    touch-action: none;
+  }
+  .cell {
+    width: 68px;
+    height: 68px;
+    background: #0d0f16;
+    border-radius: 8px;
+    position: relative;
+    cursor: pointer;
+  }
+  .cell[data-type="wall"] {
+    background: #3a3f52;
+    cursor: default;
+  }
+  .cell[data-type="brown"] {
+    background: #7c2d12;
+    background: linear-gradient(160deg, #9a3b16 0%, #5c1f0a 55%, #431407 100%);
+    box-shadow: inset 0 0 0 2px rgba(0,0,0,0.35);
+    cursor: default;
+  }
+  .pipe-h, .pipe-v, .pipe-core {
+    position: absolute;
+    pointer-events: none;
+    opacity: 0;
+    z-index: 1;
+  }
+  .pipe-core {
+    left: 50%; top: 50%;
+    width: 20px; height: 20px;
+    margin: -10px 0 0 -10px;
+    border-radius: 50%;
+  }
+  .cell.has-pipe .pipe-core { opacity: 1; }
+  .cell.pipe-n .pipe-v.n,
+  .cell.pipe-s .pipe-v.s,
+  .cell.pipe-e .pipe-h.e,
+  .cell.pipe-w .pipe-h.w { opacity: 1; }
+  .pipe-v.n {
+    left: 50%; top: -3px; bottom: 50%;
+    width: 20px; margin-left: -10px;
+    border-radius: 10px 10px 0 0;
+  }
+  .pipe-v.s {
+    left: 50%; top: 50%; bottom: -3px;
+    width: 20px; margin-left: -10px;
+    border-radius: 0 0 10px 10px;
+  }
+  .pipe-h.w {
+    top: 50%; left: -3px; right: 50%;
+    height: 20px; margin-top: -10px;
+    border-radius: 10px 0 0 10px;
+  }
+  .pipe-h.e {
+    top: 50%; left: 50%; right: -3px;
+    height: 20px; margin-top: -10px;
+    border-radius: 0 10px 10px 0;
+  }
+  #board { overflow: visible; }
+  #board-wrap { overflow: visible; }
+  .cell { overflow: visible; }
+  .endpoint {
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 42px; height: 42px;
+    margin: -21px 0 0 -21px;
+    border-radius: 50%;
+    z-index: 3;
+    pointer-events: none;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.45), inset 0 -2px 4px rgba(0,0,0,0.2);
+  }
+  .endpoint.small {
+    width: 14px; height: 14px;
+    margin: -7px 0 0 -7px;
+  }
+  .endpoint.selected {
+    outline: 3px solid rgba(255,255,255,0.35);
+    outline-offset: 3px;
+    box-shadow: 0 0 14px rgba(255,255,255,0.25), 0 2px 6px rgba(0,0,0,0.45);
+  }
+  #win-overlay {
+    display: none;
+    position: fixed; inset: 0;
+    background: rgba(8,10,16,0.55);
+    align-items: center; justify-content: center;
+    z-index: 50;
+  }
+  #win-overlay.show { display: flex; }
+  #win-card {
+    background: #1e2433;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 16px;
+    padding: 28px 36px;
+    text-align: center;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+  }
+  #win-card h2 { font-size: 28px; color: #86efac; margin-bottom: 8px; }
+  #win-card p { color: #8b93ad; margin-bottom: 18px; font-size: 14px; }
+  #win-card button, #controls button {
+    background: #3b82f6; color: #fff; border: 0;
+    border-radius: 10px; padding: 10px 18px;
+    font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  #controls { display: flex; gap: 10px; }
+  #controls button {
+    background: #2a3144; color: #c5cbe0;
+    border: 1px solid rgba(255,255,255,0.06);
+  }
+</style>
+</head>
+<body>
+  <div id="game-root">
+    <div id="hud">
+      <div id="title">FLOW</div>
+      <div id="progress"></div>
+      <div id="status"></div>
+    </div>
+    <div id="board-wrap">
+      <div id="board" role="grid"></div>
+    </div>
+    <div id="controls">
+      <button type="button" id="btn-reset">Reset</button>
+    </div>
+  </div>
+  <div id="win-overlay">
+    <div id="win-card">
+      <h2>You Win!</h2>
+      <p>All flows connected.</p>
+      <button type="button" id="btn-again">Play Again</button>
+    </div>
+  </div>
+<script>
+(function () {
+  const ROWS = 7, COLS = 7;
+  const COLORS = {
+    cyan:   '#06b6d4',
+    purple: '#a855f7',
+    red:    '#ef4444',
+    gold:   '#eab308',
+    blue:   '#3b82f6',
+    green:  '#22c55e',
+    orange: '#f59e0b',
+  };
+  const LEVEL = {
+    walls: [[3,0],[4,0],[5,0],[6,0]],
+    browns: [[2,1],[4,5]],
+    pairs: [
+      { id: 'cyan',   color: COLORS.cyan,   a: [2,0], b: [3,1], size: 'normal' },
+      { id: 'purple', color: COLORS.purple, a: [4,1], b: [0,4], size: 'normal' },
+      { id: 'red',    color: COLORS.red,    a: [1,3], b: [5,6], size: 'normal' },
+      { id: 'gold',   color: COLORS.gold,   a: [1,4], b: [0,6], size: 'normal' },
+      { id: 'blue',   color: COLORS.blue,   a: [4,4], b: [1,6], size: 'normal' },
+      { id: 'green',  color: COLORS.green,  a: [5,4], b: [5,5], size: 'normal' },
+      { id: 'orange', color: COLORS.orange, a: [2,2], b: [3,3], size: 'small' },
+    ],
+  };
+
+  const boardEl = document.getElementById('board');
+  const progressEl = document.getElementById('progress');
+  const statusEl = document.getElementById('status');
+  const winOverlay = document.getElementById('win-overlay');
+
+  let gridMeta, pipeOwner, flows, active, won, cellEls, drawing;
+
+  function inBounds(c, r) { return c >= 0 && r >= 0 && c < COLS && r < ROWS; }
+  function isAdjacent(a, b) { return Math.abs(a[0]-b[0]) + Math.abs(a[1]-b[1]) === 1; }
+  function pairById(id) { return LEVEL.pairs.find(p => p.id === id); }
+  function cellsEqual(a, b) { return a[0] === b[0] && a[1] === b[1]; }
+
+  function buildMeta() {
+    gridMeta = Array.from({ length: ROWS }, () =>
+      Array.from({ length: COLS }, () => ({ type: 'empty' }))
+    );
+    for (const [c, r] of LEVEL.walls) gridMeta[r][c] = { type: 'wall' };
+    for (const [c, r] of LEVEL.browns) gridMeta[r][c] = { type: 'brown' };
+    for (const p of LEVEL.pairs) {
+      gridMeta[p.a[1]][p.a[0]] = { type: 'endpoint', pairId: p.id, size: p.size };
+      gridMeta[p.b[1]][p.b[0]] = { type: 'endpoint', pairId: p.id, size: p.size };
+    }
+  }
+
+  function initState() {
+    pipeOwner = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+    flows = {};
+    for (const p of LEVEL.pairs) flows[p.id] = { cells: [], complete: false };
+    active = null;
+    drawing = false;
+    won = false;
+    winOverlay.classList.remove('show');
+  }
+
+  function createDOM() {
+    boardEl.innerHTML = '';
+    cellEls = Array.from({ length: ROWS }, () => Array(COLS));
+    progressEl.innerHTML = '';
+    for (const p of LEVEL.pairs) {
+      const d = document.createElement('div');
+      d.className = 'prog-dot';
+      d.dataset.pair = p.id;
+      d.style.color = p.color;
+      progressEl.appendChild(d);
+    }
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const meta = gridMeta[r][c];
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.col = String(c);
+        cell.dataset.row = String(r);
+        cell.dataset.type = meta.type;
+
+        ['n','s'].forEach(dir => {
+          const el = document.createElement('div');
+          el.className = 'pipe-v ' + dir;
+          cell.appendChild(el);
+        });
+        ['e','w'].forEach(dir => {
+          const el = document.createElement('div');
+          el.className = 'pipe-h ' + dir;
+          cell.appendChild(el);
+        });
+        const core = document.createElement('div');
+        core.className = 'pipe-core';
+        cell.appendChild(core);
+
+        if (meta.type === 'endpoint') {
+          const p = pairById(meta.pairId);
+          const ep = document.createElement('div');
+          ep.className = 'endpoint' + (meta.size === 'small' ? ' small' : '');
+          ep.dataset.pair = meta.pairId;
+          ep.style.background = p.color;
+          cell.appendChild(ep);
+        }
+
+        cell.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          drawing = true;
+          try { cell.setPointerCapture(e.pointerId); } catch (_) {}
+          handleCell(c, r, false);
+        });
+        cell.addEventListener('pointerenter', () => {
+          if (drawing) handleCell(c, r, true);
+        });
+        cell.addEventListener('pointerup', () => { drawing = false; });
+        cell.addEventListener('pointercancel', () => { drawing = false; });
+
+        boardEl.appendChild(cell);
+        cellEls[r][c] = cell;
+      }
+    }
+    window.addEventListener('pointerup', () => { drawing = false; });
+  }
+
+  function clearFlow(pairId) {
+    const f = flows[pairId];
+    for (const [c, r] of f.cells) {
+      if (pipeOwner[r][c] === pairId) pipeOwner[r][c] = null;
+    }
+    f.cells = [];
+    f.complete = false;
+    if (active && active.pairId === pairId) active = null;
+  }
+
+  function pathIndex(cells, c, r) {
+    return cells.findIndex(([x, y]) => x === c && y === r);
+  }
+
+  function canEnter(pairId, c, r) {
+    const meta = gridMeta[r][c];
+    if (meta.type === 'wall' || meta.type === 'brown') return false;
+    if (meta.type === 'endpoint') return meta.pairId === pairId;
+    const owner = pipeOwner[r][c];
+    return owner === null || owner === pairId;
+  }
+
+  function startFlow(pairId, c, r) {
+    clearFlow(pairId);
+    flows[pairId].cells = [[c, r]];
+    pipeOwner[r][c] = pairId;
+    active = { pairId, cells: flows[pairId].cells };
+  }
+
+  function truncateFlowTo(pairId, c, r) {
+    const f = flows[pairId];
+    const idx = pathIndex(f.cells, c, r);
+    if (idx < 0) return;
+    for (let i = idx + 1; i < f.cells.length; i++) {
+      const [pc, pr] = f.cells[i];
+      if (pipeOwner[pr][pc] === pairId) pipeOwner[pr][pc] = null;
+    }
+    f.cells = f.cells.slice(0, idx + 1);
+    f.complete = false;
+    active = { pairId, cells: f.cells };
+  }
+
+  function tryComplete(pairId) {
+    const f = flows[pairId];
+    const p = pairById(pairId);
+    if (f.cells.length < 2) { f.complete = false; return; }
+    const first = f.cells[0];
+    const last = f.cells[f.cells.length - 1];
+    const ends = [p.a, p.b];
+    const ok =
+      ends.some(e => cellsEqual(e, first)) &&
+      ends.some(e => cellsEqual(e, last)) &&
+      !cellsEqual(first, last);
+    f.complete = ok;
+    if (ok && active && active.pairId === pairId) active = null;
+  }
+
+  function extendFlow(c, r) {
+    if (!active) return;
+    const { pairId } = active;
+    const f = flows[pairId];
+    if (f.complete) return;
+
+    const idx = pathIndex(f.cells, c, r);
+    if (idx >= 0) {
+      truncateFlowTo(pairId, c, r);
+      tryComplete(pairId);
+      return;
+    }
+
+    const head = f.cells[f.cells.length - 1];
+    if (!isAdjacent(head, [c, r])) return;
+    if (!canEnter(pairId, c, r)) return;
+
+    // If cell is owned by this pair already not in path (shouldn't), or free:
+    // Overwrite not needed; blocked if other color.
+    f.cells.push([c, r]);
+    pipeOwner[r][c] = pairId;
+    tryComplete(pairId);
+  }
+
+  function handleCell(c, r, fromDrag) {
+    if (won) return;
+    const meta = gridMeta[r][c];
+    if (meta.type === 'wall' || meta.type === 'brown') return;
+
+    if (meta.type === 'endpoint') {
+      const pairId = meta.pairId;
+      if (active && active.pairId === pairId) {
+        extendFlow(c, r);
+        render();
+        checkWin();
+        return;
+      }
+      // start / restart this color from endpoint
+      startFlow(pairId, c, r);
+      render();
+      return;
+    }
+
+    // empty
+    if (active) {
+      extendFlow(c, r);
+      render();
+      checkWin();
+    }
+  }
+
+  function directionBetween(a, b) {
+    const [c1, r1] = a, [c2, r2] = b;
+    if (c2 === c1 && r2 === r1 - 1) return 'n';
+    if (c2 === c1 && r2 === r1 + 1) return 's';
+    if (c2 === c1 - 1 && r2 === r1) return 'w';
+    if (c2 === c1 + 1 && r2 === r1) return 'e';
+    return null;
+  }
+
+  function setPipeColor(el, color) {
+    el.querySelectorAll('.pipe-h, .pipe-v, .pipe-core').forEach(node => {
+      node.style.background = color;
+    });
+  }
+
+  function render() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const el = cellEls[r][c];
+        el.classList.remove('has-pipe', 'pipe-n', 'pipe-s', 'pipe-e', 'pipe-w');
+        const ep = el.querySelector('.endpoint');
+        if (ep) ep.classList.remove('selected');
+      }
+    }
+
+    for (const p of LEVEL.pairs) {
+      const f = flows[p.id];
+      const cells = f.cells;
+      for (let i = 0; i < cells.length; i++) {
+        const [c, r] = cells[i];
+        const el = cellEls[r][c];
+        el.classList.add('has-pipe');
+        setPipeColor(el, p.color);
+        if (i > 0) {
+          const dir = directionBetween(cells[i], cells[i - 1]);
+          if (dir) el.classList.add('pipe-' + dir);
+        }
+        if (i < cells.length - 1) {
+          const dir = directionBetween(cells[i], cells[i + 1]);
+          if (dir) el.classList.add('pipe-' + dir);
+        }
+      }
+      if (active && active.pairId === p.id && !f.complete && cells.length) {
+        const [sc, sr] = cells[0];
+        const sep = cellEls[sr][sc].querySelector('.endpoint');
+        if (sep) sep.classList.add('selected');
+        const [hc, hr] = cells[cells.length - 1];
+        const hep = cellEls[hr][hc].querySelector('.endpoint');
+        if (hep) hep.classList.add('selected');
+      }
+    }
+
+    for (const p of LEVEL.pairs) {
+      const dot = progressEl.querySelector('[data-pair="' + p.id + '"]');
+      if (!dot) continue;
+      if (flows[p.id].complete) {
+        dot.classList.add('done');
+        dot.style.background = p.color;
+      } else {
+        dot.classList.remove('done');
+        dot.style.background = 'transparent';
+      }
+    }
+
+    const done = LEVEL.pairs.filter(p => flows[p.id].complete).length;
+    statusEl.textContent = won ? 'Complete!' : (done + ' / ' + LEVEL.pairs.length + ' flows');
+    syncGameState();
+  }
+
+  function checkWin() {
+    if (LEVEL.pairs.every(p => flows[p.id].complete)) {
+      won = true;
+      winOverlay.classList.add('show');
+      statusEl.textContent = 'Complete!';
+      syncGameState();
+    }
+  }
+
+  function resetGame() {
+    initState();
+    render();
+  }
+
+  function syncGameState() {
+    const endpoints = [];
+    for (const p of LEVEL.pairs) {
+      endpoints.push({ pairId: p.id, col: p.a[0], row: p.a[1], size: p.size, color: p.color });
+      endpoints.push({ pairId: p.id, col: p.b[0], row: p.b[1], size: p.size, color: p.color });
+    }
+    const pipes = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (pipeOwner[r][c]) pipes.push({ col: c, row: r, pairId: pipeOwner[r][c] });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      walls: LEVEL.walls.map(([c, r]) => ({ col: c, row: r })),
+      browns: LEVEL.browns.map(([c, r]) => ({ col: c, row: r })),
+      endpoints,
+      flows: LEVEL.pairs.map(p => ({
+        id: p.id,
+        color: p.color,
+        complete: flows[p.id].complete,
+        path: flows[p.id].cells.map(([c, r]) => ({ col: c, row: r })),
+      })),
+      pipes,
+      active: active ? {
+        pairId: active.pairId,
+        path: active.cells.map(([c, r]) => ({ col: c, row: r })),
+      } : null,
+      completedCount: LEVEL.pairs.filter(p => flows[p.id].complete).length,
+      totalPairs: LEVEL.pairs.length,
+      won,
+    };
+  }
+
+  document.getElementById('btn-reset').addEventListener('click', resetGame);
+  document.getElementById('btn-again').addEventListener('click', resetGame);
+
+  buildMeta();
+  initState();
+  createDOM();
+  render();
+})();
+</script>
+</body>
+</html>

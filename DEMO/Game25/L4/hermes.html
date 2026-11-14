@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 25-4</title>
+<style>
+  :root{
+    --board-amber:#e6bc67;
+    --board-amber-edge:#d9a94f;
+    --line:#6f4a1e;
+    --cell:50px;
+    --pad:25px; /* half cell padding so line0 sits at pad */
+  }
+  html,body{margin:0;padding:0;}
+  body{
+    font-family:Georgia,'Times New Roman',serif;
+    background:linear-gradient(180deg,#f0e7cf 0%,#ece0be 55%,#e7d3a6 100%);
+    color:#2b2b2b;
+    min-height:100vh;
+    -webkit-font-smoothing:antialiased;
+  }
+  #app{max-width:790px;margin:0 auto;padding:18px 16px 40px;}
+  header.top{
+    display:flex;align-items:center;justify-content:space-between;
+    margin:6px 4px 14px;
+  }
+  h1#title{font-size:34px;font-weight:700;margin:0;color:#26221d;letter-spacing:.5px;}
+  #restart{
+    font-family:inherit;font-size:16px;color:#3a352d;
+    background:#fdfbf5;border:1px solid #c9bfa8;border-radius:9px;
+    padding:9px 18px;cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.06);
+  }
+  #restart:hover{background:#fff;}
+  #restart:focus{outline:2px solid #6ea8ff;outline-offset:1px;border-color:#e0a24a;}
+
+  #status{
+    background:#fbf4e3;border:1px solid #e2d3ad;border-radius:10px;
+    padding:12px 18px;margin:0 4px 16px;
+    display:flex;align-items:center;gap:34px;flex-wrap:wrap;
+    box-shadow:0 1px 2px rgba(0,0,0,.05);font-size:17px;
+  }
+  #status .field .label{color:#8c8574;margin-right:6px;}
+  #status .field .val{color:#26221d;font-weight:700;}
+  #message{margin-left:auto;font-weight:700;}
+  #message.info{color:#5b5344;}
+  #message.win{color:#2e9e4f;}
+  #message.err{color:#c0392b;}
+
+  #boardPanel{
+    background:linear-gradient(160deg,var(--board-amber) 0%,var(--board-amber-edge) 100%);
+    border-radius:14px;
+    box-shadow:0 6px 16px rgba(90,60,20,.22),inset 0 0 0 1px rgba(120,80,30,.25);
+    padding:12px;width:max-content;margin:0 auto;
+  }
+  #board{
+    position:relative;
+    /* 15 lines spaced 50 -> extent 700; plus half-cell padding each side */
+    width:calc(14 * var(--cell) + 2 * var(--pad));
+    height:calc(14 * var(--cell) + 2 * var(--pad));
+    background:
+      repeating-linear-gradient(0deg, var(--line) 0 1px, transparent 1px var(--cell)),
+      repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px var(--cell));
+    /* offset grid so first line is at --pad and lines land every 50px */
+    background-position: var(--pad) var(--pad), var(--pad) var(--pad);
+    background-size: var(--cell) var(--cell), var(--cell) var(--cell);
+    background-repeat: repeat, repeat;
+  }
+  /* The repeating gradient above draws too many lines; we instead draw explicit lines via ::before overlay */
+  #grid{position:absolute;inset:0;pointer-events:none;}
+  .cell{
+    position:absolute;width:var(--cell);height:var(--cell);
+    transform:translate(-50%,-50%);
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;
+  }
+  .hoshi{
+    position:absolute;width:11px;height:11px;border-radius:50%;
+    background:#3a2810;transform:translate(-50%,-50%);pointer-events:none;
+  }
+  .stone{
+    width:38px;height:38px;border-radius:50%;
+    box-shadow:0 2px 3px rgba(0,0,0,.35);
+  }
+  .stone.black{
+    background:radial-gradient(circle at 34% 30%, #6a6a6a 0%, #3a3a3a 55%, #1e1e1e 100%);
+  }
+  .stone.white{
+    background:radial-gradient(circle at 34% 30%, #ffffff 0%, #f4f4f0 55%, #d8d5cd 100%);
+    border:1px solid #cfcabb;
+  }
+  .obstacle{
+    width:40px;height:40px;border-radius:7px;
+    background:
+      repeating-linear-gradient(45deg, #4a3216 0 5px, #5a3e1d 5px 10px);
+    box-shadow:inset 0 0 0 1px #2f2010,0 2px 3px rgba(0,0,0,.35);
+  }
+  .lockmark{
+    width:40px;height:40px;border-radius:7px;
+    border:3px solid rgba(120,170,255,.85);
+    background:rgba(150,190,255,.12);
+    box-sizing:border-box;
+    pointer-events:none;
+  }
+  .cell.locked{cursor:default;}
+  .cell.blocked{cursor:default;}
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <h1 id="title">Game 25-4</h1>
+    <button id="restart">Restart</button>
+  </header>
+
+  <div id="status">
+    <div class="field"><span class="label">Current:</span><span class="val" id="curVal">Black</span></div>
+    <div class="field"><span class="label">Status:</span><span class="val" id="statVal">Playing</span></div>
+    <div class="field"><span class="label">Target:</span><span class="val" id="targetVal">5</span></div>
+    <div id="message" class="info">Black to move</div>
+  </div>
+
+  <div id="boardPanel">
+    <div id="board">
+      <div id="grid"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const SIZE = 15;
+  const TARGET = 5;
+  const CELL = 50;
+  const PAD = 25;
+  // fixed layout (0-based row,col)
+  const OBSTACLES = [[4,7],[7,4],[7,10],[10,7]];
+  const LOCKED    = [[3,7],[7,3],[7,11],[11,7]];
+  const HOSHI = [3,7,11];
+
+  const board = document.getElementById('board');
+  const grid = document.getElementById('grid');
+  const curVal = document.getElementById('curVal');
+  const statVal = document.getElementById('statVal');
+  const messageEl = document.getElementById('message');
+
+  function key(r,c){return r+','+c;}
+  const obstacleSet = new Set(OBSTACLES.map(p=>key(p[0],p[1])));
+  const lockedSet   = new Set(LOCKED.map(p=>key(p[0],p[1])));
+
+  // state
+  let state; // {size, target, current, status(playing|black_win|white_win), stones:{}, moves, winner}
+  const cellEls = {}; // key -> cell DOM
+
+  function px(i){return PAD + i*CELL;}
+
+  function buildBoard(){
+    grid.innerHTML='';
+    // hoshi points
+    HOSHI.forEach(r=>HOSHI.forEach(c=>{
+      const d=document.createElement('div');
+      d.className='hoshi';
+      d.style.left=px(c)+'px';
+      d.style.top=px(r)+'px';
+      grid.appendChild(d);
+    }));
+    // cells
+    for(let r=0;r<SIZE;r++){
+      for(let c=0;c<SIZE;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.style.left=px(c)+'px';
+        cell.style.top=px(r)+'px';
+        cell.dataset.row=r;
+        cell.dataset.col=c;
+        if(obstacleSet.has(key(r,c))){
+          cell.classList.add('blocked');
+          const o=document.createElement('div');o.className='obstacle';
+          cell.appendChild(o);
+          cell.dataset.type='blocked';
+        } else if(lockedSet.has(key(r,c))){
+          cell.classList.add('locked');
+          const l=document.createElement('div');l.className='lockmark';
+          cell.appendChild(l);
+          cell.dataset.type='locked';
+        } else {
+          cell.dataset.type='empty';
+        }
+        cell.addEventListener('click',()=>onCellClick(r,c));
+        board.appendChild(cell);
+        cellEls[key(r,c)]=cell;
+      }
+    }
+  }
+
+  function resetState(){
+    state={
+      size:SIZE, target:TARGET, current:'black',
+      status:'playing', stones:{}, moves:0, winner:null
+    };
+    // clear stones from cells
+    for(const k in cellEls){
+      const cell=cellEls[k];
+      if(cell.dataset.type==='empty'){
+        cell.innerHTML='';
+        delete cell.dataset.stone;
+      }
+    }
+    render();
+    setMessage('Black to move','info');
+    syncState();
+  }
+
+  function setMessage(txt,cls){
+    messageEl.textContent=txt;
+    messageEl.className=cls;
+  }
+
+  function cap(s){return s.charAt(0).toUpperCase()+s.slice(1);}
+
+  function render(){
+    curVal.textContent = cap(state.current);
+    if(state.status==='playing'){
+      statVal.textContent='Playing';
+    } else if(state.status==='black_win'){
+      statVal.textContent='Black wins!';
+    } else if(state.status==='white_win'){
+      statVal.textContent='White wins!';
+    }
+  }
+
+  function onCellClick(r,c){
+    if(state.status!=='playing'){
+      return; // locked after win, clicks ignored
+    }
+    const cell=cellEls[key(r,c)];
+    const type=cell.dataset.type;
+    if(type==='blocked'){
+      setMessage('Illegal move: that intersection is blocked.','err');
+      return;
+    }
+    if(type==='locked'){
+      setMessage('Illegal move: that intersection is locked.','err');
+      return;
+    }
+    if(state.stones[key(r,c)]){
+      setMessage('Illegal move: choose an empty intersection.','err');
+      return;
+    }
+    // legal placement
+    const color=state.current;
+    state.stones[key(r,c)]=color;
+    state.moves++;
+    const st=document.createElement('div');
+    st.className='stone '+color;
+    cell.appendChild(st);
+    cell.dataset.stone=color;
+
+    if(checkWin(r,c,color)){
+      state.status = color==='black' ? 'black_win' : 'white_win';
+      state.winner = color;
+      render();
+      const label = cap(color)+' wins!';
+      setMessage(label,'win');
+      syncState();
+      return;
+    }
+    // switch turn
+    state.current = color==='black' ? 'white' : 'black';
+    render();
+    setMessage(cap(state.current)+' to move','info');
+    syncState();
+  }
+
+  function checkWin(r,c,color){
+    const dirs=[[0,1],[1,0],[1,1],[1,-1]];
+    for(const [dr,dc] of dirs){
+      let count=1;
+      for(let s=1;s<SIZE;s++){
+        const nr=r+dr*s, nc=c+dc*s;
+        if(state.stones[key(nr,nc)]===color) count++; else break;
+      }
+      for(let s=1;s<SIZE;s++){
+        const nr=r-dr*s, nc=c-dc*s;
+        if(state.stones[key(nr,nc)]===color) count++; else break;
+      }
+      if(count>=TARGET) return true;
+    }
+    return false;
+  }
+
+  function syncState(){
+    const blackStones=[], whiteStones=[];
+    for(const k in state.stones){
+      const [r,c]=k.split(',').map(Number);
+      (state.stones[k]==='black'?blackStones:whiteStones).push({row:r,col:c});
+    }
+    window.__GAME_STATE__={
+      rows:SIZE, cols:SIZE, target:TARGET,
+      current:state.current,
+      status:state.status, // 'playing' | 'black_win' | 'white_win'
+      winner:state.winner,  // null | 'black' | 'white'
+      moves:state.moves,
+      blackStones, whiteStones,
+      obstacles:OBSTACLES.map(p=>({row:p[0],col:p[1]})),
+      locked:LOCKED.map(p=>({row:p[0],col:p[1]})),
+      message:messageEl.textContent
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click',resetState);
+
+  buildBoard();
+  resetState();
+})();
+</script>
+</body>
+</html>

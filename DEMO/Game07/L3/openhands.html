@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game7_3</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{background:#eef1f5;font-family:-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",Arial,sans-serif;
+       color:#333;text-align:center;-webkit-user-select:none;user-select:none;}
+  h1{color:#3a6ea5;font-size:26px;font-weight:800;margin:16px 0 8px;}
+  #resetBtn{background:#fff;border:1px solid #cfd6df;border-radius:8px;padding:5px 14px;font-size:14px;
+            color:#333;cursor:pointer;}
+  #resetBtn:hover{background:#f4f6f9;}
+  #statusBar{display:flex;justify-content:center;gap:8px;margin:14px 0;}
+  .pill{background:#fff;border:1px solid #e2e6ec;border-radius:10px;padding:6px 12px;font-size:14px;color:#444;}
+  .pill.illegal{color:#8a5b5b;}
+  #boardWrap{display:flex;justify-content:center;}
+  #board{position:relative;background:#dfe3ea;border-radius:18px;box-shadow:0 1px 2px rgba(0,0,0,.05);}
+  .bridge{position:absolute;background:#263042;z-index:1;}
+  .node{position:absolute;box-sizing:border-box;border-radius:50%;background:#fff;border:3px solid #2b2f35;
+        display:flex;align-items:center;justify-content:center;font-weight:800;font-size:20px;color:#2b2f35;
+        z-index:3;cursor:pointer;}
+  .node.relay{border-color:#8c5ff2;}
+  .node.selected{border-color:#4aa3ff !important;box-shadow:0 0 0 3px rgba(74,163,255,.25);}
+  .node.satisfied{border-color:#269f5a !important;color:#269f5a;}
+  #finish{margin:14px 0 24px;font-size:16px;font-weight:700;color:#555;}
+  #finish.win{color:#269f5a;}
+</style>
+</head>
+<body>
+  <h1>Game7_3</h1>
+  <button id="resetBtn">重置</button>
+  <div id="statusBar">
+    <div class="pill" id="pillOps">操作：0</div>
+    <div class="pill illegal" id="pillIllegal">非法：0</div>
+    <div class="pill" id="pillRelay">继电器：0/2 | 双桥锁定</div>
+  </div>
+  <div id="boardWrap"><div id="board"></div></div>
+  <div id="finish">进行中</div>
+
+<script>
+(function(){
+  // ---- Level definition (0-based col,row). cell size / offsets tuned to original look ----
+  var CELL = 80, OFFX = 40, OFFY = 20, RADIUS = 40; // node center = OFFX+col*CELL, OFFY+row*CELL (+ pad)
+  var PAD = 20; // inner board padding around outermost node
+  var COLS = 7, ROWS = 7;
+
+  // nodes: id, col, row, value, relay
+  var NODES = [
+    {id:0, col:0, row:0, value:4, relay:true},
+    {id:1, col:4, row:0, value:4, relay:true},
+    {id:2, col:0, row:3, value:6, relay:true},
+    {id:3, col:4, row:3, value:7, relay:true},
+    {id:4, col:6, row:3, value:3, relay:false},
+    {id:5, col:1, row:5, value:2, relay:false},
+    {id:6, col:4, row:5, value:6, relay:false},
+    {id:7, col:6, row:5, value:4, relay:false},
+    {id:8, col:0, row:6, value:2, relay:false}
+  ];
+  // relay pairs: horizontal purple pairs (top row, middle row)
+  var RELAY_PAIRS = [ [0,1], [2,3] ];
+
+  var board = document.getElementById('board');
+  // board size based on grid extents
+  var maxCol = 0, maxRow = 0;
+  NODES.forEach(function(n){ if(n.col>maxCol)maxCol=n.col; if(n.row>maxRow)maxRow=n.row; });
+  var innerW = maxCol*CELL, innerH = maxRow*CELL;
+  var boardW = innerW + 2*PAD + 2*RADIUS + 40;
+  var boardH = innerH + 2*PAD + 2*RADIUS + 40;
+  board.style.width = boardW+'px';
+  board.style.height = boardH+'px';
+
+  function cx(col){ return PAD + RADIUS + 20 + col*CELL; }
+  function cy(row){ return PAD + RADIUS + 20 + row*CELL; }
+
+  // state
+  var bridges = {};   // key "a-b" (a<b) -> count 0..2
+  var selected = null;
+  var ops = 0, illegal = 0, relayCount = 0, locked = false;
+
+  function key(a,b){ return a<b ? a+'-'+b : b+'-'+a; }
+  function nodeById(id){ return NODES[id]; }
+
+  // are two nodes connectable (same row/col, no node between)?
+  function connectable(a,b){
+    var na=nodeById(a), nb=nodeById(b);
+    if(a===b) return false;
+    if(na.col===nb.col){
+      var lo=Math.min(na.row,nb.row), hi=Math.max(na.row,nb.row);
+      for(var i=0;i<NODES.length;i++){var n=NODES[i];
+        if(n.col===na.col && n.row>lo && n.row<hi) return false;}
+      return true;
+    }
+    if(na.row===nb.row){
+      var lo2=Math.min(na.col,nb.col), hi2=Math.max(na.col,nb.col);
+      for(var j=0;j<NODES.length;j++){var m=NODES[j];
+        if(m.row===na.row && m.col>lo2 && m.col<hi2) return false;}
+      return true;
+    }
+    return false;
+  }
+
+  // does a proposed segment between a,b cross any existing bridge (perpendicular)?
+  function crosses(a,b){
+    var na=nodeById(a), nb=nodeById(b);
+    var horiz = na.row===nb.row;
+    for(var k in bridges){ if(bridges[k]<=0) continue;
+      var p=k.split('-'); var c=nodeById(+p[0]), d=nodeById(+p[1]);
+      var ch = c.row===d.row;
+      if(ch===horiz) continue; // parallel, ignore (share endpoints handled elsewhere)
+      // one horizontal one vertical: check intersection at interior
+      var H = horiz ? {r:na.row, c1:Math.min(na.col,nb.col), c2:Math.max(na.col,nb.col)}
+                    : {r:c.row,  c1:Math.min(c.col,d.col),   c2:Math.max(c.col,d.col)};
+      var V = horiz ? {c:c.col,  r1:Math.min(c.row,d.row),   r2:Math.max(c.row,d.row)}
+                    : {c:na.col, r1:Math.min(na.row,nb.row), r2:Math.max(na.row,nb.row)};
+      if(V.c>H.c1 && V.c<H.c2 && H.r>V.r1 && H.r<V.r2) return true;
+    }
+    return false;
+  }
+
+  function isRelayPair(a,b){
+    for(var i=0;i<RELAY_PAIRS.length;i++){
+      var p=RELAY_PAIRS[i];
+      if((p[0]===a&&p[1]===b)||(p[0]===b&&p[1]===a)) return true;
+    }
+    return false;
+  }
+  function relayPairIndex(a,b){
+    for(var i=0;i<RELAY_PAIRS.length;i++){
+      var p=RELAY_PAIRS[i];
+      if((p[0]===a&&p[1]===b)||(p[0]===b&&p[1]===a)) return i;
+    }
+    return -1;
+  }
+
+  function bridgeCountOf(id){
+    var t=0;
+    for(var k in bridges){ if(bridges[k]<=0) continue;
+      var p=k.split('-'); if(+p[0]===id||+p[1]===id) t+=bridges[k]; }
+    return t;
+  }
+
+  var relayActivated = [false,false];
+
+  function attemptConnect(a,b){
+    if(locked) return;
+    if(!connectable(a,b)){ illegal++; render(); return; }
+    var k=key(a,b);
+    var cur = bridges[k]||0;
+    if(cur===0){
+      if(crosses(a,b)){ illegal++; render(); return; }
+      bridges[k]=1; ops++; afterChange(); return;
+    } else if(cur===1){
+      // want a double bridge
+      var doublesOpen = relayCount>=2;
+      var relayIdx = relayPairIndex(a,b);
+      if(doublesOpen || relayIdx>=0){
+        bridges[k]=2; ops++;
+        if(relayIdx>=0 && !relayActivated[relayIdx]){ relayActivated[relayIdx]=true; relayCount++; }
+        afterChange(); return;
+      } else {
+        illegal++; render(); return;
+      }
+    } else {
+      // already double -> further add illegal
+      illegal++; render(); return;
+    }
+  }
+
+  function removeBridge(a,b){
+    if(locked) return;
+    var k=key(a,b);
+    if(bridges[k]>0){
+      // if it was an activated relay double, deactivate
+      var relayIdx = relayPairIndex(a,b);
+      if(relayIdx>=0 && bridges[k]===2 && relayActivated[relayIdx]){
+        relayActivated[relayIdx]=false; relayCount--;
+      }
+      delete bridges[k];
+      afterChange();
+    }
+  }
+
+  function afterChange(){
+    // win check: all satisfied & connected
+    render();
+    checkWin();
+  }
+
+  function allSatisfied(){
+    for(var i=0;i<NODES.length;i++){ if(bridgeCountOf(NODES[i].id)!==NODES[i].value) return false; }
+    return true;
+  }
+  function connected(){
+    // BFS over nodes using bridges>0
+    var adj={}; NODES.forEach(function(n){adj[n.id]=[];});
+    for(var k in bridges){ if(bridges[k]<=0)continue; var p=k.split('-'); adj[+p[0]].push(+p[1]); adj[+p[1]].push(+p[0]); }
+    var seen={}; var stack=[NODES[0].id]; seen[NODES[0].id]=true; var cnt=1;
+    while(stack.length){ var x=stack.pop(); adj[x].forEach(function(y){ if(!seen[y]){seen[y]=true;cnt++;stack.push(y);} }); }
+    return cnt===NODES.length;
+  }
+  function checkWin(){
+    if(!locked && allSatisfied() && connected()){
+      locked=true; render();
+    }
+  }
+
+  // ---- rendering ----
+  var nodeEls={};
+  function buildNodes(){
+    NODES.forEach(function(n){
+      var el=document.createElement('div');
+      el.className='node'+(n.relay?' relay':'');
+      el.style.width=(RADIUS*2)+'px'; el.style.height=(RADIUS*2)+'px';
+      el.style.left=(cx(n.col)-RADIUS)+'px'; el.style.top=(cy(n.row)-RADIUS)+'px';
+      el.setAttribute('data-id', n.id);
+      el.setAttribute('data-col', n.col);
+      el.setAttribute('data-row', n.row);
+      el.setAttribute('data-value', n.value);
+      el.setAttribute('data-relay', n.relay?'1':'0');
+      el.textContent = n.value;
+      el.addEventListener('click', function(e){ e.preventDefault(); onNodeClick(n.id); });
+      el.addEventListener('contextmenu', function(e){ e.preventDefault(); onNodeRight(n.id); });
+      board.appendChild(el);
+      nodeEls[n.id]=el;
+    });
+  }
+
+  function onNodeClick(id){
+    if(locked) { render(); return; }
+    if(selected===null){ selected=id; render(); return; }
+    if(selected===id){ selected=null; render(); return; }
+    var a=selected, b=id; selected=null;
+    attemptConnect(a,b);
+  }
+  function onNodeRight(id){
+    if(locked){ render(); return; }
+    // remove a bridge incident to this node: pick the bridge toward currently selected if valid, else any
+    // Behaviour: right-click on a node removes bridge between it and the other selected? Original removes by clicking bridge.
+    // We support removing by right-clicking a node that is one endpoint if it has exactly one neighbor bridge; else use selected.
+    if(selected!==null && selected!==id){ removeBridge(selected, id); selected=null; return; }
+    // else remove the single incident bridge if unique
+    var inc=[];
+    for(var k in bridges){ if(bridges[k]<=0)continue; var p=k.split('-'); if(+p[0]===id||+p[1]===id) inc.push(k); }
+    if(inc.length===1){ var pp=inc[0].split('-'); removeBridge(+pp[0], +pp[1]); }
+    render();
+  }
+
+  var bridgeLayer=[];
+  function renderBridges(){
+    // clear
+    bridgeLayer.forEach(function(e){ e.remove(); }); bridgeLayer=[];
+    for(var k in bridges){
+      var c=bridges[k]; if(c<=0) continue;
+      var p=k.split('-'); var a=nodeById(+p[0]), b=nodeById(+p[1]);
+      var horiz = a.row===b.row;
+      var offsets = c===2 ? [-4,4] : [0];
+      offsets.forEach(function(off){
+        var el=document.createElement('div'); el.className='bridge';
+        if(horiz){
+          var x1=cx(Math.min(a.col,b.col))+RADIUS-2, x2=cx(Math.max(a.col,b.col))-RADIUS+2;
+          el.style.left=x1+'px'; el.style.top=(cy(a.row)+off-1.5)+'px';
+          el.style.width=(x2-x1)+'px'; el.style.height='3px';
+        } else {
+          var y1=cy(Math.min(a.row,b.row))+RADIUS-2, y2=cy(Math.max(a.row,b.row))-RADIUS+2;
+          el.style.top=y1+'px'; el.style.left=(cx(a.col)+off-1.5)+'px';
+          el.style.height=(y2-y1)+'px'; el.style.width='3px';
+        }
+        el.setAttribute('data-a', p[0]); el.setAttribute('data-b', p[1]); el.setAttribute('data-count', c);
+        el.addEventListener('contextmenu', function(e){ e.preventDefault(); removeBridge(+p[0], +p[1]); });
+        board.appendChild(el); bridgeLayer.push(el);
+      });
+    }
+  }
+
+  function render(){
+    renderBridges();
+    NODES.forEach(function(n){
+      var el=nodeEls[n.id];
+      var cnt=bridgeCountOf(n.id);
+      el.className='node'+(n.relay?' relay':'')
+        + (selected===n.id?' selected':'')
+        + (cnt===n.value?' satisfied':'');
+      el.setAttribute('data-bridges', cnt);
+    });
+    document.getElementById('pillOps').textContent='操作：'+ops;
+    document.getElementById('pillIllegal').textContent='非法：'+illegal;
+    var lockText = relayCount>=2 ? '双桥开放' : '双桥锁定';
+    document.getElementById('pillRelay').textContent='继电器：'+relayCount+'/2 | '+lockText;
+    var fin=document.getElementById('finish');
+    if(locked){ fin.textContent='🎉 完成！已锁定'; fin.className='win'; }
+    else { fin.textContent='进行中'; fin.className=''; }
+    updateState();
+  }
+
+  function updateState(){
+    var edges=[];
+    for(var k in bridges){ if(bridges[k]<=0)continue; var p=k.split('-');
+      edges.push({a:+p[0], b:+p[1], count:bridges[k]}); }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      cellSize:CELL,
+      nodes:NODES.map(function(n){ return {
+        id:n.id, col:n.col, row:n.row, value:n.value, relay:n.relay,
+        bridges:bridgeCountOf(n.id), satisfied:bridgeCountOf(n.id)===n.value }; }),
+      relayPairs:RELAY_PAIRS.map(function(p){return {a:p[0], b:p[1]};}),
+      bridges:edges,
+      selected:selected,
+      ops:ops, illegal:illegal,
+      relay:relayCount, relayTarget:2,
+      doubleBridgeOpen:relayCount>=2,
+      locked:locked,
+      won:locked
+    };
+  }
+
+  function reset(){
+    bridges={}; selected=null; ops=0; illegal=0; relayCount=0; locked=false;
+    relayActivated=[false,false];
+    render();
+  }
+
+  document.getElementById('resetBtn').addEventListener('click', reset);
+  // prevent default context menu on board
+  board.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+
+  buildNodes();
+  render();
+})();
+</script>
+</body>
+</html>

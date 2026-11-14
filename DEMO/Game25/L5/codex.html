@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game 25-5</title>
+<style>
+  :root {
+    --board-bg: #e2b45f;
+    --board-bg2: #d8a84e;
+    --line: #6b4a1e;
+    --page1: #f2efe6;
+    --page2: #e9e2d0;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: linear-gradient(135deg, var(--page1), var(--page2));
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: #2b2b2b;
+  }
+  .wrap {
+    max-width: 820px;
+    margin: 0 auto;
+    padding: 24px 20px 60px;
+  }
+  header.top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 22px;
+  }
+  h1.title {
+    margin: 0;
+    font-size: 52px;
+    font-weight: 700;
+    letter-spacing: -1px;
+  }
+  #restart {
+    font-size: 18px;
+    padding: 10px 22px;
+    background: #fdfcf7;
+    border: 1px solid #cfc9b8;
+    border-radius: 10px;
+    cursor: pointer;
+    color: #2b2b2b;
+  }
+  #restart:hover, #restart:focus {
+    outline: none;
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 2px rgba(59,130,246,0.4);
+  }
+  .statusbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #fbf8ef;
+    border: 1px solid #ece5d4;
+    border-radius: 12px;
+    padding: 18px 26px;
+    margin-bottom: 22px;
+    font-size: 18px;
+  }
+  .statusbar .seg { flex: 0 0 auto; }
+  .statusbar .seg.msg { flex: 1 1 auto; text-align: right; color: #6a6a6a; }
+  .statusbar .seg.msg.error { color: #c0392b; font-weight: 600; }
+  .statusbar .seg.msg.win { color: #1f7a3d; font-weight: 600; }
+  .statusbar b { color: #1c1c1c; }
+  .label { color: #6a6a6a; }
+
+  .board-shell {
+    background: linear-gradient(160deg, var(--board-bg), var(--board-bg2));
+    border-radius: 14px;
+    padding: 42px;
+    box-shadow: inset 0 0 0 6px rgba(90,60,20,0.25);
+    width: fit-content;
+    margin: 0 auto;
+  }
+  #board {
+    position: relative;
+    background: transparent;
+  }
+  /* grid lines drawn via a background element */
+  .cell {
+    position: absolute;
+    width: 40px;
+    height: 40px;
+    transform: translate(-50%, -50%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .gridline {
+    position: absolute;
+    background: var(--line);
+    pointer-events: none;
+  }
+  .hoshi {
+    position: absolute;
+    width: 7px; height: 7px;
+    background: #5a3d16;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  .zone {
+    position: absolute;
+    pointer-events: none;
+    background: rgba(80,140,220,0.55);
+  }
+  .zonedot {
+    position: absolute;
+    width: 9px; height: 9px;
+    border-radius: 50%;
+    background: #2f6fd6;
+    transform: translate(-50%,-50%);
+    pointer-events: none;
+  }
+
+  .stone {
+    width: 34px; height: 34px;
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .stone.black {
+    background: radial-gradient(circle at 35% 30%, #6a6a6a, #171717 65%);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.4);
+  }
+  .stone.white {
+    background: radial-gradient(circle at 35% 30%, #ffffff, #d7d7d7 70%);
+    border: 1px solid #b8b8b8;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.25);
+  }
+  .blocked {
+    width: 40px; height: 40px;
+    border-radius: 8px;
+    background-color: #3a2a12;
+    background-image: repeating-linear-gradient(45deg,
+        rgba(120,90,40,0.55) 0 6px, rgba(60,42,18,0.9) 6px 12px);
+    pointer-events: none;
+  }
+  .locked {
+    width: 32px; height: 32px;
+    border-radius: 8px;
+    border: 3px solid rgba(90,80,70,0.55);
+    background: rgba(255,255,255,0.12);
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1 class="title">Game 25-5</h1>
+    <button id="restart">Restart</button>
+  </header>
+
+  <div class="statusbar">
+    <div class="seg">Current: <b id="current">Black</b></div>
+    <div class="seg">Status: <b id="status">Playing</b></div>
+    <div class="seg">Target: <b id="target">5</b></div>
+    <div class="seg msg" id="message">Black to move</div>
+  </div>
+
+  <div class="board-shell">
+    <div id="board"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var SIZE = 15;
+  var CENTER = 7;
+  var STEP = 50;        // px between intersections
+  var TARGET = 5;
+  var boardEl = document.getElementById("board");
+
+  var EMPTY = 0, BLACK = 1, WHITE = 2, BLOCKED = 3, LOCKED = 4;
+
+  // Fixed obstacle layout (col,row).
+  var BLOCKED_CELLS = [[7,4],[7,10],[4,7],[10,7]];
+  var LOCKED_CELLS  = [[7,3],[7,11],[3,7],[11,7]];
+  var HOSHI = [[3,3],[11,3],[3,11],[11,11]];
+
+  var state, cellEls;
+
+  function px(idx) { return idx * STEP + STEP / 2; }
+
+  function initState() {
+    var grid = [];
+    for (var r = 0; r < SIZE; r++) {
+      var row = [];
+      for (var c = 0; c < SIZE; c++) row.push(EMPTY);
+      grid.push(row);
+    }
+    BLOCKED_CELLS.forEach(function (p) { grid[p[1]][p[0]] = BLOCKED; });
+    LOCKED_CELLS.forEach(function (p) { grid[p[1]][p[0]] = LOCKED; });
+    state = {
+      rows: SIZE,
+      cols: SIZE,
+      grid: grid,
+      current: BLACK,
+      moveCount: 0,
+      status: "playing",   // playing | black_win | white_win
+      winner: null,
+      message: "Black to move",
+      messageType: "info",
+      blocked: BLOCKED_CELLS.map(function (p) { return { col: p[0], row: p[1] }; }),
+      locked: LOCKED_CELLS.map(function (p) { return { col: p[0], row: p[1] }; }),
+      target: TARGET
+    };
+  }
+
+  function buildBoard() {
+    boardEl.innerHTML = "";
+    var span = (SIZE - 1) * STEP + STEP; // total pixel size
+    boardEl.style.width = span + "px";
+    boardEl.style.height = span + "px";
+
+    // grid lines
+    for (var i = 0; i < SIZE; i++) {
+      var v = document.createElement("div");
+      v.className = "gridline";
+      v.style.left = px(i) + "px";
+      v.style.top = px(0) + "px";
+      v.style.width = "1px";
+      v.style.height = (px(SIZE - 1) - px(0)) + "px";
+      boardEl.appendChild(v);
+
+      var h = document.createElement("div");
+      h.className = "gridline";
+      h.style.top = px(i) + "px";
+      h.style.left = px(0) + "px";
+      h.style.height = "1px";
+      h.style.width = (px(SIZE - 1) - px(0)) + "px";
+      boardEl.appendChild(h);
+    }
+
+    // hoshi
+    HOSHI.forEach(function (p) {
+      var d = document.createElement("div");
+      d.className = "hoshi";
+      d.style.left = px(p[0]) + "px";
+      d.style.top = px(p[1]) + "px";
+      boardEl.appendChild(d);
+    });
+
+    // center 5x5 zone highlight (created once, toggled)
+    buildZone();
+
+    // clickable cells
+    cellEls = [];
+    for (var r = 0; r < SIZE; r++) {
+      var rowEls = [];
+      for (var c = 0; c < SIZE; c++) {
+        var cell = document.createElement("div");
+        cell.className = "cell";
+        cell.style.left = px(c) + "px";
+        cell.style.top = px(r) + "px";
+        cell.setAttribute("data-col", c);
+        cell.setAttribute("data-row", r);
+        (function (cc, rr) {
+          cell.addEventListener("click", function () { handleClick(cc, rr); });
+        })(c, r);
+        boardEl.appendChild(cell);
+        rowEls.push(cell);
+      }
+      cellEls.push(rowEls);
+    }
+  }
+
+  var zoneEls = [];
+  function buildZone() {
+    zoneEls = [];
+    var lo = CENTER - 2, hi = CENTER + 2; // 5x5 => cols/rows 5..9
+    // vertical lines across the zone
+    for (var c = lo; c <= hi; c++) {
+      var v = document.createElement("div");
+      v.className = "zone";
+      v.style.left = (px(c) - 0.5) + "px";
+      v.style.top = px(lo) + "px";
+      v.style.width = "1px";
+      v.style.height = (px(hi) - px(lo)) + "px";
+      boardEl.appendChild(v);
+      zoneEls.push(v);
+    }
+    for (var r = lo; r <= hi; r++) {
+      var h = document.createElement("div");
+      h.className = "zone";
+      h.style.top = (px(r) - 0.5) + "px";
+      h.style.left = px(lo) + "px";
+      h.style.height = "1px";
+      h.style.width = (px(hi) - px(lo)) + "px";
+      boardEl.appendChild(h);
+      zoneEls.push(h);
+    }
+    var dot = document.createElement("div");
+    dot.className = "zonedot";
+    dot.style.left = px(CENTER) + "px";
+    dot.style.top = px(CENTER) + "px";
+    boardEl.appendChild(dot);
+    zoneEls.push(dot);
+  }
+
+  function zoneVisible() {
+    // moves 2 & 3 are restricted; highlight shown while such a restricted move
+    // is still pending, i.e. before move 3 is placed and game not over.
+    return state.status === "playing" && state.moveCount < 3;
+  }
+
+  function inZone(c, r) {
+    var lo = CENTER - 2, hi = CENTER + 2;
+    return c >= lo && c <= hi && r >= lo && r <= hi;
+  }
+
+  function colorName(v) { return v === BLACK ? "Black" : "White"; }
+
+  function handleClick(c, r) {
+    if (state.status !== "playing") return; // board locked after game over
+
+    var moveNo = state.moveCount + 1; // 1-based move being attempted
+    var cellVal = state.grid[r][c];
+
+    if (moveNo === 1 && !(c === CENTER && r === CENTER)) {
+      setError("Illegal move: first move must be center (7,7).");
+      return;
+    }
+    if ((moveNo === 2 || moveNo === 3) && !inZone(c, r)) {
+      setError("Illegal move: moves 2-3 must stay inside the center 5x5 zone.");
+      return;
+    }
+    if (cellVal === BLOCKED) {
+      setError("Illegal move: that intersection is blocked.");
+      return;
+    }
+    if (cellVal === LOCKED) {
+      setError("Illegal move: that intersection is locked.");
+      return;
+    }
+    if (cellVal !== EMPTY) {
+      setError("Illegal move: choose an empty intersection.");
+      return;
+    }
+
+    // place stone
+    state.grid[r][c] = state.current;
+    state.moveCount = moveNo;
+
+    if (checkWin(c, r, state.current)) {
+      state.status = (state.current === BLACK) ? "black_win" : "white_win";
+      state.winner = state.current;
+      var wn = colorName(state.current) + " wins!";
+      state.message = wn;
+      state.messageType = "win";
+    } else {
+      state.current = (state.current === BLACK) ? WHITE : BLACK;
+      state.message = colorName(state.current) + " to move";
+      state.messageType = "info";
+    }
+    render();
+    syncGlobal();
+  }
+
+  function setError(msg) {
+    state.message = msg;
+    state.messageType = "error";
+    render();
+    syncGlobal();
+  }
+
+  function checkWin(c, r, color) {
+    var dirs = [[1,0],[0,1],[1,1],[1,-1]];
+    for (var d = 0; d < dirs.length; d++) {
+      var dc = dirs[d][0], dr = dirs[d][1];
+      var count = 1;
+      var cc = c + dc, rr = r + dr;
+      while (inBounds(cc, rr) && state.grid[rr][cc] === color) { count++; cc += dc; rr += dr; }
+      cc = c - dc; rr = r - dr;
+      while (inBounds(cc, rr) && state.grid[rr][cc] === color) { count++; cc -= dc; rr -= dr; }
+      if (count >= TARGET) return true;
+    }
+    return false;
+  }
+
+  function inBounds(c, r) { return c >= 0 && c < SIZE && r >= 0 && r < SIZE; }
+
+  function render() {
+    // status bar
+    document.getElementById("current").textContent = colorName(state.current);
+    var statusEl = document.getElementById("status");
+    if (state.status === "playing") statusEl.textContent = "Playing";
+    else statusEl.textContent = colorName(state.winner) + " wins!";
+    var msgEl = document.getElementById("message");
+    msgEl.textContent = state.message;
+    msgEl.className = "seg msg" + (state.messageType === "error" ? " error" : state.messageType === "win" ? " win" : "");
+
+    // zone visibility
+    var show = zoneVisible();
+    zoneEls.forEach(function (el) { el.style.display = show ? "" : "none"; });
+
+    // cell contents
+    for (var r = 0; r < SIZE; r++) {
+      for (var c = 0; c < SIZE; c++) {
+        var cell = cellEls[r][c];
+        var v = state.grid[r][c];
+        cell.innerHTML = "";
+        cell.removeAttribute("data-state");
+        if (v === BLACK || v === WHITE) {
+          var s = document.createElement("div");
+          s.className = "stone " + (v === BLACK ? "black" : "white");
+          cell.appendChild(s);
+          cell.setAttribute("data-state", v === BLACK ? "black" : "white");
+        } else if (v === BLOCKED) {
+          var b = document.createElement("div");
+          b.className = "blocked";
+          cell.appendChild(b);
+          cell.setAttribute("data-state", "blocked");
+        } else if (v === LOCKED) {
+          var l = document.createElement("div");
+          l.className = "locked";
+          cell.appendChild(l);
+          cell.setAttribute("data-state", "locked");
+        } else {
+          cell.setAttribute("data-state", "empty");
+        }
+      }
+    }
+  }
+
+  function syncGlobal() {
+    var stones = [];
+    for (var r = 0; r < SIZE; r++) {
+      for (var c = 0; c < SIZE; c++) {
+        var v = state.grid[r][c];
+        if (v === BLACK) stones.push({ col: c, row: r, color: "black" });
+        else if (v === WHITE) stones.push({ col: c, row: r, color: "white" });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: SIZE,
+      cols: SIZE,
+      center: { col: CENTER, row: CENTER },
+      target: TARGET,
+      current: colorName(state.current).toLowerCase(),
+      moveCount: state.moveCount,
+      status: state.status,
+      winner: state.winner ? colorName(state.winner).toLowerCase() : null,
+      gameOver: state.status !== "playing",
+      message: state.message,
+      messageType: state.messageType,
+      zoneVisible: zoneVisible(),
+      zone: { minCol: CENTER - 2, maxCol: CENTER + 2, minRow: CENTER - 2, maxRow: CENTER + 2 },
+      stones: stones,
+      blocked: state.blocked,
+      locked: state.locked
+    };
+  }
+
+  function restart() {
+    initState();
+    render();
+    syncGlobal();
+  }
+
+  document.getElementById("restart").addEventListener("click", restart);
+
+  // initial build
+  initState();
+  buildBoard();
+  render();
+  syncGlobal();
+})();
+</script>
+</body>
+</html>

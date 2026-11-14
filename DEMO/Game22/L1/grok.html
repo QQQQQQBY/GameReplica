@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lights</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background: #eef2f6;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      color: #1f2937;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+    .page {
+      width: 1280px;
+      height: 720px;
+      position: relative;
+      background: #eef2f6;
+      overflow: hidden;
+    }
+    .board-card {
+      position: absolute;
+      left: 204px;
+      top: 199px;
+      width: 295px;
+      height: 335px;
+      background: #f4f7fb;
+      border-radius: 16px;
+      padding: 0;
+    }
+    .title {
+      position: absolute;
+      left: 204px;
+      top: 200px;
+      font-size: 18px;
+      font-weight: 700;
+      color: #0f172a;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+      z-index: 2;
+    }
+    .grid {
+      position: absolute;
+      left: 204px;
+      top: 239px;
+      display: grid;
+      grid-template-columns: repeat(4, 73px);
+      grid-template-rows: repeat(4, 73px);
+      width: 292px;
+      height: 292px;
+    }
+    .cell {
+      width: 73px;
+      height: 73px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      background: transparent;
+      border: none;
+      padding: 0;
+      position: relative;
+    }
+    .cell:focus {
+      outline: 2px solid #94a3b8;
+      outline-offset: -6px;
+      border-radius: 8px;
+    }
+    .cell[data-state="empty"] .hole,
+    .cell[data-state="empty"] .peg {
+      display: none;
+    }
+    .hole {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow:
+        0 0 0 4px #64748b,
+        0 0 0 5px rgba(100, 116, 139, 0.35);
+      display: none;
+    }
+    .peg {
+      width: 50px;
+      height: 50px;
+      border-radius: 50%;
+      background: #111827;
+      display: none;
+    }
+    .cell[data-state="hole"] .hole { display: block; }
+    .cell[data-state="hole"] .peg { display: none; }
+    .cell[data-state="peg"] .peg { display: block; }
+    .cell[data-state="peg"] .hole { display: none; }
+    .cell[data-locked="1"] {
+      cursor: default;
+    }
+
+    .btn-new {
+      position: absolute;
+      left: 997px;
+      top: 186px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 78px;
+      height: 40px;
+      padding: 0 16px;
+      border: none;
+      border-radius: 10px;
+      background: #243b53;
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.15);
+    }
+    .btn-new:hover {
+      background: #1e3349;
+    }
+    .btn-new:active {
+      transform: translateY(1px);
+    }
+    .moves {
+      position: absolute;
+      left: 926px;
+      top: 274px;
+      font-size: 16px;
+      font-weight: 600;
+      color: #334155;
+      letter-spacing: 0.01em;
+    }
+    .moves span {
+      font-variant-numeric: tabular-nums;
+      margin-left: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="page" id="page">
+    <div class="board-card" aria-hidden="true"></div>
+    <div class="title">Lights</div>
+    <div class="grid" id="grid" role="grid" aria-label="Lights board"></div>
+    <button type="button" class="btn-new" id="btnNew">New</button>
+    <div class="moves">Moves:<span id="movesVal">0</span></div>
+  </div>
+
+  <script>
+    (function () {
+      const ROWS = 4;
+      const COLS = 4;
+      // Initial layout from observation: . empty, E hole, F peg
+      // row-major
+      const INITIAL = [
+        ['.', 'E', '.', 'E'],
+        ['.', '.', 'F', '.'],
+        ['.', '.', '.', '.'],
+        ['F', 'F', 'E', '.'],
+      ];
+
+      const stateMap = { '.': 'empty', 'E': 'hole', 'F': 'peg' };
+      const cycle = { empty: 'hole', hole: 'peg', peg: 'empty' };
+
+      const gridEl = document.getElementById('grid');
+      const movesEl = document.getElementById('movesVal');
+      const btnNew = document.getElementById('btnNew');
+
+      /** @type {{rows:number,cols:number,cells:string[][],locked:boolean[][],moves:number,won:boolean}} */
+      let game;
+
+      function makeInitialCells() {
+        return INITIAL.map(row => row.map(ch => stateMap[ch]));
+      }
+
+      function makeLocked() {
+        // Initial hole/peg cells are locked (observed: clicking them does nothing)
+        return INITIAL.map(row => row.map(ch => ch !== '.'));
+      }
+
+      function syncDom() {
+        const buttons = gridEl.querySelectorAll('.cell');
+        buttons.forEach((btn) => {
+          const r = +btn.dataset.row;
+          const c = +btn.dataset.col;
+          const st = game.cells[r][c];
+          btn.dataset.state = st;
+          btn.dataset.locked = game.locked[r][c] ? '1' : '0';
+          btn.setAttribute('aria-label', `cell ${c},${r} ${st}`);
+        });
+        movesEl.textContent = String(game.moves);
+        updateGameState();
+      }
+
+      function updateGameState() {
+        const cells = [];
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            cells.push({
+              row: r,
+              col: c,
+              state: game.cells[r][c],
+              locked: game.locked[r][c],
+            });
+          }
+        }
+        window.__GAME_STATE__ = {
+          rows: ROWS,
+          cols: COLS,
+          cells: game.cells.map(row => row.slice()),
+          board: game.cells.map(row => row.slice()),
+          locked: game.locked.map(row => row.slice()),
+          objects: cells,
+          moves: game.moves,
+          won: game.won,
+          level: 1,
+        };
+      }
+
+      function buildGrid() {
+        gridEl.innerHTML = '';
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'cell';
+            btn.dataset.row = String(r);
+            btn.dataset.col = String(c);
+            btn.setAttribute('role', 'gridcell');
+            const hole = document.createElement('span');
+            hole.className = 'hole';
+            hole.setAttribute('aria-hidden', 'true');
+            const peg = document.createElement('span');
+            peg.className = 'peg';
+            peg.setAttribute('aria-hidden', 'true');
+            btn.appendChild(hole);
+            btn.appendChild(peg);
+            btn.addEventListener('click', () => onCellClick(r, c));
+            gridEl.appendChild(btn);
+          }
+        }
+      }
+
+      function onCellClick(r, c) {
+        if (game.won) return;
+        if (game.locked[r][c]) {
+          // locked initial pegs/holes: no change, no move count
+          syncDom();
+          return;
+        }
+        const cur = game.cells[r][c];
+        game.cells[r][c] = cycle[cur];
+        // Observed: cycling blank cells does not increment Moves
+        syncDom();
+      }
+
+      function resetGame() {
+        game = {
+          rows: ROWS,
+          cols: COLS,
+          cells: makeInitialCells(),
+          locked: makeLocked(),
+          moves: 0,
+          won: false,
+        };
+        syncDom();
+      }
+
+      btnNew.addEventListener('click', () => {
+        resetGame();
+      });
+
+      buildGrid();
+      resetGame();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 7-2</title>
+<style>
+  :root{
+    --bg:#0d1512;
+    --panel:#111a20;
+    --panel-border:#2a3a44;
+    --btn:#1b2430;
+    --btn-border:#39485a;
+    --empty:#2b3540;
+    --red:#e5564e;
+    --yellow:#e8c34a;
+    --teal:#3fd9a5;
+    --text:#f2f5f7;
+    --muted:#9aa6ad;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:
+      radial-gradient(1200px 600px at 20% -10%, rgba(30,70,55,.25), transparent 60%),
+      radial-gradient(1200px 600px at 85% 0%, rgba(30,70,55,.18), transparent 55%),
+      var(--bg);
+    min-height:100vh;
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  .wrap{max-width:640px;margin:0 auto;padding:24px 16px 40px;}
+  .topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;}
+  h1{font-size:44px;font-weight:400;margin:0;letter-spacing:.5px;}
+  .restart{
+    background:var(--btn);color:var(--text);border:1px solid var(--btn-border);
+    border-radius:10px;padding:12px 20px;font-size:16px;cursor:pointer;
+  }
+  .restart:hover{border-color:var(--teal);color:var(--teal);}
+  .cols{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:18px;}
+  .colbtn{
+    background:var(--btn);color:var(--text);border:1px solid var(--btn-border);
+    border-radius:8px;padding:12px 0;font-size:16px;cursor:pointer;text-align:center;
+  }
+  .colbtn:hover:not(:disabled){border-color:var(--teal);color:var(--teal);}
+  .colbtn:disabled{color:#5b6772;border-color:#28313c;background:#151c25;cursor:default;}
+  .board{
+    background:var(--panel);border:1px solid var(--panel-border);border-radius:14px;
+    padding:14px;display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:18px;
+  }
+  .cell{
+    aspect-ratio:1/1;background:#0f151b;border:1px solid #202a33;border-radius:10px;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .disc{width:70%;height:70%;border-radius:50%;}
+  .disc.empty{
+    background:radial-gradient(circle at 35% 30%, #3a4653, #232c36 55%, #1c242c);
+  }
+  .disc.red{
+    background:radial-gradient(circle at 35% 30%, #ff8b84, #e5564e 55%, #b83a34);
+    box-shadow:0 0 14px rgba(229,86,78,.55);
+  }
+  .disc.yellow{
+    background:radial-gradient(circle at 35% 30%, #f6e08a, #e8c34a 55%, #c39a25);
+    box-shadow:0 0 14px rgba(232,195,74,.5);
+  }
+  .cell.blocked{
+    background:
+      repeating-linear-gradient(45deg,#3a434e 0 10px,#2b333c 10px 20px);
+    border:1px solid #313b45;
+  }
+  .status{
+    background:var(--panel);border:1px solid var(--panel-border);border-radius:14px;
+    padding:20px 24px;display:flex;justify-content:space-between;gap:16px;
+  }
+  .status span{color:var(--muted);}
+  .status b{color:var(--text);font-weight:600;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <h1>Game 7-2</h1>
+    <button class="restart" id="restart">Restart</button>
+  </div>
+  <div class="cols" id="cols"></div>
+  <div class="board" id="board"></div>
+  <div class="status">
+    <div><span>Current: </span><b id="current">Red</b></div>
+    <div><span>Status: </span><b id="statusText">Playing</b></div>
+    <div><span>Target: </span><b id="target">4</b></div>
+  </div>
+</div>
+<script>
+(function(){
+  const ROWS=4, COLS=5, TARGET=4;
+  const BLOCKED=[[2,1],[2,3]]; // [row,col] 0-based
+  const boardEl=document.getElementById('board');
+  const colsEl=document.getElementById('cols');
+  const currentEl=document.getElementById('current');
+  const statusEl=document.getElementById('statusText');
+
+  let grid, current, status, winCells;
+
+  function isBlocked(r,c){return BLOCKED.some(b=>b[0]===r&&b[1]===c);}
+
+  function reset(){
+    grid=[];
+    for(let r=0;r<ROWS;r++){
+      grid.push([]);
+      for(let c=0;c<COLS;c++){
+        grid[r].push(isBlocked(r,c)?'block':null);
+      }
+    }
+    current='Red';
+    status='Playing';
+    winCells=[];
+    render();
+    syncState();
+  }
+
+  // lowest empty row in a column (a cell is fillable only if empty and nothing blocks the drop path).
+  // Gravity stops on top of a blocked cell or an occupied cell.
+  function dropRow(col){
+    let landing=-1;
+    for(let r=0;r<ROWS;r++){
+      const v=grid[r][col];
+      if(v===null){
+        landing=r; // keep going down; last empty encountered from top that is reachable
+      } else if(v==='block' || v==='Red' || v==='Yellow'){
+        break; // path blocked; discs above this fill from here upward
+      }
+    }
+    return landing;
+  }
+
+  function checkWin(r,c,color){
+    const dirs=[[0,1],[1,0],[1,1],[1,-1]];
+    for(const [dr,dc] of dirs){
+      let cells=[[r,c]];
+      for(const s of [1,-1]){
+        let rr=r+dr*s, cc=c+dc*s;
+        while(rr>=0&&rr<ROWS&&cc>=0&&cc<COLS&&grid[rr][cc]===color){
+          cells.push([rr,cc]);
+          rr+=dr*s; cc+=dc*s;
+        }
+      }
+      if(cells.length>=TARGET) return cells;
+    }
+    return null;
+  }
+
+  function columnFull(col){
+    return dropRow(col)===-1;
+  }
+
+  function play(col){
+    if(status!=='Playing') return;
+    const r=dropRow(col);
+    if(r<0) return;
+    const color=current;
+    grid[r][col]=color;
+    const win=checkWin(r,col,color);
+    if(win){
+      status=color+' wins!';
+      winCells=win;
+    } else {
+      current=(current==='Red')?'Yellow':'Red';
+    }
+    render();
+    syncState();
+  }
+
+  function render(){
+    // column buttons
+    colsEl.innerHTML='';
+    for(let c=0;c<COLS;c++){
+      const b=document.createElement('button');
+      b.className='colbtn';
+      b.textContent='Col '+(c+1);
+      b.setAttribute('data-col',c);
+      const disabled=(status!=='Playing')||columnFull(c);
+      b.disabled=disabled;
+      b.addEventListener('click',()=>play(c));
+      colsEl.appendChild(b);
+    }
+    // board cells
+    boardEl.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.setAttribute('data-row',r);
+        cell.setAttribute('data-col',c);
+        const v=grid[r][c];
+        if(v==='block'){
+          cell.classList.add('blocked');
+          cell.setAttribute('data-state','blocked');
+        } else {
+          const disc=document.createElement('div');
+          disc.className='disc';
+          if(v==='Red'){disc.classList.add('red');cell.setAttribute('data-state','red');}
+          else if(v==='Yellow'){disc.classList.add('yellow');cell.setAttribute('data-state','yellow');}
+          else {disc.classList.add('empty');cell.setAttribute('data-state','empty');}
+          cell.appendChild(disc);
+        }
+        boardEl.appendChild(cell);
+      }
+    }
+    currentEl.textContent=current;
+    statusEl.textContent=status;
+  }
+
+  function syncState(){
+    const cells=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      cells.push({row:r,col:c,value:grid[r][c]===null?'empty':grid[r][c]});
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS, target:TARGET,
+      current:current,
+      status:status,
+      over:status!=='Playing',
+      winner:status!=='Playing'?status.replace(' wins!',''):null,
+      blocked:BLOCKED.map(b=>({row:b[0],col:b[1]})),
+      grid:grid.map(row=>row.map(v=>v===null?'empty':v)),
+      cells:cells,
+      winningCells:winCells.map(w=>({row:w[0],col:w[1]}))
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click',reset);
+  reset();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_2</title>
+<style>
+  html,body{margin:0;padding:0;background:#f5f5f5;font-family:Arial,"Helvetica Neue",Helvetica,sans-serif;}
+  #app{display:flex;flex-direction:column;align-items:center;padding-top:16px;}
+  #title{font-size:26px;font-weight:bold;color:#1a1a1a;margin:8px 0 14px;}
+  #board-card{background:#ffffff;border:1px solid #ececec;border-radius:14px;
+    box-shadow:0 1px 4px rgba(0,0,0,0.06);padding:18px;}
+  #board{position:relative;}
+  .dot{position:absolute;width:5px;height:5px;background:#333;border-radius:50%;
+    transform:translate(-50%,-50%);}
+  .clue{position:absolute;transform:translate(-50%,-50%);font-weight:bold;
+    color:#3a2b1a;font-size:18px;pointer-events:none;user-select:none;}
+  .edge{position:absolute;cursor:pointer;background:transparent;}
+  .edge.h{transform:translate(0,-50%);}
+  .edge.v{transform:translate(-50%,0);}
+  .edge .line{position:absolute;background:transparent;}
+  .edge.h .line{left:3px;right:3px;top:50%;height:3px;transform:translateY(-50%);}
+  .edge.v .line{top:3px;bottom:3px;left:50%;width:3px;transform:translateX(-50%);}
+  .edge.on .line{background:#111;}
+  .edge.given .line{background:#1a6fd6;}
+  .edge.given.h .line{height:4px;}
+  .edge.given.v .line{width:4px;}
+  .edge.given{cursor:default;}
+  .mark{position:absolute;transform:translate(-50%,-50%);color:#d02020;
+    font-size:16px;font-weight:bold;pointer-events:none;user-select:none;line-height:1;}
+  #status{margin-top:14px;font-size:15px;color:#666;}
+  #status.won{color:#1a9d3a;font-weight:bold;}
+  #reset{margin-top:12px;padding:7px 18px;background:#fff;border:1px solid #ccc;
+    border-radius:6px;font-size:14px;color:#222;cursor:pointer;}
+  #reset:hover{background:#f0f0f0;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game10_2</div>
+  <div id="board-card"><div id="board"></div></div>
+  <div id="status">Playing</div>
+  <button id="reset">重置</button>
+</div>
+<script>
+(function(){
+  const ROWS=6, COLS=6;         // cells
+  const DR=ROWS+1, DC=COLS+1;   // dots
+  const GAP=46, PAD=14;         // px spacing, inner padding of board
+  const CLUES=[
+    [0,1,2,null,1,null],
+    [1,2,1,null,1,0],
+    [3,null,0,null,1,null],
+    [null,1,0,1,2,null],
+    [1,2,null,0,null,2],
+    [0,1,2,2,null,null]
+  ];
+  // given (locked, always ON) edges
+  const GIVEN=[['V',0,2],['H',3,0],['V',4,1]];
+  const givenSet=new Set(GIVEN.map(e=>e.join(',')));
+
+  // edge states: 0 empty, 1 line, 2 cross
+  const H = Array.from({length:DR},()=>Array(COLS).fill(0));
+  const V = Array.from({length:ROWS},()=>Array(DC).fill(0));
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const px=i=>PAD+i*GAP;
+  const W=PAD*2+(DC-1)*GAP, Hh=PAD*2+(DR-1)*GAP;
+  board.style.width=W+'px';
+  board.style.height=Hh+'px';
+
+  const hEl={}, vEl={}, markEl={};
+
+  function isGiven(t,r,c){return givenSet.has([t,r,c].join(','));}
+
+  // build edges (H)
+  for(let r=0;r<DR;r++) for(let c=0;c<COLS;c++){
+    const e=document.createElement('div');
+    e.className='edge h';
+    e.style.left=(px(c))+'px';
+    e.style.top=(px(r))+'px';
+    e.style.width=GAP+'px';
+    e.style.height='16px';
+    e.dataset.type='H'; e.dataset.r=r; e.dataset.c=c;
+    const ln=document.createElement('div'); ln.className='line'; e.appendChild(ln);
+    if(isGiven('H',r,c)){e.classList.add('given','on');H[r][c]=1;}
+    board.appendChild(e); hEl[r+','+c]=e;
+    attach(e,'H',r,c);
+  }
+  // build edges (V)
+  for(let r=0;r<ROWS;r++) for(let c=0;c<DC;c++){
+    const e=document.createElement('div');
+    e.className='edge v';
+    e.style.left=(px(c))+'px';
+    e.style.top=(px(r))+'px';
+    e.style.height=GAP+'px';
+    e.style.width='16px';
+    e.dataset.type='V'; e.dataset.r=r; e.dataset.c=c;
+    const ln=document.createElement('div'); ln.className='line'; e.appendChild(ln);
+    if(isGiven('V',r,c)){e.classList.add('given','on');V[r][c]=1;}
+    board.appendChild(e); vEl[r+','+c]=e;
+    attach(e,'V',r,c);
+  }
+  // dots
+  for(let r=0;r<DR;r++) for(let c=0;c<DC;c++){
+    const d=document.createElement('div'); d.className='dot';
+    d.style.left=px(c)+'px'; d.style.top=px(r)+'px';
+    board.appendChild(d);
+  }
+  // clues
+  for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+    if(CLUES[r][c]!==null){
+      const s=document.createElement('div'); s.className='clue';
+      s.textContent=CLUES[r][c];
+      s.style.left=(px(c)+GAP/2)+'px';
+      s.style.top=(px(r)+GAP/2)+'px';
+      s.dataset.r=r; s.dataset.c=c;
+      board.appendChild(s);
+    }
+  }
+
+  function attach(e,t,r,c){
+    e.addEventListener('click',ev=>{ev.preventDefault();toggle(t,r,c,false);});
+    e.addEventListener('contextmenu',ev=>{ev.preventDefault();toggle(t,r,c,true);});
+  }
+
+  function stateOf(t,r,c){return t==='H'?H[r][c]:V[r][c];}
+  function setState(t,r,c,v){if(t==='H')H[r][c]=v;else V[r][c]=v;}
+
+  function toggle(t,r,c,right){
+    if(isGiven(t,r,c))return; // locked
+    const cur=stateOf(t,r,c);
+    if(right){
+      setState(t,r,c, cur===2?0:2);
+    }else{
+      setState(t,r,c, cur===1?0:1);
+    }
+    render();
+  }
+
+  function render(){
+    for(let r=0;r<DR;r++) for(let c=0;c<COLS;c++) applyEdge('H',r,c,hEl[r+','+c]);
+    for(let r=0;r<ROWS;r++) for(let c=0;c<DC;c++) applyEdge('V',r,c,vEl[r+','+c]);
+    updateStatus();
+    updateGameState();
+  }
+
+  function applyEdge(t,r,c,el){
+    const v=stateOf(t,r,c);
+    el.classList.toggle('on', v===1);
+    // mark
+    const key=t+r+','+c;
+    let m=markEl[key];
+    if(v===2){
+      if(!m){
+        m=document.createElement('div'); m.className='mark'; m.textContent='×';
+        if(t==='H'){m.style.left=(px(c)+GAP/2)+'px'; m.style.top=px(r)+'px';}
+        else{m.style.left=px(c)+'px'; m.style.top=(px(r)+GAP/2)+'px';}
+        board.appendChild(m); markEl[key]=m;
+      }
+    }else if(m){ m.remove(); delete markEl[key]; }
+  }
+
+  function checkWin(){
+    // 1) clues satisfied
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      if(CLUES[r][c]===null) continue;
+      let n=(H[r][c]===1)+(H[r+1][c]===1)+(V[r][c]===1)+(V[r][c+1]===1);
+      if(n!==CLUES[r][c]) return false;
+    }
+    // 2) collect on-edges & dot degrees
+    const on=[];
+    for(let r=0;r<DR;r++) for(let c=0;c<COLS;c++) if(H[r][c]===1) on.push(['H',r,c]);
+    for(let r=0;r<ROWS;r++) for(let c=0;c<DC;c++) if(V[r][c]===1) on.push(['V',r,c]);
+    if(on.length===0) return false;
+    const deg={};
+    const dkey=(r,c)=>r+'_'+c;
+    const adj={};
+    function edgeDots(e){const[t,r,c]=e;return t==='H'?[[r,c],[r,c+1]]:[[r,c],[r+1,c]];}
+    for(const e of on){
+      const[a,b]=edgeDots(e);
+      for(const d of [a,b]){const k=dkey(d[0],d[1]); deg[k]=(deg[k]||0)+1;}
+    }
+    for(const k in deg){ if(deg[k]!==2) return false; }
+    // 3) single loop: traverse
+    for(const e of on){ const[a,b]=edgeDots(e); const ka=dkey(a[0],a[1]),kb=dkey(b[0],b[1]);
+      (adj[ka]=adj[ka]||[]).push(e); (adj[kb]=adj[kb]||[]).push(e); }
+    const eKey=e=>e.join(',');
+    const start=on[0]; const[sa,sb]=edgeDots(start);
+    const visited=new Set([eKey(start)]);
+    let cur=dkey(sb[0],sb[1]); let prev=eKey(start);
+    while(true){
+      const cand=(adj[cur]||[]).filter(x=>eKey(x)!==prev);
+      if(cand.length!==1) break;
+      const ne=cand[0]; const nk=eKey(ne);
+      if(nk===eKey(start)) break;
+      visited.add(nk);
+      const[x,y]=edgeDots(ne);
+      const kx=dkey(x[0],x[1]), ky=dkey(y[0],y[1]);
+      cur = (kx===cur)? ky : kx;
+      prev=nk;
+    }
+    return visited.size===on.length;
+  }
+
+  function updateStatus(){
+    if(checkWin()){
+      statusEl.textContent='完成! 🎉';
+      statusEl.classList.add('won');
+    }else{
+      statusEl.textContent='Playing';
+      statusEl.classList.remove('won');
+    }
+  }
+
+  function reset(){
+    for(let r=0;r<DR;r++) for(let c=0;c<COLS;c++) H[r][c]=isGiven('H',r,c)?1:0;
+    for(let r=0;r<ROWS;r++) for(let c=0;c<DC;c++) V[r][c]=isGiven('V',r,c)?1:0;
+    for(const k in markEl){markEl[k].remove(); delete markEl[k];}
+    render();
+  }
+  document.getElementById('reset').addEventListener('click',reset);
+  board.addEventListener('contextmenu',ev=>ev.preventDefault());
+
+  function updateGameState(){
+    const hEdges=[],vEdges=[];
+    for(let r=0;r<DR;r++) for(let c=0;c<COLS;c++) hEdges.push({r,c,state:H[r][c],given:isGiven('H',r,c)});
+    for(let r=0;r<ROWS;r++) for(let c=0;c<DC;c++) vEdges.push({r,c,state:V[r][c],given:isGiven('V',r,c)});
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS, dotRows:DR, dotCols:DC,
+      clues:CLUES,
+      given:GIVEN.map(e=>({type:e[0],r:e[1],c:e[2]})),
+      hEdges, vEdges,
+      won:checkWin(),
+      status: checkWin()?'won':'playing'
+    };
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

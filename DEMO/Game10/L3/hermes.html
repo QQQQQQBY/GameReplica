@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_3</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    background:#f5f5f5;
+    font-family:-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;align-items:center;
+    min-height:100vh;
+  }
+  #title{
+    font-size:28px;font-weight:700;color:#222;
+    margin:22px 0 10px;letter-spacing:.5px;
+  }
+  #card{
+    background:#ffffff;border-radius:14px;
+    box-shadow:0 4px 18px rgba(0,0,0,0.08);
+    padding:26px 40px 22px;
+    display:flex;flex-direction:column;align-items:center;
+  }
+  #board{
+    position:relative;
+    /* 7x7 cells, dot spacing 46px -> 8 dots span 7*46=322 */
+    width:322px;height:322px;
+    margin:6px 0 8px;
+  }
+  .dot{
+    position:absolute;width:6px;height:6px;border-radius:50%;
+    background:#333333;transform:translate(-50%,-50%);
+    z-index:5;pointer-events:none;
+  }
+  .clue{
+    position:absolute;transform:translate(-50%,-50%);
+    font-size:19px;font-weight:700;color:#1b1b1b;
+    z-index:4;pointer-events:none;
+    font-family:Georgia,"Times New Roman",serif;
+  }
+  /* edges are hit areas; the visible line is a child */
+  .edge{
+    position:absolute;z-index:6;cursor:pointer;
+    background:transparent;
+  }
+  .edge.locked{cursor:default;}
+  .edge .vis{
+    position:absolute;background:transparent;border-radius:3px;
+  }
+  /* horizontal edge geometry */
+  .edge.h{height:22px;transform:translateY(-11px);}
+  .edge.h .vis{left:0;right:0;top:8px;height:6px;}
+  /* vertical edge geometry */
+  .edge.v{width:22px;transform:translateX(-11px);}
+  .edge.v .vis{top:0;bottom:0;left:8px;width:6px;}
+
+  /* states */
+  .edge[data-state="line"] .vis{background:#111111;}
+  .edge[data-state="given"] .vis{background:#1a6fd0;}
+  .edge[data-state="xmark"] .vis,
+  .edge[data-state="givenx"] .vis{background:transparent;}
+  .mark{
+    position:absolute;transform:translate(-50%,-50%);
+    font-size:17px;font-weight:700;line-height:1;
+    z-index:7;pointer-events:none;user-select:none;
+  }
+  .mark.red{color:#cc0000;}
+  .mark.gray{color:#99aaaa;}
+
+  #status{
+    font-size:17px;color:#999999;margin:10px 0 12px;
+    min-height:22px;font-weight:600;
+  }
+  #status.done{color:#0a7a2a;}
+  #reset{
+    background:#ffffff;border:1px solid #cfcfcf;border-radius:8px;
+    color:#333;font-size:15px;padding:7px 20px;cursor:pointer;
+  }
+  #reset:hover{background:#f2f2f2;}
+</style>
+</head>
+<body>
+  <div id="title">Game10_3</div>
+  <div id="card">
+    <div id="board"></div>
+    <div id="status">Playing</div>
+    <button id="reset">重置</button>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  const ROWS=7, COLS=7;          // cells
+  const DR=ROWS+1, DC=COLS+1;    // dots
+  const SP=46;                   // spacing px
+
+  // Clues: null=empty. 0-based [row][col]
+  const CLUES=[
+    [null,0,1,null,null,null,1],
+    [null,1,2,null,0,null,null],
+    [1,1,1,null,null,2,0],
+    [null,3,1,0,null,2,0],
+    [2,null,0,null,0,3,null],
+    [2,null,1,1,1,2,null],
+    [null,1,1,2,3,null,0]
+  ];
+  // Given edges. H(r,c): r in 0..DR-1, c in 0..COLS-1. V(r,c): r in 0..ROWS-1, c in 0..DC-1.
+  const GIVEN_LINE={H:[[1,3],[6,2]], V:[[2,2],[5,1]]};
+  const GIVEN_X   ={H:[[1,5],[4,3],[7,6]], V:[[2,4],[5,4]]};
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+
+  // edge state model. state values: 'empty','line','xmark','given','givenx'
+  const H=[]; // H[r][c]
+  const V=[]; // V[r][c]
+  function mk(rows,cols){const a=[];for(let r=0;r<rows;r++){a.push(new Array(cols).fill('empty'));}return a;}
+
+  function inList(list,r,c){return list.some(p=>p[0]===r&&p[1]===c);}
+
+  function initModel(){
+    H.length=0;V.length=0;
+    const HH=mk(DR,COLS), VV=mk(ROWS,DC);
+    for(const [r,c] of GIVEN_LINE.H) HH[r][c]='given';
+    for(const [r,c] of GIVEN_X.H)    HH[r][c]='givenx';
+    for(const [r,c] of GIVEN_LINE.V) VV[r][c]='given';
+    for(const [r,c] of GIVEN_X.V)    VV[r][c]='givenx';
+    for(const row of HH) H.push(row);
+    for(const row of VV) V.push(row);
+  }
+
+  // build DOM
+  const edgeEls={H:[],V:[]};
+  function build(){
+    board.innerHTML='';
+    edgeEls.H=[];edgeEls.V=[];
+    // dots
+    for(let r=0;r<DR;r++){
+      for(let c=0;c<DC;c++){
+        const d=document.createElement('div');
+        d.className='dot';
+        d.style.left=(c*SP)+'px';
+        d.style.top=(r*SP)+'px';
+        board.appendChild(d);
+      }
+    }
+    // clues
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        if(CLUES[r][c]!==null){
+          const n=document.createElement('div');
+          n.className='clue';
+          n.textContent=String(CLUES[r][c]);
+          n.style.left=(c*SP+SP/2)+'px';
+          n.style.top=(r*SP+SP/2)+'px';
+          board.appendChild(n);
+        }
+      }
+    }
+    // horizontal edges
+    for(let r=0;r<DR;r++){
+      const rowEls=[];
+      for(let c=0;c<COLS;c++){
+        const e=makeEdge('H',r,c);
+        e.style.left=(c*SP)+'px';
+        e.style.top=(r*SP)+'px';
+        e.style.width=SP+'px';
+        board.appendChild(e);
+        rowEls.push(e);
+      }
+      edgeEls.H.push(rowEls);
+    }
+    // vertical edges
+    for(let r=0;r<ROWS;r++){
+      const rowEls=[];
+      for(let c=0;c<DC;c++){
+        const e=makeEdge('V',r,c);
+        e.style.left=(c*SP)+'px';
+        e.style.top=(r*SP)+'px';
+        e.style.height=SP+'px';
+        board.appendChild(e);
+        rowEls.push(e);
+      }
+      edgeEls.V.push(rowEls);
+    }
+    renderAll();
+  }
+
+  function makeEdge(kind,r,c){
+    const e=document.createElement('div');
+    e.className='edge '+kind.toLowerCase();
+    e.dataset.kind=kind;e.dataset.r=r;e.dataset.c=c;
+    const vis=document.createElement('div');vis.className='vis';
+    e.appendChild(vis);
+    e.addEventListener('click',ev=>{ev.preventDefault();onEdge(kind,r,c,'left');});
+    e.addEventListener('contextmenu',ev=>{ev.preventDefault();onEdge(kind,r,c,'right');});
+    return e;
+  }
+
+  function stateOf(kind,r,c){return kind==='H'?H[r][c]:V[r][c];}
+  function setState(kind,r,c,s){if(kind==='H')H[r][c]=s;else V[r][c]=s;}
+
+  function onEdge(kind,r,c,btn){
+    const s=stateOf(kind,r,c);
+    if(s==='given'||s==='givenx') return; // locked
+    if(btn==='left'){
+      setState(kind,r,c, s==='line' ? 'empty' : 'line');
+    }else{ // right
+      setState(kind,r,c, s==='xmark' ? 'empty' : 'xmark');
+    }
+    renderEdge(kind,r,c);
+    updateStatus();
+    updateGameState();
+  }
+
+  function renderEdge(kind,r,c){
+    const el=edgeEls[kind][r][c];
+    const s=stateOf(kind,r,c);
+    el.dataset.state=s;
+    el.classList.toggle('locked', s==='given'||s==='givenx');
+    // remove existing mark child
+    const old=el.querySelector('.mark');if(old)old.remove();
+    if(s==='xmark'||s==='givenx'){
+      const m=document.createElement('div');
+      m.className='mark '+(s==='xmark'?'red':'gray');
+      m.textContent='×';
+      // center of edge (relative to edge element box)
+      if(kind==='H'){m.style.left=(SP/2)+'px';m.style.top='11px';}
+      else{m.style.left='11px';m.style.top=(SP/2)+'px';}
+      el.appendChild(m);
+    }
+  }
+  function renderAll(){
+    for(let r=0;r<DR;r++)for(let c=0;c<COLS;c++)renderEdge('H',r,c);
+    for(let r=0;r<ROWS;r++)for(let c=0;c<DC;c++)renderEdge('V',r,c);
+  }
+
+  // ---- win check (generic, not hardcoded) ----
+  function isLine(kind,r,c){const s=stateOf(kind,r,c);return s==='line'||s==='given';}
+
+  function cellSatisfied(){
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const v=CLUES[r][c];
+        if(v===null) continue;
+        let cnt=0;
+        if(isLine('H',r,c))cnt++;
+        if(isLine('H',r+1,c))cnt++;
+        if(isLine('V',r,c))cnt++;
+        if(isLine('V',r,c+1))cnt++;
+        if(cnt!==v) return false;
+      }
+    }
+    return true;
+  }
+
+  function singleLoop(){
+    // collect ON edges as dot adjacency
+    const key=(r,c)=>r+'_'+c;
+    const adj={};
+    let edgeCount=0;
+    const add=(a,b)=>{(adj[a]=adj[a]||[]).push(b);(adj[b]=adj[b]||[]).push(a);};
+    for(let r=0;r<DR;r++)for(let c=0;c<COLS;c++){
+      if(isLine('H',r,c)){add(key(r,c),key(r,c+1));edgeCount++;}
+    }
+    for(let r=0;r<ROWS;r++)for(let c=0;c<DC;c++){
+      if(isLine('V',r,c)){add(key(r,c),key(r+1,c));edgeCount++;}
+    }
+    const nodes=Object.keys(adj);
+    if(nodes.length===0) return false;
+    // every used dot must have degree exactly 2
+    for(const n of nodes){ if(adj[n].length!==2) return false; }
+    // connected: BFS from first node covers all nodes
+    const seen=new Set();const stack=[nodes[0]];
+    while(stack.length){
+      const n=stack.pop();
+      if(seen.has(n))continue;seen.add(n);
+      for(const m of adj[n]) if(!seen.has(m)) stack.push(m);
+    }
+    if(seen.size!==nodes.length) return false;
+    // one loop with k nodes has k edges; ensure edgeCount==nodes
+    return edgeCount===nodes.length;
+  }
+
+  function isWon(){ return cellSatisfied() && singleLoop(); }
+
+  function updateStatus(){
+    if(isWon()){ statusEl.textContent='完成! \uD83C\uDF89'; statusEl.classList.add('done'); }
+    else { statusEl.textContent='Playing'; statusEl.classList.remove('done'); }
+  }
+
+  // ---- global state ----
+  function updateGameState(){
+    const hedges=[];const vedges=[];
+    for(let r=0;r<DR;r++)for(let c=0;c<COLS;c++)hedges.push({r,c,state:H[r][c]});
+    for(let r=0;r<ROWS;r++)for(let c=0;c<DC;c++)vedges.push({r,c,state:V[r][c]});
+    const clues=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++) if(CLUES[r][c]!==null) clues.push({row:r,col:c,value:CLUES[r][c]});
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS, dotRows:DR, dotCols:DC,
+      clues:clues,
+      hEdges:hedges,   // horizontal edges: state in empty|line|xmark|given|givenx
+      vEdges:vedges,   // vertical edges
+      status: isWon()?'won':'playing',
+      won: isWon()
+    };
+  }
+
+  function reset(){
+    initModel();
+    build();
+    updateStatus();
+    updateGameState();
+  }
+
+  document.getElementById('reset').addEventListener('click',reset);
+  // suppress default context menu on board
+  board.addEventListener('contextmenu',e=>e.preventDefault());
+
+  reset();
+})();
+</script>
+</body>
+</html>

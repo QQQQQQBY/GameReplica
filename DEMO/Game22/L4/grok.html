@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Binary</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background: #eef2f6;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: #1f2937;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding-top: 112px;
+      user-select: none;
+    }
+    .app {
+      width: 720px;
+      max-width: 100%;
+      position: relative;
+    }
+    .restart-btn {
+      position: absolute;
+      right: 0;
+      top: -48px;
+      background: #243b53;
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      padding: 0 18px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      min-width: 78px;
+      height: 40px;
+      line-height: 40px;
+    }
+    .restart-btn:hover { filter: brightness(1.08); }
+    .main {
+      display: flex;
+      gap: 56px;
+      align-items: flex-start;
+    }
+    .left-col {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .title {
+      font-size: 28px;
+      font-weight: 700;
+      color: #1f2937;
+      letter-spacing: -0.02em;
+      line-height: 1;
+      height: 32px;
+    }
+    .board {
+      display: grid;
+      grid-template-columns: repeat(8, 55px);
+      grid-template-rows: repeat(8, 55px);
+      border: 2px solid #64748b;
+      background: #64748b;
+      gap: 1px;
+      width: 447px;
+      height: 447px;
+      flex-shrink: 0;
+    }
+    .cell {
+      width: 55px;
+      height: 55px;
+      background: #f4f7fb;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      position: relative;
+    }
+    .cell.locked {
+      background: #d8e0eb;
+      cursor: default;
+    }
+    .dot {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      pointer-events: none;
+      position: relative;
+      z-index: 1;
+    }
+    .dot.zero {
+      background: #ffffff;
+      box-shadow: 0 0 0 1px rgba(100, 116, 139, 0.35);
+    }
+    .dot.one {
+      background: #111827;
+    }
+    /* Orange ring around the value circle when the cell is in error */
+    .cell.error .dot {
+      box-shadow:
+        0 0 0 4px #d97706,
+        0 0 0 1px rgba(100, 116, 139, 0.35);
+    }
+    .cell.error .dot.one {
+      box-shadow: 0 0 0 4px #d97706;
+    }
+    .side {
+      padding-top: 52px;
+      min-width: 160px;
+    }
+    .rules-title {
+      font-size: 18px;
+      font-weight: 700;
+      color: #1f2937;
+      margin-bottom: 18px;
+    }
+    .status {
+      font-size: 18px;
+      font-weight: 600;
+      color: #1f2937;
+      min-height: 28px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <button class="restart-btn" id="restartBtn" type="button">Restart</button>
+    <div class="main">
+      <div class="left-col">
+        <div class="title">Binary</div>
+        <div class="board" id="board" aria-label="Binary puzzle board"></div>
+      </div>
+      <div class="side">
+        <div class="rules-title">Rules</div>
+        <div class="status" id="status">Playing...</div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const SIZE = 8;
+      const INITIAL = [
+        [0, null, 0, 1, 0, 0, null, null],
+        [null, 0, null, 1, 1, null, null, null],
+        [null, null, null, null, null, 1, 1, null],
+        [null, 1, null, null, null, null, null, null],
+        [null, null, null, null, 1, null, null, 0],
+        [null, 1, 0, null, null, 0, null, null],
+        [1, 0, 1, 0, null, null, null, null],
+        [0, null, null, null, null, 1, null, null],
+      ];
+
+      const boardEl = document.getElementById('board');
+      const statusEl = document.getElementById('status');
+      const restartBtn = document.getElementById('restartBtn');
+
+      let grid = [];
+      let locked = [];
+      let errors = [];
+      let solved = false;
+      let cellEls = [];
+
+      function cloneInitial() {
+        grid = INITIAL.map((row) => row.slice());
+        locked = INITIAL.map((row) => row.map((v) => v !== null));
+        errors = Array.from({ length: SIZE }, () => Array(SIZE).fill(false));
+        solved = false;
+      }
+
+      function buildBoard() {
+        boardEl.innerHTML = '';
+        cellEls = [];
+        for (let r = 0; r < SIZE; r++) {
+          const rowEls = [];
+          for (let c = 0; c < SIZE; c++) {
+            const cell = document.createElement('div');
+            cell.className = 'cell';
+            cell.dataset.row = String(r);
+            cell.dataset.col = String(c);
+            cell.addEventListener('click', () => onCellClick(r, c));
+            cell.addEventListener('contextmenu', (e) => e.preventDefault());
+            boardEl.appendChild(cell);
+            rowEls.push(cell);
+          }
+          cellEls.push(rowEls);
+        }
+      }
+
+      function onCellClick(r, c) {
+        if (solved) return;
+        if (locked[r][c]) return;
+        const cur = grid[r][c];
+        if (cur === null) grid[r][c] = 0;
+        else if (cur === 0) grid[r][c] = 1;
+        else grid[r][c] = null;
+        recompute();
+        render();
+      }
+
+      function restart() {
+        cloneInitial();
+        recompute();
+        render();
+      }
+
+      function markErrors() {
+        errors = Array.from({ length: SIZE }, () => Array(SIZE).fill(false));
+
+        // 1) Three identical values in a row (consecutive)
+        for (let r = 0; r < SIZE; r++) {
+          for (let c = 0; c < SIZE - 2; c++) {
+            const a = grid[r][c], b = grid[r][c + 1], d = grid[r][c + 2];
+            if (a !== null && a === b && b === d) {
+              errors[r][c] = errors[r][c + 1] = errors[r][c + 2] = true;
+            }
+          }
+        }
+        for (let c = 0; c < SIZE; c++) {
+          for (let r = 0; r < SIZE - 2; r++) {
+            const a = grid[r][c], b = grid[r + 1][c], d = grid[r + 2][c];
+            if (a !== null && a === b && b === d) {
+              errors[r][c] = errors[r + 1][c] = errors[r + 2][c] = true;
+            }
+          }
+        }
+
+        // 2) Row/col digit excess: if more than SIZE/2 zeros or ones, highlight those majority cells
+        // (applies to partial rows/cols as soon as a digit exceeds half)
+        for (let r = 0; r < SIZE; r++) {
+          const zeros = grid[r].filter((v) => v === 0).length;
+          const ones = grid[r].filter((v) => v === 1).length;
+          if (zeros > SIZE / 2) {
+            for (let c = 0; c < SIZE; c++) if (grid[r][c] === 0) errors[r][c] = true;
+          }
+          if (ones > SIZE / 2) {
+            for (let c = 0; c < SIZE; c++) if (grid[r][c] === 1) errors[r][c] = true;
+          }
+        }
+        for (let c = 0; c < SIZE; c++) {
+          let zeros = 0, ones = 0;
+          for (let r = 0; r < SIZE; r++) {
+            if (grid[r][c] === 0) zeros++;
+            else if (grid[r][c] === 1) ones++;
+          }
+          if (zeros > SIZE / 2) {
+            for (let r = 0; r < SIZE; r++) if (grid[r][c] === 0) errors[r][c] = true;
+          }
+          if (ones > SIZE / 2) {
+            for (let r = 0; r < SIZE; r++) if (grid[r][c] === 1) errors[r][c] = true;
+          }
+        }
+
+        // 3) Duplicate full rows / cols: highlight every cell in those rows/cols
+        const rowMap = new Map();
+        for (let r = 0; r < SIZE; r++) {
+          if (!grid[r].every((v) => v !== null)) continue;
+          const key = grid[r].join('');
+          if (!rowMap.has(key)) rowMap.set(key, []);
+          rowMap.get(key).push(r);
+        }
+        for (const idxs of rowMap.values()) {
+          if (idxs.length >= 2) {
+            for (const r of idxs) {
+              for (let c = 0; c < SIZE; c++) errors[r][c] = true;
+            }
+          }
+        }
+        const colMap = new Map();
+        for (let c = 0; c < SIZE; c++) {
+          const col = [];
+          for (let r = 0; r < SIZE; r++) col.push(grid[r][c]);
+          if (!col.every((v) => v !== null)) continue;
+          const key = col.join('');
+          if (!colMap.has(key)) colMap.set(key, []);
+          colMap.get(key).push(c);
+        }
+        for (const idxs of colMap.values()) {
+          if (idxs.length >= 2) {
+            for (const c of idxs) {
+              for (let r = 0; r < SIZE; r++) errors[r][c] = true;
+            }
+          }
+        }
+      }
+
+      function isSolved() {
+        for (let r = 0; r < SIZE; r++) {
+          for (let c = 0; c < SIZE; c++) {
+            if (grid[r][c] === null) return false;
+          }
+        }
+        for (let r = 0; r < SIZE; r++) {
+          for (let c = 0; c < SIZE - 2; c++) {
+            if (grid[r][c] === grid[r][c + 1] && grid[r][c + 1] === grid[r][c + 2]) return false;
+          }
+        }
+        for (let c = 0; c < SIZE; c++) {
+          for (let r = 0; r < SIZE - 2; r++) {
+            if (grid[r][c] === grid[r + 1][c] && grid[r + 1][c] === grid[r + 2][c]) return false;
+          }
+        }
+        for (let r = 0; r < SIZE; r++) {
+          if (grid[r].filter((v) => v === 0).length !== SIZE / 2) return false;
+        }
+        for (let c = 0; c < SIZE; c++) {
+          let z = 0;
+          for (let r = 0; r < SIZE; r++) if (grid[r][c] === 0) z++;
+          if (z !== SIZE / 2) return false;
+        }
+        const rows = new Set(grid.map((row) => row.join('')));
+        if (rows.size !== SIZE) return false;
+        const cols = new Set();
+        for (let c = 0; c < SIZE; c++) {
+          let s = '';
+          for (let r = 0; r < SIZE; r++) s += grid[r][c];
+          cols.add(s);
+        }
+        if (cols.size !== SIZE) return false;
+        return true;
+      }
+
+      function recompute() {
+        markErrors();
+        solved = isSolved();
+      }
+
+      function render() {
+        for (let r = 0; r < SIZE; r++) {
+          for (let c = 0; c < SIZE; c++) {
+            const el = cellEls[r][c];
+            const v = grid[r][c];
+            el.className = 'cell' + (locked[r][c] ? ' locked' : '') + (errors[r][c] ? ' error' : '');
+            el.dataset.value = v === null ? '' : String(v);
+            el.dataset.locked = locked[r][c] ? '1' : '0';
+            el.dataset.error = errors[r][c] ? '1' : '0';
+            el.innerHTML = '';
+            if (v === 0) {
+              const d = document.createElement('div');
+              d.className = 'dot zero';
+              el.appendChild(d);
+            } else if (v === 1) {
+              const d = document.createElement('div');
+              d.className = 'dot one';
+              el.appendChild(d);
+            }
+          }
+        }
+        statusEl.textContent = solved ? 'Solved!' : 'Playing...';
+        syncState();
+      }
+
+      function syncState() {
+        const cells = [];
+        for (let r = 0; r < SIZE; r++) {
+          for (let c = 0; c < SIZE; c++) {
+            cells.push({
+              row: r,
+              col: c,
+              value: grid[r][c],
+              locked: locked[r][c],
+              error: errors[r][c],
+            });
+          }
+        }
+        window.__GAME_STATE__ = {
+          rows: SIZE,
+          cols: SIZE,
+          grid: grid.map((row) => row.slice()),
+          locked: locked.map((row) => row.slice()),
+          errors: errors.map((row) => row.slice()),
+          cells,
+          solved,
+          status: solved ? 'Solved!' : 'Playing...',
+        };
+      }
+
+      restartBtn.addEventListener('click', restart);
+      buildBoard();
+      cloneInitial();
+      recompute();
+      render();
+    })();
+  </script>
+</body>
+</html>

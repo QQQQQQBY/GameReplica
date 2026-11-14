@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>UNBLOCK ME</title>
+<style>
+  html,body{margin:0;padding:0;background:#0E1420;height:100%;overflow:hidden;
+    font-family:Arial,Helvetica,sans-serif;}
+  #stage{position:relative;width:1280px;height:720px;margin:0 auto;}
+
+  /* ---------- title ---------- */
+  #title{position:absolute;left:0;top:24px;width:1280px;text-align:center;
+    font-style:italic;font-weight:bold;font-size:23px;letter-spacing:2px;
+    background:linear-gradient(180deg,#B9CBF0 0%,#7C93BC 55%,#46587A 100%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    text-shadow:0 0 12px rgba(110,140,190,.3);}
+
+  /* ---------- panel ---------- */
+  #panel{position:absolute;left:373px;top:51px;width:533px;height:583px;
+    background:#0A0F18;border:3px solid #233247;border-radius:15px;
+    box-shadow:0 0 14px rgba(50,80,120,.35), inset 0 0 30px rgba(20,35,60,.35);}
+
+  /* ---------- header ---------- */
+  #timerBox{position:absolute;left:531px;top:68px;width:58px;height:36px;
+    background:#1F2C3F;border:1px solid #2D3A4D;border-radius:8px;
+    display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer;}
+  #timerBox:hover{border-color:#3A4C66;}
+  #clockIcon{position:relative;width:14px;height:14px;border:2px solid #95C5E7;
+    border-radius:50%;box-sizing:border-box;}
+  #clockIcon::before{content:"";position:absolute;left:4px;top:2px;width:2px;height:5px;
+    background:#95C5E7;}
+  #clockIcon::after{content:"";position:absolute;left:5px;top:5px;width:4px;height:2px;
+    background:#95C5E7;}
+  #timeText{color:#576D85;font-size:11px;font-weight:bold;line-height:1;}
+  #moves{position:absolute;left:634px;top:76px;color:#576B80;font-size:14px;
+    font-weight:bold;letter-spacing:1px;line-height:1;}
+  #moves.won{color:#48B586;}
+
+  /* ---------- board cells ---------- */
+  .cell{position:absolute;width:125px;height:125px;}
+  .slot{position:absolute;left:6px;top:6px;right:6px;bottom:6px;
+    background:#26374F;border-radius:12px;}
+  .hl{position:absolute;left:6px;top:6px;right:6px;bottom:6px;
+    background:#26374F;border-radius:12px;display:none;}
+  .cell.sel .hl{display:block;}
+
+  /* ---------- pieces ---------- */
+  .piece{position:absolute;left:0;top:0;width:125px;height:125px;}
+  .node{position:absolute;left:50%;top:50%;width:33px;height:33px;margin:-16.5px 0 0 -16.5px;
+    background:var(--pc,#38BDF8);border-radius:8px;
+}
+  .arm{position:absolute;background:var(--pc,#38BDF8);
+}
+  .arm.u{left:54px;top:0;width:18px;height:63px;border-radius:7px 7px 0 0;}
+  .arm.d{left:54px;top:62px;width:18px;height:63px;border-radius:0 0 7px 7px;}
+  .arm.l{left:0;top:54px;width:63px;height:18px;border-radius:7px 0 0 7px;}
+  .arm.r{left:62px;top:54px;width:63px;height:18px;border-radius:0 7px 7px 0;}
+  #board.won .node,#board.won .arm{background:#34D399;
+}
+
+  @keyframes slotIn{0%{opacity:.15}60%{opacity:.9}100%{opacity:1}}
+  .slot.pulse{animation:slotIn 1.4s ease-out;}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="title">UNBLOCK ME</div>
+  <div id="panel"></div>
+  <div id="timerBox"><div id="clockIcon"></div><span id="timeText">0:00</span></div>
+  <div id="moves">MOVES: 0</div>
+  <div id="board"></div>
+</div>
+
+<script>
+(function(){
+  const COLS=4, ROWS=4, CELL=125;
+  // cell (c,r) centre = (453+125c, 181+125r); cell origin:
+  const OX=453-CELL/2, OY=181-CELL/2;  // 390.5, 118.5
+
+  const DIRS=['u','r','d','l'];           // clockwise order
+  const DELTA={u:[0,-1],r:[1,0],d:[0,1],l:[-1,0]};
+  const OPP={u:'d',d:'u',l:'r',r:'l'};
+
+  // type base arms (rot = 0)
+  const BASE={end:['r'], straight:['l','r'], elbow:['r','d']};
+
+  // initial layout: {c,r,type,rot}  rot = number of CW 90° turns applied to base
+  const INITIAL=[
+    {c:0,r:0,type:'end',rot:1},{c:1,r:0,type:'end',rot:1},{c:2,r:0,type:'elbow',rot:0},
+    {c:0,r:1,type:'straight',rot:1},{c:1,r:1,type:'end',rot:1},{c:2,r:1,type:'elbow',rot:3},
+    {c:3,r:1,type:'elbow',rot:3},
+    {c:0,r:2,type:'end',rot:0},{c:1,r:2,type:'end',rot:3},{c:2,r:2,type:'end',rot:2},
+    {c:3,r:2,type:'straight',rot:1},
+    {c:0,r:3,type:'end',rot:2},{c:1,r:3,type:'straight',rot:1},{c:2,r:3,type:'elbow',rot:1},
+    {c:3,r:3,type:'end',rot:3}
+  ];
+  const EMPTY={c:3,r:0};
+
+  const board=document.getElementById('board');
+  const movesEl=document.getElementById('moves');
+  const timeText=document.getElementById('timeText');
+  const timerBox=document.getElementById('timerBox');
+
+  let cells=[];          // 2D array [r][c] of cell state
+  let moves=0, won=false, started=false, seconds=0, timerId=null, selected=null;
+
+  function currentArms(cell){
+    return BASE[cell.type].map(d=>DIRS[(DIRS.indexOf(d)+cell.rot)%4]);
+  }
+
+  function buildDOM(){
+    board.innerHTML='';
+    cells=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        const el=document.createElement('div');
+        el.className='cell';
+        el.style.left=(OX+c*CELL)+'px';
+        el.style.top =(OY+r*CELL)+'px';
+        el.dataset.c=c; el.dataset.r=r;
+        board.appendChild(el);
+        row.push({c:c,r:r,type:'empty',rot:0,el:el,pieceEl:null});
+      }
+      cells.push(row);
+    }
+    // empty slot
+    const es=cells[EMPTY.r][EMPTY.c];
+    const slot=document.createElement('div');
+    slot.className='slot pulse';
+    es.el.appendChild(slot);
+    es.el.dataset.type='empty';
+    // highlight layer (per cell)
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      if(cells[r][c].type==='empty')continue;
+      const hl=document.createElement('div');hl.className='hl';cells[r][c].el.appendChild(hl);
+    }
+    // pieces
+    for(const p of INITIAL){
+      const cell=cells[p.r][p.c];
+      cell.type=p.type; cell.rot=p.rot;
+      cell.el.dataset.type=p.type;
+      cell.el.dataset.rot=p.rot;
+      const piece=document.createElement('div');
+      piece.className='piece';
+      piece.dataset.type=p.type;
+      const node=document.createElement('div');node.className='node';piece.appendChild(node);
+      cell.el.appendChild(piece);
+      cell.pieceEl=piece;
+      renderArms(cell);
+    }
+  }
+
+  function renderArms(cell){
+    cell.pieceEl.querySelectorAll('.arm').forEach(a=>a.remove());
+    for(const d of currentArms(cell)){
+      const arm=document.createElement('div');
+      arm.className='arm '+d; arm.dataset.dir=d;
+      cell.pieceEl.appendChild(arm);
+    }
+    cell.pieceEl.dataset.arms=currentArms(cell).join('');
+  }
+
+  function checkWin(){
+    // every arm of every piece must meet a facing arm; off-board/empty = dangling
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const cell=cells[r][c];
+      if(cell.type==='empty')continue;
+      for(const d of currentArms(cell)){
+        const nc=c+DELTA[d][0], nr=r+DELTA[d][1];
+        if(nc<0||nr<0||nc>=COLS||nr>=ROWS)return false;      // off-board dangling
+        const nb=cells[nr][nc];
+        if(nb.type==='empty')return false;                    // into empty slot
+        if(currentArms(nb).indexOf(OPP[d])<0)return false;    // not met
+      }
+    }
+    return true;
+  }
+
+  function setWon(w){
+    won=w;
+    board.classList.toggle('won',w);
+    movesEl.classList.toggle('won',w);
+    if(w){stopTimer();}else if(started){startTimer();}
+    syncState();
+  }
+
+  function startTimer(){ if(timerId)return;
+    timerId=setInterval(()=>{seconds++;renderTime();syncState();},1000);}
+  function stopTimer(){ if(timerId){clearInterval(timerId);timerId=null;} }
+  function renderTime(){
+    const m=Math.floor(seconds/60), s=seconds%60;
+    timeText.textContent=m+':'+(s<10?'0':'')+s;
+  }
+
+  function select(cell){
+    if(selected)selected.el.classList.remove('sel');
+    selected=cell;
+    if(cell)cell.el.classList.add('sel');
+  }
+
+  function rotate(cell){
+    cell.rot=(cell.rot+1)%4;
+    cell.el.dataset.rot=cell.rot;
+    renderArms(cell);
+  }
+
+  function onCellClick(cell){
+    if(cell.type==='empty')return;                 // empty slot: nothing
+    if(!started){started=true;startTimer();}
+    rotate(cell);
+    moves++;
+    movesEl.textContent='MOVES: '+moves;
+    select(cell);
+    setWon(checkWin());
+    syncState();
+  }
+
+  board.addEventListener('click',function(ev){
+    const el=ev.target.closest('.cell');
+    if(!el)return;
+    const c=+el.dataset.c, r=+el.dataset.r;
+    onCellClick(cells[r][c]);
+  });
+
+  timerBox.addEventListener('click',function(ev){
+    ev.stopPropagation();
+    reset();
+  });
+
+  function reset(){
+    stopTimer();
+    moves=0; seconds=0; started=false; won=false; selected=null;
+    movesEl.textContent='MOVES: 0';
+    movesEl.classList.remove('won');
+    board.classList.remove('won');
+    renderTime();
+    buildDOM();
+    syncState();
+  }
+
+  function syncState(){
+    const out=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const cell=cells[r][c];
+      if(cell.type==='empty')continue;
+      out.push({col:c,row:r,type:cell.type,rot:cell.rot,arms:currentArms(cell)});
+    }
+    window.__GAME_STATE__={
+      cols:COLS, rows:ROWS,
+      pieces:out,
+      empty:{col:EMPTY.c,row:EMPTY.r},
+      moves:moves,
+      timeSeconds:seconds,
+      timerRunning:!!timerId,
+      won:won,
+      selected:selected?{col:selected.c,row:selected.r}:null
+    };
+  }
+
+  buildDOM();
+  renderTime();
+  syncState();
+})();
+</script>
+</body>
+</html>

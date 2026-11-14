@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Game9_2</title>
+<style>
+  :root{
+    --page-bg:#0b0e14;
+    --card-bg:#12161f;
+    --board-bg:#0a0d13;
+    --pipe:#8b93a1;
+    --pipe-lit:#29d3e6;
+    --source:#2f7cf6;
+    --hilite:#1c2230;
+    --text:#c4cbd6;
+    --text-dim:#8b93a1;
+    --btn-bg:#1b2130;
+    --btn-border:#2a3242;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);height:100%;}
+  body{display:flex;align-items:flex-start;justify-content:center;font-family:-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;padding-top:44px;}
+  .wrap{position:relative;}
+  .title-tab{position:absolute;top:-26px;left:50%;transform:translateX(-50%);
+    background:#1e2637;color:#9fc0ff;font-size:13px;font-weight:600;
+    padding:4px 14px;border-radius:8px;border:1px solid #2c3550;letter-spacing:.3px;}
+  .card{background:var(--card-bg);border-radius:16px;padding:24px;width:516px;
+    box-shadow:0 8px 40px rgba(0,0,0,.5);}
+  .statusbar{display:flex;align-items:center;gap:16px;margin-bottom:16px;padding:0 6px;}
+  .reset-btn{background:var(--btn-bg);color:var(--text);border:1px solid var(--btn-border);
+    border-radius:8px;padding:8px 16px;font-size:14px;cursor:pointer;font-weight:600;}
+  .reset-btn:hover{background:#232b3d;}
+  .status-text{color:var(--text-dim);font-size:14px;}
+  .status-text .win{color:var(--pipe-lit);font-weight:700;}
+  .board{background:var(--board-bg);border:1px solid #1a1f2b;border-radius:6px;
+    position:relative;display:grid;}
+  .cell{position:relative;cursor:pointer;}
+  .cell .hi{position:absolute;inset:6px;border-radius:10px;background:transparent;pointer-events:none;transition:none;}
+  .cell:hover .hi{background:var(--hilite);}
+  .cell svg{position:absolute;inset:0;width:100%;height:100%;display:block;}
+  .cell.empty{cursor:default;}
+  .cell.empty:hover .hi{background:transparent;}
+  /* pipe drawing */
+  .pipe-line{stroke:var(--pipe);stroke-linecap:round;fill:none;}
+  .pipe-dot{fill:var(--pipe);}
+  .cell.lit .pipe-line{stroke:var(--pipe-lit);}
+  .cell.lit .pipe-dot{fill:var(--pipe-lit);}
+  .source-sq{fill:var(--source);}
+  .source-tail{stroke:var(--pipe-lit);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="title-tab">Game9_2</div>
+  <div class="card">
+    <div class="statusbar">
+      <button class="reset-btn" id="resetBtn">重置</button>
+      <span class="status-text" id="statusText"></span>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  "use strict";
+  var ROWS=6, COLS=6, CELL=86;
+  var LEVEL=1, TOTAL=36;
+  // directions: bit N=1,E=2,S=4,W=8
+  var N=1,E=2,S=4,W=8;
+  var DIRS=[{b:N,dr:-1,dc:0,opp:S},{b:E,dr:0,dc:1,opp:W},{b:S,dr:1,dc:0,opp:N},{b:W,dr:0,dc:-1,opp:E}];
+  function rotCW(mask){ // rotate direction-mask 90 clockwise: N->E->S->W->N
+    var m=0;
+    if(mask&N)m|=E; if(mask&E)m|=S; if(mask&S)m|=W; if(mask&W)m|=N;
+    return m;
+  }
+  // arm-letters helper
+  function maskFrom(str){var m=0;if(str.indexOf('U')>=0)m|=N;if(str.indexOf('R')>=0)m|=E;if(str.indexOf('D')>=0)m|=S;if(str.indexOf('L')>=0)m|=W;return m;}
+
+  // Level 1 initial layout (best-effort black-box observation).
+  // Each entry: mask of arms, or null for empty cell. Source cell marked separately.
+  var SOURCE={r:3,c:3,mask:S}; // emits downward
+  var INIT=[
+    ['DL','UL','R','UD','DLR','L'],
+    ['LR','UL','LR','DR','R',null],
+    ['UDR','DR','D','UDR','UL',null],
+    ['UD','LR','DL','SRC','DR','R'],
+    ['UD','UD','UL','LR','LR','R'],
+    ['D','D',null,null,'UD',null]
+  ];
+
+  var cells=[]; // cells[r][c] = {mask, shape, isSource, el, svgEl}
+  var moves=0, won=false;
+
+  function shapeOf(mask){
+    var n=0; for(var i=0;i<4;i++) if(mask&(1<<i)) n++;
+    if(n===1)return 'end';
+    if(n===2){ // straight if opposite, else corner
+      if((mask&N)&&(mask&S))return 'straight';
+      if((mask&E)&&(mask&W))return 'straight';
+      return 'corner';
+    }
+    if(n===3)return 'tee';
+    if(n===4)return 'cross';
+    return 'none';
+  }
+
+  var board=document.getElementById('board');
+  function buildBoard(){
+    board.style.gridTemplateColumns='repeat('+COLS+','+CELL+'px)';
+    board.style.gridTemplateRows='repeat('+ROWS+','+CELL+'px)';
+    board.style.width=(COLS*CELL)+'px';
+    board.style.height=(ROWS*CELL)+'px';
+    board.innerHTML='';
+    cells=[];
+    for(var r=0;r<ROWS;r++){
+      cells[r]=[];
+      for(var c=0;c<COLS;c++){
+        var raw=INIT[r][c];
+        var cell={r:r,c:c,mask:0,isSource:false,empty:false,lit:false};
+        if(raw===null){cell.empty=true;}
+        else if(raw==='SRC'){cell.isSource=true;cell.mask=SOURCE.mask;}
+        else{cell.mask=maskFrom(raw);}
+        var el=document.createElement('div');
+        el.className='cell'+(cell.empty?' empty':'');
+        el.setAttribute('data-row',r);
+        el.setAttribute('data-col',c);
+        var hi=document.createElement('div');hi.className='hi';el.appendChild(hi);
+        cell.el=el;
+        board.appendChild(el);
+        (function(cc){ el.addEventListener('click',function(){ onCellClick(cc); }); })(cell);
+        cells[r][c]=cell;
+      }
+    }
+  }
+
+  function drawCell(cell){
+    // remove old svg
+    var old=cell.el.querySelector('svg'); if(old)old.remove();
+    if(cell.empty) return;
+    var ns='http://www.w3.org/2000/svg';
+    var svg=document.createElementNS(ns,'svg');
+    svg.setAttribute('viewBox','0 0 100 100');
+    var cx=50,cy=50, LW=14, edge=6, dotR=9;
+    function line(x1,y1,x2,y2){var l=document.createElementNS(ns,'line');l.setAttribute('x1',x1);l.setAttribute('y1',y1);l.setAttribute('x2',x2);l.setAttribute('y2',y2);l.setAttribute('stroke-width',LW);l.setAttribute('class','pipe-line');svg.appendChild(l);}
+    function dot(x,y){var d=document.createElementNS(ns,'circle');d.setAttribute('cx',x);d.setAttribute('cy',y);d.setAttribute('r',dotR);d.setAttribute('class','pipe-dot');svg.appendChild(d);}
+    if(cell.isSource){
+      // source square + tail in its arm direction
+      var sq=document.createElementNS(ns,'rect');
+      sq.setAttribute('x',33);sq.setAttribute('y',33);sq.setAttribute('width',34);sq.setAttribute('height',34);
+      sq.setAttribute('rx',6);sq.setAttribute('class','source-sq');
+      // tail
+      var m=cell.mask;
+      var tail=document.createElementNS(ns,'line');
+      var ex=cx,ey=cy;
+      if(m&N)ey=edge; else if(m&S)ey=100-edge; else if(m&E)ex=100-edge; else if(m&W)ex=edge;
+      tail.setAttribute('x1',cx);tail.setAttribute('y1',cy);tail.setAttribute('x2',ex);tail.setAttribute('y2',ey);
+      tail.setAttribute('stroke-width',LW);tail.setAttribute('class','pipe-line source-tail');
+      tail.style.stroke='var(--pipe-lit)';
+      svg.appendChild(tail);
+      svg.appendChild(sq);
+      cell.el.appendChild(svg);
+      return;
+    }
+    var m=cell.mask;
+    var arms=[];
+    if(m&N){line(cx,cy,cx,edge);arms.push([cx,edge]);}
+    if(m&S){line(cx,cy,cx,100-edge);arms.push([cx,100-edge]);}
+    if(m&E){line(cx,cy,100-edge,cy);arms.push([100-edge,cy]);}
+    if(m&W){line(cx,cy,edge,cy);arms.push([edge,cy]);}
+    // endpoint dots: dot at outer end of every arm that is an open end (drawn always to mimic original)
+    for(var i=0;i<arms.length;i++){ dot(arms[i][0],arms[i][1]); }
+    cell.el.appendChild(svg);
+  }
+
+  function computePower(){
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){ if(cells[r][c]) cells[r][c].lit=false; }
+    // BFS from source
+    var src=cells[SOURCE.r][SOURCE.c];
+    if(!src)return;
+    src.lit=true;
+    var queue=[src];
+    while(queue.length){
+      var cur=queue.shift();
+      for(var d=0;d<4;d++){
+        var dir=DIRS[d];
+        if(!(cur.mask&dir.b))continue; // no arm this way
+        var nr=cur.r+dir.dr, nc=cur.c+dir.dc;
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS)continue;
+        var nb=cells[nr][nc];
+        if(!nb||nb.empty||nb.lit)continue;
+        if(nb.mask&dir.opp){ // neighbor has matching arm back
+          nb.lit=true; queue.push(nb);
+        }
+      }
+    }
+  }
+
+  function checkWin(){
+    // win when every non-empty, non-source pipe is lit (fully connected network, no dangling piece)
+    var allLit=true, any=false;
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+      var cell=cells[r][c];
+      if(!cell||cell.empty||cell.isSource)continue;
+      any=true;
+      if(!cell.lit){allLit=false;}
+    }
+    won = any && allLit;
+  }
+
+  function render(){
+    computePower();
+    checkWin();
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+      var cell=cells[r][c]; if(!cell)continue;
+      drawCell(cell);
+      if(cell.lit) cell.el.classList.add('lit'); else cell.el.classList.remove('lit');
+      // machine-readable per-cell state on the DOM element
+      if(cell.empty){ cell.el.setAttribute('data-empty','1'); cell.el.removeAttribute('data-arms'); }
+      else{
+        var a=''; if(cell.mask&N)a+='U'; if(cell.mask&S)a+='D'; if(cell.mask&W)a+='L'; if(cell.mask&E)a+='R';
+        cell.el.setAttribute('data-arms',a);
+        cell.el.setAttribute('data-shape', cell.isSource?'source':shapeOf(cell.mask));
+        cell.el.setAttribute('data-source', cell.isSource?'1':'0');
+      }
+      cell.el.setAttribute('data-lit', cell.lit?'1':'0');
+    }
+    updateStatus();
+    updateState();
+  }
+
+  function updateStatus(){
+    var st=document.getElementById('statusText');
+    var status = won ? '<span class="win">You Win!</span>' : 'Playing';
+    st.innerHTML = LEVEL+'/'+TOTAL+' · 步数: '+moves+' · '+status;
+  }
+
+  function onCellClick(cell){
+    if(won)return;              // board locks after win
+    if(cell.empty)return;       // clicking empty does nothing
+    if(cell.isSource)return;    // source not rotatable
+    cell.mask = rotCW(cell.mask);
+    moves++;
+    render();
+  }
+
+  function reset(){
+    moves=0; won=false;
+    buildBoard();
+    render();
+  }
+  document.getElementById('resetBtn').addEventListener('click',reset);
+
+  function updateState(){
+    var pieces=[];
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+      var cell=cells[r][c]; if(!cell||cell.empty)continue;
+      var arms=[];
+      if(cell.mask&N)arms.push('U'); if(cell.mask&S)arms.push('D');
+      if(cell.mask&W)arms.push('L'); if(cell.mask&E)arms.push('R');
+      pieces.push({row:r,col:c,arms:arms,shape:cell.isSource?'source':shapeOf(cell.mask),
+                   isSource:!!cell.isSource,lit:!!cell.lit});
+    }
+    window.__GAME_STATE__={
+      level:LEVEL, totalLevels:TOTAL,
+      rows:ROWS, cols:COLS,
+      source:{row:SOURCE.r,col:SOURCE.c,arms:['D']},
+      pieces:pieces,
+      moves:moves,
+      won:won,
+      status: won?'won':'playing'
+    };
+  }
+
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

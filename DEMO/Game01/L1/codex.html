@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Box Push Puzzle</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;}
+  body{
+    background:#e7ede4;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;flex-direction:column;align-items:center;
+    padding-top:60px;box-sizing:border-box;color:#26332b;
+  }
+  .topbar{display:flex;align-items:center;gap:10px;margin-bottom:24px;}
+  .status{
+    background:#fdf8ec;border:1px solid #e7e0cf;border-radius:10px;
+    padding:16px 20px;width:520px;box-sizing:border-box;
+    color:#26332b;font-size:16px;
+  }
+  .status.win{background:#ffe1d8;border-color:#f2c3b6;color:#b1442e;}
+  .btn{
+    border:none;border-radius:8px;padding:14px 20px;font-size:15px;cursor:pointer;
+  }
+  #undo{background:#4a5b52;color:#fff;}
+  #undo:disabled{background:#a7b3ab;color:#eef1ee;cursor:default;}
+  #restart{background:#1f3a2e;color:#fff;}
+  .board{
+    display:grid;background:#274436;padding:6px;border-radius:16px;
+    box-shadow:0 24px 40px rgba(20,40,30,0.28);gap:3px;
+  }
+  .cell{
+    width:57px;height:57px;border-radius:6px;position:relative;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .cell.wall{background:linear-gradient(160deg,#436a58,#365446);}
+  .cell.floor{background:#f2ead6;}
+  .cell.playerhere{background:#fbf9f2;}
+  .goal-mark{
+    width:26px;height:26px;border-radius:50%;
+    border:2px dashed #e08b7a;box-sizing:border-box;
+  }
+  .box{
+    width:44px;height:44px;border-radius:8px;
+    background:#e6a832;border:2px solid #c98a1e;
+    border-bottom:6px solid #a8721a;box-sizing:border-box;
+    display:flex;align-items:center;justify-content:center;
+    color:#5a3d0c;font-size:20px;font-weight:700;
+  }
+  .box.ongoal{background:#d99321;border-color:#a8721a;border-bottom-color:#8a5d12;}
+  .player{
+    width:34px;height:34px;border-radius:50%;
+    background:#fbfaf6;border:6px solid #1c2b3a;box-sizing:border-box;
+  }
+  .dpad{margin-top:24px;display:flex;flex-direction:column;align-items:center;gap:14px;}
+  .dpad .row{display:flex;gap:16px;}
+  .dbtn{
+    width:56px;height:44px;background:#fff;border:1px solid #dfe4de;border-radius:8px;
+    font-size:18px;color:#26332b;cursor:pointer;display:flex;align-items:center;justify-content:center;
+    box-shadow:0 1px 2px rgba(0,0,0,0.05);
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="status" id="status">Playing · moves 0 · pushes 0</div>
+    <button class="btn" id="undo" disabled>Undo</button>
+    <button class="btn" id="restart">Restart</button>
+  </div>
+  <div class="board" id="board"></div>
+  <div class="dpad">
+    <div class="row"><button class="dbtn" data-dir="U">&#8593;</button></div>
+    <div class="row">
+      <button class="dbtn" data-dir="L">&#8592;</button>
+      <button class="dbtn" data-dir="D">&#8595;</button>
+      <button class="dbtn" data-dir="R">&#8594;</button>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=7, COLS=7;
+  // floor cells as "col,row"
+  const FLOOR = new Set([
+    "1,1","2,1","3,1","4,1","5,1",
+    "1,2","2,2","3,2","4,2",
+    "2,3","3,3","4,3","5,3",
+    "1,4","2,4","3,4","5,4",
+    "1,5","2,5","3,5","4,5"
+  ]);
+  const GOALS = [[3,1],[4,1]];
+  const INIT_PLAYER = [5,4];
+  const INIT_BOXES = [[4,3],[2,4]];
+
+  const DIRS = {U:[0,-1], D:[0,1], L:[-1,0], R:[1,0]};
+
+  let player, boxes, moves, pushes, won, history;
+
+  function isFloor(c,r){ return FLOOR.has(c+","+r); }
+  function boxAt(c,r){ return boxes.find(b=>b[0]===c&&b[1]===r); }
+  function isGoal(c,r){ return GOALS.some(g=>g[0]===c&&g[1]===r); }
+
+  const board=document.getElementById("board");
+  board.style.gridTemplateColumns="repeat("+COLS+",57px)";
+  board.style.gridTemplateRows="repeat("+ROWS+",57px)";
+  const cellEls=[];
+  for(let r=0;r<ROWS;r++){
+    cellEls[r]=[];
+    for(let c=0;c<COLS;c++){
+      const d=document.createElement("div");
+      d.className="cell";
+      d.dataset.col=c; d.dataset.row=r;
+      board.appendChild(d);
+      cellEls[r][c]=d;
+    }
+  }
+
+  function reset(){
+    player=INIT_PLAYER.slice();
+    boxes=INIT_BOXES.map(b=>b.slice());
+    moves=0; pushes=0; won=false; history=[];
+    render();
+  }
+
+  function snapshot(){
+    return {player:player.slice(), boxes:boxes.map(b=>b.slice()), moves, pushes};
+  }
+
+  function move(dir){
+    if(won) return;
+    const [dx,dy]=DIRS[dir];
+    const nc=player[0]+dx, nr=player[1]+dy;
+    if(!isFloor(nc,nr)) return;
+    const b=boxAt(nc,nr);
+    let pushed=false;
+    if(b){
+      const bc=nc+dx, br=nr+dy;
+      if(!isFloor(bc,br) || boxAt(bc,br)) return;
+      // record then move box
+      history.push(snapshot());
+      b[0]=bc; b[1]=br; pushed=true;
+    } else {
+      history.push(snapshot());
+    }
+    player[0]=nc; player[1]=nr;
+    moves+=1;
+    if(pushed) pushes+=1;
+    checkWin();
+    render();
+  }
+
+  function undo(){
+    if(won) return;
+    if(history.length===0) return;
+    const s=history.pop();
+    player=s.player; boxes=s.boxes; moves=s.moves; pushes=s.pushes;
+    render();
+  }
+
+  function checkWin(){
+    won = boxes.every(b=>isGoal(b[0],b[1]));
+  }
+
+  function render(){
+    // clear dynamic classes/children
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const el=cellEls[r][c];
+      el.innerHTML="";
+      const floor=isFloor(c,r);
+      el.className="cell "+(floor?"floor":"wall");
+      if(floor && isGoal(c,r) && !boxAt(c,r)){
+        const g=document.createElement("div");
+        g.className="goal-mark"; el.appendChild(g);
+      }
+    }
+    // boxes
+    boxes.forEach(b=>{
+      const el=cellEls[b[1]][b[0]];
+      const on=isGoal(b[0],b[1]);
+      const bx=document.createElement("div");
+      bx.className="box"+(on?" ongoal":"");
+      bx.textContent=on?"\u2713":"+";
+      bx.dataset.ongoal=on?"1":"0";
+      el.appendChild(bx);
+    });
+    // player
+    const pe=cellEls[player[1]][player[0]];
+    pe.classList.add("playerhere");
+    const p=document.createElement("div");
+    p.className="player";
+    pe.appendChild(p);
+
+    // status
+    const st=document.getElementById("status");
+    if(won){
+      st.className="status win";
+      st.textContent="You win! · moves "+moves+" · pushes "+pushes;
+    } else {
+      st.className="status";
+      st.textContent="Playing · moves "+moves+" · pushes "+pushes;
+    }
+    document.getElementById("undo").disabled = won || history.length===0;
+
+    updateState();
+  }
+
+  function updateState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      player:{col:player[0],row:player[1]},
+      boxes:boxes.map(b=>({col:b[0],row:b[1],onGoal:isGoal(b[0],b[1])})),
+      goals:GOALS.map(g=>({col:g[0],row:g[1]})),
+      walls:(function(){const w=[];for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)if(!isFloor(c,r))w.push({col:c,row:r});return w;})(),
+      moves, pushes, won,
+      status: won?"win":"playing"
+    };
+  }
+
+  // input
+  document.addEventListener("keydown",function(e){
+    const map={ArrowUp:"U",ArrowDown:"D",ArrowLeft:"L",ArrowRight:"R"};
+    if(map[e.key]){ e.preventDefault(); move(map[e.key]); }
+  });
+  document.querySelectorAll(".dbtn").forEach(b=>{
+    b.addEventListener("click",()=>move(b.dataset.dir));
+  });
+  document.getElementById("undo").addEventListener("click",undo);
+  document.getElementById("restart").addEventListener("click",reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

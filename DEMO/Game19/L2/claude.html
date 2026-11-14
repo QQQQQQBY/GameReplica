@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game19-2</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef1f5;
+    font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: #2b3a4a;
+  }
+  #app {
+    position: relative;
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 180px 40px 40px 40px;
+  }
+  .top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  #title {
+    font-size: 30px;
+    font-weight: 600;
+    color: #2b3a4a;
+  }
+  #restart {
+    background: #22384f;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 12px 22px;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  #restart:hover { background: #2c4763; }
+
+  .main {
+    display: flex;
+    align-items: flex-start;
+    margin-top: 40px;
+  }
+
+  /* Board */
+  #board {
+    position: relative;
+    width: 312px;   /* 4*66 + 3*16 */
+    height: 312px;
+    flex: 0 0 auto;
+  }
+  .cell {
+    position: absolute;
+    width: 66px;
+    height: 66px;
+    border: 1px solid #cfd6e0;
+    border-radius: 6px;
+    background: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 26px;
+    font-weight: 500;
+    color: #2b3a4a;
+    cursor: pointer;
+    user-select: none;
+  }
+  .cell.given {
+    background: #dbe1ea;
+    border-color: #b9c3d1;
+    cursor: default;
+  }
+  .cell.selected {
+    border: 2px solid #d97706;
+    background: #fdf3e3;
+  }
+  /* inequality markers */
+  .ineq {
+    position: absolute;
+    color: #c2611c;
+    font-weight: 700;
+    font-size: 20px;
+    line-height: 1;
+    transform: translate(-50%, -50%);
+    user-select: none;
+    pointer-events: none;
+  }
+
+  /* Status panel */
+  .panel {
+    margin-left: 60px;
+    padding-left: 60px;
+    border-left: 1px solid #cfd6e0;
+    align-self: stretch;
+    min-height: 240px;
+  }
+  .label {
+    font-size: 12px;
+    letter-spacing: 1px;
+    color: #8a96a6;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+  #status {
+    font-size: 26px;
+    font-weight: 600;
+    color: #2b3a4a;
+    margin-bottom: 26px;
+  }
+  .keypad {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    width: 220px;
+  }
+  .key {
+    width: 46px;
+    height: 46px;
+    border: none;
+    border-radius: 8px;
+    background: #22384f;
+    color: #fff;
+    font-size: 18px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .key:hover { background: #2c4763; }
+  .key.clear {
+    background: #9b2c2c;
+    flex-basis: 100%;
+    width: 46px;
+    flex: 0 0 46px;
+  }
+  .key.clear:hover { background: #b23636; }
+  #message {
+    margin-top: 16px;
+    color: #c0392b;
+    font-size: 15px;
+    min-height: 18px;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="top-row">
+    <div id="title">Game19-2</div>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="main">
+    <div id="board"></div>
+    <div class="panel">
+      <div class="label">STATUS</div>
+      <div id="status">Playing</div>
+      <div class="label">KEYPAD</div>
+      <div class="keypad" id="keypad">
+        <button class="key" data-num="1">1</button>
+        <button class="key" data-num="2">2</button>
+        <button class="key" data-num="3">3</button>
+        <button class="key" data-num="4">4</button>
+        <button class="key clear" data-clear="1">✕</button>
+      </div>
+      <div id="message"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var N = 4;
+  var PITCH = 82;   // center-to-center spacing (cell 66 + gap 16)
+  var CELL = 66;
+
+  // given cells: row,col -> value
+  var GIVENS = [
+    { r: 1, c: 0, v: 3 },
+    { r: 2, c: 0, v: 2 },
+    { r: 2, c: 3, v: 4 },
+    { r: 3, c: 0, v: 1 }
+  ];
+
+  // inequalities. type 'v': a(top) > b(bottom).  type 'h': a(left) < b(right).
+  var INEQ = [
+    { type: 'v', a: [0, 0], b: [1, 0] },
+    { type: 'v', a: [0, 1], b: [1, 1] },
+    { type: 'h', a: [1, 1], b: [1, 2] },
+    { type: 'v', a: [1, 1], b: [2, 1] },
+    { type: 'h', a: [3, 2], b: [3, 3] }
+  ];
+
+  var board = document.getElementById('board');
+  var statusEl = document.getElementById('status');
+  var messageEl = document.getElementById('message');
+
+  var grid = [];        // values: 0 = empty
+  var givenMap = [];    // boolean
+  var cellEls = [];
+  var selected = null;  // {r,c}
+  var solved = false;
+
+  function initState() {
+    grid = [];
+    givenMap = [];
+    for (var r = 0; r < N; r++) {
+      grid.push([0, 0, 0, 0]);
+      givenMap.push([false, false, false, false]);
+    }
+    GIVENS.forEach(function (g) {
+      grid[g.r][g.c] = g.v;
+      givenMap[g.r][g.c] = true;
+    });
+    selected = null;
+    solved = false;
+  }
+
+  function buildBoard() {
+    board.innerHTML = '';
+    cellEls = [];
+    for (var r = 0; r < N; r++) {
+      cellEls.push([]);
+      for (var c = 0; c < N; c++) {
+        var el = document.createElement('div');
+        el.className = 'cell';
+        el.style.top = (r * PITCH) + 'px';
+        el.style.left = (c * PITCH) + 'px';
+        el.setAttribute('data-row', r);
+        el.setAttribute('data-col', c);
+        (function (rr, cc) {
+          el.addEventListener('click', function () { onCellClick(rr, cc); });
+        })(r, c);
+        board.appendChild(el);
+        cellEls[r].push(el);
+      }
+    }
+    // inequality markers
+    INEQ.forEach(function (q) {
+      var span = document.createElement('span');
+      span.className = 'ineq';
+      var ar = q.a[0], ac = q.a[1], br = q.b[0], bc = q.b[1];
+      var cx, cy;
+      if (q.type === 'v') {
+        span.textContent = '∨'; // ∨
+        cx = ac * PITCH + CELL / 2;
+        cy = (Math.min(ar, br) * PITCH + CELL + Math.max(ar, br) * PITCH) / 2;
+      } else {
+        span.textContent = '<';
+        cy = ar * PITCH + CELL / 2;
+        cx = (Math.min(ac, bc) * PITCH + CELL + Math.max(ac, bc) * PITCH) / 2;
+      }
+      span.style.left = cx + 'px';
+      span.style.top = cy + 'px';
+      board.appendChild(span);
+    });
+  }
+
+  function onCellClick(r, c) {
+    if (solved) return;
+    if (givenMap[r][c]) {
+      messageEl.textContent = 'Invalid move';
+      render();
+      return;
+    }
+    selected = { r: r, c: c };
+    messageEl.textContent = '';
+    render();
+  }
+
+  function setValue(v) {
+    if (solved || !selected) return;
+    grid[selected.r][selected.c] = v;
+    messageEl.textContent = '';
+    checkSolved();
+    render();
+  }
+
+  function clearValue() {
+    if (solved || !selected) return;
+    grid[selected.r][selected.c] = 0;
+    messageEl.textContent = '';
+    render();
+  }
+
+  function isLatin() {
+    for (var i = 0; i < N; i++) {
+      var rowSeen = {}, colSeen = {};
+      for (var j = 0; j < N; j++) {
+        var rv = grid[i][j], cv = grid[j][i];
+        if (rv < 1 || rv > 4 || rowSeen[rv]) return false;
+        if (cv < 1 || cv > 4 || colSeen[cv]) return false;
+        rowSeen[rv] = true; colSeen[cv] = true;
+      }
+    }
+    return true;
+  }
+
+  function ineqSatisfied() {
+    for (var k = 0; k < INEQ.length; k++) {
+      var q = INEQ[k];
+      var va = grid[q.a[0]][q.a[1]];
+      var vb = grid[q.b[0]][q.b[1]];
+      if (va === 0 || vb === 0) return false;
+      if (q.type === 'v') { if (!(va > vb)) return false; }
+      else { if (!(va < vb)) return false; }
+    }
+    return true;
+  }
+
+  function checkSolved() {
+    if (isLatin() && ineqSatisfied()) {
+      solved = true;
+      selected = null;
+    }
+  }
+
+  function render() {
+    for (var r = 0; r < N; r++) {
+      for (var c = 0; c < N; c++) {
+        var el = cellEls[r][c];
+        var v = grid[r][c];
+        el.textContent = v === 0 ? '' : String(v);
+        el.className = 'cell'
+          + (givenMap[r][c] ? ' given' : '')
+          + (selected && selected.r === r && selected.c === c ? ' selected' : '');
+      }
+    }
+    statusEl.textContent = solved ? 'Solved' : 'Playing';
+    updateGameState();
+  }
+
+  function restart() {
+    initState();
+    messageEl.textContent = '';
+    render();
+  }
+
+  function updateGameState() {
+    var gcopy = grid.map(function (row) { return row.slice(); });
+    var given = [];
+    GIVENS.forEach(function (g) { given.push({ row: g.r, col: g.c, value: g.v }); });
+    var ineq = INEQ.map(function (q) {
+      return {
+        type: q.type,          // 'v' => top>bottom, 'h' => left<right
+        a: { row: q.a[0], col: q.a[1] },
+        b: { row: q.b[0], col: q.b[1] }
+      };
+    });
+    window.__GAME_STATE__ = {
+      rows: N,
+      cols: N,
+      grid: gcopy,             // 0 = empty, 1-4 values; grid[row][col]
+      given: given,
+      inequalities: ineq,
+      selected: selected ? { row: selected.r, col: selected.c } : null,
+      status: solved ? 'solved' : 'playing',
+      solved: solved,
+      message: messageEl.textContent
+    };
+  }
+
+  // wire keypad
+  document.getElementById('keypad').addEventListener('click', function (e) {
+    var t = e.target.closest('.key');
+    if (!t) return;
+    if (t.getAttribute('data-clear')) { clearValue(); }
+    else { setValue(parseInt(t.getAttribute('data-num'), 10)); }
+  });
+  document.getElementById('restart').addEventListener('click', restart);
+
+  // init
+  initState();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10-1</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: #F4F6F8;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #263B53;
+    width: 1280px;
+    height: 720px;
+    overflow: hidden;
+  }
+  #app { position: relative; width: 1280px; height: 720px; }
+  #title {
+    position: absolute; left: 215px; top: 55px;
+    font-size: 40px; font-weight: 700; color: #1f2d3d;
+    letter-spacing: 0.5px;
+  }
+  #restart {
+    position: absolute; right: 211px; top: 60px;
+    background: #263B53; color: #fff; border: none;
+    border-radius: 10px; padding: 12px 26px;
+    font-size: 18px; cursor: pointer; font-family: inherit;
+  }
+  #restart:hover { background: #31496a; }
+  #card {
+    position: absolute; left: 215px; top: 113px;
+    width: 855px; height: 560px;
+    background: #fff; border-radius: 16px;
+    box-shadow: 0 4px 18px rgba(0,0,0,0.05);
+    border: 1px solid #eef0f3;
+  }
+  #board {
+    position: absolute; left: 0; top: 0;
+    width: 585px; height: 560px;
+  }
+  #board svg.lines { position: absolute; left:0; top:0; width:585px; height:560px; pointer-events:none; }
+  .node {
+    position: absolute; width: 50px; height: 50px;
+    border-radius: 50%; background: #fff;
+    border: 3px solid #2F4055;
+    transform: translate(-50%, -50%);
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    z-index: 2;
+  }
+  .node .piece {
+    width: 32px; height: 32px; border-radius: 50%;
+    display: none;
+  }
+  .node[data-owner="black"] .piece { display: block; background: #111827; }
+  .node[data-owner="blue"] .piece { display: block; background: #2563EB; }
+  .node[data-win="true"] { box-shadow: 0 0 0 5px #16A34A; }
+  #divider {
+    position: absolute; left: 600px; top: 24px;
+    width: 1px; height: 512px; background: #e6e9ee;
+  }
+  #status {
+    position: absolute; left: 630px; top: 0;
+    width: 225px; padding: 12px 10px;
+  }
+  #status .label { font-size: 13px; letter-spacing: 2px; color: #9aa5b1; font-weight: 600; }
+  #status .headline { font-size: 30px; font-weight: 700; color: #1f2d3d; margin-top: 6px; }
+  .row {
+    display: flex; justify-content: space-between;
+    padding: 14px 2px; border-bottom: 1px solid #eef0f3;
+    font-size: 17px;
+  }
+  .row .k { color: #9aa5b1; }
+  .row .v { font-weight: 700; color: #1f2d3d; }
+  #msg { margin-top: 14px; color: #dc2626; font-size: 18px; font-weight: 600; min-height: 22px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game10-1</div>
+  <button id="restart">Restart</button>
+  <div id="card">
+    <div id="board">
+      <svg class="lines" viewBox="0 0 585 560"></svg>
+    </div>
+    <div id="divider"></div>
+    <div id="status">
+      <div class="label">STATUS</div>
+      <div class="headline" id="headline">Playing</div>
+      <div class="row"><span class="k">Current</span><span class="v" id="v-current">Black</span></div>
+      <div class="row"><span class="k">Phase</span><span class="v" id="v-phase">Placing</span></div>
+      <div class="row"><span class="k">Black to place</span><span class="v" id="v-black">3</span></div>
+      <div class="row"><span class="k">Blue to place</span><span class="v" id="v-blue">3</span></div>
+      <div id="msg"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  // Board geometry inside #board (585x560). Node centers.
+  var COLX = [100, 292.5, 485];   // col 0,1,2 x within board
+  var ROWY = [97, 280, 463];      // row 0,1,2 y within board
+  var WIN_LINES = [
+    [[0,0],[1,0],[2,0]],[[0,1],[1,1],[2,1]],[[0,2],[1,2],[2,2]], // rows (col,row)
+    [[0,0],[0,1],[0,2]],[[1,0],[1,1],[1,2]],[[2,0],[2,1],[2,2]], // cols
+    [[0,0],[1,1],[2,2]],[[2,0],[1,1],[0,2]]                       // diagonals
+  ];
+
+  var state;
+  function freshState(){
+    return {
+      rows: 3, cols: 3,
+      board: [[null,null,null],[null,null,null],[null,null,null]], // board[row][col] = 'black'|'blue'|null
+      current: 'black',
+      phase: 'Placing',
+      toPlace: { black: 3, blue: 3 },
+      status: 'playing',   // 'playing' | 'black' | 'blue' | 'draw'
+      won: false,
+      winner: null,        // 'black'|'blue'|null
+      winLine: null,       // array of [col,row]
+      message: ''
+    };
+  }
+
+  // Build connecting lines
+  var svg = document.querySelector('#board svg.lines');
+  function line(x1,y1,x2,y2){
+    var l = document.createElementNS('http://www.w3.org/2000/svg','line');
+    l.setAttribute('x1',x1); l.setAttribute('y1',y1);
+    l.setAttribute('x2',x2); l.setAttribute('y2',y2);
+    l.setAttribute('stroke','#93A4B8'); l.setAttribute('stroke-width','5');
+    l.setAttribute('stroke-linecap','round');
+    svg.appendChild(l);
+  }
+  // rows
+  for (var r=0;r<3;r++) line(COLX[0],ROWY[r],COLX[2],ROWY[r]);
+  // cols
+  for (var c=0;c<3;c++) line(COLX[c],ROWY[0],COLX[c],ROWY[2]);
+  // diagonals through center
+  line(COLX[0],ROWY[0],COLX[2],ROWY[2]);
+  line(COLX[2],ROWY[0],COLX[0],ROWY[2]);
+
+  // Build nodes
+  var board = document.getElementById('board');
+  var nodes = {}; // key "c,r"
+  for (var rr=0;rr<3;rr++){
+    for (var cc=0;cc<3;cc++){
+      var n = document.createElement('div');
+      n.className = 'node';
+      n.style.left = COLX[cc] + 'px';
+      n.style.top = ROWY[rr] + 'px';
+      n.setAttribute('data-col', cc);
+      n.setAttribute('data-row', rr);
+      n.setAttribute('data-owner', '');
+      var p = document.createElement('div');
+      p.className = 'piece';
+      n.appendChild(p);
+      (function(col,row){
+        n.addEventListener('click', function(){ onNodeClick(col,row); });
+      })(cc,rr);
+      board.appendChild(n);
+      nodes[cc+','+rr] = n;
+    }
+  }
+
+  function checkWinner(){
+    for (var i=0;i<WIN_LINES.length;i++){
+      var ln = WIN_LINES[i];
+      var a = state.board[ln[0][1]][ln[0][0]];
+      if (!a) continue;
+      var b = state.board[ln[1][1]][ln[1][0]];
+      var c = state.board[ln[2][1]][ln[2][0]];
+      if (a===b && b===c) return { winner:a, line:ln };
+    }
+    return null;
+  }
+
+  function onNodeClick(col,row){
+    if (state.won) { return; } // board locked after end
+    state.message = '';
+    if (state.board[row][col] !== null){
+      state.message = 'Illegal placement';
+      render();
+      return;
+    }
+    // place current player's piece
+    var who = state.current;
+    if (state.toPlace[who] <= 0){ render(); return; }
+    state.board[row][col] = who;
+    state.toPlace[who] -= 1;
+
+    // check win
+    var w = checkWinner();
+    if (w){
+      state.won = true;
+      state.winner = w.winner;
+      state.winLine = w.line;
+      state.status = w.winner;
+    } else if (state.toPlace.black === 0 && state.toPlace.blue === 0){
+      // all placed, no line -> draw
+      state.won = true;
+      state.status = 'draw';
+    } else {
+      // switch player
+      state.current = (who === 'black') ? 'blue' : 'black';
+    }
+    render();
+  }
+
+  function restart(){
+    state = freshState();
+    render();
+  }
+
+  function render(){
+    // nodes
+    for (var rr=0;rr<3;rr++){
+      for (var cc=0;cc<3;cc++){
+        var n = nodes[cc+','+rr];
+        var owner = state.board[rr][cc];
+        n.setAttribute('data-owner', owner ? owner : '');
+        n.setAttribute('data-win', 'false');
+      }
+    }
+    if (state.winLine){
+      for (var i=0;i<state.winLine.length;i++){
+        var p = state.winLine[i]; // [col,row]
+        nodes[p[0]+','+p[1]].setAttribute('data-win','true');
+      }
+    }
+    // status
+    var head = 'Playing';
+    if (state.status === 'black') head = 'Black Wins';
+    else if (state.status === 'blue') head = 'Blue Wins';
+    else if (state.status === 'draw') head = 'Draw';
+    document.getElementById('headline').textContent = head;
+    document.getElementById('v-current').textContent = state.current.charAt(0).toUpperCase()+state.current.slice(1);
+    document.getElementById('v-phase').textContent = state.phase;
+    document.getElementById('v-black').textContent = state.toPlace.black;
+    document.getElementById('v-blue').textContent = state.toPlace.blue;
+
+    var msg = state.message;
+    if (state.status === 'black') msg = 'Black wins';
+    else if (state.status === 'blue') msg = 'Blue wins';
+    else if (state.status === 'draw') msg = 'Draw';
+    document.getElementById('msg').textContent = msg;
+
+    syncGameState();
+  }
+
+  function syncGameState(){
+    var boxes = [];
+    for (var rr=0;rr<3;rr++)
+      for (var cc=0;cc<3;cc++)
+        if (state.board[rr][cc])
+          boxes.push({ col: cc, row: rr, owner: state.board[rr][cc] });
+    window.__GAME_STATE__ = {
+      rows: state.rows, cols: state.cols,
+      board: state.board.map(function(row){ return row.slice(); }),
+      pieces: boxes,
+      current: state.current,
+      phase: state.phase,
+      blackToPlace: state.toPlace.black,
+      blueToPlace: state.toPlace.blue,
+      status: state.status,          // 'playing'|'black'|'blue'|'draw'
+      won: state.won,
+      winner: state.winner,
+      winLine: state.winLine ? state.winLine.map(function(p){ return { col:p[0], row:p[1] }; }) : null,
+      message: state.message
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click', restart);
+  restart();
+})();
+</script>
+</body>
+</html>

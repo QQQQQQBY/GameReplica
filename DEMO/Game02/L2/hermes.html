@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game2-2</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    background:#f2f5f9;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#1e293b;
+    -webkit-font-smoothing:antialiased;
+  }
+  #app{padding:28px 40px 36px;}
+  #topbar{display:flex;align-items:center;justify-content:space-between;max-width:900px;margin-bottom:8px;}
+  #title{font-size:34px;font-weight:700;color:#334155;margin:0;}
+  #controls{display:flex;gap:12px;}
+  .btn{
+    border:none;border-radius:10px;padding:11px 22px;font-size:16px;font-weight:600;
+    cursor:pointer;color:#fff;font-family:inherit;
+  }
+  #undoBtn{background:#64748b;}
+  #undoBtn:disabled{background:#cbd5e1;color:#eef2f7;cursor:default;}
+  #restartBtn{background:#1e293b;}
+  #main{display:flex;align-items:flex-start;gap:34px;margin-top:40px;}
+  #boardWrap{position:relative;}
+  #board{
+    position:relative;
+    display:grid;
+    grid-template-columns:repeat(6,66px);
+    grid-template-rows:repeat(6,66px);
+    gap:6px;
+    background:transparent;
+  }
+  .cell{
+    width:66px;height:66px;border-radius:10px;background:#eef2f7;
+    box-sizing:border-box;
+  }
+  #pieces{position:absolute;top:0;left:0;right:0;bottom:0;pointer-events:none;}
+  .piece{
+    position:absolute;border-radius:12px;box-sizing:border-box;
+    display:flex;align-items:center;justify-content:center;
+    color:#fff;font-size:26px;font-weight:700;
+    border:2px solid rgba(0,0,0,0.18);
+    cursor:pointer;pointer-events:auto;
+    user-select:none;
+  }
+  .piece.selected{
+    outline:5px solid #facc15;outline-offset:-1px;z-index:5;
+  }
+  .preview{
+    position:absolute;border-radius:10px;box-sizing:border-box;
+    border:2px dashed #3b82f6;background:#d1ddf5;pointer-events:auto;cursor:pointer;z-index:6;
+  }
+  #exit{
+    position:absolute;
+    width:34px;height:66px;border-radius:10px;
+    border:3px solid #22c55e;background:#e9f9ee;
+    display:flex;align-items:center;justify-content:center;
+    color:#22c55e;font-size:26px;font-weight:700;
+  }
+  #status{border-left:1px solid #d0d7e2;padding-left:34px;min-width:180px;}
+  #statusLabel{font-size:13px;letter-spacing:1px;color:#94a3b8;font-weight:600;}
+  #statusText{font-size:30px;font-weight:700;color:#1e293b;margin:6px 0 22px;}
+  .stat{font-size:19px;color:#334155;margin:8px 0;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <h1 id="title">Game2-2</h1>
+    <div id="controls">
+      <button id="undoBtn" class="btn" disabled>Undo</button>
+      <button id="restartBtn" class="btn">Restart</button>
+    </div>
+  </div>
+  <div id="main">
+    <div id="boardWrap">
+      <div id="board"></div>
+      <div id="pieces"></div>
+      <div id="exit">&gt;</div>
+    </div>
+    <div id="status">
+      <div id="statusLabel">STATUS</div>
+      <div id="statusText">Playing</div>
+      <div class="stat">Moves: <span id="moves">0</span></div>
+      <div class="stat">History: <span id="history">0</span></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var ROWS=6, COLS=6, CELL=66, GAP=6;
+  var COLORS={
+    H:'#9333ea', G:'#65a30d', E:'#0891b2', R:'#dc2626', D:'#475569',
+    C:'#7c3aed', B:'#ea580c', F:'#be185d', A:'#0f766e'
+  };
+  // initial layout: orient 'H'/'V', row, col (top-left), len
+  function initialPieces(){
+    return {
+      H:{orient:'H',row:0,col:0,len:2},
+      G:{orient:'V',row:0,col:3,len:2},
+      E:{orient:'V',row:0,col:5,len:3},
+      R:{orient:'H',row:2,col:0,len:2},
+      D:{orient:'V',row:2,col:4,len:2},
+      C:{orient:'V',row:3,col:1,len:2},
+      B:{orient:'V',row:4,col:2,len:2},
+      F:{orient:'V',row:4,col:3,len:2},
+      A:{orient:'H',row:4,col:4,len:2}
+    };
+  }
+
+  var pieces, selected, moves, history, won, undoStack;
+  var boardEl=document.getElementById('board');
+  var piecesEl=document.getElementById('pieces');
+  var exitEl=document.getElementById('exit');
+  var movesEl=document.getElementById('moves');
+  var historyEl=document.getElementById('history');
+  var statusText=document.getElementById('statusText');
+  var undoBtn=document.getElementById('undoBtn');
+  var restartBtn=document.getElementById('restartBtn');
+
+  // build background grid cells
+  for(var r=0;r<ROWS;r++){
+    for(var c=0;c<COLS;c++){
+      var cell=document.createElement('div');
+      cell.className='cell';
+      cell.setAttribute('data-row',r);
+      cell.setAttribute('data-col',c);
+      boardEl.appendChild(cell);
+    }
+  }
+  // position exit at right edge, row2
+  var boardW=COLS*CELL+(COLS-1)*GAP;
+  exitEl.style.left=(boardW+8)+'px';
+  exitEl.style.top=(2*(CELL+GAP))+'px';
+
+  function px(idx){ return idx*(CELL+GAP); }
+
+  function reset(){
+    pieces=initialPieces();
+    selected=null; moves=0; history=0; won=false; undoStack=[];
+    render();
+  }
+
+  function snapshot(){
+    var s={};
+    for(var k in pieces){ s[k]={orient:pieces[k].orient,row:pieces[k].row,col:pieces[k].col,len:pieces[k].len}; }
+    return s;
+  }
+
+  // occupancy grid (excluding a given piece optionally)
+  function buildGrid(except){
+    var g=[];
+    for(var r=0;r<ROWS;r++){ g.push(new Array(COLS).fill(null)); }
+    for(var k in pieces){
+      if(k===except) continue;
+      var p=pieces[k];
+      for(var i=0;i<p.len;i++){
+        var rr=p.row+(p.orient==='V'?i:0);
+        var cc=p.col+(p.orient==='H'?i:0);
+        if(rr>=0&&rr<ROWS&&cc>=0&&cc<COLS) g[rr][cc]=k;
+      }
+    }
+    return g;
+  }
+
+  // reachable EMPTY cells a piece can slide into (individual cells, for clickable previews)
+  function reachableCells(k){
+    var p=pieces[k];
+    var g=buildGrid(k);
+    var res=[];
+    if(p.orient==='H'){
+      var c=p.col-1;
+      while(c>=0 && g[p.row][c]===null){ res.push({row:p.row,col:c}); c--; }
+      c=p.col+p.len;
+      while(c<COLS && g[p.row][c]===null){ res.push({row:p.row,col:c}); c++; }
+    } else {
+      var rr=p.row-1;
+      while(rr>=0 && g[rr][p.col]===null){ res.push({row:rr,col:p.col}); rr--; }
+      rr=p.row+p.len;
+      while(rr<ROWS && g[rr][p.col]===null){ res.push({row:rr,col:p.col}); rr++; }
+    }
+    return res;
+  }
+
+  // given a clicked empty cell, compute the resulting top-left anchor for the piece
+  function anchorForCell(k,row,col){
+    var p=pieces[k];
+    if(p.orient==='H'){
+      if(col<p.col) return {row:p.row,col:col};            // slide left: cell becomes left edge
+      return {row:p.row,col:col-p.len+1};                   // slide right: cell becomes right edge
+    } else {
+      if(row<p.row) return {row:row,col:p.col};            // slide up: cell becomes top edge
+      return {row:row-p.len+1,col:p.col};                   // slide down: cell becomes bottom edge
+    }
+  }
+
+  // can R exit? R at row2, rightmost cell at col5, and clear to the right (it's the edge -> exit)
+  function canExit(){
+    var p=pieces.R;
+    if(p.orient!=='H'||p.row!==2) return false;
+    return p.col+p.len-1===COLS-1; // touching right edge aligned with exit row
+  }
+
+  function selectPiece(k){
+    if(won) return;
+    selected=k;
+    render();
+  }
+
+  function movePieceToCell(k,row,col){
+    if(won) return false;
+    // validate the clicked cell is a reachable empty cell
+    var cells=reachableCells(k);
+    var ok=cells.some(function(x){return x.row===row&&x.col===col;});
+    if(!ok) return false;
+    var anchor=anchorForCell(k,row,col);
+    undoStack.push(snapshot());
+    pieces[k].row=anchor.row; pieces[k].col=anchor.col;
+    moves++; history++;
+    selected=null;
+    render();
+    return true;
+  }
+
+  // exit move: R slides right off the board -> win
+  function exitR(){
+    if(won) return false;
+    if(!canExit()) return false;
+    undoStack.push(snapshot());
+    // R leaves the board
+    pieces.R.exited=true;
+    moves++; history++;
+    won=true;
+    render();
+    return true;
+  }
+
+  function checkExitWin(k){
+    // no-op placeholder; win handled explicitly by exitR
+  }
+
+  function undo(){
+    if(won) return;
+    if(undoStack.length===0) return;
+    var s=undoStack.pop();
+    pieces=s;
+    // restore len/orient present in snapshot
+    for(var k in pieces){ if(pieces[k].exited) delete pieces[k].exited; }
+    moves=Math.max(0,moves-1);
+    history=Math.max(0,history-1);
+    selected=null;
+    render();
+  }
+
+  function render(){
+    piecesEl.innerHTML='';
+    for(var k in pieces){
+      var p=pieces[k];
+      if(p.exited) continue;
+      var el=document.createElement('div');
+      el.className='piece'+(selected===k?' selected':'');
+      el.textContent=k;
+      el.style.background=COLORS[k];
+      var w=(p.orient==='H'?p.len:1)*CELL+((p.orient==='H'?p.len-1:0))*GAP;
+      var h=(p.orient==='V'?p.len:1)*CELL+((p.orient==='V'?p.len-1:0))*GAP;
+      el.style.width=w+'px';
+      el.style.height=h+'px';
+      el.style.left=px(p.col)+'px';
+      el.style.top=px(p.row)+'px';
+      el.setAttribute('data-piece',k);
+      el.setAttribute('data-row',p.row);
+      el.setAttribute('data-col',p.col);
+      el.setAttribute('data-orient',p.orient);
+      el.setAttribute('data-len',p.len);
+      (function(key){
+        el.addEventListener('click',function(ev){
+          ev.stopPropagation();
+          if(won) return;
+          selectPiece(key);
+        });
+      })(k);
+      piecesEl.appendChild(el);
+    }
+    // preview cells for selected (individual empty cells, each single-cell sized, clickable ABOVE piece)
+    if(selected && !won){
+      var rs=reachableCells(selected);
+      rs.forEach(function(t){
+        var el=document.createElement('div');
+        el.className='preview';
+        el.style.width=CELL+'px';
+        el.style.height=CELL+'px';
+        el.style.left=px(t.col)+'px';
+        el.style.top=px(t.row)+'px';
+        el.setAttribute('data-preview-row',t.row);
+        el.setAttribute('data-preview-col',t.col);
+        (function(tr,tc){
+          el.addEventListener('click',function(ev){
+            ev.stopPropagation();
+            movePieceToCell(selected,tr,tc);
+          });
+        })(t.row,t.col);
+        piecesEl.appendChild(el);
+      });
+    }
+    // exit indicator clickable when R selected & touching edge, or always allow exit click when R at edge
+    exitEl.onclick=function(ev){
+      ev.stopPropagation();
+      if(won) return;
+      if(selected==='R' && canExit()){ exitR(); }
+      else if(canExit()){ selectPiece('R'); }
+    };
+
+    // status
+    movesEl.textContent=moves;
+    historyEl.textContent=history;
+    if(won){
+      statusText.textContent='You Win';
+      statusText.className='won';
+    } else {
+      statusText.textContent='Playing';
+      statusText.className='';
+    }
+    undoBtn.disabled=(undoStack.length===0 || won);
+    updateState();
+  }
+
+  function updateState(){
+    var objs={};
+    for(var k in pieces){
+      objs[k]={orient:pieces[k].orient,row:pieces[k].row,col:pieces[k].col,len:pieces[k].len,exited:!!pieces[k].exited};
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      pieces:objs,
+      target:'R',
+      exit:{row:2,side:'right'},
+      selected:selected,
+      moves:moves,
+      history:history,
+      won:won,
+      status: won?'You Win':'Playing'
+    };
+  }
+
+  // click empty board area -> do nothing (deselect not observed to change board; keep selection)
+  boardEl.addEventListener('click',function(ev){
+    // clicking bare cell background: no selection change unless it was a preview (handled above)
+  });
+
+  undoBtn.addEventListener('click',function(){ undo(); });
+  restartBtn.addEventListener('click',function(){ reset(); });
+
+  reset();
+})();
+</script>
+</body>
+</html>

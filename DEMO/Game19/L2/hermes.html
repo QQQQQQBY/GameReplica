@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game19-2</title>
+<style>
+  :root{
+    --bg:#eef2f6; --cell:#ffffff; --given:#d7e0ec; --border:#cbd5e1;
+    --navy:#1e293b; --navy-dark:#0f172a; --red:#b91c1c; --ineq:#c97a2b;
+    --ineq-bad:#dc2626; --sel-bg:#fff7ed; --sel-border:#d98a3d; --text:#1f2937;
+    --num:#0f172a; --label:#94a3b8;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:var(--text);}
+  #app{display:flex;align-items:flex-start;padding:28px 40px;gap:40px;}
+  #topbar{position:absolute;top:24px;left:40px;right:40px;display:flex;justify-content:space-between;align-items:center;}
+  #title{font-size:26px;font-weight:700;color:var(--text);}
+  #restart{background:var(--navy);color:#fff;border:none;border-radius:10px;padding:11px 22px;font-size:16px;font-weight:600;cursor:pointer;}
+  #restart:active{background:var(--navy-dark);}
+  #main{display:flex;gap:0;margin-top:70px;}
+  /* board */
+  #board-wrap{padding-right:40px;border-right:1px solid var(--border);}
+  #board{position:relative;display:grid;grid-template-columns:repeat(4,64px);grid-template-rows:repeat(4,64px);
+         gap:18px;}
+  .cell{width:64px;height:64px;background:var(--cell);border:1px solid var(--border);border-radius:10px;
+        display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:600;color:var(--num);
+        cursor:pointer;user-select:none;}
+  .cell.given{background:var(--given);cursor:default;color:var(--num);}
+  .cell.selected{background:var(--sel-bg);border:3px solid var(--sel-border);}
+  .cell.locked{cursor:default;}
+  /* inequality signs positioned absolutely over the gaps */
+  .ineq{position:absolute;color:var(--ineq);font-weight:800;font-size:22px;line-height:1;
+        display:flex;align-items:center;justify-content:center;pointer-events:none;}
+  .ineq.bad{color:var(--ineq-bad);}
+  .ineq.h{width:18px;height:64px;}
+  .ineq.v{width:64px;height:18px;}
+  /* panel */
+  #panel{padding-left:40px;display:flex;flex-direction:column;gap:8px;min-width:230px;}
+  .lbl{font-size:12px;letter-spacing:1px;color:var(--label);font-weight:700;margin-top:6px;}
+  #status{font-size:30px;font-weight:700;color:var(--text);margin-bottom:8px;}
+  #keypad{display:grid;grid-template-columns:repeat(4,48px);gap:11px;margin-top:2px;}
+  .key{width:48px;height:44px;background:var(--navy);color:#fff;border:none;border-radius:8px;
+       font-size:20px;font-weight:600;cursor:pointer;}
+  .key:active{background:var(--navy-dark);}
+  #del{width:48px;height:44px;background:var(--red);color:#fff;border:none;border-radius:8px;
+       font-size:20px;font-weight:700;cursor:pointer;margin-top:11px;}
+</style>
+</head>
+<body>
+  <div id="topbar">
+    <div id="title">Game19-2</div>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="app">
+    <div id="main">
+      <div id="board-wrap">
+        <div id="board"></div>
+      </div>
+      <div id="panel">
+        <div class="lbl">STATUS</div>
+        <div id="status">Playing</div>
+        <div class="lbl">KEYPAD</div>
+        <div id="keypad">
+          <button class="key" data-n="1">1</button>
+          <button class="key" data-n="2">2</button>
+          <button class="key" data-n="3">3</button>
+          <button class="key" data-n="4">4</button>
+        </div>
+        <button id="del">✕</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const N = 4;
+  // givens: {"r,c": value}
+  const GIVENS = {"1,0":3,"2,0":2,"2,3":4,"3,0":1};
+  // inequalities: greater end > lesser end, 0-based. orient: 'h' (a left of b) or 'v' (a above b)
+  // stored as {a:[r,c], b:[r,c]} meaning value(a) > value(b)
+  const INEQ = [
+    {a:[0,0], b:[1,0], orient:'v'},   // (0,0) above (1,0)
+    {a:[0,1], b:[1,1], orient:'v'},   // (0,1) above (1,1)
+    {a:[1,2], b:[1,1], orient:'h'},   // (1,2) right of (1,1): (1,1) < (1,2)
+    {a:[1,1], b:[2,1], orient:'v'},   // (1,1) above (2,1)
+    {a:[3,3], b:[3,2], orient:'h'},   // (3,3) right of (3,2): (3,2) < (3,3)
+  ];
+
+  const CELL=64, GAP=18, STEP=CELL+GAP; // 82
+
+  const state = {
+    rows:N, cols:N,
+    given: GIVENS,
+    grid: [],              // grid[r][c] = value(1-4) or 0/null empty
+    selected: null,        // {row,col} or null
+    inequalities: INEQ.map(q=>({greater:{row:q.a[0],col:q.a[1]}, less:{row:q.b[0],col:q.b[1]}, orient:q.orient, satisfied:true})),
+    status: "Playing",     // "Playing" | "Solved"
+    solved: false
+  };
+  window.__GAME_STATE__ = state;
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const cellEls = [];
+
+  function initGrid(){
+    state.grid = [];
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){
+        const k=r+","+c;
+        row.push(GIVENS.hasOwnProperty(k)?GIVENS[k]:0);
+      }
+      state.grid.push(row);
+    }
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cellEls.length=0;
+    for(let r=0;r<N;r++){
+      const rowarr=[];
+      for(let c=0;c<N;c++){
+        const d=document.createElement('div');
+        d.className='cell';
+        d.dataset.row=r; d.dataset.col=c;
+        const k=r+","+c;
+        if(GIVENS.hasOwnProperty(k)) d.classList.add('given');
+        d.addEventListener('click',()=>onCellClick(r,c));
+        boardEl.appendChild(d);
+        rowarr.push(d);
+      }
+      cellEls.push(rowarr);
+    }
+    // place inequality signs absolutely, relative to board
+    state.inequalities.forEach((q,i)=>{
+      const el=document.createElement('div');
+      el.className='ineq '+q.orient;
+      el.dataset.ineq=i;
+      if(q.orient==='h'){
+        // between two horizontally adjacent cells; sign sits in the gap to the right of the LESS/left cell
+        const leftCell = q.less.col < q.greater.col ? q.less : q.greater; // left is smaller col
+        const r=q.less.row;
+        const cLeft=Math.min(q.less.col,q.greater.col);
+        el.style.left=(cLeft*STEP+CELL)+'px';
+        el.style.top=(r*STEP)+'px';
+        // character: left cell < right cell if right is greater, else >
+        el.textContent = (q.greater.col>q.less.col)?'<':'>';
+      } else {
+        const c=q.less.col;
+        const rTop=Math.min(q.less.row,q.greater.row);
+        el.style.left=(c*STEP)+'px';
+        el.style.top=(rTop*STEP+CELL)+'px';
+        // vertical: greater is above -> '∨' (top>bottom). If greater below -> '∧'
+        el.textContent = (q.greater.row<q.less.row)?'∨':'∧';
+      }
+      boardEl.appendChild(el);
+    });
+  }
+
+  function onCellClick(r,c){
+    if(state.solved) return;                 // locked after solve
+    if(GIVENS.hasOwnProperty(r+","+c)) return; // givens not selectable
+    state.selected={row:r,col:c};
+    render();
+  }
+
+  function enterNumber(n){
+    if(state.solved) return;
+    if(!state.selected) return;
+    const {row,col}=state.selected;
+    if(GIVENS.hasOwnProperty(row+","+col)) return;
+    state.grid[row][col]=n;
+    evaluate();
+    render();
+  }
+
+  function clearCell(){
+    if(state.solved) return;
+    if(!state.selected) return;
+    const {row,col}=state.selected;
+    if(GIVENS.hasOwnProperty(row+","+col)) return;
+    state.grid[row][col]=0;
+    evaluate();
+    render();
+  }
+
+  function evaluate(){
+    // update inequality satisfied flags
+    state.inequalities.forEach(q=>{
+      const gv=state.grid[q.greater.row][q.greater.col];
+      const lv=state.grid[q.less.row][q.less.col];
+      if(!gv||!lv){ q.satisfied=true; }   // empty end -> not violated
+      else q.satisfied = gv>lv;
+    });
+    // solved check: all filled, rows/cols latin, all ineq satisfied
+    let full=true;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++) if(!state.grid[r][c]) full=false;
+    let latin=true;
+    if(full){
+      for(let r=0;r<N;r++){ if(new Set(state.grid[r]).size!==N) latin=false; }
+      for(let c=0;c<N;c++){ const col=[];for(let r=0;r<N;r++)col.push(state.grid[r][c]); if(new Set(col).size!==N) latin=false; }
+    }
+    const allIneq = state.inequalities.every(q=>{
+      const gv=state.grid[q.greater.row][q.greater.col];
+      const lv=state.grid[q.less.row][q.less.col];
+      return gv&&lv&&gv>lv;
+    });
+    if(full && latin && allIneq){ state.solved=true; state.status="Solved"; state.selected=null; }
+    else { state.solved=false; state.status="Playing"; }
+  }
+
+  function render(){
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const d=cellEls[r][c];
+        const v=state.grid[r][c];
+        d.textContent = v? String(v):'';
+        d.classList.toggle('selected', !!state.selected && state.selected.row===r && state.selected.col===c);
+        d.classList.toggle('locked', state.solved);
+        d.dataset.value = v||'';
+      }
+    }
+    // inequality colors
+    state.inequalities.forEach((q,i)=>{
+      const el=boardEl.querySelector('[data-ineq="'+i+'"]');
+      if(el) el.classList.toggle('bad', !q.satisfied);
+    });
+    statusEl.textContent = state.status;
+    statusEl.dataset.status = state.status;
+    window.__GAME_STATE__ = state;
+  }
+
+  function restart(){
+    initGrid();
+    state.selected=null;
+    state.solved=false;
+    state.status="Playing";
+    evaluate();
+    render();
+  }
+
+  // keypad
+  document.querySelectorAll('.key').forEach(b=>{
+    b.addEventListener('click',()=>enterNumber(parseInt(b.dataset.n,10)));
+  });
+  document.getElementById('del').addEventListener('click',clearCell);
+  document.getElementById('restart').addEventListener('click',restart);
+
+  initGrid();
+  buildBoard();
+  evaluate();
+  render();
+})();
+</script>
+</body>
+</html>

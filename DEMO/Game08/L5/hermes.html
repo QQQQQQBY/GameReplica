@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_5</title>
+<style>
+  html,body{margin:0;padding:0;background:#0b1020;font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;}
+  #stage{width:1280px;height:720px;margin:0 auto;position:relative;background:#0b1020;overflow:hidden;}
+  #panel{position:absolute;left:335px;top:26px;width:610px;height:660px;background:#111834;border:1px solid #263056;border-radius:16px;box-shadow:0 0 0 1px #1a2140 inset;}
+  #titleTab{position:absolute;left:50%;top:8px;transform:translateX(-50%);background:#1b2547;color:#bcd4ff;font-size:13px;padding:3px 14px;border-radius:12px;letter-spacing:.5px;}
+  #statusbar{position:absolute;left:24px;top:44px;right:24px;display:flex;align-items:center;gap:12px;font-size:14px;color:#aebbd6;}
+  #resetBtn{border:1px solid #5aa9d8;color:#9fd0ec;background:transparent;border-radius:10px;padding:5px 14px;font-size:14px;cursor:pointer;}
+  #resetBtn:hover{background:#16305055;}
+  #statusText{white-space:nowrap;}
+  #statusText.failed{color:#e8757a;}
+  #statusText.won{color:#7be89a;}
+  #board{position:absolute;left:55px;top:93px;width:498px;height:498px;}
+  .cell{position:absolute;width:71px;height:71px;box-sizing:border-box;cursor:pointer;}
+  .cell svg{position:absolute;inset:0;width:100%;height:100%;display:block;}
+  .cell.locked{border:3px solid #e8a33d;border-radius:6px;cursor:not-allowed;}
+  .cell.checkpoint{border:2px solid #a970ff;border-radius:6px;}
+  .cell.gate{border:2px solid #e05a5a;border-radius:6px;}
+  .cell.scan{background:#4d4d1c;}
+  .cell.power{background:#4d4d1c;}
+  .cell.door{background:#4d1c1c;}
+  .marker{position:absolute;z-index:3;pointer-events:none;}
+  .diamond{top:3px;right:3px;width:10px;height:10px;border:1.5px solid #c9a9ff;transform:rotate(45deg);}
+  .bolt{top:1px;right:3px;color:#ffdf4f;font-size:14px;font-weight:bold;}
+  .clabel{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:2;pointer-events:none;font-size:13px;font-weight:600;}
+  .clabel.gateL{color:#ffdf4f;}
+  .clabel.scanL{color:#d7d78a;}
+  .clabel.doorL{color:#ff8a8a;}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="panel">
+    <div id="titleTab">Game8_5</div>
+    <div id="statusbar">
+      <button id="resetBtn">重置</button>
+      <span id="statusText"></span>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  const N=7, CELL=71, PIPE_COLOR="#4fc3e8", TOTAL_PORTS=102;
+  // Initial scrambled port map (U,D,L,R), observed from original.
+  const INIT=[
+   [[0,1,0,1],[1,0,0,0],[0,0,1,0],[0,1,0,0],[0,1,0,0],[0,1,0,1],[0,0,1,0]],
+   [[1,1,0,1],[0,1,1,1],[1,0,1,0],[0,0,1,1],[1,1,0,0],[1,0,1,1],[0,0,1,0]],
+   [[1,1,0,0],[1,1,1,0],[1,0,1,0],[1,0,1,1],[1,1,1,1],[1,1,1,1],[0,1,0,0]],
+   [[0,0,1,1],[0,0,1,0],[0,0,1,1],[0,0,0,1],[1,1,0,1],[1,1,1,1],[0,0,0,1]],
+   [[0,0,1,0],[0,0,0,1],[1,1,1,1],[1,1,0,1],[1,0,1,1],[1,1,1,1],[0,1,1,0]],
+   [[1,0,0,0],[0,1,0,1],[1,1,1,0],[0,1,1,1],[0,1,0,0],[1,0,0,0],[0,0,1,0]],
+   [[0,0,0,1],[1,0,1,1],[1,1,0,1],[1,0,1,0],[0,1,1,0],[0,0,1,1],[0,0,0,1]]
+  ];
+  // Special cell roles
+  const LOCKED=[[0,0],[0,6],[1,2],[2,0],[3,5],[5,4],[6,0]];
+  const CHECK=[[0,1],[2,1],[6,4]];
+  const GATE=[[4,3],[5,2]];
+  const SCAN=[1,3], POWER=[4,0], DOOR=[6,2];
+  function has(list,r,c){return list.some(p=>p[0]===r&&p[1]===c);}
+  function roleOf(r,c){
+    if(has(LOCKED,r,c))return"locked";
+    if(has(CHECK,r,c))return"checkpoint";
+    if(has(GATE,r,c))return"gate";
+    if(SCAN[0]===r&&SCAN[1]===c)return"scan";
+    if(POWER[0]===r&&POWER[1]===c)return"power";
+    if(DOOR[0]===r&&DOOR[1]===c)return"door";
+    return"normal";
+  }
+  // rotate ports [U,D,L,R] clockwise 90deg: U->R, R->D, D->L, L->U
+  function rotCW(p){ // p=[U,D,L,R]
+    const [U,D,L,R]=p;
+    return [L,R,D,U]; // newU=oldL, newD=oldR, newL=oldD, newR=oldU
+  }
+  // state
+  let state=null;
+  function makeState(){
+    const cells=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      cells.push({row:r,col:c,ports:INIT[r][c].slice(),role:roleOf(r,c)});
+    }
+    state={rows:N,cols:N,total:TOTAL_PORTS,connected:0,cells:cells,
+      checkpoints:0,checkpointsTotal:CHECK.length,checkpointDone:[false,false,false],
+      keyRevealed:false,gateOpen:false,mistakes:0,mistakesMax:3,status:"playing",message:""};
+  }
+  function cellAt(r,c){return state.cells[r*N+c];}
+  // count connected ports = 2 * matched adjacent pairs
+  function computeConnected(){
+    let matched=0;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const p=cellAt(r,c).ports; // U,D,L,R
+      if(c<N-1){const q=cellAt(r,c+1).ports; if(p[3]&&q[2])matched++;}
+      if(r<N-1){const q=cellAt(r+1,c).ports; if(p[1]&&q[0])matched++;}
+    }
+    return matched*2;
+  }
+  // check if a cell's every port is matched with a neighbor (fully locally connected)
+  function fullyConnected(r,c){
+    const p=cellAt(r,c).ports;
+    const dirs=[[-1,0,0,1],[1,0,1,0],[0,-1,2,3],[0,1,3,2]]; // dr,dc, myIdx, neighborIdx
+    for(const[dr,dc,mi,ni] of dirs){
+      if(p[mi]){
+        const nr=r+dr,nc=c+dc;
+        if(nr<0||nr>=N||nc<0||nc>=N)return false; // port points off-board
+        if(!cellAt(nr,nc).ports[ni])return false;
+      }
+    }
+    return true;
+  }
+  function updateCheckpoints(){
+    CHECK.forEach((pos,i)=>{
+      if(!state.checkpointDone[i] && fullyConnected(pos[0],pos[1])){
+        state.checkpointDone[i]=true;
+      }
+    });
+    state.checkpoints=state.checkpointDone.filter(Boolean).length;
+  }
+  // SVG generation for a pipe given ports [U,D,L,R]
+  function pipeSVG(ports){
+    const [U,D,L,R]=ports;
+    const cx=35.5,cy=35.5,w=8;
+    let segs="";
+    const line=(x1,y1,x2,y2)=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${PIPE_COLOR}" stroke-width="${w}" stroke-linecap="round"/>`;
+    if(U)segs+=line(cx,cy,cx,0);
+    if(D)segs+=line(cx,cy,cx,71);
+    if(L)segs+=line(cx,cy,0,cy);
+    if(R)segs+=line(cx,cy,71,cy);
+    const cnt=U+D+L+R;
+    let node="";
+    if(cnt===1){ // endpoint dot
+      node=`<circle cx="${cx}" cy="${cy}" r="7" fill="${PIPE_COLOR}"/>`;
+    } else if(cnt>=3){
+      node=`<circle cx="${cx}" cy="${cy}" r="5.5" fill="${PIPE_COLOR}"/>`;
+    } else {
+      node=`<circle cx="${cx}" cy="${cy}" r="4.5" fill="${PIPE_COLOR}"/>`;
+    }
+    return `<svg viewBox="0 0 71 71">${segs}${node}</svg>`;
+  }
+  const board=document.getElementById("board");
+  const statusText=document.getElementById("statusText");
+  function render(){
+    board.innerHTML="";
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=cellAt(r,c);
+      const el=document.createElement("div");
+      el.className="cell";
+      el.style.left=(c*CELL)+"px";
+      el.style.top=(r*CELL)+"px";
+      el.dataset.row=r; el.dataset.col=c;
+      el.dataset.role=cell.role;
+      el.dataset.ports=cell.ports.join("");
+      if(cell.role==="locked")el.classList.add("locked");
+      else if(cell.role==="checkpoint"){el.classList.add("checkpoint");
+        const m=document.createElement("div");m.className="marker diamond";el.appendChild(m);
+        el.dataset.checkpointDone = (state.checkpointDone[CHECK.findIndex(p=>p[0]===r&&p[1]===c)])?"1":"0";}
+      else if(cell.role==="gate"){el.classList.add("gate");
+        const l=document.createElement("div");l.className="clabel gateL";l.textContent="关";el.appendChild(l);}
+      else if(cell.role==="scan"){el.classList.add("scan");
+        const l=document.createElement("div");l.className="clabel scanL";l.textContent="扫描";el.appendChild(l);}
+      else if(cell.role==="power"){el.classList.add("power");
+        const m=document.createElement("div");m.className="marker bolt";m.textContent="⚡";el.appendChild(m);}
+      else if(cell.role==="door"){el.classList.add("door");
+        const l=document.createElement("div");l.className="clabel doorL";l.textContent="门锁";el.appendChild(l);}
+      el.insertAdjacentHTML("beforeend",pipeSVG(cell.ports));
+      el.addEventListener("click",()=>onCellClick(r,c));
+      board.appendChild(el);
+    }
+    renderStatus();
+    exposeState();
+  }
+  function renderStatus(){
+    statusText.className="";
+    if(state.status==="failed"){
+      statusText.classList.add("failed");
+      statusText.textContent=`失败 · 失误 ${state.mistakes}/${state.mistakesMax} · 请重置`;
+      return;
+    }
+    if(state.status==="won"){
+      statusText.classList.add("won");
+      statusText.textContent=`胜利 · ${state.connected}/${state.total} · 请重置`;
+      return;
+    }
+    const key=state.keyRevealed?"钥匙已揭示":"钥匙隐藏";
+    const gate=state.gateOpen?"闸门开":"闸门关";
+    const msg=state.message?state.message+" · ":"";
+    statusText.textContent=`${msg}${state.connected}/${state.total} · 检查点 ${state.checkpoints}/${state.checkpointsTotal} · ${gate} · ${key} · 失误 ${state.mistakes}/${state.mistakesMax} · Playing`;
+  }
+  function exposeState(){
+    window.__GAME_STATE__={
+      rows:state.rows, cols:state.cols, total:state.total,
+      connected:state.connected,
+      cells:state.cells.map(c=>({row:c.row,col:c.col,role:c.role,
+        ports:{up:c.ports[0],down:c.ports[1],left:c.ports[2],right:c.ports[3]}})),
+      checkpoints:state.checkpoints, checkpointsTotal:state.checkpointsTotal,
+      checkpointDone:state.checkpointDone.slice(),
+      keyRevealed:state.keyRevealed, gateOpen:state.gateOpen,
+      mistakes:state.mistakes, mistakesMax:state.mistakesMax,
+      status:state.status, message:state.message
+    };
+  }
+  function onCellClick(r,c){
+    if(state.status!=="playing")return;
+    state.message="";
+    const cell=cellAt(r,c);
+    if(cell.role==="locked"){
+      state.message="锁定格不可旋转";
+      registerMistake();
+      render();return;
+    }
+    if(cell.role==="door"){
+      if(!state.keyRevealed){
+        state.message="门需要钥匙";
+        registerMistake();
+        render();return;
+      } else {
+        state.gateOpen=true;
+      }
+    }
+    // rotate pipe clockwise
+    cell.ports=rotCW(cell.ports);
+    if(cell.role==="scan"){
+      state.keyRevealed=true;
+    }
+    recompute();
+    render();
+  }
+  function registerMistake(){
+    state.mistakes++;
+    if(state.mistakes>=state.mistakesMax){
+      state.status="failed";
+    }
+  }
+  function recompute(){
+    state.connected=computeConnected();
+    updateCheckpoints();
+    if(state.connected>=state.total){
+      state.status="won";
+    }
+  }
+  function reset(){
+    makeState();
+    recompute();
+    // reset() should reflect initial displayed connected (60)
+    render();
+  }
+  document.getElementById("resetBtn").addEventListener("click",reset);
+  reset();
+})();
+</script>
+</body>
+</html>

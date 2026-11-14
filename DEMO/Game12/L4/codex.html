@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10-4</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: #f4f6f8;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #2b3648;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 24px 24px 40px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; padding: 12px 8px 20px; }
+  .title { font-size: 30px; font-weight: 700; color: #2b3648; }
+  .restart {
+    background: #2f3d55; color: #fff; border: none; border-radius: 8px;
+    padding: 12px 22px; font-size: 15px; font-weight: 600; cursor: pointer;
+  }
+  .restart:hover { background: #38496a; }
+  .layout { display: flex; gap: 28px; align-items: flex-start; }
+  .board-card {
+    background: #fff; border: 1px solid #e2e8f0; border-radius: 16px;
+    padding: 24px; flex: 0 0 auto;
+  }
+  .board { position: relative; width: 560px; height: 560px; }
+  .link { position: absolute; background: #8ba0b8; border-radius: 3px; }
+  .link.h { height: 12px; transform: translateY(-50%); }
+  .link.v { width: 12px; transform: translateX(-50%); }
+  .point {
+    position: absolute; width: 30px; height: 30px; border-radius: 50%;
+    background: #ffffff; border: 3px solid #33415a;
+    transform: translate(-50%, -50%); cursor: pointer; z-index: 5;
+    transition: none;
+  }
+  .point.black { background: #1b2436; border-color: #1b2436; }
+  .point.blue  { background: #2f7bf6; border-color: #1c5fd0; }
+  .point.mill   { box-shadow: 0 0 0 4px rgba(64,200,96,0.85), 0 0 14px 5px rgba(64,200,96,0.75); }
+  .point.removable { box-shadow: 0 0 0 4px rgba(240,80,80,0.6), 0 0 12px 4px rgba(240,80,80,0.55); border-color:#e04b4b; }
+  .point.selected { box-shadow: 0 0 0 4px rgba(245,190,60,0.7), 0 0 12px 4px rgba(245,190,60,0.7); }
+  .point.target { box-shadow: 0 0 0 4px rgba(90,170,255,0.6), 0 0 12px 4px rgba(90,170,255,0.55); }
+
+  .status { flex: 1 1 auto; min-width: 300px; padding-top: 4px; border-left: 1px solid #e2e8f0; padding-left: 24px; }
+  .status .label { text-transform: uppercase; letter-spacing: 0.08em; font-size: 12px; color: #8a97a8; font-weight: 700; }
+  .status h2 { font-size: 26px; margin: 6px 0 20px; color: #2b3648; font-weight: 700; }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 14px 4px; border-top: 1px solid #eef1f5; }
+  .row:last-of-type { border-bottom: 1px solid #eef1f5; }
+  .row .k { color: #4a5568; font-size: 15px; }
+  .row .v { color: #1b2436; font-weight: 700; font-size: 15px; }
+  .msg { color: #d23b3b; font-weight: 600; margin-top: 18px; font-size: 15px; min-height: 20px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div class="title">Game10-4</div>
+    <button class="restart" id="restart">Restart</button>
+  </div>
+  <div class="layout">
+    <div class="board-card">
+      <div class="board" id="board"></div>
+    </div>
+    <div class="status">
+      <div class="label">STATUS</div>
+      <h2 id="statusTitle">Playing</h2>
+      <div class="row"><span class="k">Current</span><span class="v" id="vCurrent">Black</span></div>
+      <div class="row"><span class="k">Phase</span><span class="v" id="vPhase">Placing</span></div>
+      <div class="row"><span class="k">Black to place</span><span class="v" id="vBlackPlace">9</span></div>
+      <div class="row"><span class="k">Blue to place</span><span class="v" id="vBluePlace">9</span></div>
+      <div class="row"><span class="k">Black pieces</span><span class="v" id="vBlackPieces">0</span></div>
+      <div class="row"><span class="k">Blue pieces</span><span class="v" id="vBluePieces">0</span></div>
+      <div class="row"><span class="k">Can fly</span><span class="v" id="vCanFly">Black no / Blue no</span></div>
+      <div class="msg" id="msg"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  // 24 points as (ring, index). ring 0 outer,1 middle,2 inner. index 0..7 clockwise from top-left.
+  // Board pixel layout inside 560x560 board.
+  var BOARD = 560;
+  var margins = [40, 120, 200]; // distance of each ring from edge
+  // For ring r, the square spans [m, BOARD-m]. corners & edge midpoints.
+  function ringCoords(r){
+    var m = margins[r];
+    var lo = m, hi = BOARD - m, mid = BOARD/2;
+    // index: 0 TL,1 TM,2 TR,3 RM,4 BR,5 BM,6 BL,7 LM
+    return [
+      {x:lo,y:lo},{x:mid,y:lo},{x:hi,y:lo},
+      {x:hi,y:mid},
+      {x:hi,y:hi},{x:mid,y:hi},{x:lo,y:hi},
+      {x:lo,y:mid}
+    ];
+  }
+  var POINTS = []; // {ring,index,x,y,id}
+  for (var r=0;r<3;r++){
+    var cs = ringCoords(r);
+    for (var i=0;i<8;i++){
+      POINTS.push({ring:r,index:i,x:cs[i].x,y:cs[i].y,id:r*8+i});
+    }
+  }
+  function pid(r,i){ return r*8+i; }
+
+  // Adjacency
+  var ADJ = {};
+  POINTS.forEach(function(p){ ADJ[p.id] = []; });
+  // same ring neighbors (index cyclic)
+  for (var r=0;r<3;r++){
+    for (var i=0;i<8;i++){
+      ADJ[pid(r,i)].push(pid(r,(i+1)%8));
+      ADJ[pid(r,i)].push(pid(r,(i+7)%8));
+    }
+  }
+  // cross-ring at edge midpoints (odd indices 1,3,5,7)
+  [1,3,5,7].forEach(function(i){
+    ADJ[pid(0,i)].push(pid(1,i));
+    ADJ[pid(1,i)].push(pid(0,i));
+    ADJ[pid(1,i)].push(pid(2,i));
+    ADJ[pid(2,i)].push(pid(1,i));
+  });
+
+  // Mills: lines of 3
+  var MILLS = [];
+  // per ring: two sides sharing each edge-mid: (corner,mid,corner)
+  for (var r=0;r<3;r++){
+    MILLS.push([pid(r,0),pid(r,1),pid(r,2)]); // top
+    MILLS.push([pid(r,2),pid(r,3),pid(r,4)]); // right
+    MILLS.push([pid(r,4),pid(r,5),pid(r,6)]); // bottom
+    MILLS.push([pid(r,6),pid(r,7),pid(r,0)]); // left
+  }
+  // cross-ring mills through edge midpoints
+  [1,3,5,7].forEach(function(i){
+    MILLS.push([pid(0,i),pid(1,i),pid(2,i)]);
+  });
+
+  // Game state
+  var S; // internal
+  function initState(){
+    S = {
+      occ: {}, // id -> 'black'|'blue'
+      current: 'black',
+      phase: 'placing', // placing|removing|moving
+      toPlace: { black:9, blue:9 },
+      selected: null,
+      millHighlight: [], // point ids currently forming the mill just made
+      winner: null,
+      message: ''
+    };
+  }
+  initState();
+
+  function opp(c){ return c==='black'?'blue':'black'; }
+  function countPieces(c){
+    var n=0; for (var k in S.occ){ if (S.occ[k]===c) n++; } return n;
+  }
+  function isMillFormed(id, color){
+    var res=[];
+    MILLS.forEach(function(m){
+      if (m.indexOf(id)>=0 && m.every(function(pt){return S.occ[pt]===color;})){
+        res.push(m);
+      }
+    });
+    return res;
+  }
+  function opponentRemovable(color){
+    // pieces of opponent 'color' that can be removed:
+    // pieces not in a mill; if all are in mills, all removable.
+    var opc = opp(color);
+    var pcs = [];
+    for (var k in S.occ){ if (S.occ[k]===opc) pcs.push(parseInt(k,10)); }
+    var inMill = {};
+    MILLS.forEach(function(m){
+      if (m.every(function(pt){return S.occ[pt]===opc;})){
+        m.forEach(function(pt){ inMill[pt]=true; });
+      }
+    });
+    var free = pcs.filter(function(p){ return !inMill[p]; });
+    if (free.length>0) return free;
+    return pcs;
+  }
+
+  function canFly(color){
+    return S.phase==='moving' && countPieces(color)===3;
+  }
+  function legalTargets(id){
+    var color = S.occ[id];
+    if (canFly(color)){
+      return POINTS.map(function(p){return p.id;}).filter(function(n){ return !S.occ[n]; });
+    }
+    return ADJ[id].filter(function(n){ return !S.occ[n]; });
+  }
+
+  function checkWin(){
+    // during moving phase, a side with <3 pieces loses
+    if (S.phase==='moving'){
+      if (countPieces('blue')<3){ S.winner='black'; }
+      else if (countPieces('black')<3){ S.winner='blue'; }
+    }
+  }
+
+  function onPointClick(id){
+    if (S.winner) return; // locked
+    var color = S.current;
+
+    if (S.phase==='removing'){
+      var removable = opponentRemovable(color);
+      if (S.occ[id]===opp(color) && removable.indexOf(id)>=0){
+        delete S.occ[id];
+        S.millHighlight = [];
+        S.message = '';
+        // return to prior phase & switch turn
+        S.phase = (S.toPlace.black===0 && S.toPlace.blue===0) ? 'moving' : 'placing';
+        S.current = opp(color);
+        checkWin();
+        finalize();
+      } else {
+        S.message = 'Illegal removal';
+        render();
+      }
+      return;
+    }
+
+    if (S.phase==='placing'){
+      if (S.occ[id]){
+        S.message = 'Illegal placement';
+        render();
+        return;
+      }
+      S.occ[id] = color;
+      S.toPlace[color] -= 1;
+      S.message = '';
+      var mills = isMillFormed(id, color);
+      if (mills.length>0){
+        enterRemoving(color, mills);
+      } else {
+        // advance
+        if (S.toPlace.black===0 && S.toPlace.blue===0) S.phase='moving';
+        S.current = opp(color);
+      }
+      finalize();
+      return;
+    }
+
+    if (S.phase==='moving'){
+      if (S.selected===null){
+        if (S.occ[id]===color){
+          S.selected = id;
+        }
+        render();
+        return;
+      } else {
+        if (id===S.selected){ S.selected=null; render(); return; }
+        if (S.occ[id]===color){ S.selected=id; render(); return; } // reselect own
+        var targets = legalTargets(S.selected);
+        if (!S.occ[id] && targets.indexOf(id)>=0){
+          delete S.occ[S.selected];
+          S.occ[id] = color;
+          var from = S.selected;
+          S.selected = null;
+          var mills2 = isMillFormed(id, color);
+          if (mills2.length>0){
+            enterRemoving(color, mills2);
+          } else {
+            S.current = opp(color);
+          }
+          finalize();
+        } else {
+          // invalid target: keep selection, no change
+          render();
+        }
+        return;
+      }
+    }
+  }
+
+  function enterRemoving(color, mills){
+    S.phase = 'removing';
+    var hl = {};
+    mills.forEach(function(m){ m.forEach(function(p){ hl[p]=true; }); });
+    S.millHighlight = Object.keys(hl).map(function(x){return parseInt(x,10);});
+    S.current = color; // stays
+    S.message = (color==='black'?'Black':'Blue') + ' made a mill. Remove one ' + (opp(color)==='black'?'Black':'Blue') + ' piece.';
+  }
+
+  function finalize(){
+    checkWin();
+    render();
+  }
+
+  function restart(){
+    initState();
+    render();
+  }
+
+  // Rendering
+  var board = document.getElementById('board');
+  var els = {}; // id -> element
+  function buildBoard(){
+    board.innerHTML='';
+    // draw links (visual only)
+    function addLink(ax,ay,bx,by){
+      var d = document.createElement('div');
+      if (ay===by){ // horizontal
+        d.className='link h';
+        d.style.left = Math.min(ax,bx)+'px';
+        d.style.top = ay+'px';
+        d.style.width = Math.abs(bx-ax)+'px';
+      } else {
+        d.className='link v';
+        d.style.top = Math.min(ay,by)+'px';
+        d.style.left = ax+'px';
+        d.style.height = Math.abs(by-ay)+'px';
+      }
+      board.appendChild(d);
+    }
+    // ring squares
+    for (var r=0;r<3;r++){
+      var cs = ringCoords(r);
+      addLink(cs[0].x,cs[0].y,cs[2].x,cs[2].y); // top
+      addLink(cs[2].x,cs[2].y,cs[4].x,cs[4].y); // right
+      addLink(cs[6].x,cs[6].y,cs[4].x,cs[4].y); // bottom
+      addLink(cs[0].x,cs[0].y,cs[6].x,cs[6].y); // left
+    }
+    // cross lines
+    var o=ringCoords(0), n=ringCoords(2);
+    addLink(o[1].x,o[1].y,n[1].x,n[1].y); // top vertical
+    addLink(o[5].x,o[5].y,n[5].x,n[5].y); // bottom vertical
+    addLink(o[7].x,o[7].y,n[7].x,n[7].y); // left horizontal
+    addLink(o[3].x,o[3].y,n[3].x,n[3].y); // right horizontal
+    // points
+    els={};
+    POINTS.forEach(function(p){
+      var d = document.createElement('div');
+      d.className='point';
+      d.style.left = p.x+'px';
+      d.style.top = p.y+'px';
+      d.setAttribute('data-ring', p.ring);
+      d.setAttribute('data-index', p.index);
+      d.setAttribute('data-id', p.id);
+      d.addEventListener('click', function(){ onPointClick(p.id); });
+      board.appendChild(d);
+      els[p.id]=d;
+    });
+  }
+
+  function cap(c){ return c==='black'?'Black':'Blue'; }
+
+  function render(){
+    // points
+    var removable = (S.phase==='removing') ? opponentRemovable(S.current) : [];
+    var targets = (S.phase==='moving' && S.selected!==null) ? legalTargets(S.selected) : [];
+    POINTS.forEach(function(p){
+      var e = els[p.id];
+      var cls = 'point';
+      var o = S.occ[p.id];
+      if (o) cls += ' ' + o;
+      if (S.millHighlight.indexOf(p.id)>=0) cls += ' mill';
+      if (removable.indexOf(p.id)>=0) cls += ' removable';
+      if (S.selected===p.id) cls += ' selected';
+      if (targets.indexOf(p.id)>=0) cls += ' target';
+      e.className = cls;
+      if (o) e.setAttribute('data-occupant', o); else e.removeAttribute('data-occupant');
+    });
+    // status
+    document.getElementById('statusTitle').textContent = S.winner ? (cap(S.winner)+' Wins') : 'Playing';
+    document.getElementById('vCurrent').textContent = cap(S.current);
+    document.getElementById('vPhase').textContent = S.phase.charAt(0).toUpperCase()+S.phase.slice(1);
+    document.getElementById('vBlackPlace').textContent = S.toPlace.black;
+    document.getElementById('vBluePlace').textContent = S.toPlace.blue;
+    document.getElementById('vBlackPieces').textContent = countPieces('black');
+    document.getElementById('vBluePieces').textContent = countPieces('blue');
+    var flyB = (S.phase==='moving' && countPieces('black')===3)?'yes':'no';
+    var flyU = (S.phase==='moving' && countPieces('blue')===3)?'yes':'no';
+    document.getElementById('vCanFly').textContent = 'Black '+flyB+' / Blue '+flyU;
+    var msg = S.message;
+    if (S.winner){ msg = cap(opp(S.winner)) + ' has fewer than 3 pieces'; }
+    document.getElementById('msg').textContent = msg;
+
+    updateGlobalState();
+  }
+
+  function updateGlobalState(){
+    var pieces = POINTS.map(function(p){
+      return { id:p.id, ring:p.ring, index:p.index,
+               occupant: S.occ[p.id] || null,
+               inMill: S.millHighlight.indexOf(p.id)>=0,
+               selected: S.selected===p.id };
+    });
+    window.__GAME_STATE__ = {
+      points: pieces,
+      current: S.current,
+      phase: S.phase,
+      toPlace: { black:S.toPlace.black, blue:S.toPlace.blue },
+      pieces: { black:countPieces('black'), blue:countPieces('blue') },
+      canFly: { black: (S.phase==='moving' && countPieces('black')===3), blue: (S.phase==='moving' && countPieces('blue')===3) },
+      selected: S.selected,
+      millHighlight: S.millHighlight.slice(),
+      winner: S.winner,
+      status: S.winner ? (cap(S.winner)+' Wins') : 'Playing',
+      message: document.getElementById('msg').textContent
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click', restart);
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

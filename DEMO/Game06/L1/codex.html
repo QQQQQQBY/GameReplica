@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game6_1</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;}
+  body{
+    background:#0e1220;
+    color:#c8d0e0;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;align-items:center;justify-content:center;
+    -webkit-user-select:none;user-select:none;
+  }
+  .wrap{position:relative;}
+  .tag{
+    position:absolute;top:-14px;left:50%;transform:translateX(-50%);
+    background:#2a3557;color:#8fb0ff;font-size:12px;font-weight:600;
+    padding:3px 10px;border-radius:8px;letter-spacing:.3px;z-index:2;
+  }
+  .panel{
+    background:#141a2b;border:1px solid #24304d;border-radius:14px;
+    padding:26px 30px;width:470px;box-shadow:0 20px 60px rgba(0,0,0,.4);
+  }
+  .toolbar{
+    display:flex;align-items:center;justify-content:space-between;
+    margin-bottom:20px;padding:0 4px;
+  }
+  #resetBtn{
+    background:#1c2440;color:#d7deef;border:1px solid #33406a;
+    border-radius:8px;padding:8px 18px;font-size:14px;cursor:pointer;
+  }
+  #resetBtn:hover{background:#25305a;}
+  #status{font-size:15px;color:#aab4cc;}
+  #counter{font-size:14px;color:#9aa4bd;}
+  .board-frame{
+    background:#0f1424;border:1px solid #222c47;border-radius:10px;
+    padding:6px;display:flex;justify-content:center;
+  }
+  #board{
+    display:grid;position:relative;
+    grid-template-columns:repeat(5,78px);
+    grid-template-rows:repeat(5,78px);
+    background:#232d4b;gap:1px;
+  }
+  .cell{
+    background:#10162a;position:relative;
+    display:flex;align-items:center;justify-content:center;
+    box-sizing:border-box;
+  }
+  .fill{
+    position:absolute;inset:12px;border-radius:6px;opacity:.5;
+    pointer-events:none;
+  }
+  .dot{
+    width:44px;height:44px;border-radius:50%;position:relative;z-index:2;
+    pointer-events:none;
+  }
+  .cell.selected .dot{box-shadow:0 0 0 4px rgba(255,255,255,.5);}
+  .cell.head::after{
+    content:"";position:absolute;inset:20px;border-radius:50%;
+    border:3px solid rgba(255,255,255,.75);z-index:3;pointer-events:none;
+  }
+  .c-red{background:#e5453b;}
+  .c-green{background:#20b64a;}
+  .c-blue{background:#2f7ff0;}
+  .f-red{background:#e5453b;}
+  .f-green{background:#20b64a;}
+  .f-blue{background:#2f7ff0;}
+  #winMsg{
+    text-align:center;margin-top:16px;font-size:16px;color:#5fe08a;
+    font-weight:600;min-height:20px;
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="tag">Game6_1</div>
+    <div class="panel">
+      <div class="toolbar">
+        <button id="resetBtn">重置</button>
+        <div id="status">Playing</div>
+        <div id="counter">连通 0/3 · 覆盖 6/25</div>
+      </div>
+      <div class="board-frame">
+        <div id="board"></div>
+      </div>
+      <div id="winMsg"></div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=5, COLS=5;
+  // color -> two endpoints [ [r,c],[r,c] ]
+  const ENDPOINTS = {
+    red:   [[0,3],[4,0]],
+    green: [[0,4],[3,2]],
+    blue:  [[3,1],[3,3]]
+  };
+  const COLORS = Object.keys(ENDPOINTS);
+
+  const boardEl = document.getElementById('board');
+  const counterEl = document.getElementById('counter');
+  const statusEl = document.getElementById('status');
+  const winEl = document.getElementById('winMsg');
+
+  let cells = [];        // cells[r][c] = {el, endpoint:color|null}
+  let paths = {};        // color -> [[r,c],...]
+  let drawing = null;    // {color}
+  let won = false;
+
+  function endpointAt(r,c){
+    for(const col of COLORS){
+      for(const p of ENDPOINTS[col]){
+        if(p[0]===r && p[1]===c) return col;
+      }
+    }
+    return null;
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cells=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        const el=document.createElement('div');
+        el.className='cell';
+        el.dataset.row=r; el.dataset.col=c;
+        const ep=endpointAt(r,c);
+        if(ep){
+          const dot=document.createElement('div');
+          dot.className='dot c-'+ep;
+          el.appendChild(dot);
+          el.dataset.endpoint=ep;
+          el.classList.add('endpoint');
+        }
+        boardEl.appendChild(el);
+        row.push({el,endpoint:ep});
+      }
+      cells.push(row);
+    }
+  }
+
+  function resetState(){
+    paths={}; COLORS.forEach(c=>paths[c]=[]);
+    drawing=null; won=false;
+    winEl.textContent='';
+    statusEl.textContent='Playing';
+    render();
+    updateState();
+  }
+
+  function clearFills(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const cl=cells[r][c];
+      cl.el.classList.remove('selected','head');
+      const f=cl.el.querySelector('.fill');
+      if(f) f.remove();
+    }
+  }
+
+  function render(){
+    clearFills();
+    for(const color of COLORS){
+      const path=paths[color];
+      path.forEach((p,i)=>{
+        const cl=cells[p[0]][p[1]];
+        if(!cl.endpoint){
+          const f=document.createElement('div');
+          f.className='fill f-'+color;
+          cl.el.insertBefore(f, cl.el.firstChild);
+        }
+        if(i===path.length-1 && drawing && drawing.color===color){
+          cl.el.classList.add('head');
+        }
+      });
+    }
+    if(drawing){
+      const path=paths[drawing.color];
+      if(path.length){
+        const last=path[path.length-1];
+        cells[last[0]][last[1]].el.classList.add('selected');
+      }
+    }
+    updateCounter();
+  }
+
+  function pairConnected(color){
+    const path=paths[color];
+    if(path.length<2) return false;
+    const [a,b]=ENDPOINTS[color];
+    const first=path[0], last=path[path.length-1];
+    const isEnd=(p,e)=>p[0]===e[0]&&p[1]===e[1];
+    return (isEnd(first,a)&&isEnd(last,b))||(isEnd(first,b)&&isEnd(last,a));
+  }
+
+  function countConnected(){
+    return COLORS.filter(pairConnected).length;
+  }
+
+  function countCovered(){
+    const set=new Set();
+    for(const color of COLORS) for(const p of paths[color]) set.add(p[0]+','+p[1]);
+    // endpoints always covered even without path
+    for(const color of COLORS) for(const e of ENDPOINTS[color]) set.add(e[0]+','+e[1]);
+    return set.size;
+  }
+
+  function updateCounter(){
+    const conn=countConnected();
+    const cov=countCovered();
+    counterEl.textContent='连通 '+conn+'/3 · 覆盖 '+cov+'/25';
+    const allConn = conn===3;
+    const full = cov===25;
+    if(allConn && full && !won){
+      won=true;
+      statusEl.textContent='Solved';
+      winEl.textContent='完成！';
+    }
+    if(!(allConn&&full)){
+      won=false;
+      statusEl.textContent='Playing';
+      winEl.textContent='';
+    }
+  }
+
+  function cellOwner(r,c){
+    for(const color of COLORS){
+      if(paths[color].some(p=>p[0]===r&&p[1]===c)) return color;
+    }
+    return null;
+  }
+
+  function removePathContaining(r,c){
+    for(const color of COLORS){
+      const idx=paths[color].findIndex(p=>p[0]===r&&p[1]===c);
+      if(idx>=0){ paths[color]=[]; }
+    }
+  }
+
+  function adjacent(a,b){
+    return Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])===1;
+  }
+
+  function startAt(r,c){
+    if(won) return;
+    const ep=endpointAt(r,c);
+    if(ep){
+      // start fresh path for this color from this endpoint
+      paths[ep]=[[r,c]];
+      drawing={color:ep};
+      render();
+      updateState();
+      return;
+    }
+    // continue an existing colored path if clicking its head
+    const owner=cellOwner(r,c);
+    if(owner){
+      const path=paths[owner];
+      const last=path[path.length-1];
+      if(last[0]===r&&last[1]===c && !endpointAt(last[0],last[1])){
+        drawing={color:owner};
+        render(); updateState(); return;
+      }
+    }
+  }
+
+  function extendTo(r,c){
+    if(!drawing||won) return;
+    const color=drawing.color;
+    const path=paths[color];
+    if(!path.length) return;
+    const last=path[path.length-1];
+    if(last[0]===r&&last[1]===c) return;
+    if(!adjacent(last,[r,c])) return;
+
+    // backtrack: if moving onto the previous cell of this path
+    if(path.length>=2){
+      const prev=path[path.length-2];
+      if(prev[0]===r&&prev[1]===c){ path.pop(); render(); updateState(); return; }
+    }
+
+    // target cell rules
+    const ep=endpointAt(r,c);
+    if(ep && ep!==color) return;                 // other color's endpoint: block
+    if(ep===color){
+      const isStart=path[0][0]===r&&path[0][1]===c;
+      if(isStart) return;                        // can't go back onto own start endpoint mid-path unless closing
+    }
+    // don't cross other colors
+    const owner=cellOwner(r,c);
+    if(owner && owner!==color) return;
+    if(owner===color){
+      // already in this path (not the immediate prev) -> ignore to avoid loops
+      if(path.some(p=>p[0]===r&&p[1]===c)) return;
+    }
+
+    path.push([r,c]);
+    // if we reached the matching endpoint, stop drawing (pair closed)
+    if(ep===color && pairConnected(color)){
+      drawing=null;
+    }
+    render();
+    updateState();
+  }
+
+  function endDraw(){
+    drawing=null;
+    render();
+    updateState();
+  }
+
+  function cellFromPoint(x,y){
+    const el=document.elementFromPoint(x,y);
+    if(!el) return null;
+    const cell=el.closest('.cell');
+    if(!cell) return null;
+    return {r:+cell.dataset.row, c:+cell.dataset.col};
+  }
+
+  // Pointer interactions (support both drag and click-to-click)
+  boardEl.addEventListener('pointerdown', e=>{
+    const pos=cellFromPoint(e.clientX,e.clientY);
+    if(!pos) return;
+    e.preventDefault();
+    if(drawing){
+      // second-click style: extend/close then continue
+      extendTo(pos.r,pos.c);
+      // if clicking far endpoint of same color start, allow restart
+      const ep=endpointAt(pos.r,pos.c);
+      if(!drawing && !ep) endDraw();
+    } else {
+      startAt(pos.r,pos.c);
+    }
+  });
+  boardEl.addEventListener('pointermove', e=>{
+    if(!drawing) return;
+    if(e.buttons===0) return; // only while a button held (drag)
+    const pos=cellFromPoint(e.clientX,e.clientY);
+    if(!pos) return;
+    extendTo(pos.r,pos.c);
+  });
+  window.addEventListener('pointerup', ()=>{
+    if(drawing){
+      // On pointerup after a drag, keep path but stop active drawing
+      // Retain ability to click-continue only if path not closed
+      if(pairConnected(drawing.color)) drawing=null;
+    }
+    render();
+    updateState();
+  });
+
+  // click-to-click fallback: if a click lands on a cell and we have an active
+  // drawing, the pointerdown handler already extends. Clicking an endpoint of
+  // the active color's partner will close it.
+
+  document.getElementById('resetBtn').addEventListener('click', resetState);
+
+  function updateState(){
+    const pathsOut={};
+    for(const color of COLORS){
+      pathsOut[color]=paths[color].map(p=>({row:p[0],col:p[1]}));
+    }
+    const endpointsOut={};
+    for(const color of COLORS){
+      endpointsOut[color]=ENDPOINTS[color].map(p=>({row:p[0],col:p[1]}));
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      totalPairs:COLORS.length,
+      colors:COLORS.slice(),
+      endpoints:endpointsOut,
+      paths:pathsOut,
+      connected:countConnected(),
+      covered:countCovered(),
+      totalCells:ROWS*COLS,
+      activeColor: drawing?drawing.color:null,
+      won: won
+    };
+  }
+
+  // init
+  buildBoard();
+  resetState();
+})();
+</script>
+</body>
+</html>

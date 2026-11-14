@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Breakout</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0a0a1a;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    overflow: hidden;
+    font-family: 'Courier New', monospace;
+  }
+  #gameContainer {
+    position: relative;
+    width: 800px;
+    height: 600px;
+    background: #0a0a1a;
+  }
+  canvas {
+    display: block;
+  }
+  #hud {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 50px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 15px;
+    pointer-events: none;
+    z-index: 10;
+  }
+  #scoreLabel {
+    color: #aaaaaa;
+    font-size: 18px;
+    font-weight: bold;
+    letter-spacing: 2px;
+  }
+  #scoreValue {
+    color: #ffffff;
+    font-size: 18px;
+    font-weight: bold;
+    margin-left: 8px;
+  }
+  #lives {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .life {
+    width: 16px;
+    height: 14px;
+    position: relative;
+  }
+  .life::before,
+  .life::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    width: 8px;
+    height: 12px;
+    border-radius: 50% 50% 0 0;
+    background: #cccccc;
+  }
+  .life::before {
+    left: 0;
+    transform: rotate(-45deg);
+    transform-origin: 0 100%;
+  }
+  .life::after {
+    right: 0;
+    transform: rotate(45deg);
+    transform-origin: 100% 100%;
+  }
+  #overlay {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    display: none;
+    justify-content: center;
+    align-items: center;
+    flex-direction: column;
+    background: rgba(10, 10, 26, 0.85);
+    z-index: 20;
+    color: #ffffff;
+  }
+  #overlay.show { display: flex; }
+  #overlay h1 {
+    font-size: 48px;
+    margin-bottom: 20px;
+    letter-spacing: 4px;
+  }
+  #overlay p {
+    font-size: 20px;
+    color: #aaaaaa;
+  }
+  #overlay .score-final {
+    font-size: 28px;
+    color: #ffffff;
+    margin: 15px 0;
+  }
+  #overlay .restart-hint {
+    margin-top: 30px;
+    font-size: 16px;
+    color: #888888;
+  }
+</style>
+</head>
+<body>
+<div id="gameContainer">
+  <div id="hud">
+    <div style="display:flex;align-items:center;">
+      <span id="scoreLabel">SCORE</span>
+      <span id="scoreValue">0</span>
+    </div>
+    <div id="lives">
+      <div class="life"></div>
+      <div class="life"></div>
+      <div class="life"></div>
+    </div>
+  </div>
+  <canvas id="gameCanvas" width="800" height="600"></canvas>
+  <div id="overlay">
+    <h1 id="overlayTitle"></h1>
+    <p id="overlayMsg"></p>
+    <p class="score-final" id="overlayScore"></p>
+    <p class="restart-hint">Press SPACE to restart</p>
+  </div>
+</div>
+
+<script>
+(function() {
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('scoreValue');
+  const livesEl = document.getElementById('lives');
+  const overlay = document.getElementById('overlay');
+  const overlayTitle = document.getElementById('overlayTitle');
+  const overlayMsg = document.getElementById('overlayMsg');
+  const overlayScore = document.getElementById('overlayScore');
+
+  const W = 800;
+  const H = 600;
+
+  // Paddle
+  const paddle = {
+    w: 100,
+    h: 16,
+    x: 350,
+    y: 560,
+    speed: 7,
+    dx: 0
+  };
+
+  // Ball
+  const ball = {
+    x: 400,
+    y: 548,
+    r: 7,
+    speed: 5,
+    dx: 0,
+    dy: 0,
+    stuck: true
+  };
+
+  // Bricks
+  const brickConfig = {
+    rows: 8,
+    cols: 11,
+    w: 62,
+    h: 20,
+    padding: 4,
+    offsetTop: 60,
+    offsetLeft: 29
+  };
+
+  const brickColors = [
+    '#e84393', // pink/magenta (top)
+    '#e84393',
+    '#e17055', // orange
+    '#e17055',
+    '#fdcb6e', // yellow
+    '#00b894', // green
+    '#00cec9', // teal
+    '#6c5ce7'  // purple
+  ];
+
+  const brickPoints = [
+    80, 80,
+    60, 60,
+    40,
+    20,
+    20,
+    10
+  ];
+
+  let bricks = [];
+  let score = 0;
+  let lives = 3;
+  let gameState = 'ready'; // ready, playing, won, lost
+  let animFrame = null;
+
+  function initBricks() {
+    bricks = [];
+    for (let r = 0; r < brickConfig.rows; r++) {
+      for (let c = 0; c < brickConfig.cols; c++) {
+        bricks.push({
+          row: r,
+          col: c,
+          x: brickConfig.offsetLeft + c * (brickConfig.w + brickConfig.padding),
+          y: brickConfig.offsetTop + r * (brickConfig.h + brickConfig.padding),
+          w: brickConfig.w,
+          h: brickConfig.h,
+          alive: true,
+          color: brickColors[r],
+          points: brickPoints[r] || 10
+        });
+      }
+    }
+  }
+
+  function resetBall() {
+    paddle.x = (W - paddle.w) / 2;
+    ball.x = paddle.x + paddle.w / 2;
+    ball.y = paddle.y - ball.r - 1;
+    ball.dx = 0;
+    ball.dy = 0;
+    ball.stuck = true;
+  }
+
+  function launchBall() {
+    if (!ball.stuck) return;
+    ball.stuck = false;
+    const angle = -Math.PI / 2 + (Math.random() - 0.5) * 0.6;
+    ball.dx = ball.speed * Math.cos(angle);
+    ball.dy = ball.speed * Math.sin(angle);
+  }
+
+  function resetGame() {
+    score = 0;
+    lives = 3;
+    gameState = 'ready';
+    initBricks();
+    resetBall();
+    updateHUD();
+    overlay.classList.remove('show');
+  }
+
+  function updateHUD() {
+    scoreEl.textContent = score;
+    // Update lives display
+    livesEl.innerHTML = '';
+    for (let i = 0; i < lives; i++) {
+      const life = document.createElement('div');
+      life.className = 'life';
+      livesEl.appendChild(life);
+    }
+  }
+
+  function showOverlay(title, msg) {
+    overlayTitle.textContent = title;
+    overlayMsg.textContent = msg;
+    overlayScore.textContent = 'Score: ' + score;
+    overlay.classList.add('show');
+  }
+
+  function hideOverlay() {
+    overlay.classList.remove('show');
+  }
+
+  // Input
+  const keys = {};
+  document.addEventListener('keydown', function(e) {
+    keys[e.key] = true;
+    if (e.key === ' ' || e.code === 'Space') {
+      e.preventDefault();
+      if (gameState === 'ready' || gameState === 'playing') {
+        if (ball.stuck) {
+          launchBall();
+          gameState = 'playing';
+        }
+      } else if (gameState === 'won' || gameState === 'lost') {
+        resetGame();
+      }
+    }
+    if (e.key === 'ArrowLeft') keys.left = true;
+    if (e.key === 'ArrowRight') keys.right = true;
+  });
+  document.addEventListener('keyup', function(e) {
+    keys[e.key] = false;
+    if (e.key === 'ArrowLeft') keys.left = false;
+    if (e.key === 'ArrowRight') keys.right = false;
+  });
+
+  // Mouse support
+  let mouseX = null;
+  canvas.addEventListener('mousemove', function(e) {
+    const rect = canvas.getBoundingClientRect();
+    mouseX = (e.clientX - rect.left) * (W / rect.width);
+  });
+  canvas.addEventListener('click', function() {
+    if (gameState === 'ready') {
+      launchBall();
+      gameState = 'playing';
+    } else if (gameState === 'won' || gameState === 'lost') {
+      resetGame();
+    } else if (ball.stuck) {
+      launchBall();
+    }
+  });
+
+  function update() {
+    if (gameState !== 'playing' && gameState !== 'ready') return;
+
+    // Paddle movement
+    if (keys['ArrowLeft']) {
+      paddle.x -= paddle.speed;
+    }
+    if (keys['ArrowRight']) {
+      paddle.x += paddle.speed;
+    }
+    // Mouse control
+    if (mouseX !== null) {
+      paddle.x = mouseX - paddle.w / 2;
+    }
+
+    // Clamp paddle
+    if (paddle.x < 0) paddle.x = 0;
+    if (paddle.x + paddle.w > W) paddle.x = W - paddle.w;
+
+    // Ball stuck to paddle
+    if (ball.stuck) {
+      ball.x = paddle.x + paddle.w / 2;
+      ball.y = paddle.y - ball.r - 1;
+      return;
+    }
+
+    // Move ball
+    ball.x += ball.dx;
+    ball.y += ball.dy;
+
+    // Wall collisions
+    if (ball.x - ball.r < 0) {
+      ball.x = ball.r;
+      ball.dx = Math.abs(ball.dx);
+    }
+    if (ball.x + ball.r > W) {
+      ball.x = W - ball.r;
+      ball.dx = -Math.abs(ball.dx);
+    }
+    if (ball.y - ball.r < 50) {
+      ball.y = 50 + ball.r;
+      ball.dy = Math.abs(ball.dy);
+    }
+
+    // Ball falls below paddle
+    if (ball.y + ball.r > H) {
+      lives--;
+      updateHUD();
+      if (lives <= 0) {
+        gameState = 'lost';
+        showOverlay('GAME OVER', 'You lost all lives');
+      } else {
+        resetBall();
+        gameState = 'ready';
+      }
+      return;
+    }
+
+    // Paddle collision
+    if (ball.y + ball.r >= paddle.y &&
+        ball.y - ball.r <= paddle.y + paddle.h &&
+        ball.x >= paddle.x &&
+        ball.x <= paddle.x + paddle.w &&
+        ball.dy > 0) {
+      // Hit paddle - calculate angle based on where it hit
+      const hitPos = (ball.x - paddle.x) / paddle.w; // 0 to 1
+      const angle = (hitPos - 0.5) * Math.PI * 0.7; // -63deg to 63deg
+      const speed = Math.sqrt(ball.dx * ball.dx + ball.dy * ball.dy);
+      ball.dx = speed * Math.sin(angle);
+      ball.dy = -Math.abs(speed * Math.cos(angle));
+      ball.y = paddle.y - ball.r - 1;
+    }
+
+    // Brick collisions
+    let bricksRemaining = 0;
+    for (let i = 0; i < bricks.length; i++) {
+      const b = bricks[i];
+      if (!b.alive) continue;
+      bricksRemaining++;
+
+      if (ball.x + ball.r > b.x &&
+          ball.x - ball.r < b.x + b.w &&
+          ball.y + ball.r > b.y &&
+          ball.y - ball.r < b.y + b.h) {
+        // Determine collision side
+        const overlapLeft = ball.x + ball.r - b.x;
+        const overlapRight = b.x + b.w - (ball.x - ball.r);
+        const overlapTop = ball.y + ball.r - b.y;
+        const overlapBottom = b.y + b.h - (ball.y - ball.r);
+
+        const minOverlap = Math.min(overlapLeft, overlapRight, overlapTop, overlapBottom);
+
+        if (minOverlap === overlapLeft || minOverlap === overlapRight) {
+          ball.dx = -ball.dx;
+        } else {
+          ball.dy = -ball.dy;
+        }
+
+        b.alive = false;
+        score += b.points;
+        updateHUD();
+        bricksRemaining--;
+      }
+    }
+
+    if (bricksRemaining === 0) {
+      gameState = 'won';
+      showOverlay('YOU WIN!', 'All bricks destroyed');
+    }
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#0a0a1a';
+    ctx.fillRect(0, 0, W, H);
+
+    // HUD background line
+    ctx.strokeStyle = '#333355';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, 49);
+    ctx.lineTo(W, 49);
+    ctx.stroke();
+
+    // Draw bricks
+    for (let i = 0; i < bricks.length; i++) {
+      const b = bricks[i];
+      if (!b.alive) continue;
+      ctx.fillStyle = b.color;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      // Slight highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.15)';
+      ctx.fillRect(b.x, b.y, b.w, 3);
+    }
+
+    // Draw paddle
+    ctx.fillStyle = '#e0e0e0';
+    ctx.fillRect(paddle.x, paddle.y, paddle.w, paddle.h);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(paddle.x, paddle.y, paddle.w, 3);
+    // Rounded ends look
+    ctx.fillStyle = '#e0e0e0';
+    ctx.beginPath();
+    ctx.arc(paddle.x, paddle.y + paddle.h / 2, paddle.h / 2, Math.PI / 2, -Math.PI / 2, true);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(paddle.x + paddle.w, paddle.y + paddle.h / 2, paddle.h / 2, -Math.PI / 2, Math.PI / 2, true);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(paddle.x, paddle.y + paddle.h / 2, paddle.h / 2, Math.PI / 2, -Math.PI / 2, true);
+    ctx.fill();
+    ctx.fillStyle = '#c0c0c0';
+    ctx.fillRect(paddle.x + 2, paddle.y + paddle.h - 3, paddle.w - 4, 3);
+
+    // Draw ball
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // "Press SPACE to start" hint when ready
+    if (gameState === 'ready' && lives === 3 && score === 0) {
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.font = '18px "Courier New", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('Press SPACE or click to launch', W / 2, H / 2 - 50);
+    }
+  }
+
+  function gameLoop() {
+    update();
+    draw();
+    updateWindowState();
+    animFrame = requestAnimationFrame(gameLoop);
+  }
+
+  function updateWindowState() {
+    window.__GAME_STATE__ = {
+      rows: brickConfig.rows,
+      cols: brickConfig.cols,
+      paddle: { x: Math.round(paddle.x), y: Math.round(paddle.y), w: paddle.w, h: paddle.h },
+      ball: { x: Math.round(ball.x), y: Math.round(ball.y), r: ball.r, stuck: ball.stuck },
+      bricks: bricks.filter(b => b.alive).map(b => ({ row: b.row, col: b.col, x: Math.round(b.x), y: Math.round(b.y), w: b.w, h: b.h, color: b.color })),
+      score: score,
+      lives: lives,
+      gameState: gameState
+    };
+  }
+
+  // Initialize
+  initBricks();
+  resetBall();
+  updateHUD();
+  updateWindowState();
+  gameLoop();
+})();
+</script>
+</body>
+</html>

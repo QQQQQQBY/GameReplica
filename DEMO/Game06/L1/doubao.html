@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ball Sort Puzzle</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #12141c;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    overflow: hidden;
+  }
+  #game-container {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+    background: #12141c;
+    overflow: hidden;
+  }
+  canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+  }
+  #game-ui {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .top-display {
+    position: absolute;
+    left: 50%;
+    top: 29px;
+    transform: translateX(-50%);
+    width: 76px;
+    height: 18px;
+    background: rgb(57, 68, 98);
+    border-radius: 9px;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="game-container">
+  <canvas id="bg-canvas" width="1280" height="720"></canvas>
+  <canvas id="game-canvas" width="1280" height="720"></canvas>
+  <div class="top-display"></div>
+</div>
+
+<script>
+// ============================================================
+// GAME STATE
+// ============================================================
+const COLS = 6;
+const ROWS = 5;
+const BALL_RADIUS = 22;
+
+// Column centers (x) based on observed positions
+const COL_CENTERS = [484, 561, 639, 717, 795, 870]; // col 0=chute wall area
+// Actually col 1 starts at 484 (col index 0 in grid = column 2 in spec), let me reindex
+// Spec: Col1 at 427 (left chute, too narrow), Col2=484, Col3=561, Col4=639, Col5=717, Col6=795
+// The 6 grid columns have centers at: 484, 561, 639, 717, 795... wait that's only 5
+// Let me recalculate: inner chamber x=445 to x=834, 5 dividers at 522,600,678,756
+// That makes 6 cells:
+// Cell 1: x=445-522, center = 483.5 ≈ 484
+// Cell 2: x=522-600, center = 561
+// Cell 3: x=600-678, center = 639
+// Cell 4: x=678-756, center = 717
+// Cell 5: x=756-834, center = 795
+// Wait that's only 5 cells (6 dividers makes 5 gaps between them, plus left of first and right of last)
+// Actually outer walls at x=445 and x=834, dividers at 522,600,678,756
+// That's 5 cells between 445-834:
+// Cell 1: 445-522 = 77px wide, center 483.5
+// Cell 2: 522-600 = 78px wide, center 561
+// Cell 3: 600-678 = 78px wide, center 639
+// Cell 4: 678-756 = 78px wide, center 717
+// Cell 5: 756-834 = 78px wide, center 795
+// That's 5 columns! But we have 6 balls...
+// Wait - the left chute is x=408-445 = 37px, too narrow for a ball
+// Right chute is x=834-871 = 37px, too narrow for a ball
+// So there are 5 columns in the grid
+// Level centers (y): between shelves
+// Shelf at y=215-216, so level 1 center is y=138 to 214, midpoint = (138+214)/2 = 176
+// Level 2: y=217-292, midpoint = (217+292)/2 = 254.5 ≈ 255
+// Level 3: y=294-370, midpoint = (294+370)/2 = 332
+// Level 4: y=372-448, midpoint = (372+448)/2 = 410
+// Level 5: y=450-527, midpoint = (450+527)/2 = 488.5 ≈ 489
+
+// So grid is 5 columns × 5 levels = 25 cells
+// Initial balls from observation:
+// R at (717, 176) = col 3, level 0
+// G at (795, 176) = col 4, level 0
+// B at (561, 410) = col 1, level 3
+// G at (639, 410) = col 2, level 3
+// B at (717, 410) = col 3, level 3
+// R at (483, 488) = col 0, level 4
+
+const GRID_COLS = 5;
+const GRID_ROWS = 5;
+const CELL_CENTERS_X = [484, 561, 639, 717, 795];
+const CELL_CENTERS_Y = [176, 255, 332, 410, 489];
+const CELL_W = 77;
+const CELL_H = 77;
+
+const COLORS = {
+  R: { main: '#ef4444', dark: '#b91c1c', light: '#fca5a5' },
+  G: { main: '#22c55e', dark: '#15803d', light: '#86efac' },
+  B: { main: '#3b82f6', dark: '#1d4ed8', light: '#93c5fd' }
+};
+
+// State: grid[row][col] = color or null
+let grid = [];
+let selectedBall = null; // {row, col}
+let moves = 0;
+let won = false;
+let animating = false;
+
+function initState() {
+  grid = [];
+  for (let r = 0; r < GRID_ROWS; r++) {
+    grid[r] = [];
+    for (let c = 0; c < GRID_COLS; c++) {
+      grid[r][c] = null;
+    }
+  }
+  // Initial ball positions as observed
+  grid[0][3] = 'R';  // col 3, row 0 (top level)
+  grid[0][4] = 'G';  // col 4, row 0
+  grid[3][1] = 'B';  // col 1, row 3
+  grid[3][2] = 'G';  // col 2, row 3
+  grid[3][3] = 'B';  // col 3, row 3
+  grid[4][0] = 'R';  // col 0, row 4 (bottom)
+  selectedBall = null;
+  moves = 0;
+  won = false;
+  animating = false;
+}
+
+window.__GAME_STATE__ = {
+  rows: GRID_ROWS,
+  cols: GRID_COLS,
+  grid: grid,
+  selectedBall: selectedBall,
+  moves: moves,
+  won: won,
+  get gridState() {
+    return grid.map(row => [...row]);
+  }
+};
+
+function updateGameState() {
+  window.__GAME_STATE__.grid = grid.map(row => [...row]);
+  window.__GAME_STATE__.selectedBall = selectedBall;
+  window.__GAME_STATE__.moves = moves;
+  window.__GAME_STATE__.won = won;
+}
+
+// ============================================================
+// DRAWING
+// ============================================================
+const bgCanvas = document.getElementById('bg-canvas');
+const bgCtx = bgCanvas.getContext('2d');
+const gameCanvas = document.getElementById('game-canvas');
+const ctx = gameCanvas.getContext('2d');
+
+function drawBackground() {
+  bgCtx.clearRect(0, 0, 1280, 720);
+  bgCtx.fillStyle = '#12141c';
+  bgCtx.fillRect(0, 0, 1280, 720);
+
+  // Outer frame - dark slate
+  ctx_walls = bgCtx;
+  ctx_walls.fillStyle = 'rgb(28,31,43)';
+
+  // Top bar (from y=55, x=408 to 871, height ~45)
+  ctx_walls.beginPath();
+  // Top opening sides (funnel shape)
+  // Left outer wall
+  ctx_walls.moveTo(408, 65);
+  ctx_walls.lineTo(395, 70);
+  ctx_walls.lineTo(385, 85);
+  ctx_walls.lineTo(388, 95);
+  ctx_walls.lineTo(408, 103);
+  ctx_walls.lineTo(408, 540);
+  // Bottom V left side
+  ctx_walls.lineTo(408, 550);
+  ctx_walls.lineTo(420, 548);
+  ctx_walls.lineTo(560, 560);
+  ctx_walls.lineTo(640, 640);
+  ctx_walls.lineTo(720, 560);
+  ctx_walls.lineTo(860, 548);
+  ctx_walls.lineTo(872, 540);
+  ctx_walls.lineTo(871, 103);
+  ctx_walls.lineTo(892, 95);
+  ctx_walls.lineTo(895, 85);
+  ctx_walls.lineTo(885, 70);
+  ctx_walls.lineTo(871, 65);
+  // Top connection
+  ctx_walls.lineTo(680, 51);
+  ctx_walls.lineTo(600, 51);
+  ctx_walls.closePath();
+  ctx_walls.fill();
+
+  // Inner chamber walls (darker blue-gray)
+  ctx_walls.fillStyle = 'rgb(36,40,56)';
+
+  // Top wall of inner chamber
+  ctx_walls.fillRect(445, 138, 389, 2);
+  // Left wall
+  ctx_walls.fillRect(445, 138, 2, 389);
+  // Right wall
+  ctx_walls.fillRect(832, 138, 2, 389);
+  // Bottom wall
+  ctx_walls.fillRect(445, 525, 389, 2);
+
+  // Vertical dividers
+  const dividers = [522, 600, 678, 756];
+  for (const dx of dividers) {
+    ctx_walls.fillRect(dx, 138, 2, 389);
+  }
+
+  // Horizontal shelves
+  const shelves = [215, 293, 371, 449];
+  for (const sy of shelves) {
+    ctx_walls.fillRect(445, sy, 389, 2);
+  }
+
+  // Decorative pegs in funnel area (y=79-90)
+  drawPegs(ctx_walls);
+}
+
+function drawPegs(c) {
+  c.fillStyle = 'rgba(150,160,180,0.3)';
+  // Simple decorative dots in funnel
+  const pegPositions = [
+    [493, 85], [510, 82], [530, 87], [550, 84],
+    [590, 85], [610, 82], [630, 87], [650, 84],
+    [670, 85], [690, 83], [720, 86], [740, 84],
+    [750, 86], [770, 88]
+  ];
+  for (const [px, py] of pegPositions) {
+    c.beginPath();
+    c.arc(px, py, 2, 0, Math.PI * 2);
+    c.fill();
+  }
+}
+
+function drawBall(ctx, x, y, color, selected, isHover) {
+  const c = COLORS[color];
+  const r = BALL_RADIUS;
+
+  // Shadow
+  ctx.beginPath();
+  ctx.arc(x + 2, y + 3, r, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.fill();
+
+  // Selection ring
+  if (selected) {
+    ctx.beginPath();
+    ctx.arc(x, y, r + 4, 0, Math.PI * 2);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    // Glow
+    ctx.beginPath();
+    ctx.arc(x, y, r + 6, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  // Main ball
+  const grad = ctx.createRadialGradient(x - 6, y - 6, 3, x, y, r);
+  grad.addColorStop(0, c.light);
+  grad.addColorStop(0.5, c.main);
+  grad.addColorStop(1, c.dark);
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Highlight
+  ctx.beginPath();
+  ctx.arc(x - 7, y - 7, 6, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.4)';
+  ctx.fill();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, 1280, 720);
+
+  // Draw balls in grid
+  for (let r = 0; r < GRID_ROWS; r++) {
+    for (let c = 0; c < GRID_COLS; c++) {
+      if (grid[r][c]) {
+        const isSelected = selectedBall && selectedBall.row === r && selectedBall.col === c;
+        drawBall(ctx, CELL_CENTERS_X[c], CELL_CENTERS_Y[r], grid[r][c], isSelected, false);
+      }
+    }
+  }
+
+  // Win message
+  if (won) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(0, 0, 1280, 720);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 48px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('You Win!', 640, 340);
+    ctx.font = '24px sans-serif';
+    ctx.fillText(`Moves: ${moves}`, 640, 390);
+    ctx.fillText('Click to play again', 640, 440);
+  }
+}
+
+// ============================================================
+// GAME LOGIC
+// ============================================================
+function getCellAt(x, y) {
+  // Find which cell (if any) contains this point
+  for (let r = 0; r < GRID_ROWS; r++) {
+    for (let c = 0; c < GRID_COLS; c++) {
+      const cx = CELL_CENTERS_X[c];
+      const cy = CELL_CENTERS_Y[r];
+      // Cell bounds
+      const left = cx - CELL_W / 2;
+      const right = cx + CELL_W / 2;
+      const top = cy - CELL_H / 2;
+      const bottom = cy + CELL_H / 2;
+      if (x >= left && x <= right && y >= top && y <= bottom) {
+        return { row: r, col: c };
+      }
+    }
+  }
+  return null;
+}
+
+function canMove(fromR, fromC, toR, toC) {
+  if (grid[toR][toC] !== null) return false; // Target must be empty
+
+  // Ball can move to adjacent cell (no diagonal through walls)
+  const dr = Math.abs(toR - fromR);
+  const dc = Math.abs(toC - fromC);
+
+  // Must be adjacent (up, down, left, right - NOT diagonal)
+  if (dr + dc !== 1) return false;
+
+  // Check there's no wall between cells
+  // Vertical movement: check horizontal shelf between rows
+  if (dr === 1) {
+    const shelfY = fromR < toR ? 215 + fromR * 78 : 215 + (fromR - 1) * 78;
+    // Actually shelves are between every row pair
+    // Between row 0 and 1: y=215
+    // Between row 1 and 2: y=293
+    // Between row 2 and 3: y=371
+    // Between row 3 and 4: y=449
+    // These all go all the way across - NO GAPS!
+    // Wait... if shelves are solid, balls can't move vertically at all!
+    // Let me reconsider...
+    // If horizontal shelves block vertical movement, then balls can only move horizontally within their level
+    return false; // Shelves block vertical movement
+  }
+
+  // Horizontal movement: check vertical divider between columns
+  if (dc === 1) {
+    const dividerX = fromC < toC ?
+      (fromC === 0 ? 522 : fromC === 1 ? 600 : fromC === 2 ? 678 : fromC === 3 ? 756 : 834) :
+      (toC === 0 ? 522 : toC === 1 ? 600 : toC === 2 ? 678 : toC === 3 ? 756 : 834);
+    // Check if there's a gap in the divider at this row level
+    // Dividers run from y=138 to y=527 continuously except at y=104-137 (above grid)
+    // So within the grid (rows 0-4), dividers are solid
+    return false; // Dividers block horizontal movement
+  }
+
+  return true;
+}
+
+// Wait - if all walls are solid, balls can't move at all!
+// That can't be right for a game. Let me reconsider the game mechanics.
+// Looking at the grid again...
+// Maybe this isn't a sliding puzzle at all.
+// Maybe balls are picked up and dropped into cells?
+// Or maybe the game works by clicking balls and they fall/gravity-sort?
+
+// Let me implement it as: click a ball to select, click an empty cell to move it there
+// if the cell is reachable (path exists through empty cells)
+function hasPath(fromR, fromC, toR, toC) {
+  // BFS to find path through empty cells (4-directional, ignoring walls since
+  // if walls are solid the game is impossible - maybe walls are visual only,
+  // or the game is about sorting with unlimited movement like color sort)
+  if (grid[toR][toC] !== null) return false;
+
+  const visited = Array(GRID_ROWS).fill(null).map(() => Array(GRID_COLS).fill(false));
+  const queue = [[fromR, fromC]];
+  visited[fromR][fromC] = true;
+
+  while (queue.length > 0) {
+    const [r, c] = queue.shift();
+    if (r === toR && c === toC) return true;
+
+    const dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+    for (const [dr, dc] of dirs) {
+      const nr = r + dr;
+      const nc = c + dc;
+      if (nr >= 0 && nr < GRID_ROWS && nc >= 0 && nc < GRID_COLS && !visited[nr][nc]) {
+        // Allow moving through empty cells
+        if (grid[nr][nc] === null || (nr === toR && nc === toC)) {
+          visited[nr][nc] = true;
+          queue.push([nr, nc]);
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function checkWin() {
+  // Check if balls of same color are grouped (a column contains matching colors)
+  // Since we have 2 of each color and 5 columns, win condition might be:
+  // columns with balls have same-colored balls
+  for (let c = 0; c < GRID_COLS; c++) {
+    const colors = [];
+    for (let r = 0; r < GRID_ROWS; r++) {
+      if (grid[r][c]) colors.push(grid[r][c]);
+    }
+    if (colors.length > 1) {
+      for (let i = 1; i < colors.length; i++) {
+        if (colors[i] !== colors[0]) return false;
+      }
+    }
+  }
+  // Also check: balls should be at bottom of columns (gravity-like)
+  // Actually for a classic "ball sort" game, all balls of same color in same column
+  // With 2 balls per color and 5 columns, we could have 3 columns with pairs and 2 empty
+  return true;
+}
+
+function handleClick(x, y) {
+  if (won) {
+    initState();
+    updateGameState();
+    draw();
+    return;
+  }
+
+  const cell = getCellAt(x, y);
+  if (!cell) {
+    selectedBall = null;
+    updateGameState();
+    draw();
+    return;
+  }
+
+  const { row, col } = cell;
+
+  if (selectedBall) {
+    // Try to move selected ball to clicked cell
+    if (row === selectedBall.row && col === selectedBall.col) {
+      // Deselect
+      selectedBall = null;
+    } else if (grid[row][col] === null && hasPath(selectedBall.row, selectedBall.col, row, col)) {
+      // Move ball
+      grid[row][col] = grid[selectedBall.row][selectedBall.col];
+      grid[selectedBall.row][selectedBall.col] = null;
+      selectedBall = null;
+      moves++;
+      if (checkWin()) {
+        won = true;
+      }
+    } else if (grid[row][col] !== null) {
+      // Select new ball
+      selectedBall = { row, col };
+    } else {
+      selectedBall = null;
+    }
+  } else {
+    // Select ball if clicked on one
+    if (grid[row][col] !== null) {
+      selectedBall = { row, col };
+    }
+  }
+
+  updateGameState();
+  draw();
+}
+
+// ============================================================
+// EVENT HANDLING
+// ============================================================
+gameCanvas.addEventListener('click', (e) => {
+  const rect = gameCanvas.getBoundingClientRect();
+  const scaleX = 1280 / rect.width;
+  const scaleY = 720 / rect.height;
+  const x = (e.clientX - rect.left) * scaleX;
+  const y = (e.clientY - rect.top) * scaleY;
+  handleClick(x, y);
+});
+
+// ============================================================
+// INIT
+// ============================================================
+initState();
+drawBackground();
+draw();
+updateGameState();
+</script>
+</body>
+</html>

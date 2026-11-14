@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 4-4</title>
+<style>
+  :root{
+    --page-bg:#131a1e;
+    --tile-on:#f5c742;
+    --tile-on-edge:#e6b73a;
+    --dot:#ffd84d;
+    --tile-off:#28323b;
+    --tile-off-edge:#313b45;
+    --wall-bg:#2f3841;
+    --btn-bg:#26313b;
+    --btn-text:#c8d2da;
+    --btn-disabled:#1c252d;
+    --btn-disabled-text:#5a6670;
+    --marker:rgba(220,225,230,0.5);
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#fff;
+    min-height:100vh;
+  }
+  #wrap{max-width:660px;margin:0 auto;padding:20px 30px 40px;}
+  #header{
+    display:flex;align-items:center;justify-content:space-between;
+    margin:0 0 18px 0;
+  }
+  #title{font-size:44px;font-weight:400;letter-spacing:1px;margin:0;color:#f4f6f8;}
+  #controls{display:flex;gap:12px;}
+  button.ctrl{
+    background:var(--btn-bg);
+    color:var(--btn-text);
+    border:1px solid #333f49;
+    border-radius:8px;
+    padding:10px 20px;
+    font-size:18px;
+    cursor:pointer;
+  }
+  button.ctrl:disabled{
+    background:var(--btn-disabled);
+    color:var(--btn-disabled-text);
+    border-color:#232d35;
+    cursor:default;
+  }
+  #board{
+    display:grid;
+    grid-template-columns:repeat(6,1fr);
+    gap:6px;
+    background:transparent;
+    border-radius:12px;
+    padding:6px;
+  }
+  .cell{
+    position:relative;
+    width:100%;
+    aspect-ratio:1/1;
+    border-radius:12px;
+    cursor:pointer;
+    user-select:none;
+  }
+  /* OFF light tile */
+  .cell.off{
+    background:var(--tile-off);
+    border:1px solid var(--tile-off-edge);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,0.03);
+  }
+  /* ON light tile */
+  .cell.on{
+    background:var(--tile-on);
+    border:1px solid var(--tile-on-edge);
+    box-shadow:inset 0 -3px 6px rgba(0,0,0,0.15);
+  }
+  .cell.on .dot{
+    position:absolute;
+    top:50%;left:50%;
+    transform:translate(-50%,-50%);
+    width:46%;height:46%;
+    border-radius:50%;
+    background:var(--dot);
+    box-shadow:0 0 4px rgba(255,220,90,0.6);
+  }
+  /* Wall (diamond) tile: not clickable */
+  .cell.wall{
+    background:
+      repeating-linear-gradient(45deg,
+        rgba(255,255,255,0.05) 0px,
+        rgba(255,255,255,0.05) 6px,
+        rgba(255,255,255,0.0) 6px,
+        rgba(255,255,255,0.0) 12px),
+      var(--wall-bg);
+    border:1px solid #3a444e;
+    cursor:default;
+  }
+  .cell.wall .diamond{
+    position:absolute;
+    top:50%;left:50%;
+    width:34%;height:34%;
+    transform:translate(-50%,-50%) rotate(45deg);
+    border:2px solid rgba(210,215,220,0.75);
+    border-radius:4px;
+  }
+  /* Target marker overlay on special cells */
+  .cell.target .marker{
+    position:absolute;
+    top:50%;left:50%;
+    width:30%;height:30%;
+    transform:translate(-50%,-50%);
+    border:2px solid var(--marker);
+    border-radius:8px;
+    pointer-events:none;
+  }
+  /* target cell that is ON gets a dark translucent scrim (olive look) */
+  .cell.target.on::after{
+    content:"";
+    position:absolute;inset:0;
+    border-radius:12px;
+    background:rgba(20,26,30,0.55);
+    pointer-events:none;
+  }
+  #board.locked .cell{cursor:default;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="header">
+    <h1 id="title">Game 4-4</h1>
+    <div id="controls">
+      <button id="undoBtn" class="ctrl" disabled>Undo</button>
+      <button id="restartBtn" class="ctrl">Restart</button>
+    </div>
+  </div>
+  <div id="board"></div>
+</div>
+
+<script>
+(function(){
+  const ROWS=6, COLS=6;
+  // Fixed level layout (0-based row,col)
+  const WALLS=[[1,1],[2,3],[3,4],[4,2]];
+  const TARGETS=[[4,4],[5,3]];
+  // Initial OFF cells; all other non-wall cells start ON.
+  const INIT_OFF=[[0,3],[1,4],[3,1],[4,3],[5,0],[5,4],[5,5]];
+
+  const wallSet=new Set(WALLS.map(([r,c])=>r+","+c));
+  const targetSet=new Set(TARGETS.map(([r,c])=>r+","+c));
+  const offSet=new Set(INIT_OFF.map(([r,c])=>r+","+c));
+
+  const boardEl=document.getElementById('board');
+  const undoBtn=document.getElementById('undoBtn');
+  const restartBtn=document.getElementById('restartBtn');
+
+  let cells=[];       // state: null for wall, true(on)/false(off) otherwise
+  let history=[];     // stack of previous full states for undo
+  let won=false;
+
+  function key(r,c){return r+","+c;}
+  function isWall(r,c){return wallSet.has(key(r,c));}
+  function isTarget(r,c){return targetSet.has(key(r,c));}
+
+  function buildInitial(){
+    const st=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        if(isWall(r,c)) row.push(null);
+        else row.push(!offSet.has(key(r,c))); // ON unless in INIT_OFF
+      }
+      st.push(row);
+    }
+    return st;
+  }
+
+  function cloneState(st){return st.map(row=>row.slice());}
+
+  function computeWin(){
+    for(let r=0;r<ROWS;r++)
+      for(let c=0;c<COLS;c++)
+        if(cells[r][c]===true) return false; // any lit non-wall cell -> not won
+    return true;
+  }
+
+  function render(){
+    boardEl.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const div=document.createElement('div');
+        div.className='cell';
+        div.dataset.row=r;
+        div.dataset.col=c;
+        if(isWall(r,c)){
+          div.classList.add('wall');
+          const d=document.createElement('div');
+          d.className='diamond';
+          div.appendChild(d);
+        }else{
+          const on=cells[r][c]===true;
+          div.classList.add(on?'on':'off');
+          if(on){
+            const dot=document.createElement('div');
+            dot.className='dot';
+            div.appendChild(dot);
+          }
+          if(isTarget(r,c)){
+            div.classList.add('target');
+            const m=document.createElement('div');
+            m.className='marker';
+            div.appendChild(m);
+          }
+        }
+        boardEl.appendChild(div);
+      }
+    }
+    boardEl.classList.toggle('locked',won);
+    undoBtn.disabled = (history.length===0) || won;
+    updateState();
+  }
+
+  function toggle(r,c){
+    if(r<0||r>=ROWS||c<0||c>=COLS) return;
+    if(isWall(r,c)) return; // walls are barriers: skipped
+    cells[r][c]=!cells[r][c];
+  }
+
+  function clickCell(r,c){
+    if(won) return;                // locked after win
+    if(isWall(r,c)) return;        // illegal: wall not clickable
+    history.push(cloneState(cells));
+    toggle(r,c);
+    toggle(r-1,c);
+    toggle(r+1,c);
+    toggle(r,c-1);
+    toggle(r,c+1);
+    won=computeWin();
+    render();
+  }
+
+  function undo(){
+    if(won) return;
+    if(history.length===0) return;
+    cells=history.pop();
+    won=false;
+    render();
+  }
+
+  function restart(){
+    cells=buildInitial();
+    history=[];
+    won=false;
+    render();
+  }
+
+  boardEl.addEventListener('click',function(e){
+    const cell=e.target.closest('.cell');
+    if(!cell) return;
+    const r=parseInt(cell.dataset.row,10);
+    const c=parseInt(cell.dataset.col,10);
+    clickCell(r,c);
+  });
+  undoBtn.addEventListener('click',undo);
+  restartBtn.addEventListener('click',restart);
+
+  function updateState(){
+    const gridStr=[];
+    const grid=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        if(isWall(r,c)) row.push('wall');
+        else row.push(cells[r][c]?'on':'off');
+      }
+      grid.push(row);
+    }
+    window.__GAME_STATE__={
+      rows:ROWS,
+      cols:COLS,
+      grid:grid,
+      walls:WALLS.map(([r,c])=>({row:r,col:c})),
+      targets:TARGETS.map(([r,c])=>({row:r,col:c})),
+      onCount:grid.flat().filter(v=>v==='on').length,
+      moves:history.length,
+      canUndo:!undoBtn.disabled,
+      won:won
+    };
+  }
+
+  // init
+  cells=buildInitial();
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SIMON</title>
+<style>
+  :root{
+    --bg:#12141c;
+    --card:#1c1f2b;
+    --cell:#0d0f16;
+    --cell-border:#242838;
+    --red:#ef4444;
+    --green:#22c55e;
+    --blue:#3b82f6;
+    --sub:#989aa5;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    min-height:100vh;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    color:#e5e7eb;
+    -webkit-font-smoothing:antialiased;
+  }
+  #title{
+    margin-top:24px;
+    font-size:26px;
+    font-weight:800;
+    letter-spacing:2px;
+    background:linear-gradient(90deg,#90afda,#3055ad);
+    -webkit-background-clip:text;
+    background-clip:text;
+    color:transparent;
+    user-select:none;
+  }
+  #card{
+    margin-top:6px;
+    width:443px;
+    background:var(--card);
+    border-radius:14px;
+    border:1px solid #232634;
+    padding:14px 26px 26px;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+  }
+  #subtitle{
+    margin-top:4px;
+    margin-bottom:40px;
+    font-size:15px;
+    color:var(--sub);
+    font-weight:600;
+    letter-spacing:.5px;
+    user-select:none;
+  }
+  #subtitle .num{color:#e8eaef;font-weight:700;}
+  #grid{
+    display:grid;
+    grid-template-columns:repeat(5,78px);
+    grid-template-rows:repeat(5,78px);
+  }
+  .cell{
+    width:78px;height:78px;
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;
+  }
+  .cell .pad{
+    width:75px;height:75px;
+    background:var(--cell);
+    border:1px solid var(--cell-border);
+    border-radius:12px;
+    display:flex;align-items:center;justify-content:center;
+    transition:transform .08s ease;
+  }
+  .cell .tile{
+    width:45px;height:45px;
+    border-radius:10px;
+    transform:scale(0);
+    transition:transform .12s ease, opacity .12s ease;
+    opacity:0;
+  }
+  .cell[data-color="red"] .tile{background:var(--red);}
+  .cell[data-color="green"] .tile{background:var(--green);}
+  .cell[data-color="blue"] .tile{background:var(--blue);}
+  .cell[data-lit="true"] .tile{transform:scale(1);opacity:1;}
+  #message{
+    margin-top:16px;
+    font-size:16px;
+    font-weight:700;
+    min-height:20px;
+    color:#e5e7eb;
+    user-select:none;
+  }
+</style>
+</head>
+<body>
+  <div id="title">SIMON</div>
+  <div id="card">
+    <div id="subtitle"><span class="num" id="round-num">1</span>&nbsp;Round</div>
+    <div id="grid"></div>
+  </div>
+  <div id="message"></div>
+
+<script>
+(function(){
+  const ROWS=5, COLS=5;
+  // Level 1 pattern observed in the original static frame (0-based row,col + color)
+  const LEVEL1=[
+    {row:0,col:3,color:'red'},
+    {row:0,col:4,color:'green'},
+    {row:3,col:1,color:'blue'},
+    {row:3,col:2,color:'green'},
+    {row:3,col:3,color:'blue'},
+    {row:4,col:0,color:'red'},
+  ];
+  const COLORS=['red','green','blue'];
+
+  const grid=document.getElementById('grid');
+  const roundNumEl=document.getElementById('round-num');
+  const messageEl=document.getElementById('message');
+
+  // build 5x5 cells
+  const cellEls=[];
+  for(let r=0;r<ROWS;r++){
+    cellEls[r]=[];
+    for(let c=0;c<COLS;c++){
+      const cell=document.createElement('div');
+      cell.className='cell';
+      cell.dataset.row=r; cell.dataset.col=c;
+      cell.dataset.lit='false';
+      const pad=document.createElement('div'); pad.className='pad';
+      const tile=document.createElement('div'); tile.className='tile';
+      pad.appendChild(tile); cell.appendChild(pad);
+      cell.addEventListener('click',()=>onCellClick(r,c));
+      grid.appendChild(cell);
+      cellEls[r][c]=cell;
+    }
+  }
+
+  const state={
+    rows:ROWS, cols:COLS,
+    round:1,
+    phase:'show',           // 'show' (memorize) | 'input' | 'over'
+    gameOver:false,
+    pattern:[],             // array of {row,col,color}
+    progress:0,             // how many pattern cells reproduced correctly
+    cells:[]                // 25 cell states
+  };
+
+  function syncCells(){
+    state.cells=[];
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const el=cellEls[r][c];
+        state.cells.push({
+          row:r, col:c,
+          color: el.dataset.color || null,
+          lit: el.dataset.lit==='true'
+        });
+      }
+    }
+  }
+  function publish(){
+    syncCells();
+    window.__GAME_STATE__=JSON.parse(JSON.stringify(state));
+  }
+
+  function clearBoard(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const el=cellEls[r][c];
+      el.dataset.lit='false';
+      delete el.dataset.color;
+    }
+  }
+  function litCell(r,c,color){
+    const el=cellEls[r][c];
+    el.dataset.color=color;
+    el.dataset.lit='true';
+  }
+
+  // render the full pattern lit (memorize phase)
+  function showPattern(){
+    clearBoard();
+    state.phase='show';
+    state.progress=0;
+    for(const p of state.pattern) litCell(p.row,p.col,p.color);
+    roundNumEl.textContent=state.round;
+    messageEl.textContent='';
+    publish();
+  }
+
+  function startInput(){
+    clearBoard();
+    state.phase='input';
+    messageEl.textContent='';
+    publish();
+  }
+
+  function nextRound(){
+    state.round++;
+    // add one more random colored tile to the pattern
+    const used=new Set(state.pattern.map(p=>p.row+'_'+p.col));
+    let r,c,key;
+    do{ r=Math.floor(Math.random()*ROWS); c=Math.floor(Math.random()*COLS); key=r+'_'+c; }while(used.has(key)&&used.size<ROWS*COLS);
+    state.pattern.push({row:r,col:c,color:COLORS[Math.floor(Math.random()*COLORS.length)]});
+    showPattern();
+  }
+
+  function gameOver(){
+    state.phase='over';
+    state.gameOver=true;
+    messageEl.textContent='Game Over';
+    publish();
+  }
+
+  function onCellClick(r,c){
+    if(state.phase==='show'){
+      // first interaction: begin reproducing the pattern
+      startInput();
+      handleInput(r,c);
+      return;
+    }
+    if(state.phase==='input'){
+      handleInput(r,c);
+      return;
+    }
+    // phase 'over' -> locked (restart on click)
+    if(state.phase==='over'){
+      restart();
+    }
+  }
+
+  function handleInput(r,c){
+    const expected=state.pattern[state.progress];
+    if(expected && expected.row===r && expected.col===c){
+      litCell(r,c,expected.color);
+      state.progress++;
+      if(state.progress>=state.pattern.length){
+        // round complete
+        state.phase='show';
+        publish();
+        messageEl.textContent='';
+        setTimeout(nextRound,700);
+      }else{
+        publish();
+      }
+    }else{
+      // wrong cell
+      gameOver();
+    }
+  }
+
+  function restart(){
+    state.round=1;
+    state.gameOver=false;
+    state.pattern=LEVEL1.map(p=>({...p}));
+    showPattern();
+  }
+
+  // init: match the observed initial static frame (Round 1, 6 tiles lit)
+  state.pattern=LEVEL1.map(p=>({...p}));
+  showPattern();
+})();
+</script>
+</body>
+</html>

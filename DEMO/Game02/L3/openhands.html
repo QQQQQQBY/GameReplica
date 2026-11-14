@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game2-3</title>
+<style>
+  :root{
+    --bg:#f0f4f9;
+    --cell:#eef2f7;
+    --cell-border:#dbe3ec;
+    --title:#243b53;
+    --muted:#64748b;
+    --dark:#1e293b;
+    --disabled:#94a0ad;
+    --sel:#eab308;
+    --grab:#152b40;
+  }
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--title);
+    -webkit-font-smoothing:antialiased;
+  }
+  #app{position:relative;max-width:1120px;margin:150px auto 0 auto;padding:0 24px;}
+  .topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;}
+  #title{font-size:26px;font-weight:400;color:var(--title);}
+  .btns{display:flex;gap:12px;}
+  .btn{
+    border:none;border-radius:9px;padding:12px 20px;font-size:16px;cursor:pointer;
+    background:var(--dark);color:#fff;box-shadow:0 1px 2px rgba(0,0,0,.15);
+  }
+  .btn.disabled{background:var(--disabled);cursor:default;}
+  .main{display:flex;align-items:flex-start;gap:0;}
+  .board-wrap{position:relative;}
+  #board{
+    position:relative;
+    display:grid;
+    grid-template-columns:repeat(6,66px);
+    grid-template-rows:repeat(6,66px);
+    gap:1px;
+  }
+  .gcell{
+    width:66px;height:66px;box-sizing:border-box;
+    background:var(--cell);border:1px solid var(--cell-border);border-radius:8px;
+  }
+  .gcell.target{
+    background:
+      repeating-linear-gradient(45deg,#c9d8f6 0 6px,#f8fafc 6px 12px);
+    border:1px solid #c3d3f0;
+  }
+  /* exit marker */
+  #exit{
+    position:absolute;
+    width:44px;height:66px;box-sizing:border-box;
+    background:#ecfdf5;border:2px solid #16a34a;border-radius:9px;
+    display:flex;align-items:center;justify-content:center;
+    color:#16a34a;font-size:22px;font-weight:600;
+  }
+  /* pieces overlay */
+  #pieces{position:absolute;left:0;top:0;}
+  .piece{
+    position:absolute;box-sizing:border-box;border-radius:9px;
+    display:flex;align-items:center;justify-content:center;
+    color:#fff;font-size:24px;font-weight:600;cursor:pointer;
+    box-shadow:0 3px 6px rgba(0,0,0,.20);
+    user-select:none;
+  }
+  .piece .lock{position:absolute;bottom:6px;left:0;right:0;text-align:center;font-size:11px;font-weight:700;letter-spacing:.5px;}
+  .piece.selected{outline:4px solid var(--sel);outline-offset:0;}
+  .grab{position:absolute;border:2px dashed var(--grab);border-radius:8px;background:rgba(21,43,64,.85);box-sizing:border-box;}
+  /* status */
+  .status{margin-left:20px;padding-left:20px;border-left:1px solid #d7dee7;min-width:260px;}
+  .status .lbl{font-size:12px;letter-spacing:1px;color:var(--muted);font-weight:600;}
+  .status .state{font-size:22px;margin:10px 0 16px 0;color:var(--title);}
+  .status .row{font-size:15px;color:#334155;margin:14px 0;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="topbar">
+    <div id="title">Game2-3</div>
+    <div class="btns">
+      <button id="undo" class="btn disabled">Undo</button>
+      <button id="restart" class="btn">Restart</button>
+    </div>
+  </div>
+  <div class="main">
+    <div class="board-wrap">
+      <div id="board"></div>
+      <div id="pieces"></div>
+      <div id="exit">&gt;</div>
+    </div>
+    <div class="status">
+      <div class="lbl">STATUS</div>
+      <div class="state" id="stateText">Playing</div>
+      <div class="row" id="movesText">Moves: 0</div>
+      <div class="row" id="lockText">B:locked | History: 0</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const ROWS=6, COLS=6, CELL=66, GAP=1, STEP=CELL+GAP;
+
+  // Piece definition: id, color(locked/normal), orientation, cells, direction, label
+  // orient 'h' -> moves right ; 'v' -> moves down
+  const COLORS={
+    E:'#0891b2', A:'#0f766e', R:'#dc2626',
+    B_locked:'#c06130', B_unlocked:'#ea580c',
+    F:'#be185d', C:'#7c3aed', D:'#475569', T:'#2563eb'
+  };
+
+  function initialPieces(){
+    return [
+      {id:'E', label:'E', color:COLORS.E, orient:'h', cells:[[0,0],[0,1],[0,2]]},
+      {id:'B', label:'B', color:COLORS.B_locked, orient:'v', cells:[[0,4],[1,4],[2,4]], lockable:true, locked:true},
+      {id:'A', label:'A', color:COLORS.A, orient:'v', cells:[[1,2],[2,2]]},
+      {id:'R', label:'R', color:COLORS.R, orient:'h', cells:[[2,0],[2,1]]},
+      {id:'F', label:'F', color:COLORS.F, orient:'h', cells:[[3,4],[3,5]]},
+      {id:'C', label:'C', color:COLORS.C, orient:'h', cells:[[4,4],[4,5]]},
+      {id:'D', label:'D', color:COLORS.D, orient:'v', cells:[[4,2],[5,2]]},
+      {id:'T', label:'T', color:COLORS.T, orient:'h', cells:[[5,3],[5,4]]}
+    ];
+  }
+
+  const TARGET=[5,5];      // striped goal cell for T
+  const EXIT_ROW=2;        // exit aligned to row 2 on the right side
+
+  let pieces, moves, history, selectedId, undoStack;
+
+  function reset(){
+    pieces=initialPieces();
+    moves=0; history=0; selectedId=null; undoStack=[];
+    render();
+  }
+
+  function cloneState(){
+    return {
+      pieces: pieces.map(p=>({id:p.id,cells:p.cells.map(c=>c.slice()),locked:p.locked,color:p.color})),
+      moves, history
+    };
+  }
+  function restoreState(s){
+    // apply positions/locked/color from snapshot onto current piece objects
+    s.pieces.forEach(sp=>{
+      const p=pieces.find(x=>x.id===sp.id);
+      p.cells=sp.cells.map(c=>c.slice());
+      p.locked=sp.locked; p.color=sp.color;
+    });
+    moves=s.moves; history=s.history;
+  }
+
+  function occupancy(exceptId){
+    const grid={};
+    for(const p of pieces){
+      if(p.id===exceptId) continue;
+      for(const [r,c] of p.cells) grid[r+'_'+c]=p.id;
+    }
+    return grid;
+  }
+
+  function movable(p){
+    if(p.locked) return false;
+    const occ=occupancy(p.id);
+    for(const [r,c] of p.cells){
+      const nr = p.orient==='v' ? r+1 : r;
+      const nc = p.orient==='h' ? c+1 : c;
+      // target cell must be within bounds and either belongs to this piece or empty
+      if(nr<0||nr>=ROWS||nc<0||nc>=COLS) return false;
+      const key=nr+'_'+nc;
+      if(occ[key]) return false;
+    }
+    return true;
+  }
+
+  function step(p){
+    // move one cell in fixed direction
+    p.cells=p.cells.map(([r,c])=> p.orient==='v'?[r+1,c]:[r,c+1]);
+  }
+
+  function coversTarget(p){
+    return p.cells.some(([r,c])=>r===TARGET[0]&&c===TARGET[1]);
+  }
+
+  function doMove(p){
+    undoStack.push(cloneState());
+    step(p);
+    moves++; history++;
+    // unlock B when T reaches the target cell
+    if(p.id==='T' && coversTarget(p)){
+      const b=pieces.find(x=>x.id==='B');
+      if(b && b.locked){ b.locked=false; b.color=COLORS.B_unlocked; }
+    }
+  }
+
+  function undo(){
+    if(undoStack.length===0) return;
+    const s=undoStack.pop();
+    restoreState(s);
+    selectedId=null;
+    render();
+  }
+
+  function clickPiece(id){
+    const p=pieces.find(x=>x.id===id);
+    if(!p) return;
+    if(selectedId===id){
+      // second click -> move if possible
+      if(movable(p)){ doMove(p); selectedId=null; }
+      else { /* blocked: stays, keep selected? original deselects on invalid re-click of same? keep selected */ }
+      render();
+      return;
+    }
+    // first click -> select only if it currently has a legal move
+    if(movable(p)){ selectedId=id; }
+    else { selectedId=null; }
+    render();
+  }
+
+  function clickBlank(){
+    selectedId=null; render();
+  }
+
+  // ---------- rendering ----------
+  const board=document.getElementById('board');
+  const piecesLayer=document.getElementById('pieces');
+  const exitEl=document.getElementById('exit');
+
+  function buildGrid(){
+    board.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const d=document.createElement('div');
+        d.className='gcell';
+        d.dataset.row=r; d.dataset.col=c;
+        if(r===TARGET[0]&&c===TARGET[1]) d.classList.add('target');
+        d.addEventListener('click',clickBlank);
+        board.appendChild(d);
+      }
+    }
+    // exit position: right of column 5, aligned with EXIT_ROW
+    const boardW=COLS*CELL+(COLS-1)*GAP;
+    exitEl.style.left=(boardW+8)+'px';
+    exitEl.style.top=(EXIT_ROW*STEP)+'px';
+  }
+
+  function pxLeft(c){return c*STEP;}
+  function pxTop(r){return r*STEP;}
+
+  function render(){
+    piecesLayer.innerHTML='';
+    for(const p of pieces){
+      const rs=p.cells.map(c=>c[0]), cs=p.cells.map(c=>c[1]);
+      const minR=Math.min(...rs), minC=Math.min(...cs);
+      const maxR=Math.max(...rs), maxC=Math.max(...cs);
+      const el=document.createElement('div');
+      el.className='piece'+(selectedId===p.id?' selected':'');
+      el.dataset.piece=p.id;
+      el.style.left=pxLeft(minC)+'px';
+      el.style.top=pxTop(minR)+'px';
+      el.style.width=((maxC-minC+1)*CELL+(maxC-minC)*GAP)+'px';
+      el.style.height=((maxR-minR+1)*CELL+(maxR-minR)*GAP)+'px';
+      el.style.background=p.color;
+      el.textContent=p.label;
+      if(p.id==='B'&&p.locked){
+        const lk=document.createElement('span');
+        lk.className='lock'; lk.textContent='LOCK';
+        el.appendChild(lk);
+      }
+      el.addEventListener('click',function(ev){ev.stopPropagation();clickPiece(p.id);});
+      piecesLayer.appendChild(el);
+
+      // grab marker on the "head" cell (2nd cell in reading order) when selected
+      if(selectedId===p.id){
+        const sorted=p.cells.slice().sort((a,b)=> a[0]-b[0] || a[1]-b[1]);
+        const head=sorted[1]||sorted[0];
+        const g=document.createElement('div');
+        g.className='grab';
+        g.style.left=(pxLeft(head[1])+8)+'px';
+        g.style.top=(pxTop(head[0])+8)+'px';
+        g.style.width=(CELL-16)+'px';
+        g.style.height=(CELL-16)+'px';
+        piecesLayer.appendChild(g);
+      }
+    }
+    // status
+    const b=pieces.find(x=>x.id==='B');
+    document.getElementById('movesText').textContent='Moves: '+moves;
+    document.getElementById('lockText').textContent='B:'+(b.locked?'locked':'unlocked')+' | History: '+history;
+    const undoBtn=document.getElementById('undo');
+    if(history>0){ undoBtn.classList.remove('disabled'); } else { undoBtn.classList.add('disabled'); }
+    updateGameState();
+  }
+
+  function updateGameState(){
+    const b=pieces.find(x=>x.id==='B');
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      pieces: pieces.map(p=>({
+        id:p.id,
+        orient:p.orient,
+        dir: p.orient==='v'?'down':'right',
+        cells:p.cells.map(c=>({row:c[0],col:c[1]})),
+        color:p.color,
+        locked:!!p.locked
+      })),
+      target:{row:TARGET[0],col:TARGET[1]},
+      exit:{row:EXIT_ROW,side:'right'},
+      selected:selectedId,
+      moves, history,
+      bLocked:!!b.locked,
+      status:'Playing'
+    };
+  }
+
+  document.getElementById('undo').addEventListener('click',function(ev){
+    ev.stopPropagation();
+    if(history>0) undo();
+  });
+  document.getElementById('restart').addEventListener('click',function(ev){
+    ev.stopPropagation();
+    reset();
+  });
+  document.body.addEventListener('click',clickBlank);
+  document.getElementById('app').addEventListener('click',function(ev){/* allow bubbling from blanks */});
+
+  buildGrid();
+  reset();
+})();
+</script>
+</body>
+</html>

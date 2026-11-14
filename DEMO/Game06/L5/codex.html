@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game6_5</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#141a22; --panel-brd:#232b36;
+    --cell:#0b0e13; --cell-brd:#1b222c; --hi:#2b3442;
+    --txt:#c9d4e2; --muted:#8a97a8; --fail:#ff5d5d;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--bg); color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex; flex-direction:column; align-items:center; padding-top:26px;
+  }
+  .title-pill{
+    background:#2a3446; color:#cdd8ea; font-size:13px; font-weight:600;
+    padding:4px 12px; border-radius:8px; letter-spacing:.5px; margin-bottom:14px;
+    border:1px solid #384358;
+  }
+  .panel{
+    background:var(--panel); border:1px solid var(--panel-brd); border-radius:14px;
+    padding:18px 20px 22px; width:600px; max-width:96vw;
+  }
+  .statusbar{
+    display:flex; align-items:center; gap:18px; padding:6px 4px 16px; font-size:14px;
+  }
+  #resetBtn{
+    background:#1d2530; color:#cfd9e6; border:1px solid #2f3a48; border-radius:8px;
+    padding:9px 18px; font-size:14px; cursor:pointer;
+  }
+  #resetBtn:hover{ background:#262f3c; }
+  #stateText{ color:var(--muted); font-weight:600; }
+  #stateText.fail{ color:var(--fail); }
+  #stats{ color:var(--muted); font-size:13.5px; }
+  #stats b{ color:var(--txt); font-weight:600; }
+  .board{
+    position:relative; display:grid; gap:0; margin-top:4px;
+    grid-template-columns:repeat(8,1fr); grid-template-rows:repeat(8,1fr);
+    width:530px; height:530px; max-width:92vw; max-height:92vw; margin:0 auto;
+    border:1px solid #1e2732; border-radius:6px; overflow:hidden;
+    background:var(--cell);
+  }
+  .cell{
+    position:relative; border:1px solid var(--cell-brd); background:var(--cell);
+  }
+  .cell.hi{ background:var(--hi); }
+  .cell.covered{ background:var(--cell); }
+  /* dots */
+  .dot{
+    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+    width:56%; height:56%; border-radius:50%; z-index:3;
+  }
+  /* diamond key */
+  .diamond{
+    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%) rotate(45deg);
+    width:38%; height:38%; background:#f2b632; border-radius:4px; z-index:3;
+  }
+  .check{
+    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+    color:#3ad06a; font-size:22px; font-weight:800; z-index:4; line-height:1;
+  }
+  /* lock */
+  .lock{
+    position:absolute; inset:2px; z-index:2; border-radius:3px;
+    background:repeating-linear-gradient(90deg,#7a2f1e 0 6px,#5a2216 6px 12px);
+    display:flex; align-items:center; justify-content:center;
+  }
+  .lock.open{
+    background:repeating-linear-gradient(90deg,#1f4d33 0 6px,#163a26 6px 12px);
+  }
+  .lock svg{ width:40%; height:40%; }
+  /* hazard */
+  .spark{
+    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+    z-index:4; color:#5aa2ff; font-size:20px; line-height:1;
+  }
+  .warn{
+    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+    z-index:5; color:#ff5d5d; font-size:22px; line-height:1;
+  }
+  /* pipe segments drawn as absolutely-positioned bars inside a cell */
+  .pipe{ position:absolute; z-index:1; }
+  .board.locked{ filter:brightness(.78); }
+</style>
+</head>
+<body>
+  <div class="title-pill">Game6_5</div>
+  <div class="panel">
+    <div class="statusbar">
+      <button id="resetBtn">重置</button>
+      <span id="stateText">Playing</span>
+      <span id="stats"></span>
+    </div>
+    <div id="board" class="board"></div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=8, COLS=8, COVER_TOTAL=58;
+  // ----- level definition -----
+  const PAIRS = {
+    cyan:  {color:'#2ec6e0', ends:[[0,4],[3,1]]},
+    purple:{color:'#a94fdb', ends:[[0,5],[1,4]]},
+    gold:  {color:'#f2b632', ends:[[1,7],[2,4]]},
+    blue:  {color:'#2f7de0', ends:[[2,7],[4,6]]},
+    orange:{color:'#e07b28', ends:[[3,2],[4,3]]},
+    green: {color:'#28c46a', ends:[[4,5],[7,0]]},
+    red:   {color:'#e0453e', ends:[[6,0],[6,2]]},
+  };
+  const DIAMONDS = [[4,0],[7,7]];
+  const LOCKS = [[3,5],[7,4]];
+  const HILITE = [[3,3],[3,4],[4,4],[5,3],[5,4],[6,3],[6,4]];
+  const HAZARDS = [[1,1],[2,2]]; // hidden until a key is held
+
+  const key=(r,c)=>r+','+c;
+  const inb=(r,c)=>r>=0&&r<ROWS&&c>=0&&c<COLS;
+
+  // maps for quick lookup
+  const dotAt={}; // "r,c" -> {name,color}
+  for(const name in PAIRS){ PAIRS[name].ends.forEach(([r,c])=>{ dotAt[key(r,c)]={name,color:PAIRS[name].color}; }); }
+  const diamondSet=new Set(DIAMONDS.map(([r,c])=>key(r,c)));
+  const lockSet=new Set(LOCKS.map(([r,c])=>key(r,c)));
+  const hiliteSet=new Set(HILITE.map(([r,c])=>key(r,c)));
+  const hazardSet=new Set(HAZARDS.map(([r,c])=>key(r,c)));
+
+  let state;
+  function freshState(){
+    return {
+      rows:ROWS, cols:COLS,
+      paths:{},        // name -> array of [r,c] cells (starts at a dot)
+      active:null,     // name of the path currently being drawn (unfinished)
+      occupied:{},     // "r,c" -> path name
+      connected:{},    // name -> true when both ends joined
+      collectedDiamonds:{}, // "r,c" -> true
+      revealed:false,  // hazards revealed
+      lives:3, maxLives:3,
+      keys:0, maxKeys:2,
+      shield:false,    // charged
+      won:false, lost:false,
+    };
+  }
+
+  const boardEl=document.getElementById('board');
+  const stateText=document.getElementById('stateText');
+  const statsEl=document.getElementById('stats');
+  const resetBtn=document.getElementById('resetBtn');
+  const cellEls=[];
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cellEls.length=0;
+    for(let r=0;r<ROWS;r++){
+      cellEls[r]=[];
+      for(let c=0;c<COLS;c++){
+        const d=document.createElement('div');
+        d.className='cell';
+        d.dataset.row=r; d.dataset.col=c;
+        d.addEventListener('click',()=>onCellClick(r,c));
+        boardEl.appendChild(d);
+        cellEls[r][c]=d;
+      }
+    }
+  }
+
+  function coveredCount(){
+    let n=0;
+    for(const name in PAIRS){ PAIRS[name].ends.forEach(()=>{}); }
+    // count occupied cells (paths include their dot endpoints)
+    const set=new Set(Object.keys(state.occupied));
+    // ensure both endpoints of every started/finished path counted (paths always include start dot)
+    return set.size + endpointsNotInPaths();
+  }
+  function endpointsNotInPaths(){
+    // endpoints that are not covered by any path still count as covered (14 initial)
+    let n=0;
+    for(const name in PAIRS){
+      PAIRS[name].ends.forEach(([r,c])=>{
+        if(!state.occupied[key(r,c)]) n++;
+      });
+    }
+    return n;
+  }
+
+  function connectedCount(){ let n=0; for(const k in state.connected) if(state.connected[k]) n++; return n; }
+
+  function isDot(r,c){ return !!dotAt[key(r,c)]; }
+  function dotName(r,c){ const d=dotAt[key(r,c)]; return d?d.name:null; }
+
+  function onCellClick(r,c){
+    if(state.lost||state.won) return;
+    const k=key(r,c);
+
+    if(state.active===null){
+      // must start on an unfinished dot
+      if(isDot(r,c) && !state.connected[dotName(r,c)]){
+        const name=dotName(r,c);
+        // don't start if this dot is already an interior/used cell of a finished path
+        if(state.occupied[k] && state.occupied[k]!==name) return;
+        state.active=name;
+        state.paths[name]=[[r,c]];
+        state.occupied[k]=name;
+        render(); return;
+      }
+      return; // clicking empty / other stuff does nothing
+    }
+
+    // there is an active path
+    const name=state.active;
+    const path=state.paths[name];
+    const head=path[path.length-1];
+    // retract: clicking the second-to-last cell
+    if(path.length>=2){
+      const prev=path[path.length-2];
+      if(prev[0]===r&&prev[1]===c){
+        const removed=path.pop();
+        delete state.occupied[key(removed[0],removed[1])];
+        render(); return;
+      }
+    }
+    // must be orthogonally adjacent to head
+    const dr=Math.abs(r-head[0]), dc=Math.abs(c-head[1]);
+    if(dr+dc!==1) return;
+
+    // target cell rules
+    if(lockSet.has(k) && !(state.keys>0)){ return; } // locked & no key: blocked, no penalty
+    if(state.occupied[k]){ return; } // already occupied
+    // reaching the matching other endpoint completes
+    const otherDot = dotAt[k];
+    if(otherDot){
+      if(otherDot.name===name){
+        // complete
+        path.push([r,c]); state.occupied[k]=name;
+        state.connected[name]=true; state.active=null;
+        render(); checkWin(); return;
+      } else {
+        return; // different-color dot: invalid, no penalty
+      }
+    }
+    // hazard cell
+    if(hazardSet.has(k)){
+      if(state.shield){
+        // pass safely, no life lost (shield stays while keys held in this model)
+        path.push([r,c]); state.occupied[k]=name;
+        render(); return;
+      } else {
+        // lose a life, block
+        state.lives--;
+        state.revealedWarn=state.revealedWarn||{};
+        state.revealedWarn[k]=true;
+        if(state.lives<=0){ state.lives=0; state.lost=true; }
+        render(); return;
+      }
+    }
+    // normal / hilite cell / diamond
+    path.push([r,c]); state.occupied[k]=name;
+    if(diamondSet.has(k) && !state.collectedDiamonds[k]){
+      state.collectedDiamonds[k]=true;
+      state.keys=Math.min(state.maxKeys,state.keys+1);
+      state.shield=true;
+      state.revealed=true;
+    }
+    render();
+  }
+
+  function checkWin(){
+    if(connectedCount()===7){ state.won=true; }
+  }
+
+  // ---------- rendering ----------
+  function render(){
+    // reset cells
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const el=cellEls[r][c];
+      el.className='cell';
+      el.innerHTML='';
+      const k=key(r,c);
+      if(hiliteSet.has(k) && !state.occupied[k]) el.classList.add('hi');
+    }
+    // pipes (draw per path)
+    for(const name in state.paths){
+      drawPipe(name, state.paths[name], PAIRS[name].color);
+    }
+    // dots
+    for(const dk in dotAt){
+      const [r,c]=dk.split(',').map(Number);
+      const el=cellEls[r][c];
+      const dot=document.createElement('div');
+      dot.className='dot';
+      dot.style.background=dotAt[dk].color;
+      dot.dataset.color=dotAt[dk].name;
+      el.appendChild(dot);
+    }
+    // locks
+    lockSet.forEach(lk=>{
+      const [r,c]=lk.split(',').map(Number);
+      const el=cellEls[r][c];
+      if(state.occupied[lk]) return; // covered by path
+      const lock=document.createElement('div');
+      lock.className='lock'+((state.keys>0)?' open':'');
+      lock.dataset.state=(state.keys>0)?'open':'locked';
+      lock.innerHTML='<svg viewBox="0 0 24 24" fill="'+((state.keys>0)?'#5fe39a':'#f2c33a')+'"><path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 0 1 6 0v3H9z"/></svg>';
+      el.appendChild(lock);
+    });
+    // diamonds / collected checks
+    diamondSet.forEach(dk=>{
+      const [r,c]=dk.split(',').map(Number);
+      const el=cellEls[r][c];
+      if(state.collectedDiamonds[dk]){
+        const ck=document.createElement('div');
+        ck.className='check'; ck.textContent='✓';
+        el.appendChild(ck);
+      } else if(!state.occupied[dk]) {
+        const dm=document.createElement('div');
+        dm.className='diamond'; dm.dataset.key='1';
+        el.appendChild(dm);
+      }
+    });
+    // hazards: warnings (always if triggered) and sparkles (if revealed)
+    hazardSet.forEach(hk=>{
+      const [r,c]=hk.split(',').map(Number);
+      const el=cellEls[r][c];
+      if(state.revealedWarn && state.revealedWarn[hk] && !state.occupied[hk]){
+        const w=document.createElement('div'); w.className='warn'; w.dataset.hazard='warn'; w.textContent='⚠';
+        el.appendChild(w);
+      } else if(state.revealed){
+        const s=document.createElement('div'); s.className='spark'; s.dataset.hazard='spark'; s.textContent='✦';
+        el.appendChild(s);
+      }
+    });
+
+    // board lock visual
+    boardEl.classList.toggle('locked', state.lost||state.won);
+
+    // status text
+    if(state.lost){ stateText.textContent='失败：生命耗尽'; stateText.classList.add('fail'); }
+    else if(state.won){ stateText.textContent='胜利！'; stateText.classList.remove('fail'); }
+    else { stateText.textContent='Playing'; stateText.classList.remove('fail'); }
+
+    const cov=coveredCount();
+    statsEl.innerHTML =
+      '连通 <b>'+connectedCount()+'</b>/7 · '+
+      '覆盖 <b>'+cov+'</b>/'+COVER_TOTAL+' · '+
+      '生命 <b>'+state.lives+'</b>/'+state.maxLives+' · '+
+      '钥匙 <b>'+state.keys+'</b>/'+state.maxKeys+' · '+
+      '护盾 '+(state.shield?'已充能':'未充能');
+
+    updateGameState(cov);
+  }
+
+  function drawPipe(name, path, color){
+    // draw a bar in each cell connecting to neighbors in the path
+    const W=22; // pipe thickness percentage handled via px later; use percentage
+    for(let i=0;i<path.length;i++){
+      const [r,c]=path[i];
+      const el=cellEls[r][c];
+      const neigh=[];
+      if(i>0) neigh.push(path[i-1]);
+      if(i<path.length-1) neigh.push(path[i+1]);
+      // core square
+      addBar(el,color,'core');
+      neigh.forEach(([nr,nc])=>{
+        if(nr<r) addBar(el,color,'up');
+        else if(nr>r) addBar(el,color,'down');
+        else if(nc<c) addBar(el,color,'left');
+        else if(nc>c) addBar(el,color,'right');
+      });
+    }
+  }
+  function addBar(el,color,dir){
+    const b=document.createElement('div');
+    b.className='pipe';
+    b.style.background=color;
+    const t='39%'; // thickness
+    if(dir==='core'){ b.style.left='30.5%'; b.style.top='30.5%'; b.style.width=t; b.style.height=t; b.style.borderRadius='40%'; }
+    else if(dir==='up'){ b.style.left='30.5%'; b.style.top='0'; b.style.width=t; b.style.height='55%'; }
+    else if(dir==='down'){ b.style.left='30.5%'; b.style.bottom='0'; b.style.width=t; b.style.height='55%'; }
+    else if(dir==='left'){ b.style.left='0'; b.style.top='30.5%'; b.style.height=t; b.style.width='55%'; }
+    else if(dir==='right'){ b.style.right='0'; b.style.top='30.5%'; b.style.height=t; b.style.width='55%'; }
+    el.appendChild(b);
+  }
+
+  // ---------- global game state ----------
+  function updateGameState(cov){
+    const dots=[];
+    for(const name in PAIRS){
+      PAIRS[name].ends.forEach(([r,c])=>dots.push({color:name,row:r,col:c}));
+    }
+    const pipes={};
+    for(const name in state.paths){ pipes[name]=state.paths[name].map(([r,c])=>({row:r,col:c})); }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      dots,
+      pairs:Object.keys(PAIRS),
+      paths:pipes,
+      activePath:state.active,
+      connected:connectedCount(),
+      connectedColors:Object.keys(state.connected).filter(k=>state.connected[k]),
+      totalPairs:7,
+      covered:cov, coverTotal:COVER_TOTAL,
+      lives:state.lives, maxLives:state.maxLives,
+      keys:state.keys, maxKeys:state.maxKeys,
+      shieldCharged:state.shield,
+      diamonds:DIAMONDS.map(([r,c])=>({row:r,col:c,collected:!!state.collectedDiamonds[key(r,c)]})),
+      locks:LOCKS.map(([r,c])=>({row:r,col:c,open:state.keys>0,covered:!!state.occupied[key(r,c)]})),
+      hazards:HAZARDS.map(([r,c])=>({row:r,col:c,revealed:state.revealed,triggered:!!(state.revealedWarn&&state.revealedWarn[key(r,c)])})),
+      highlightCells:HILITE.map(([r,c])=>({row:r,col:c})),
+      won:state.won, lost:state.lost,
+      status: state.lost?'lost':(state.won?'won':'playing'),
+    };
+  }
+
+  function reset(){ state=freshState(); render(); }
+  resetBtn.addEventListener('click',reset);
+
+  buildBoard();
+  reset();
+})();
+</script>
+</body>
+</html>

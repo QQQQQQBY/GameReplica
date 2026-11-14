@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game19-4</title>
+<style>
+  * { box-sizing: border-box; }
+  html,body { margin:0; padding:0; }
+  body {
+    background:#e8edf1;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color:#1f2733;
+    min-height:100vh;
+  }
+  .wrap { padding:40px 0 0 60px; display:flex; gap:60px; }
+  h1.title { font-size:28px; font-weight:700; margin:0 0 26px 140px; color:#1f2733; }
+  .left { }
+  /* board */
+  #board {
+    display:grid;
+    grid-template-columns: repeat(6, 62px);
+    grid-template-rows: repeat(6, 62px);
+    column-gap:16px; row-gap:16px;
+    position:relative;
+    margin-left:140px;
+  }
+  .cell {
+    width:62px; height:62px;
+    background:#ffffff;
+    border:1.5px solid #e2e4ea;
+    border-radius:10px;
+    display:flex; align-items:center; justify-content:center;
+    font-size:24px; font-weight:600; color:#1f2733;
+    cursor:pointer; user-select:none;
+    position:relative;
+  }
+  .cell.diag { border:2.5px solid #c9c4ea; }
+  .cell.given { background:#dfe3ea; font-weight:700; cursor:not-allowed; }
+  .cell.selected { background:#fde6cf; border-color:#e0632a; }
+  .cell.locked { cursor:default; }
+  /* inequality signs */
+  .ineq {
+    position:absolute;
+    color:#b5651d;
+    font-weight:700;
+    font-size:16px;
+    line-height:1;
+    pointer-events:none;
+    z-index:2;
+  }
+  .ineq.h { }
+  /* right panel */
+  .panel { padding-top:30px; border-left:1px solid #d5dbe2; padding-left:24px; }
+  .lbl { font-size:11px; letter-spacing:1px; color:#8a94a3; font-weight:600; }
+  #status { font-size:26px; font-weight:700; margin:6px 0 22px; color:#1f2733; }
+  #keypad { display:grid; grid-template-columns: repeat(4, 48px); gap:12px; }
+  .key {
+    width:48px; height:48px;
+    background:#33415a; color:#fff;
+    border:none; border-radius:10px;
+    font-size:18px; font-weight:600; cursor:pointer;
+  }
+  .key:hover { background:#3d4c68; }
+  .key.clear { background:#8b2f2f; }
+  .key.clear:hover { background:#9c3737; }
+  #msg { color:#c0392b; font-size:14px; font-weight:600; margin-top:14px; min-height:18px; }
+  .row2 { grid-column: span 4; display:grid; grid-template-columns: repeat(4,48px); gap:12px; margin-top:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="left">
+    <h1 class="title">Game19-4</h1>
+    <div id="board"></div>
+  </div>
+  <div class="panel">
+    <div class="lbl">STATUS</div>
+    <div id="status">Playing</div>
+    <div class="lbl">KEYPAD</div>
+    <div id="keypad">
+      <button class="key" data-num="1">1</button>
+      <button class="key" data-num="2">2</button>
+      <button class="key" data-num="3">3</button>
+      <button class="key" data-num="4">4</button>
+      <button class="key" data-num="5">5</button>
+      <button class="key" data-num="6">6</button>
+      <button class="key clear" data-num="clear">✕</button>
+    </div>
+    <div id="msg"></div>
+  </div>
+</div>
+<button id="restart" class="key" style="position:absolute; top:40px; right:60px; width:auto; padding:10px 20px; background:#33415a;">Restart</button>
+
+<script>
+(function(){
+  const N = 6;
+  // givens: key "r,c" -> value
+  const GIVENS = {"1,2":4,"1,4":6,"2,3":5,"3,1":2,"3,4":5,"4,3":6,"5,5":6};
+  // diagonal cells
+  function isDiag(r,c){ return r===c || r+c===N-1; }
+  // inequalities: list of {a:[r,c], b:[r,c]} meaning value(a) < value(b)
+  const LT = [
+    {a:[0,1], b:[0,2]},
+    {a:[0,3], b:[0,4]},
+    {a:[2,0], b:[2,1]},
+    {a:[3,5], b:[3,4]},   // (3,4)>(3,5)
+    {a:[4,4], b:[4,5]},
+    {a:[1,1], b:[0,1]},   // (0,1)>(1,1)
+    {a:[1,2], b:[0,2]},   // (0,2)>(1,2)
+    {a:[0,3], b:[1,3]},   // (0,3)<(1,3)
+    {a:[3,1], b:[2,1]},   // (2,1)>(3,1)
+    {a:[3,5], b:[2,5]},   // (2,5)>(3,5)
+    {a:[3,3], b:[4,3]},   // (3,3)<(4,3)
+    {a:[4,1], b:[5,1]}    // (4,1)<(5,1)
+  ];
+  // Signs for display: horizontal between (r,c) and (r,c+1); vertical between (r,c)-(r+1,c)
+  // sign chars derived so the arrow points to smaller? Original: '<' means left<right, '>' left>right,
+  // 'v' (down) means top>bottom, '^' (up) means top<bottom.
+  const HSIGNS = { // "r,c" (left cell) -> char between it and right neighbor
+    "0,1":"<", "0,3":"<", "2,0":"<", "3,4":">", "4,4":"<"
+  };
+  const VSIGNS = { // "r,c" (top cell) -> char between it and bottom neighbor
+    "0,1":"v", "0,2":"v", "0,3":"^", "2,1":"v", "2,5":"v", "3,3":"^", "4,1":"^"
+  };
+
+  const board = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const msgEl = document.getElementById('msg');
+
+  // state
+  const values = {}; // "r,c" -> number (0/undefined = empty)
+  let selected = null; // [r,c]
+  let solved = false;
+
+  const cellEls = {};
+
+  function key(r,c){ return r+","+c; }
+
+  function buildBoard(){
+    board.innerHTML = '';
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const el = document.createElement('div');
+        el.className = 'cell';
+        el.dataset.row = r;
+        el.dataset.col = c;
+        if(isDiag(r,c)) el.classList.add('diag');
+        const g = GIVENS[key(r,c)];
+        if(g!==undefined){ el.classList.add('given'); el.dataset.given = "1"; }
+        el.addEventListener('click', ()=>onCellClick(r,c));
+
+        // inequality overlays
+        const hs = HSIGNS[key(r,c)];
+        if(hs){
+          const s = document.createElement('span');
+          s.className='ineq h';
+          s.textContent = hs;
+          s.style.right = '-11px';
+          s.style.top = '50%';
+          s.style.transform = 'translateY(-50%)';
+          el.appendChild(s);
+        }
+        const vs = VSIGNS[key(r,c)];
+        if(vs){
+          const s = document.createElement('span');
+          s.className='ineq v';
+          s.textContent = vs;
+          s.style.bottom = '-14px';
+          s.style.left = '50%';
+          s.style.transform = 'translateX(-50%)';
+          el.appendChild(s);
+        }
+        board.appendChild(el);
+        cellEls[key(r,c)] = el;
+      }
+    }
+  }
+
+  function renderCell(r,c){
+    const el = cellEls[key(r,c)];
+    const g = GIVENS[key(r,c)];
+    let txt = '';
+    if(g!==undefined) txt = String(g);
+    else if(values[key(r,c)]) txt = String(values[key(r,c)]);
+    // preserve ineq spans
+    const spans = Array.from(el.querySelectorAll('.ineq'));
+    el.textContent = txt;
+    spans.forEach(s=>el.appendChild(s));
+    el.classList.toggle('selected', !!(selected && selected[0]===r && selected[1]===c));
+  }
+
+  function renderAll(){
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++) renderCell(r,c);
+    statusEl.textContent = solved ? 'Solved' : 'Playing';
+    updateState();
+  }
+
+  function setMsg(m){ msgEl.textContent = m || ''; }
+
+  function onCellClick(r,c){
+    if(solved){ return; }
+    if(GIVENS[key(r,c)]!==undefined){
+      // clicking a given cell = invalid
+      selected = null;
+      renderAll();
+      setMsg('Invalid move');
+      return;
+    }
+    selected = [r,c];
+    setMsg('');
+    renderAll();
+  }
+
+  function getVal(r,c){
+    const g = GIVENS[key(r,c)];
+    if(g!==undefined) return g;
+    return values[key(r,c)] || 0;
+  }
+
+  function checkSolved(){
+    // all cells filled
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){ if(getVal(r,c)===0) return false; }
+    // rows
+    for(let r=0;r<N;r++){
+      const seen = new Set();
+      for(let c=0;c<N;c++){ const v=getVal(r,c); if(v<1||v>N||seen.has(v)) return false; seen.add(v);}
+    }
+    // cols
+    for(let c=0;c<N;c++){
+      const seen = new Set();
+      for(let r=0;r<N;r++){ const v=getVal(r,c); if(seen.has(v)) return false; seen.add(v);}
+    }
+    // main diagonal
+    {
+      const seen=new Set();
+      for(let i=0;i<N;i++){ const v=getVal(i,i); if(seen.has(v)) return false; seen.add(v);}
+    }
+    // anti diagonal
+    {
+      const seen=new Set();
+      for(let i=0;i<N;i++){ const v=getVal(i,N-1-i); if(seen.has(v)) return false; seen.add(v);}
+    }
+    // inequalities
+    for(const {a,b} of LT){
+      const va=getVal(a[0],a[1]), vb=getVal(b[0],b[1]);
+      if(!(va<vb)) return false;
+    }
+    return true;
+  }
+
+  function onKey(num){
+    if(solved){ return; }
+    if(!selected){ setMsg('Invalid move'); return; }
+    const [r,c] = selected;
+    if(GIVENS[key(r,c)]!==undefined){ setMsg('Invalid move'); return; }
+    if(num==='clear'){
+      delete values[key(r,c)];
+    } else {
+      values[key(r,c)] = num;
+    }
+    setMsg('');
+    if(checkSolved()){
+      solved = true;
+      selected = null;
+    }
+    renderAll();
+  }
+
+  function restart(){
+    for(const k in values) delete values[k];
+    selected = null;
+    solved = false;
+    setMsg('');
+    renderAll();
+  }
+
+  function updateState(){
+    const grid = [];
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){ row.push(getVal(r,c) || 0); }
+      grid.push(row);
+    }
+    const givens = [];
+    for(const k in GIVENS){ const [r,c]=k.split(',').map(Number); givens.push({row:r,col:c,value:GIVENS[k]}); }
+    const inequalities = LT.map(o=>({less:{row:o.a[0],col:o.a[1]}, greater:{row:o.b[0],col:o.b[1]}}));
+    const diagCells = [];
+    for(let i=0;i<N;i++) diagCells.push({row:i,col:i});
+    for(let i=0;i<N;i++) diagCells.push({row:i,col:N-1-i});
+    window.__GAME_STATE__ = {
+      rows:N, cols:N,
+      grid: grid,
+      selected: selected ? {row:selected[0], col:selected[1]} : null,
+      givens: givens,
+      inequalities: inequalities,
+      diagonalCells: diagCells,
+      status: solved ? 'Solved' : 'Playing',
+      solved: solved,
+      invalidMessage: msgEl.textContent || ''
+    };
+  }
+
+  // wire keypad
+  document.querySelectorAll('#keypad .key').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      const n = btn.dataset.num;
+      onKey(n==='clear' ? 'clear' : parseInt(n,10));
+    });
+  });
+  document.getElementById('restart').addEventListener('click', restart);
+
+  buildBoard();
+  renderAll();
+})();
+</script>
+</body>
+</html>

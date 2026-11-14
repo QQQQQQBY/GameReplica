@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lights Out</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;}
+  body{
+    background:#141b20;
+    color:#e8eef0;
+    font-family:"Segoe UI",Arial,Helvetica,sans-serif;
+    display:flex;align-items:center;justify-content:center;
+    width:1280px;height:720px;overflow:hidden;
+  }
+  #card{
+    position:relative;
+    width:540px;height:662px;
+    background:#1b2429;
+    border:1px solid #33414b;
+    border-radius:16px;
+    box-sizing:border-box;
+    padding:24px 30px;
+    display:flex;flex-direction:column;align-items:center;
+  }
+  /* header */
+  #hud{
+    width:100%;
+    display:flex;align-items:center;justify-content:space-between;
+    height:34px;margin-bottom:16px;
+  }
+  .stat{display:flex;align-items:baseline;gap:8px;line-height:1;}
+  .stat .label{font-size:20px;font-weight:600;color:#e8eef0;}
+  .stat .value{font-size:26px;font-weight:700;color:#f4d47a;}
+  #timer{display:flex;align-items:center;gap:6px;font-size:22px;font-weight:700;color:#e8eef0;}
+  #timer .clock{
+    width:18px;height:18px;border:2px solid #e8eef0;border-radius:50%;
+    position:relative;display:inline-block;
+  }
+  #timer .clock::after{content:"";position:absolute;left:6px;top:3px;width:2px;height:6px;background:#e8eef0;}
+  #best .label{font-size:18px;font-weight:600;}
+  #best .value{font-size:24px;}
+  /* board */
+  #board{
+    display:grid;
+    grid-template-columns:repeat(4,120px);
+    grid-template-rows:repeat(4,120px);
+    gap:11px;
+  }
+  .cell{
+    width:120px;height:120px;
+    border-radius:16px;
+    cursor:pointer;
+    background:#28333d;
+    transition:none;
+  }
+  .cell.on{
+    background:radial-gradient(circle at 50% 42%, #fff7b8 0%, #f6d24a 34%, #e6a52a 62%, #d8941f 100%);
+    box-shadow:0 0 18px rgba(230,165,42,0.35);
+  }
+  #board.locked .cell{cursor:default;}
+  /* hint / win message */
+  #hint{
+    margin-top:20px;height:22px;
+    font-size:20px;font-weight:600;color:#e8eef0;text-align:center;
+  }
+  #hint.win{color:#f4d47a;}
+</style>
+</head>
+<body>
+  <div id="card">
+    <div id="hud">
+      <div class="stat" id="score">
+        <span class="label">Score</span><span class="value" id="scoreVal">4.1</span>
+      </div>
+      <div id="timer"><span class="clock"></span><span id="timerVal">0s</span></div>
+      <div class="stat" id="best">
+        <span class="label">Best moves</span><span class="value" id="bestVal">-</span>
+      </div>
+    </div>
+    <div id="board"></div>
+    <div id="hint">Press a tile to turn off all the lights!</div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  var ROWS=4, COLS=4;
+  // Fixed initial lit pattern (1=lit/on, 0=off). row0..row3
+  var INITIAL=[
+    [1,1,1,1],
+    [1,1,0,1],
+    [1,1,1,0],
+    [0,1,0,0]
+  ];
+
+  var board = document.getElementById('board');
+  var hint = document.getElementById('hint');
+  var timerVal = document.getElementById('timerVal');
+  var bestVal = document.getElementById('bestVal');
+
+  var state = {
+    rows:ROWS, cols:COLS,
+    cells:[],       // 2D array of 0/1
+    moves:0,
+    seconds:0,
+    won:false,
+    best:null
+  };
+  var cellEls=[];
+  var timerHandle=null;
+  var started=false;
+
+  function buildDOM(){
+    board.innerHTML='';
+    cellEls=[];
+    for(var r=0;r<ROWS;r++){
+      var rowEls=[];
+      for(var c=0;c<COLS;c++){
+        var d=document.createElement('div');
+        d.className='cell';
+        d.setAttribute('data-row',r);
+        d.setAttribute('data-col',c);
+        (function(rr,cc){
+          d.addEventListener('click', function(){ onClick(rr,cc); });
+          d.addEventListener('contextmenu', function(e){ e.preventDefault(); }); // right-click: no effect
+        })(r,c);
+        board.appendChild(d);
+        rowEls.push(d);
+      }
+      cellEls.push(rowEls);
+    }
+  }
+
+  function reset(){
+    state.cells=INITIAL.map(function(row){return row.slice();});
+    state.moves=0;
+    state.seconds=0;
+    state.won=false;
+    started=false;
+    if(timerHandle){clearInterval(timerHandle);timerHandle=null;}
+    board.classList.remove('locked');
+    hint.className='';
+    hint.textContent='Press a tile to turn off all the lights!';
+    render();
+  }
+
+  function startTimer(){
+    if(started) return;
+    started=true;
+    timerHandle=setInterval(function(){
+      if(state.won) return;
+      state.seconds++;
+      timerVal.textContent=state.seconds+'s';
+      syncState();
+    },1000);
+  }
+
+  function inBounds(r,c){return r>=0&&r<ROWS&&c>=0&&c<COLS;}
+
+  function onClick(r,c){
+    if(state.won) return;              // locked after win
+    startTimer();
+    var deltas=[[0,0],[-1,0],[1,0],[0,-1],[0,1]];
+    for(var i=0;i<deltas.length;i++){
+      var nr=r+deltas[i][0], nc=c+deltas[i][1];
+      if(inBounds(nr,nc)) state.cells[nr][nc]=state.cells[nr][nc]?0:1;
+    }
+    state.moves++;
+    render();
+    checkWin();
+  }
+
+  function checkWin(){
+    var lit=0;
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++) lit+=state.cells[r][c];
+    if(lit===0){
+      state.won=true;
+      board.classList.add('locked');
+      if(timerHandle){clearInterval(timerHandle);timerHandle=null;}
+      if(state.best===null || state.moves<state.best) state.best=state.moves;
+      bestVal.textContent=state.best;
+      hint.className='win';
+      hint.textContent='You win in '+state.moves+' moves!';
+      syncState();
+    }
+  }
+
+  function render(){
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var el=cellEls[r][c];
+        var on=state.cells[r][c]===1;
+        el.classList.toggle('on',on);
+        el.setAttribute('data-state', on?'on':'off');
+      }
+    }
+    timerVal.textContent=state.seconds+'s';
+    syncState();
+  }
+
+  function syncState(){
+    window.__GAME_STATE__={
+      rows:state.rows,
+      cols:state.cols,
+      cells:state.cells.map(function(row){return row.slice();}),
+      lit:state.cells.reduce(function(a,row){return a+row.reduce(function(x,y){return x+y;},0);},0),
+      moves:state.moves,
+      seconds:state.seconds,
+      won:state.won,
+      best:state.best
+    };
+  }
+
+  buildDOM();
+  reset();
+})();
+</script>
+</body>
+</html>

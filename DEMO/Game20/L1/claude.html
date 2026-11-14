@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game20-1</title>
+<style>
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef1f5;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #334155;
+    width: 100%; height: 100%;
+  }
+  #stage {
+    position: relative;
+    width: 1280px; height: 720px;
+  }
+  #title {
+    position: absolute; left: 215px; top: 172px;
+    font-size: 30px; font-weight: 400; color: #334155;
+  }
+  /* board wrapper: 5x5 grid (clue ring + 3x3 cells) */
+  #board {
+    position: absolute; left: 210px; top: 236px;
+    display: grid;
+    grid-template-columns: 40px 76px 76px 76px 40px;
+    grid-template-rows: 38px 76px 76px 76px 38px;
+  }
+  .clue {
+    display: flex; align-items: center; justify-content: center;
+    font-size: 17px; font-weight: 400; color: #64748b;
+    user-select: none;
+  }
+  .corner { }
+  .cell {
+    display: flex; align-items: center; justify-content: center;
+    background: #f8fafc;
+    border: 1px solid #9fb0c3;
+    font-size: 30px; font-weight: 400; color: #1e293b;
+    cursor: pointer; user-select: none;
+    box-sizing: border-box;
+  }
+  /* collapse double borders */
+  .cell { margin: -0.5px; }
+  .cell[data-given="true"] {
+    background: #d6dee8;
+    font-weight: 700;
+    cursor: default;
+  }
+  .cell[data-selected="true"] {
+    outline: 2px solid #2563eb;
+    outline-offset: -2px;
+    border-color: #2563eb;
+    z-index: 2;
+  }
+  /* right panel */
+  #panel {
+    position: absolute; left: 878px; top: 236px;
+    width: 300px;
+    border-left: 1px solid #cbd5e1;
+    padding-left: 22px;
+  }
+  #restart {
+    position: absolute; left: 982px; top: 168px;
+    background: #1f2d3d; color: #fff;
+    border: none; border-radius: 8px;
+    padding: 11px 20px; font-size: 15px; cursor: pointer;
+    font-family: inherit;
+  }
+  .label {
+    font-size: 11px; letter-spacing: 0.08em; font-weight: 700;
+    color: #94a3b8; margin: 0 0 6px 0;
+  }
+  #status-text {
+    font-size: 24px; font-weight: 500; color: #1e293b; margin: 0;
+  }
+  #status-sub {
+    font-size: 13px; color: #94a3b8; margin: 4px 0 0 0;
+  }
+  #keyboard-block { margin-top: 28px; }
+  #keys { display: flex; gap: 12px; margin-top: 4px; }
+  #keys-row2 { display: flex; gap: 12px; margin-top: 12px; }
+  .key {
+    width: 44px; height: 44px;
+    background: #2f4156; color: #fff;
+    border: none; border-radius: 8px;
+    font-size: 19px; font-weight: 700; cursor: pointer;
+    font-family: inherit;
+    display: flex; align-items: center; justify-content: center;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="title">Game20-1</div>
+  <button id="restart">Restart</button>
+  <div id="board"></div>
+  <div id="panel">
+    <p class="label">STATUS</p>
+    <p id="status-text">Playing</p>
+    <p id="status-sub" style="display:none;">Well done!</p>
+    <div id="keyboard-block">
+      <p class="label">KEYBOARD</p>
+      <div id="keys">
+        <button class="key" data-num="1">1</button>
+        <button class="key" data-num="2">2</button>
+        <button class="key" data-num="3">3</button>
+      </div>
+      <div id="keys-row2">
+        <button class="key" data-clear="true">&#10005;</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var SIZE = 3;
+  // Clues (observed). Index 0-based.
+  var topClues = [1, 3, 2];
+  var bottomClues = [2, 1, 2];
+  var leftClues = [1, 3, 2];
+  var rightClues = [2, 1, 2];
+  // Given cells: row, col, value
+  var givens = [
+    { row: 0, col: 2, value: 2 },
+    { row: 1, col: 1, value: 2 }
+  ];
+
+  // grid[r][c] = value (0 = empty)
+  var grid = [];
+  var givenMask = [];
+  for (var r = 0; r < SIZE; r++) {
+    grid.push([0, 0, 0]);
+    givenMask.push([false, false, false]);
+  }
+  givens.forEach(function (g) {
+    grid[g.row][g.col] = g.value;
+    givenMask[g.row][g.col] = true;
+  });
+
+  var selected = null; // {row, col}
+  var solved = false;
+
+  var boardEl = document.getElementById('board');
+  var statusText = document.getElementById('status-text');
+  var statusSub = document.getElementById('status-sub');
+
+  // ---- visibility count for skyscraper clue ----
+  function visible(seq) {
+    var max = 0, count = 0;
+    for (var i = 0; i < seq.length; i++) {
+      if (seq[i] > max) { max = seq[i]; count++; }
+    }
+    return count;
+  }
+
+  function isSolved() {
+    // all filled
+    for (var r = 0; r < SIZE; r++)
+      for (var c = 0; c < SIZE; c++)
+        if (grid[r][c] === 0) return false;
+    // rows & cols permutations of 1..3
+    for (var i = 0; i < SIZE; i++) {
+      var rowSet = {}, colSet = {};
+      for (var j = 0; j < SIZE; j++) {
+        rowSet[grid[i][j]] = 1;
+        colSet[grid[j][i]] = 1;
+      }
+      if (Object.keys(rowSet).length !== SIZE) return false;
+      if (Object.keys(colSet).length !== SIZE) return false;
+    }
+    // clue checks
+    for (var c = 0; c < SIZE; c++) {
+      var col = [grid[0][c], grid[1][c], grid[2][c]];
+      if (visible(col) !== topClues[c]) return false;
+      if (visible(col.slice().reverse()) !== bottomClues[c]) return false;
+    }
+    for (var r = 0; r < SIZE; r++) {
+      var row = [grid[r][0], grid[r][1], grid[r][2]];
+      if (visible(row) !== leftClues[r]) return false;
+      if (visible(row.slice().reverse()) !== rightClues[r]) return false;
+    }
+    return true;
+  }
+
+  function buildBoard() {
+    boardEl.innerHTML = '';
+    // helper to add clue/corner
+    function addClue(text) {
+      var d = document.createElement('div');
+      d.className = 'clue';
+      d.textContent = text;
+      boardEl.appendChild(d);
+    }
+    function addCorner() {
+      var d = document.createElement('div');
+      d.className = 'clue corner';
+      boardEl.appendChild(d);
+    }
+    // top ring
+    addCorner();
+    for (var c = 0; c < SIZE; c++) addClue(topClues[c]);
+    addCorner();
+    // middle rows
+    for (var r = 0; r < SIZE; r++) {
+      addClue(leftClues[r]);
+      for (var c = 0; c < SIZE; c++) {
+        var cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.setAttribute('data-row', r);
+        cell.setAttribute('data-col', c);
+        boardEl.appendChild(cell);
+      }
+      addClue(rightClues[r]);
+    }
+    // bottom ring
+    addCorner();
+    for (var c = 0; c < SIZE; c++) addClue(bottomClues[c]);
+    addCorner();
+  }
+
+  function render() {
+    var cells = boardEl.querySelectorAll('.cell');
+    cells.forEach(function (cell) {
+      var r = parseInt(cell.getAttribute('data-row'), 10);
+      var c = parseInt(cell.getAttribute('data-col'), 10);
+      var v = grid[r][c];
+      cell.textContent = v === 0 ? '' : v;
+      cell.setAttribute('data-value', v);
+      cell.setAttribute('data-given', givenMask[r][c] ? 'true' : 'false');
+      var isSel = selected && selected.row === r && selected.col === c;
+      cell.setAttribute('data-selected', isSel ? 'true' : 'false');
+    });
+    if (solved) {
+      statusText.textContent = 'Solved';
+      statusSub.style.display = '';
+    } else {
+      statusText.textContent = 'Playing';
+      statusSub.style.display = 'none';
+    }
+    updateState();
+  }
+
+  function updateState() {
+    window.__GAME_STATE__ = {
+      rows: SIZE,
+      cols: SIZE,
+      topClues: topClues.slice(),
+      bottomClues: bottomClues.slice(),
+      leftClues: leftClues.slice(),
+      rightClues: rightClues.slice(),
+      cells: grid.map(function (row, r) {
+        return row.map(function (v, c) {
+          return { value: v === 0 ? null : v, given: givenMask[r][c] };
+        });
+      }),
+      givens: givens.map(function (g) { return { row: g.row, col: g.col, value: g.value }; }),
+      selected: selected ? { row: selected.row, col: selected.col } : null,
+      status: solved ? 'solved' : 'playing',
+      won: solved
+    };
+  }
+
+  function selectCell(r, c) {
+    if (solved) return;
+    if (givenMask[r][c]) return; // given cells not selectable
+    if (selected && selected.row === r && selected.col === c) {
+      selected = null; // toggle off
+    } else {
+      selected = { row: r, col: c };
+    }
+    render();
+  }
+
+  function setValue(num) {
+    if (solved) return;
+    if (!selected) return;
+    if (givenMask[selected.row][selected.col]) return;
+    grid[selected.row][selected.col] = num;
+    if (isSolved()) {
+      solved = true;
+      selected = null;
+    }
+    render();
+  }
+
+  function clearValue() {
+    if (solved) return;
+    if (!selected) return;
+    if (givenMask[selected.row][selected.col]) return;
+    grid[selected.row][selected.col] = 0;
+    render();
+  }
+
+  function restart() {
+    for (var r = 0; r < SIZE; r++)
+      for (var c = 0; c < SIZE; c++)
+        grid[r][c] = givenMask[r][c] ? 2 : 0;
+    // reset givens to their values (all 2 here, but be safe)
+    givens.forEach(function (g) { grid[g.row][g.col] = g.value; });
+    selected = null;
+    solved = false;
+    render();
+  }
+
+  // ---- events ----
+  boardEl.addEventListener('click', function (e) {
+    var cell = e.target.closest('.cell');
+    if (!cell) return;
+    var r = parseInt(cell.getAttribute('data-row'), 10);
+    var c = parseInt(cell.getAttribute('data-col'), 10);
+    selectCell(r, c);
+  });
+
+  document.querySelectorAll('.key').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      if (btn.hasAttribute('data-clear')) {
+        clearValue();
+      } else {
+        setValue(parseInt(btn.getAttribute('data-num'), 10));
+      }
+    });
+  });
+
+  document.getElementById('restart').addEventListener('click', restart);
+
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

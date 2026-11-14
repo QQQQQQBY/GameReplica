@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game2-1</title>
+<style>
+  :root{
+    --bg:#f2f5f9;
+    --cell:#eef2f7;
+    --cell-border:#e2e8f0;
+    --ink:#1e293b;
+    --muted:#94a3ad;
+    --navy:#243b53;
+    --exit-bg:#e1eeeb;
+    --exit-green:#16a34a;
+    --sel:#facc15;
+    --dash:#3b82f6;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--ink);
+    -webkit-font-smoothing:antialiased;
+  }
+  #app{
+    position:relative;
+    padding:24px 32px;
+  }
+  #title{
+    font-size:26px;
+    font-weight:700;
+    color:#334155;
+    margin:0 0 20px 0;
+  }
+  #topbar{
+    position:absolute;
+    top:24px;
+    right:32px;
+    display:flex;
+    gap:12px;
+  }
+  .btn{
+    border:none;
+    border-radius:10px;
+    padding:10px 22px;
+    font-size:16px;
+    font-weight:600;
+    cursor:pointer;
+    color:#fff;
+    background:var(--navy);
+  }
+  .btn.disabled{
+    background:var(--muted);
+    cursor:default;
+  }
+  #main{
+    display:flex;
+    align-items:flex-start;
+    gap:0;
+    margin-top:8px;
+  }
+  #board-wrap{
+    display:flex;
+    align-items:center;
+  }
+  #board{
+    position:relative;
+    --gap:6px;
+    --cs:64px;        /* cell size */
+    --pitch:70px;     /* cell size + gap */
+    width:calc(6*var(--pitch) - var(--gap));
+    height:calc(6*var(--pitch) - var(--gap));
+  }
+  .cell{
+    position:absolute;
+    width:var(--cs);
+    height:var(--cs);
+    background:var(--cell);
+    border:1px solid var(--cell-border);
+    border-radius:8px;
+  }
+  .cell.target{
+    border:2px dashed var(--dash);
+    background:rgba(59,130,246,0.10);
+    cursor:pointer;
+    z-index:5;
+  }
+  .block{
+    position:absolute;
+    border-radius:9px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    color:#fff;
+    font-size:24px;
+    font-weight:700;
+    cursor:pointer;
+    box-shadow:0 2px 4px rgba(0,0,0,0.18);
+    transition:left .15s ease, top .15s ease;
+    z-index:3;
+  }
+  .block.selected{
+    outline:4px solid var(--sel);
+    outline-offset:-1px;
+    z-index:6;
+  }
+  .block.locked{cursor:default;}
+  #exit{
+    width:var(--cs);
+    height:64px;
+    margin-left:8px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    background:var(--exit-bg);
+    border:2px solid var(--exit-green);
+    border-left:none;
+    border-radius:0 8px 8px 0;
+    color:var(--exit-green);
+    font-size:30px;
+    font-weight:800;
+    cursor:pointer;
+    align-self:flex-start;
+  }
+  #exit-holder{
+    display:flex;
+    align-items:flex-start;
+    height:calc(6*var(--pitch) - var(--gap));
+  }
+  #divider{
+    width:1px;
+    align-self:stretch;
+    background:#d5dbe6;
+    margin:0 28px;
+    min-height:360px;
+  }
+  #status{
+    padding-top:6px;
+    min-width:150px;
+  }
+  #status .label{
+    font-size:12px;
+    letter-spacing:2px;
+    color:#9aa7b5;
+    font-weight:600;
+  }
+  #status .state{
+    font-size:30px;
+    font-weight:700;
+    color:#1e293b;
+    margin:6px 0 18px 0;
+  }
+  #status .stat{
+    font-size:18px;
+    color:#334155;
+    margin:6px 0;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <h1 id="title">Game2-1</h1>
+  <div id="topbar">
+    <button id="undo" class="btn disabled">Undo</button>
+    <button id="restart" class="btn">Restart</button>
+  </div>
+
+  <div id="main">
+    <div id="board-wrap">
+      <div id="board"></div>
+      <div id="exit-holder"><div id="exit">&gt;</div></div>
+    </div>
+    <div id="divider"></div>
+    <div id="status">
+      <div class="label">STATUS</div>
+      <div class="state" id="state-text">Playing</div>
+      <div class="stat" id="moves">Moves: 0</div>
+      <div class="stat" id="history">History: 0</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  const ROWS = 6, COLS = 6;
+  const EXIT_ROW = 2;               // 0-based row aligned with exit
+  const CELL = 64, GAP = 6, PITCH = 70;
+
+  // Initial level (row,col 0-based). len = number of cells, orient 'H'/'V'.
+  const INITIAL = [
+    {id:'E', row:0, col:0, len:3, orient:'H', color:'#0891b2'},
+    {id:'A', row:1, col:2, len:2, orient:'V', color:'#0f766e'},
+    {id:'R', row:2, col:0, len:2, orient:'H', color:'#dc2626', target:true},
+    {id:'B', row:0, col:4, len:3, orient:'V', color:'#ea580c'},
+    {id:'F', row:3, col:4, len:2, orient:'H', color:'#be185d'},
+    {id:'C', row:4, col:4, len:2, orient:'H', color:'#7c3aed'},
+    {id:'D', row:4, col:2, len:2, orient:'V', color:'#475569'},
+  ];
+
+  const boardEl = document.getElementById('board');
+  const undoBtn = document.getElementById('undo');
+  const restartBtn = document.getElementById('restart');
+  const stateText = document.getElementById('state-text');
+  const movesEl = document.getElementById('moves');
+  const historyEl = document.getElementById('history');
+  const exitEl = document.getElementById('exit');
+
+  let blocks = [];        // live block objects
+  let blockEls = {};      // id -> DOM element
+  let selected = null;    // id of selected block
+  let moves = 0;
+  let history = [];       // stack of {id,row,col} previous positions (for undo)
+  let won = false;
+  let targetCellEls = []; // dashed target DOM cells
+
+  function cloneInitial(){
+    return INITIAL.map(b => Object.assign({}, b));
+  }
+
+  function cellsOf(b){
+    const out = [];
+    const r = Number(b.row), c = Number(b.col), len = Number(b.len);
+    for(let i=0;i<len;i++){
+      if(b.orient==='H') out.push([r, c+i]);
+      else out.push([r+i, c]);
+    }
+    return out;
+  }
+
+  function occupancy(excludeId){
+    const occ = {};
+    for(const b of blocks){
+      if(b.exited) continue;
+      if(b.id===excludeId) continue;
+      for(const [r,c] of cellsOf(b)) occ[r+'_'+c] = b.id;
+    }
+    return occ;
+  }
+
+  // Positions (top-left row/col) the block can slide to along its axis.
+  function reachable(b){
+    const occ = occupancy(b.id);
+    const res = [];
+    const len = Number(b.len);
+    const row = Number(b.row);
+    const col = Number(b.col);
+    if(b.orient==='H'){
+      // left
+      let c = col-1;
+      while(c>=0 && !occ[row+'_'+c]){ res.push({row:row,col:c}); c--; }
+      // right
+      c = col+1;
+      while((c+len-1)<=(COLS-1) && !occ[row+'_'+(c+len-1)]){ res.push({row:row,col:c}); c++; }
+    } else {
+      let r = row-1;
+      while(r>=0 && !occ[r+'_'+col]){ res.push({row:r,col:col}); r--; }
+      r = row+1;
+      while((r+len-1)<=(ROWS-1) && !occ[(r+len-1)+'_'+col]){ res.push({row:r,col:col}); r++; }
+    }
+    return res;
+  }
+
+  // Can the target block exit? Only when it is horizontal, on EXIT_ROW,
+  // and every cell to the right of it up to the edge is clear (so it can reach col edge & slide out).
+  function canExit(b){
+    if(!b.target || b.orient!=='H' || Number(b.row)!==EXIT_ROW) return false;
+    const occ = occupancy(b.id);
+    const col = Number(b.col), len = Number(b.len), row = Number(b.row);
+    // rightmost cell must be able to reach col COLS-1
+    for(let c=col+len; c<=COLS-1; c++){
+      if(occ[row+'_'+c]) return false;
+    }
+    return true;
+  }
+
+  function px(n){ return (n*PITCH); }
+
+  function layoutBlock(b){
+    const el = blockEls[b.id];
+    if(b.exited){ el.style.display='none'; return; }
+    el.style.display='flex';
+    el.style.left = px(b.col) + 'px';
+    el.style.top  = px(b.row) + 'px';
+    if(b.orient==='H'){
+      el.style.width  = (b.len*PITCH - GAP) + 'px';
+      el.style.height = CELL + 'px';
+    } else {
+      el.style.width  = CELL + 'px';
+      el.style.height = (b.len*PITCH - GAP) + 'px';
+    }
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML = '';
+    blockEls = {};
+    // background empty cells
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell = document.createElement('div');
+        cell.className='cell';
+        cell.style.left = px(c)+'px';
+        cell.style.top  = px(r)+'px';
+        cell.setAttribute('data-r', r);
+        cell.setAttribute('data-c', c);
+        boardEl.appendChild(cell);
+      }
+    }
+    // blocks
+    for(const b of blocks){
+      const el = document.createElement('div');
+      el.className='block';
+      el.textContent = b.id;
+      el.style.background = b.color;
+      el.setAttribute('data-id', b.id);
+      boardEl.appendChild(el);
+      blockEls[b.id] = el;
+      layoutBlock(b);
+    }
+  }
+
+  function clearTargets(){
+    for(const el of targetCellEls){ if(el.parentNode) el.parentNode.removeChild(el); }
+    targetCellEls = [];
+  }
+
+  function showTargets(b){
+    clearTargets();
+    const positions = reachable(b);
+    for(const p of positions){
+      const t = document.createElement('div');
+      t.className='cell target';
+      t.style.left = px(p.col)+'px';
+      t.style.top  = px(p.row)+'px';
+      t.setAttribute('data-r', p.row);
+      t.setAttribute('data-c', p.col);
+      boardEl.appendChild(t);
+      targetCellEls.push(t);
+    }
+  }
+
+  // Which grid cell (row,col) does a board-relative pixel point fall in?
+  function pointToCell(px_, py_){
+    const c = Math.floor(px_ / PITCH);
+    const r = Math.floor(py_ / PITCH);
+    if(r<0||r>=ROWS||c<0||c>=COLS) return null;
+    return {row:r, col:c};
+  }
+
+  // For the currently selected block, return the target position whose
+  // footprint contains the clicked cell (so clicking anywhere along the
+  // slide path — including cells overlapping the block — moves it there).
+  function targetForClick(b, cell){
+    const positions = reachable(b);
+    const len = Number(b.len);
+    let best = null, bestDist = Infinity;
+    for(const p of positions){
+      let inFoot = false;
+      if(b.orient==='H'){
+        inFoot = (cell.row===p.row) && (cell.col>=p.col) && (cell.col<=p.col+len-1);
+      } else {
+        inFoot = (cell.col===p.col) && (cell.row>=p.row) && (cell.row<=p.row+len-1);
+      }
+      if(inFoot){
+        // distance from block's current top-left to this candidate
+        const d = Math.abs(p.row-Number(b.row)) + Math.abs(p.col-Number(b.col));
+        if(d<bestDist){ bestDist=d; best=p; }
+      }
+    }
+    return best;
+  }
+
+  function selectBlock(id){
+    if(won) return;
+    deselect();
+    selected = id;
+    const b = getBlock(id);
+    blockEls[id].classList.add('selected');
+    showTargets(b);
+    syncState();
+  }
+
+  function deselect(){
+    if(selected && blockEls[selected]) blockEls[selected].classList.remove('selected');
+    selected = null;
+    clearTargets();
+  }
+
+  function getBlock(id){ return blocks.find(x=>x.id===id); }
+
+  function onBlockClick(id){
+    if(won) return;
+    if(selected===id){ deselect(); syncState(); return; }
+    selectBlock(id);
+  }
+
+  function onTargetClick(row, col){
+    if(won || !selected) return;
+    const b = getBlock(selected);
+    // record for undo
+    history.push({id:b.id, row:b.row, col:b.col, exited:false});
+    b.row = row; b.col = col;
+    moves++;
+    layoutBlock(b);
+    deselect();
+    afterMove();
+  }
+
+  function onExitClick(){
+    if(won || !selected) return;
+    const b = getBlock(selected);
+    if(!b.target) return;
+    if(!canExit(b)) return;
+    // slide out: record then mark exited
+    history.push({id:b.id, row:b.row, col:b.col, exited:false});
+    b.exited = true;
+    moves++;
+    layoutBlock(b);
+    deselect();
+    won = true;
+    afterMove();
+  }
+
+  function afterMove(){
+    updateHud();
+    if(won){
+      stateText.textContent = 'You Win';
+      lockBoard();
+    }
+    syncState();
+  }
+
+  function lockBoard(){
+    for(const id in blockEls){ blockEls[id].classList.add('locked'); }
+    clearTargets();
+  }
+
+  function updateHud(){
+    movesEl.textContent = 'Moves: ' + moves;
+    historyEl.textContent = 'History: ' + history.length;
+    if(history.length===0) undoBtn.classList.add('disabled');
+    else undoBtn.classList.remove('disabled');
+  }
+
+  function undo(){
+    if(history.length===0) return;
+    const last = history.pop();
+    const b = getBlock(last.id);
+    b.row = last.row; b.col = last.col; b.exited = false;
+    moves = Math.max(0, moves-1);
+    won = false;
+    stateText.textContent = 'Playing';
+    for(const id in blockEls){ blockEls[id].classList.remove('locked'); }
+    deselect();
+    layoutBlock(b);
+    updateHud();
+    syncState();
+  }
+
+  function restart(){
+    blocks = cloneInitial();
+    selected = null;
+    moves = 0;
+    history = [];
+    won = false;
+    stateText.textContent = 'Playing';
+    buildBoard();
+    updateHud();
+    syncState();
+  }
+
+  function syncState(){
+    const objs = {};
+    for(const b of blocks){
+      objs[b.id] = {
+        id: b.id,
+        row: b.row,
+        col: b.col,
+        len: b.len,
+        orient: b.orient,
+        exited: !!b.exited,
+        target: !!b.target
+      };
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      exitRow: EXIT_ROW,
+      blocks: objs,
+      selected: selected,
+      moves: moves,
+      history: history.length,
+      won: won,
+      status: won ? 'You Win' : 'Playing'
+    };
+  }
+
+  // Unified board click: map to grid cell and decide action.
+  function onBoardClick(ev){
+    if(won) return;
+    const rect = boardEl.getBoundingClientRect();
+    const px_ = ev.clientX - rect.left;
+    const py_ = ev.clientY - rect.top;
+    const cell = pointToCell(px_, py_);
+    if(!cell){ deselect(); syncState(); return; }
+
+    // If a block is selected, first try to move it to a target along its path.
+    if(selected){
+      const b = getBlock(selected);
+      const tgt = targetForClick(b, cell);
+      if(tgt){ onTargetClick(tgt.row, tgt.col); return; }
+    }
+
+    // Otherwise, figure out which block (if any) occupies the clicked cell.
+    const occ = occupancy(null);
+    const hitId = occ[cell.row+'_'+cell.col];
+    if(hitId){
+      onBlockClick(hitId);
+    } else {
+      // clicked empty non-target cell -> deselect
+      deselect(); syncState();
+    }
+  }
+
+  // wire controls
+  undoBtn.addEventListener('click', function(){ if(!undoBtn.classList.contains('disabled')) undo(); });
+  restartBtn.addEventListener('click', restart);
+  exitEl.addEventListener('click', function(ev){ ev.stopPropagation(); onExitClick(); });
+  boardEl.addEventListener('click', onBoardClick);
+
+  // init
+  restart();
+})();
+</script>
+</body>
+</html>

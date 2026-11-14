@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hex Puzzle Game</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #000;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  overflow: hidden;
+}
+#game-container {
+  position: relative;
+  width: 1280px;
+  height: 720px;
+  background: #000;
+  overflow: hidden;
+}
+
+/* Hex grid SVG */
+#board-svg { position: absolute; top: 0; left: 0; }
+#piece-svg { position: absolute; top: 0; left: 0; pointer-events: none; }
+.hex-cell { cursor: pointer; }
+.hex-cell:hover { filter: brightness(1.5); }
+.piece-cell { cursor: pointer; }
+.piece-cell:hover { filter: brightness(1.3); }
+.piece-cell.selected { stroke: #ffa500; stroke-width: 2.5; }
+
+/* Right panel */
+#right-panel {
+  position: absolute;
+  right: 260px; top: 176px;
+  color: #aaa; text-align: center;
+  font-size: 14px; width: 100px;
+  user-select: none;
+}
+#right-panel .title {
+  font-size: 18px; font-weight: bold;
+  margin-bottom: 14px; color: #bbb;
+}
+#right-panel .label {
+  font-size: 12px; color: #666; margin-bottom: 4px;
+}
+#right-panel .value {
+  font-size: 22px; font-weight: bold;
+  color: #bbb; margin-bottom: 16px;
+}
+
+/* Bottom-right button */
+#action-btn {
+  position: absolute;
+  right: 195px; bottom: 130px;
+  width: 60px; height: 60px;
+  border-radius: 50%;
+  background: #111;
+  border: 2px solid #333;
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 28px; color: #777;
+  transition: background 0.2s, border-color 0.2s;
+  z-index: 10;
+}
+#action-btn:hover { background: #222; border-color: #555; }
+
+/* Win overlay */
+#win-overlay {
+  display: none; position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.75);
+  z-index: 2000;
+  flex-direction: column; align-items: center; justify-content: center;
+}
+#win-overlay.show { display: flex; }
+#win-overlay .win-text {
+  font-size: 40px; font-weight: bold;
+  color: #ccc; margin-bottom: 24px;
+  letter-spacing: 2px;
+}
+#win-overlay .win-btn {
+  padding: 12px 36px; font-size: 18px;
+  background: #222; color: #bbb;
+  border: 2px solid #555; border-radius: 8px;
+  cursor: pointer; letter-spacing: 1px;
+}
+#win-overlay .win-btn:hover { background: #333; border-color: #777; }
+</style>
+</head>
+<body>
+<div id="game-container">
+  <svg id="board-svg" width="1280" height="720"></svg>
+  <svg id="piece-svg" width="1280" height="720"></svg>
+
+  <div id="right-panel">
+    <div class="title">Hex Puzzle</div>
+    <div class="label">Moves</div>
+    <div class="value" id="moves-display">0</div>
+    <div class="label">Pieces Left</div>
+    <div class="value" id="pieces-display">6</div>
+  </div>
+
+  <div id="action-btn" title="Reset">&#x21bb;</div>
+
+  <div id="win-overlay">
+    <div class="win-text">You Win!</div>
+    <button class="win-btn" onclick="resetGame()">Play Again</button>
+  </div>
+</div>
+
+<script>
+// ---- Hex Geometry (exact from original) ----
+// Hex polygon relative to grid position (cx, cy):
+// Top: (0, -11), TR: (15.5, -4), BR: (15.5, 10)
+// Bottom: (0, 17), BL: (-15.5, 10), TL: (-15.5, -4)
+const HEX_PTS = [
+  {x: 0, y: -11}, {x: 15.5, y: -4}, {x: 15.5, y: 10},
+  {x: 0, y: 17}, {x: -15.5, y: 10}, {x: -15.5, y: -4}
+];
+const HEX_DX = 63;     // horizontal spacing
+const HEX_DY = 27;     // vertical spacing
+const HEX_OFF = 31.5;  // odd row offset
+
+// Grid origin (top-left of first hex cell)
+const BOARD_X = 200;
+const BOARD_Y = 200;
+
+function hexCenter(r, c) {
+  const offsetX = (r % 2 === 0) ? 0 : HEX_OFF;
+  return {
+    x: BOARD_X + 48 + c * HEX_DX + offsetX,
+    y: BOARD_Y + 18 + r * HEX_DY
+  };
+}
+
+function hexPointsStr(cx, cy) {
+  return HEX_PTS.map(p => `${cx + p.x},${cy + p.y}`).join(' ');
+}
+
+// ---- Game State ----
+const ROWS = 10;
+const COLS_EVEN = 5;
+const COLS_ODD = 4;
+
+const OBSTACLES = [[2,3],[3,2],[5,0],[5,2]];
+
+const PIECE_DEFS = [
+  { name:'piece1', cells:[{dr:0,dc:0},{dr:0,dc:1},{dr:1,dc:0},{dr:1,dc:1},{dr:2,dc:0}] },
+  { name:'piece2', cells:[{dr:0,dc:0},{dr:0,dc:1},{dr:1,dc:0},{dr:2,dc:0}] },
+  { name:'piece3a', cells:[{dr:0,dc:0}] },
+  { name:'piece3b', cells:[{dr:0,dc:0}] },
+  { name:'piece3c', cells:[{dr:0,dc:0}] },
+  { name:'piece3d', cells:[{dr:0,dc:0}] },
+];
+
+const TRAY_COLS = [
+  {r:-2,c:0},{r:-2,c:1},{r:-2,c:2},{r:-2,c:3},{r:-2,c:4},{r:-2,c:5}
+];
+
+let boardState = [];
+let pieces = [];
+let moves = 0;
+let selectedPiece = null;
+
+// ---- Init ----
+function initBoard() {
+  boardState = [];
+  for (let r = 0; r < ROWS; r++) {
+    const cols = (r % 2 === 0) ? COLS_EVEN : COLS_ODD;
+    boardState[r] = new Array(cols).fill(null);
+  }
+  for (const [r, c] of OBSTACLES) {
+    boardState[r][c] = 'obstacle';
+  }
+}
+
+function initPieces() {
+  pieces = PIECE_DEFS.map((def, i) => ({
+    ...def, index: i, placed: false,
+    boardRow: null, boardCol: null,
+    rotation: 0,
+    trayPos: TRAY_COLS[i] || {r:-2,c:i}
+  }));
+}
+
+function getRotatedCells(piece) {
+  if (piece.rotation === 0) return piece.cells;
+  let cells = piece.cells.map(c => ({dr: c.dr, dc: c.dc}));
+  for (let rot = 0; rot < piece.rotation; rot++) {
+    cells = cells.map(c => {
+      const q = c.dc - Math.floor(c.dr / 2);
+      const r = c.dr;
+      const newQ = -r;
+      const newR = -(-q - r);
+      return { dr: newR, dc: newQ + Math.floor(newR / 2) };
+    });
+  }
+  return cells;
+}
+
+function canPlace(pieceIndex, row, col) {
+  const piece = pieces[pieceIndex];
+  if (!piece || piece.placed) return false;
+  const cells = getRotatedCells(piece);
+  for (const {dr, dc} of cells) {
+    const r = row + dr, c = col + dc;
+    if (r < 0 || r >= ROWS) return false;
+    const cols = (r % 2 === 0) ? COLS_EVEN : COLS_ODD;
+    if (c < 0 || c >= cols) return false;
+    if (boardState[r][c] !== null) return false;
+  }
+  return true;
+}
+
+function placePiece(pieceIndex, row, col) {
+  if (!canPlace(pieceIndex, row, col)) return false;
+  const piece = pieces[pieceIndex];
+  const cells = getRotatedCells(piece);
+  for (const {dr, dc} of cells) {
+    boardState[row + dr][col + dc] = pieceIndex;
+  }
+  piece.placed = true;
+  piece.boardRow = row;
+  piece.boardCol = col;
+  moves++;
+  selectedPiece = null;
+  renderAll();
+  updateUI();
+  checkWin();
+  return true;
+}
+
+function removePiece(pieceIndex) {
+  const piece = pieces[pieceIndex];
+  if (!piece || !piece.placed) return;
+  const cells = getRotatedCells(piece);
+  for (const {dr, dc} of cells) {
+    boardState[piece.boardRow + dr][piece.boardCol + dc] = null;
+  }
+  piece.placed = false;
+  piece.boardRow = null;
+  piece.boardCol = null;
+  renderAll();
+  updateUI();
+}
+
+function checkWin() {
+  if (pieces.every(p => p.placed)) {
+    document.getElementById('win-overlay').classList.add('show');
+  }
+}
+
+function updateUI() {
+  document.getElementById('moves-display').textContent = moves;
+  const left = pieces.filter(p => !p.placed).length;
+  document.getElementById('pieces-display').textContent = left;
+  updateWindowState();
+}
+
+function updateWindowState() {
+  window.__GAME_STATE__ = {
+    rows: ROWS, colsEven: COLS_EVEN, colsOdd: COLS_ODD,
+    board: boardState.map(row => [...row]),
+    pieces: pieces.map(p => ({
+      index: p.index, name: p.name, placed: p.placed,
+      boardRow: p.boardRow, boardCol: p.boardCol,
+      rotation: p.rotation, cells: p.cells.map(c => ({...c})),
+    })),
+    moves: moves, won: pieces.every(p => p.placed),
+    obstacles: OBSTACLES.map(o => [...o]),
+  };
+}
+
+// ---- Rendering ----
+function renderAll() {
+  renderBoard();
+  renderPieces();
+}
+
+function renderBoard() {
+  const svg = document.getElementById('board-svg');
+  let html = '';
+
+  for (let r = 0; r < ROWS; r++) {
+    const cols = (r % 2 === 0) ? COLS_EVEN : COLS_ODD;
+    for (let c = 0; c < cols; c++) {
+      const {x, y} = hexCenter(r, c);
+      const pts = hexPointsStr(x, y);
+      let fill = '#0a0a0a';
+      let stroke = '#2a2a2a';
+      let sw = 1;
+
+      if (boardState[r][c] === 'obstacle') {
+        fill = '#1a1a1a';
+        stroke = '#333';
+      } else if (boardState[r][c] !== null) {
+        fill = '#333';
+        stroke = '#555';
+        sw = 1.5;
+      }
+
+      html += `<polygon points="${pts}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" data-r="${r}" data-c="${c}" class="hex-cell"/>`;
+    }
+  }
+
+  svg.innerHTML = html;
+
+  // Click handlers
+  svg.querySelectorAll('.hex-cell').forEach(el => {
+    el.addEventListener('click', () => {
+      const r = parseInt(el.dataset.r);
+      const c = parseInt(el.dataset.c);
+      onBoardClick(r, c);
+    });
+    el.addEventListener('mouseenter', () => {
+      if (selectedPiece !== null) {
+        const r = parseInt(el.dataset.r);
+        const c = parseInt(el.dataset.c);
+        if (canPlace(selectedPiece, r, c)) {
+          el.setAttribute('fill', '#1a2a1a');
+        }
+      }
+    });
+    el.addEventListener('mouseleave', () => {
+      if (selectedPiece !== null) renderBoard();
+    });
+  });
+}
+
+function renderPieces() {
+  const svg = document.getElementById('piece-svg');
+  let html = '';
+
+  for (let i = 0; i < pieces.length; i++) {
+    const piece = pieces[i];
+    if (piece.placed) continue;
+
+    const cells = getRotatedCells(piece);
+    const {r, c} = piece.trayPos;
+
+    for (const {dr, dc} of cells) {
+      const hr = r + dr;
+      const hc = c + dc;
+      const {x, y} = hexCenter(hr, hc);
+      const pts = hexPointsStr(x, y);
+      const sel = (selectedPiece === i) ? ' selected' : '';
+      html += `<polygon points="${pts}" fill="#b0b0b0" stroke="#777" stroke-width="1.5" data-pi="${i}" class="piece-cell${sel}"/>`;
+    }
+  }
+
+  svg.innerHTML = html;
+
+  // Click handlers
+  svg.querySelectorAll('.piece-cell').forEach(el => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const idx = parseInt(el.dataset.pi);
+      if (selectedPiece === idx) {
+        pieces[idx].rotation = (pieces[idx].rotation + 1) % 6;
+      } else {
+        selectedPiece = idx;
+      }
+      renderAll();
+    });
+  });
+}
+
+function onBoardClick(row, col) {
+  if (selectedPiece !== null) {
+    if (placePiece(selectedPiece, row, col)) return;
+  }
+  if (boardState[row][col] !== null && boardState[row][col] !== 'obstacle') {
+    removePiece(boardState[row][col]);
+  }
+}
+
+function resetGame() {
+  initBoard();
+  initPieces();
+  moves = 0;
+  selectedPiece = null;
+  document.getElementById('win-overlay').classList.remove('show');
+  renderAll();
+  updateUI();
+}
+
+// ---- Event Listeners ----
+document.getElementById('action-btn').addEventListener('click', resetGame);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'r' || e.key === 'R') {
+    if (selectedPiece !== null) {
+      pieces[selectedPiece].rotation = (pieces[selectedPiece].rotation + 1) % 6;
+      renderAll();
+    }
+  }
+  if (e.key === 'Escape') {
+    selectedPiece = null;
+    renderAll();
+  }
+});
+
+// ---- Initialize ----
+resetGame();
+</script>
+</body>
+</html>

@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 7-4</title>
+<style>
+  :root{
+    --bg:#101316;
+    --panel:#1e2a33;
+    --cell-empty:#364450;
+    --red:#f78c84;
+    --yellow:#fae387;
+    --green:#59c3a6;
+    --green-btn:#4a947f;
+    --text:#e8ecee;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:
+      radial-gradient(120% 90% at 100% 0%, rgba(60,110,90,0.18), rgba(16,19,22,0) 55%),
+      var(--bg);
+    color:var(--text);
+    font-family:"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    min-height:100vh;}
+  #wrap{max-width:820px;margin:0 auto;padding:6px 12px 20px;}
+  #topbar{display:flex;align-items:center;justify-content:space-between;margin:4px 0 8px;}
+  #title{font-size:40px;font-weight:600;color:#f2f4f5;letter-spacing:.5px;}
+  #restart{
+    background:#20272d;color:var(--text);border:1px solid #39434b;
+    border-radius:9px;padding:9px 18px;font-size:15px;cursor:pointer;}
+  #restart:hover{border-color:var(--green);}
+  .btnrow{display:flex;gap:9px;margin:8px 0;flex-wrap:nowrap;}
+  .modebtn{
+    background:#20272d;color:var(--text);border:1px solid #39434b;
+    border-radius:9px;padding:9px 22px;font-size:15px;cursor:pointer;}
+  .modebtn.active{border:2px solid var(--green-btn);color:#eafff8;}
+  .modebtn:hover{border-color:var(--green);}
+  #cols{display:grid;grid-template-columns:repeat(7,1fr);gap:9px;margin:8px 0 12px;}
+  .colbtn{
+    background:#20272d;color:var(--text);border:1px solid #39434b;
+    border-radius:9px;padding:11px 0;font-size:15px;cursor:pointer;text-align:center;}
+  .colbtn:hover:not(:disabled){border-color:var(--green);}
+  .colbtn:disabled{color:#5a636b;opacity:.5;cursor:default;border-color:#2c343b;}
+  #board{
+    background:var(--panel);border:1px solid #2b3942;border-radius:14px;
+    padding:12px;display:grid;grid-template-columns:repeat(7,1fr);gap:10px;}
+  .cell{
+    position:relative;aspect-ratio:1/1;border-radius:12px;background:#18222a;
+    display:flex;align-items:center;justify-content:center;}
+  .cell.target{box-shadow:0 0 0 2px var(--green), 0 0 10px rgba(89,195,166,.5) inset;}
+  .cell.target::after{
+    content:"";position:absolute;top:7px;right:7px;width:8px;height:8px;
+    border-radius:50%;background:var(--green);box-shadow:0 0 6px var(--green);}
+  .disc{
+    width:76%;height:76%;border-radius:50%;
+    background:radial-gradient(circle at 34% 30%, #46586a, #303e49 70%);
+    box-shadow:inset -3px -4px 8px rgba(0,0,0,.45), inset 2px 3px 6px rgba(255,255,255,.06);}
+  .disc.red{background:radial-gradient(circle at 34% 30%, #ffb3ab, #e06b62 72%);}
+  .disc.yellow{background:radial-gradient(circle at 34% 30%, #fff0b8, #e8c14a 72%);}
+  .cell.block{background:#2c3742;
+    background-image:repeating-linear-gradient(45deg,
+       rgba(120,135,150,.28) 0px, rgba(120,135,150,.28) 2px,
+       transparent 2px, transparent 9px);}
+  .cell.block .disc{display:none;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="topbar">
+    <div id="title">Game 7-4</div>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="btnrow" id="modes">
+    <button class="modebtn active" id="mode-drop" data-mode="drop">Drop</button>
+    <button class="modebtn" id="mode-pop" data-mode="pop">PopOut</button>
+  </div>
+  <div id="cols"></div>
+  <div id="board"></div>
+</div>
+
+<script>
+(function(){
+  const ROWS = 6, COLS = 7;
+  // 0-based fixed layout
+  const BLOCKS = [[3,3],[4,1],[4,5]];
+  const TARGETS = [[2,3],[3,4]];
+
+  function isBlock(r,c){ return BLOCKS.some(b=>b[0]===r&&b[1]===c); }
+  function isTarget(r,c){ return TARGETS.some(t=>t[0]===r&&t[1]===c); }
+
+  // grid[r][c] = null | 'R' | 'Y' | 'B'(block)
+  let grid, mode, turn, moves;
+
+  function init(){
+    grid = [];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        row.push(isBlock(r,c) ? 'B' : null);
+      }
+      grid.push(row);
+    }
+    mode = 'drop';      // 'drop' | 'pop'
+    turn = 'R';         // R first
+    moves = 0;
+    render();
+    syncState();
+  }
+
+  // Lowest empty landing row when dropping in column c:
+  // disc rests just above the highest block in that column (or bottom).
+  function dropRow(c){
+    // find highest block row (smallest r) in column
+    let blockRow = -1;
+    for(let r=0;r<ROWS;r++){ if(grid[r][c]==='B'){ blockRow=r; break; } }
+    const floorTop = (blockRow===-1) ? ROWS-1 : blockRow-1; // deepest reachable row
+    for(let r=floorTop;r>=0;r--){
+      if(grid[r][c]===null) return r;
+    }
+    return -1; // column full
+  }
+
+  // For PopOut: the bottom-most disc in column c (highest r that holds a disc above block region)
+  function bottomDiscRow(c){
+    let blockRow = -1;
+    for(let r=0;r<ROWS;r++){ if(grid[r][c]==='B'){ blockRow=r; break; } }
+    const floorTop = (blockRow===-1) ? ROWS-1 : blockRow-1;
+    // bottom-most filled cell in reachable region = floorTop if filled
+    if(grid[floorTop] && (grid[floorTop][c]==='R'||grid[floorTop][c]==='Y')) return floorTop;
+    return -1;
+  }
+
+  function columnFull(c){ return dropRow(c) === -1; }
+
+  function doDrop(c){
+    if(columnFull(c)) return false;
+    const r = dropRow(c);
+    grid[r][c] = turn;
+    turn = (turn==='R') ? 'Y' : 'R';
+    moves++;
+    return true;
+  }
+
+  function doPop(c){
+    const br = bottomDiscRow(c);
+    if(br === -1) return false;               // empty reachable column
+    if(grid[br][c] !== turn) return false;    // can only pop own color
+    // remove bottom disc, shift everything above down by one within reachable region
+    // reachable region top = 0, bottom = br
+    for(let r=br;r>0;r--){
+      grid[r][c] = grid[r-1][c];
+    }
+    grid[0][c] = null;
+    turn = (turn==='R') ? 'Y' : 'R';
+    moves++;
+    return true;
+  }
+
+  function setMode(m){ mode = m; render(); syncState(); }
+
+  function onColClick(c){
+    let changed=false;
+    if(mode==='drop') changed = doDrop(c);
+    else changed = doPop(c);
+    if(changed){ render(); syncState(); }
+  }
+
+  // ---- rendering ----
+  const boardEl = document.getElementById('board');
+  const colsEl  = document.getElementById('cols');
+
+  function render(){
+    // mode buttons
+    document.getElementById('mode-drop').classList.toggle('active', mode==='drop');
+    document.getElementById('mode-pop').classList.toggle('active', mode==='pop');
+
+    // column buttons
+    colsEl.innerHTML='';
+    for(let c=0;c<COLS;c++){
+      const b=document.createElement('button');
+      b.className='colbtn';
+      b.textContent=(mode==='drop'?'Col ':'Pop ')+(c+1);
+      b.dataset.col=c;
+      if(mode==='drop' && columnFull(c)){ b.disabled=true; }
+      b.addEventListener('click',()=>onColClick(c));
+      colsEl.appendChild(b);
+    }
+
+    // board cells
+    boardEl.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.dataset.row=r; cell.dataset.col=c;
+        const v=grid[r][c];
+        if(v==='B'){ cell.classList.add('block'); }
+        if(isTarget(r,c)){ cell.classList.add('target'); }
+        if(v!=='B'){
+          const d=document.createElement('div');
+          d.className='disc';
+          if(v==='R') d.classList.add('red');
+          else if(v==='Y') d.classList.add('yellow');
+          cell.appendChild(d);
+        }
+        boardEl.appendChild(cell);
+      }
+    }
+  }
+
+  // ---- global state ----
+  function syncState(){
+    const discs=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const v=grid[r][c];
+      if(v==='R'||v==='Y') discs.push({row:r,col:c,color:(v==='R'?'red':'yellow')});
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      mode:mode,                 // 'drop' | 'pop'
+      turn:(turn==='R'?'red':'yellow'),
+      moves:moves,
+      discs:discs,
+      blocks:BLOCKS.map(b=>({row:b[0],col:b[1]})),
+      targets:TARGETS.map(t=>({row:t[0],col:t[1]})),
+      columnHeights:Array.from({length:COLS},(_,c)=>{
+        let n=0; for(let r=0;r<ROWS;r++){const v=grid[r][c]; if(v==='R'||v==='Y')n++;} return n;}),
+      columnFull:Array.from({length:COLS},(_,c)=>columnFull(c)),
+      won:false, winner:null, gameOver:false
+    };
+  }
+
+  document.getElementById('mode-drop').addEventListener('click',()=>setMode('drop'));
+  document.getElementById('mode-pop').addEventListener('click',()=>setMode('pop'));
+  document.getElementById('restart').addEventListener('click',init);
+
+  init();
+})();
+</script>
+</body>
+</html>

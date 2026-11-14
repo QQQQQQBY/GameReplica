@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game18-2</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: #eef2f6;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1f2937;
+  }
+  #root { position: relative; width: 1280px; height: 720px; }
+
+  #title {
+    position: absolute; left: 180px; top: 190px;
+    font-size: 30px; font-weight: 600; color: #1f2937;
+  }
+  #restart {
+    position: absolute; left: 1016px; top: 185px;
+    width: 80px; height: 40px;
+    background: #243b53; color: #fff; border: none; border-radius: 8px;
+    font-size: 15px; cursor: pointer;
+  }
+
+  /* Board */
+  #board {
+    position: absolute; left: 190px; top: 250px;
+    width: 280px; height: 280px;
+    display: grid;
+    grid-template-columns: repeat(5, 56px);
+    grid-template-rows: repeat(5, 56px);
+    background: #fff;
+  }
+  .cell {
+    position: relative;
+    width: 56px; height: 56px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 24px; font-weight: 600; color: #1f2937;
+    background: #fff;
+    cursor: pointer;
+    /* default thin light borders; walls overridden inline via classes */
+    border-top: 1px solid #cbd5e1;
+    border-left: 1px solid #cbd5e1;
+    border-right: 1px solid #cbd5e1;
+    border-bottom: 1px solid #cbd5e1;
+    user-select: none;
+  }
+  .cell.wt { border-top: 3px solid #0f172a; }
+  .cell.wl { border-left: 3px solid #0f172a; }
+  .cell.wr { border-right: 3px solid #0f172a; }
+  .cell.wb { border-bottom: 3px solid #0f172a; }
+  .cell.given { background: #d7e0ec; cursor: default; }
+  .cell.selected { background: #fdf3e3; box-shadow: inset 0 0 0 3px #b45309; z-index: 2; }
+  .cell.selected.given { background: #d7e0ec; }
+  .dot {
+    position: absolute; right: 6px; bottom: 6px;
+    width: 10px; height: 10px; border-radius: 50%;
+    background: #0369a1;
+  }
+
+  /* Right panel */
+  #panel {
+    position: absolute; left: 866px; top: 245px;
+    height: 240px; padding-left: 20px;
+    border-left: 1px solid #cbd5e1;
+  }
+  .label {
+    font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
+    color: #9aa2b1; text-transform: uppercase; margin-top: 4px;
+  }
+  #status-text { font-size: 28px; font-weight: 600; color: #1f2937; margin: 6px 0 20px; }
+  #invalid { color: #dc2626; font-size: 14px; height: 18px; margin-top: 12px; }
+  #keypad {
+    display: grid; grid-template-columns: repeat(4, 44px);
+    gap: 8px; margin-top: 8px;
+  }
+  .key {
+    width: 44px; height: 44px; border: none; border-radius: 8px;
+    background: #243b53; color: #fff; font-size: 18px; font-weight: 600;
+    cursor: pointer;
+  }
+  .key.clear { background: #7f1d1d; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div id="title">Game18-2</div>
+  <button id="restart">Restart</button>
+  <div id="board"></div>
+  <div id="panel">
+    <div class="label">STATUS</div>
+    <div id="status-text">Playing</div>
+    <div class="label">KEYPAD</div>
+    <div id="keypad"></div>
+    <div id="invalid"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const N = 5;
+  // region id per cell (0-based)
+  const REGION = [
+    [0,0,1,1,1],
+    [2,0,0,1,3],
+    [2,2,4,1,3],
+    [5,2,4,4,6],
+    [5,5,5,5,6]
+  ];
+  // vertical wall to the RIGHT of (r,c) for c=0..3
+  const VWALL = [
+    [0,1,0,0],
+    [1,0,1,1],
+    [0,1,1,1],
+    [1,1,0,1],
+    [0,0,0,1]
+  ];
+  // horizontal wall BELOW (r,c) for r=0..3
+  const HWALL = [
+    [1,0,1,0,1],
+    [0,1,1,0,0],
+    [1,0,0,1,1],
+    [0,1,1,1,0]
+  ];
+  // given clues
+  const GIVEN = { "0,3": 4, "4,0": 1 };
+  // cells that must be even (blue dot)
+  const DOTS = [[0,4],[1,1],[1,2],[2,4]];
+  const isDot = (r,c) => DOTS.some(d => d[0]===r && d[1]===c);
+  const isGiven = (r,c) => GIVEN.hasOwnProperty(r+","+c);
+
+  // region sizes
+  const regionCells = {};
+  for (let r=0;r<N;r++) for (let c=0;c<N;c++){
+    (regionCells[REGION[r][c]] = regionCells[REGION[r][c]] || []).push([r,c]);
+  }
+
+  // state
+  let values;      // 2D array of numbers (0 = empty)
+  let selected;    // [r,c] or null
+  let solved;      // boolean
+
+  function initValues() {
+    values = [];
+    for (let r=0;r<N;r++){
+      const row=[];
+      for (let c=0;c<N;c++){
+        row.push(isGiven(r,c) ? GIVEN[r+","+c] : 0);
+      }
+      values.push(row);
+    }
+    selected = null;
+    solved = false;
+  }
+
+  // build board DOM once
+  const boardEl = document.getElementById('board');
+  const cellEls = [];
+  for (let r=0;r<N;r++){
+    const rowEls=[];
+    for (let c=0;c<N;c++){
+      const cell=document.createElement('div');
+      cell.className='cell';
+      cell.dataset.row=r; cell.dataset.col=c; cell.dataset.region=REGION[r][c];
+      // walls
+      if (r===0 || (r>0 && HWALL[r-1][c]===1)) cell.classList.add('wt');
+      if (r===N-1 || (r<N-1 && HWALL[r][c]===1)) cell.classList.add('wb');
+      if (c===0 || (c>0 && VWALL[r][c-1]===1)) cell.classList.add('wl');
+      if (c===N-1 || (c<N-1 && VWALL[r][c]===1)) cell.classList.add('wr');
+      if (isDot(r,c)){
+        const dot=document.createElement('div'); dot.className='dot'; cell.appendChild(dot);
+      }
+      const span=document.createElement('span'); span.className='num'; cell.appendChild(span);
+      cell.addEventListener('click', () => onCellClick(r,c));
+      boardEl.appendChild(cell);
+      rowEls.push(cell);
+    }
+    cellEls.push(rowEls);
+  }
+
+  // keypad
+  const keypadEl=document.getElementById('keypad');
+  [1,2,3,4,5].forEach(n=>{
+    const b=document.createElement('button');
+    b.className='key'; b.textContent=n; b.dataset.key=n;
+    b.addEventListener('click', ()=>onKeypad(n));
+    keypadEl.appendChild(b);
+  });
+  const clearBtn=document.createElement('button');
+  clearBtn.className='key clear'; clearBtn.textContent='×'; clearBtn.dataset.key='clear';
+  clearBtn.addEventListener('click', ()=>onKeypad(0));
+  keypadEl.appendChild(clearBtn);
+
+  const statusEl=document.getElementById('status-text');
+  const invalidEl=document.getElementById('invalid');
+  document.getElementById('restart').addEventListener('click', restart);
+
+  function onCellClick(r,c){
+    invalidEl.textContent='';
+    if (solved) return;                 // board locked after solve
+    if (isGiven(r,c)) {                  // given clue not editable
+      selected=null;
+      invalidEl.textContent='Invalid move';
+      render();
+      return;
+    }
+    selected=[r,c];
+    render();
+  }
+
+  function onKeypad(n){
+    if (solved) return;
+    if (!selected) return;              // silent no-op with no selection
+    const [r,c]=selected;
+    if (isGiven(r,c)) return;
+    values[r][c]=n;                     // n=0 clears
+    checkSolved();
+    render();
+  }
+
+  function restart(){
+    initValues();
+    invalidEl.textContent='';
+    render();
+  }
+
+  // rule-based win check (no hardcoded answer)
+  function checkSolved(){
+    // all filled?
+    for (let r=0;r<N;r++) for (let c=0;c<N;c++) if (values[r][c]===0){ solved=false; return; }
+    // region: exactly 1..size, no dup
+    for (const rid in regionCells){
+      const cs=regionCells[rid]; const need=cs.length; const seen=new Set();
+      for (const [r,c] of cs){
+        const v=values[r][c];
+        if (v<1 || v>need || seen.has(v)){ solved=false; return; }
+        seen.add(v);
+      }
+    }
+    // no equal orthogonal/diagonal neighbours
+    for (let r=0;r<N;r++) for (let c=0;c<N;c++){
+      const v=values[r][c];
+      for (let dr=-1;dr<=1;dr++) for (let dc=-1;dc<=1;dc++){
+        if (dr===0 && dc===0) continue;
+        const rr=r+dr, cc=c+dc;
+        if (rr<0||rr>=N||cc<0||cc>=N) continue;
+        if (values[rr][cc]===v){ solved=false; return; }
+      }
+    }
+    // dotted cells must be even
+    for (const [r,c] of DOTS){ if (values[r][c]%2!==0){ solved=false; return; } }
+    solved=true;
+  }
+
+  function render(){
+    for (let r=0;r<N;r++) for (let c=0;c<N;c++){
+      const cell=cellEls[r][c];
+      const v=values[r][c];
+      cell.querySelector('.num').textContent = v>0 ? v : '';
+      cell.classList.toggle('given', isGiven(r,c));
+      cell.classList.toggle('selected', !!selected && selected[0]===r && selected[1]===c);
+      cell.dataset.value = v>0 ? v : '';
+    }
+    statusEl.textContent = solved ? 'Solved' : 'Playing';
+    updateGameState();
+  }
+
+  function updateGameState(){
+    const cells=[];
+    for (let r=0;r<N;r++) for (let c=0;c<N;c++){
+      cells.push({
+        row:r, col:c, region:REGION[r][c],
+        value: values[r][c]||null,
+        given: isGiven(r,c),
+        mustBeEven: isDot(r,c)
+      });
+    }
+    window.__GAME_STATE__ = {
+      rows:N, cols:N,
+      cells: cells,
+      values: values.map(row=>row.map(v=>v||null)),
+      regions: REGION,
+      given: Object.assign({}, GIVEN),
+      evenCells: DOTS.map(d=>({row:d[0], col:d[1]})),
+      selected: selected ? {row:selected[0], col:selected[1]} : null,
+      status: solved ? 'Solved' : 'Playing',
+      solved: solved
+    };
+  }
+
+  initValues();
+  render();
+})();
+</script>
+</body>
+</html>

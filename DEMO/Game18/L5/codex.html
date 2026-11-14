@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game18-5</title>
+<style>
+  :root{
+    --page:#eef2f6; --line:#0f172a; --given:#d7e0ec; --navy:#243b53;
+    --red:#8b2f2f; --errnum:#d43a2f; --errbg:#fde3e0; --sel:#c96a1e; --selbg:#fbeede;
+    --muted:#5b6472; --text:#26303c;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--text);}
+  #app{display:flex;align-items:flex-start;gap:60px;padding:150px 0 0 184px;}
+  #left{width:auto;}
+  #title{font-size:34px;font-weight:600;color:#2b3540;margin:0 0 22px 0;letter-spacing:.5px;}
+  #board{position:relative;border:3px solid var(--line);width:363px;height:363px;
+    display:grid;grid-template-columns:repeat(7,1fr);grid-template-rows:repeat(7,1fr);
+    background:var(--line);}
+  .cell{position:relative;background:#fff;display:flex;align-items:center;justify-content:center;
+    font-size:26px;font-weight:600;color:#1c2430;cursor:pointer;user-select:none;
+    border-right:1px solid #d5dde8;border-bottom:1px solid #d5dde8;}
+  .cell.given{background:var(--given);cursor:default;}
+  .cell.selected{background:var(--selbg);}
+  .cell.selected::after{content:"";position:absolute;inset:0;border:3px solid var(--sel);z-index:5;pointer-events:none;}
+  .cell.error{color:var(--errnum);background:var(--errbg);}
+  .cell.error.selected{background:var(--selbg);}
+  /* thick region borders drawn as overlays */
+  .cell.tt{box-shadow:inset 0 3px 0 0 var(--line);}
+  .neq{position:absolute;top:1px;left:3px;font-size:11px;font-weight:600;color:#8a3b25;line-height:1;}
+  .dot{position:absolute;right:6px;bottom:6px;width:10px;height:10px;border-radius:50%;background:#1f6fb0;}
+  /* thick borders via dedicated element edges */
+  .cell.bt{border-top:3px solid var(--line);}
+  .cell.bb{border-bottom:3px solid var(--line);}
+  .cell.bl{border-left:3px solid var(--line);}
+  .cell.br{border-right:3px solid var(--line);}
+
+  #panel{padding-top:6px;min-width:210px;}
+  .sec{margin-bottom:18px;}
+  .lbl{font-size:12px;letter-spacing:1.5px;color:#8a93a0;font-weight:600;margin-bottom:6px;}
+  #status{font-size:28px;font-weight:700;color:#1f2937;}
+  #errors{font-size:26px;font-weight:600;color:#2b3644;}
+  #keypad{display:grid;grid-template-columns:repeat(4,48px);gap:12px;}
+  .key{width:48px;height:44px;border-radius:8px;background:var(--navy);color:#fff;border:none;
+    font-size:20px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+  .key.del{background:var(--red);grid-column:2;}
+  .key.k5{grid-column:1;}
+  #gameover{color:#c0392b;font-weight:600;font-size:17px;margin-top:14px;display:none;}
+  #restart{position:absolute;top:0;right:0;}
+  #topbar{position:relative;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="left">
+    <div id="topbar">
+      <h1 id="title">Game18-5</h1>
+    </div>
+    <div id="board"></div>
+  </div>
+  <div id="panel">
+    <button id="restart" class="key" style="width:auto;height:auto;padding:10px 18px;border-radius:8px;font-size:16px;font-weight:600;">Restart</button>
+    <div class="sec"><div class="lbl">STATUS</div><div id="status">Playing</div></div>
+    <div class="sec"><div class="lbl">ERRORS</div><div id="errors">0 / 5</div></div>
+    <div class="sec"><div class="lbl">KEYPAD</div>
+      <div id="keypad">
+        <button class="key" data-k="1">1</button>
+        <button class="key" data-k="2">2</button>
+        <button class="key" data-k="3">3</button>
+        <button class="key" data-k="4">4</button>
+        <button class="key k5" data-k="5">5</button>
+        <button class="key del" data-k="0">&#10005;</button>
+      </div>
+      <div id="gameover">Game Over</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  var N=7, MAX_ERR=5;
+  var regions=[
+    "A B B B B C C","A B D D C C C","A E D D F F G","E E H H F F G",
+    "I E E H F G G","I I J H K K G","I J J J K K K"
+  ].map(function(s){return s.split(" ");});
+  var sizes={};
+  for(var r=0;r<N;r++)for(var c=0;c<N;c++){var k=regions[r][c];sizes[k]=(sizes[k]||0)+1;}
+  // givens
+  var givens={"0,3":1,"0,4":2,"0,6":3,"1,2":2,"2,6":5,"3,4":4,"4,6":1,"5,6":2};
+  // neq markers
+  var neqs={"0,0":2,"0,2":1,"0,5":2,"1,1":1,"1,4":1};
+  // dots
+  var dots=["0,1","1,0","1,3","1,5","1,6"];
+  // confirmed unique solution
+  var SOL=[
+    [1,4,3,1,2,1,3],
+    [2,5,2,4,5,4,2],
+    [3,1,3,1,3,1,5],
+    [4,2,4,2,4,2,4],
+    [1,3,5,3,5,3,1],
+    [2,4,2,1,2,4,2],
+    [3,1,3,4,3,5,1]
+  ];
+
+  var boardEl=document.getElementById("board");
+  var statusEl=document.getElementById("status");
+  var errorsEl=document.getElementById("errors");
+  var gameoverEl=document.getElementById("gameover");
+
+  var state, cellEls;
+
+  function initState(){
+    var grid=[]; for(var r=0;r<N;r++){grid.push([]);for(var c=0;c<N;c++)grid[r].push(null);}
+    state={
+      rows:N, cols:N,
+      grid:grid,               // player+given values (null if empty)
+      given:{}, neq:{}, dots:dots.slice(),
+      region:regions.map(function(a){return a.slice();}),
+      selected:null,           // {row,col} or null
+      errors:0, maxErrors:MAX_ERR,
+      status:"Playing",        // Playing | Solved | Game Over
+      solution:SOL
+    };
+    for(var k in givens){var p=k.split(",");state.grid[+p[0]][+p[1]]=givens[k];state.given[k]=givens[k];}
+    for(var k2 in neqs){state.neq[k2]=neqs[k2];}
+  }
+
+  function isGiven(r,c){return givens.hasOwnProperty(r+","+c);}
+  function hasDot(r,c){return dots.indexOf(r+","+c)>=0;}
+
+  function build(){
+    boardEl.innerHTML="";
+    cellEls=[];
+    for(var r=0;r<N;r++){
+      cellEls.push([]);
+      for(var c=0;c<N;c++){
+        var d=document.createElement("div");
+        d.className="cell";
+        d.setAttribute("data-row",r);
+        d.setAttribute("data-col",c);
+        d.setAttribute("data-region",regions[r][c]);
+        // thick region borders
+        if(r>0 && regions[r][c]!==regions[r-1][c]) d.classList.add("bt");
+        if(r<N-1 && regions[r][c]!==regions[r+1][c]) d.classList.add("bb");
+        if(c>0 && regions[r][c]!==regions[r][c-1]) d.classList.add("bl");
+        if(c<N-1 && regions[r][c]!==regions[r][c+1]) d.classList.add("br");
+        if(isGiven(r,c)) d.classList.add("given");
+        if(neqs.hasOwnProperty(r+","+c)){
+          var n=document.createElement("span");n.className="neq";n.textContent="\u2260"+neqs[r+","+c];
+          d.appendChild(n);
+        }
+        if(hasDot(r,c)){var dd=document.createElement("span");dd.className="dot";d.appendChild(dd);}
+        (function(rr,cc,el){el.addEventListener("click",function(){onCell(rr,cc);});})(r,c,d);
+        boardEl.appendChild(d);
+        cellEls[r].push(d);
+      }
+    }
+  }
+
+  function locked(){return state.status!=="Playing";}
+
+  function onCell(r,c){
+    if(locked()) return;
+    if(isGiven(r,c)) return;               // givens not selectable
+    state.selected={row:r,col:c};
+    render();
+  }
+
+  function place(v){
+    if(locked()) return;
+    var sel=state.selected; if(!sel) return;
+    var r=sel.row,c=sel.col;
+    if(isGiven(r,c)) return;
+    if(v===0){ // erase
+      state.grid[r][c]=null;
+      render(); return;
+    }
+    if(v>sizes[regions[r][c]]) { /* value out of region range still allowed to place as it'll be an error */ }
+    state.grid[r][c]=v;
+    if(v!==SOL[r][c]){ state.errors++; }
+    if(state.errors>=MAX_ERR){ state.status="Game Over"; state.selected=null; }
+    else if(isComplete()){ state.status="Solved"; state.selected=null; }
+    render();
+  }
+
+  function isComplete(){
+    for(var r=0;r<N;r++)for(var c=0;c<N;c++){
+      if(state.grid[r][c]!==SOL[r][c]) return false;
+    }
+    return true;
+  }
+
+  function render(){
+    for(var r=0;r<N;r++)for(var c=0;c<N;c++){
+      var el=cellEls[r][c];
+      var v=state.grid[r][c];
+      // preserve child markers (neq/dot) but set text via first text node
+      // rebuild text content while keeping markers
+      // remove any existing value text node
+      var valSpan=el.querySelector(".val");
+      if(v==null){
+        if(valSpan) valSpan.remove();
+      }else{
+        if(!valSpan){valSpan=document.createElement("span");valSpan.className="val";el.appendChild(valSpan);}
+        valSpan.textContent=v;
+      }
+      el.classList.remove("selected","error");
+      var wrong = (v!=null) && !isGiven(r,c) && v!==SOL[r][c];
+      if(wrong) el.classList.add("error");
+      if(state.selected && state.selected.row===r && state.selected.col===c) el.classList.add("selected");
+      el.setAttribute("data-value", v==null?"":v);
+      el.setAttribute("data-error", wrong?"1":"0");
+    }
+    statusEl.textContent=state.status;
+    errorsEl.textContent=state.errors+" / "+MAX_ERR;
+    gameoverEl.style.display = (state.status==="Game Over") ? "block" : "none";
+    updateGlobal();
+  }
+
+  function updateGlobal(){
+    var cells=[];
+    for(var r=0;r<N;r++)for(var c=0;c<N;c++){
+      cells.push({
+        row:r,col:c,region:regions[r][c],
+        value:state.grid[r][c],
+        given:isGiven(r,c),
+        neq:neqs.hasOwnProperty(r+","+c)?neqs[r+","+c]:null,
+        dot:hasDot(r,c),
+        error:(state.grid[r][c]!=null && !isGiven(r,c) && state.grid[r][c]!==SOL[r][c])
+      });
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      cells:cells,
+      grid:state.grid.map(function(row){return row.slice();}),
+      regions:regions.map(function(a){return a.slice();}),
+      regionSizes:sizes,
+      givens:givens, neq:neqs, dots:dots.slice(),
+      selected:state.selected,
+      errors:state.errors, maxErrors:MAX_ERR,
+      status:state.status,
+      won:state.status==="Solved",
+      gameOver:state.status==="Game Over"
+    };
+  }
+
+  function restart(){
+    initState();
+    build();
+    render();
+  }
+
+  document.getElementById("restart").addEventListener("click",restart);
+  Array.prototype.forEach.call(document.querySelectorAll("#keypad .key"),function(btn){
+    btn.addEventListener("click",function(){place(+btn.getAttribute("data-k"));});
+  });
+
+  restart();
+})();
+</script>
+</body>
+</html>

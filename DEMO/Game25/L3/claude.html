@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 25-3</title>
+<style>
+  :root{
+    --cell:50px;         /* spacing between intersections */
+    --n:15;              /* board dimension */
+    --grid:700px;        /* (n-1)*cell */
+    --page-bg:#f1eee4;
+    --grid-line:#5c4a2a;
+    --board-amber:#e2b455;
+    --blocked:#463420;
+    --locked:#6f7f9e;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:linear-gradient(180deg,#efe9db 0%,#f3f0e7 40%,#f1eee4 100%);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    color:#2a2620;
+    padding:14px 40px 60px;
+  }
+  .topbar{
+    display:flex;align-items:center;justify-content:space-between;
+    max-width:800px;margin:0 auto;
+  }
+  h1{
+    font-size:46px;font-weight:800;margin:0;letter-spacing:-1px;color:#1f1b16;
+  }
+  .restart{
+    font-size:17px;padding:11px 22px;border-radius:10px;
+    background:#fdfbf4;border:1px solid #d9d3c4;color:#2a2620;cursor:pointer;
+  }
+  .restart:hover{background:#f6f2e6;}
+  .status{
+    max-width:800px;margin:14px auto 0;
+    background:#faf7ee;border:1px solid #e7e0cf;border-radius:12px;
+    padding:16px 28px;display:flex;align-items:center;gap:36px;font-size:17px;
+    color:#4a463c;
+  }
+  .status .msg{margin-left:auto;color:#7a756a;}
+  .status .msg.win{color:#2e7d4f;font-weight:600;}
+  .status .msg.err{color:#c0392b;font-weight:500;}
+  .status b{color:#1f1b16;}
+  .board-wrap{max-width:800px;margin:16px auto 0;}
+  .board{
+    background:radial-gradient(circle at 50% 45%, #e7bd63 0%, #e0b04c 60%, #d7a544 100%);
+    border-radius:16px;padding:40px;
+  }
+  .grid{
+    position:relative;width:var(--grid);height:var(--grid);margin:0 auto;
+    background-image:
+      linear-gradient(var(--grid-line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+    background-size:var(--cell) var(--cell);
+    border-right:1px solid var(--grid-line);
+    border-bottom:1px solid var(--grid-line);
+  }
+  .hoshi{
+    position:absolute;width:8px;height:8px;border-radius:50%;
+    background:#5c4a2a;transform:translate(-50%,-50%);pointer-events:none;
+  }
+  .point{
+    position:absolute;width:var(--cell);height:var(--cell);
+    transform:translate(-50%,-50%);
+    display:flex;align-items:center;justify-content:center;cursor:pointer;
+  }
+  .stone{
+    width:34px;height:34px;border-radius:50%;pointer-events:none;
+    box-shadow:1px 2px 3px rgba(0,0,0,0.35);
+  }
+  .stone.black{
+    background:radial-gradient(circle at 35% 30%, #6a6a6a 0%, #262626 45%, #141414 100%);
+  }
+  .stone.white{
+    background:radial-gradient(circle at 35% 30%, #ffffff 0%, #f2f2f2 55%, #d7d7d7 100%);
+  }
+  .block{
+    width:34px;height:34px;border-radius:7px;pointer-events:none;
+    background-color:var(--blocked);
+    background-image:repeating-linear-gradient(45deg,
+      rgba(255,255,255,0.12) 0 4px, rgba(0,0,0,0.18) 4px 8px);
+    border:1px solid #2e2114;
+  }
+  .lock{
+    width:28px;height:28px;border-radius:7px;pointer-events:none;
+    border:3px solid var(--locked);background:transparent;
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <h1>Game 25-3</h1>
+    <button class="restart" id="restart">Restart</button>
+  </div>
+  <div class="status">
+    <div>Current: <b id="current">Black</b></div>
+    <div>Status: <b id="statusVal">Playing</b></div>
+    <div>Target: <b>5</b></div>
+    <div class="msg" id="msg">Black to move</div>
+  </div>
+  <div class="board-wrap">
+    <div class="board">
+      <div class="grid" id="grid"></div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const N = 15, TARGET = 5, CELL = 50;
+  const HOSHI = [[3,3],[3,11],[7,7],[11,3],[11,11]];
+  const BLOCKED = [[4,7],[7,4],[7,10],[10,7]];
+  const LOCKED  = [[3,7],[7,3],[7,11],[11,7]];
+
+  const grid = document.getElementById('grid');
+  const curEl = document.getElementById('current');
+  const statusEl = document.getElementById('statusVal');
+  const msgEl = document.getElementById('msg');
+
+  const blockedSet = new Set(BLOCKED.map(([r,c])=>r+','+c));
+  const lockedSet  = new Set(LOCKED.map(([r,c])=>r+','+c));
+
+  // board[r][c] = null | 'black' | 'white'
+  let board, current, status, winner, cells;
+
+  function key(r,c){return r+','+c;}
+
+  function buildBoard(){
+    grid.innerHTML='';
+    // hoshi decoration
+    HOSHI.forEach(([r,c])=>{
+      const h=document.createElement('div');
+      h.className='hoshi';
+      h.style.left=(c*CELL)+'px';
+      h.style.top=(r*CELL)+'px';
+      grid.appendChild(h);
+    });
+    cells=[];
+    for(let r=0;r<N;r++){
+      cells[r]=[];
+      for(let c=0;c<N;c++){
+        const p=document.createElement('div');
+        p.className='point';
+        p.style.left=(c*CELL)+'px';
+        p.style.top=(r*CELL)+'px';
+        p.dataset.row=r;p.dataset.col=c;
+        p.addEventListener('click',()=>onClick(r,c));
+        grid.appendChild(p);
+        cells[r][c]=p;
+      }
+    }
+  }
+
+  function reset(){
+    board=[];
+    for(let r=0;r<N;r++){board[r]=new Array(N).fill(null);}
+    current='black';
+    status='playing';
+    winner=null;
+    render();
+    setMsg('Black to move','');
+    syncState();
+  }
+
+  function render(){
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const p=cells[r][c];
+        p.innerHTML='';
+        p.dataset.state='empty';
+        if(blockedSet.has(key(r,c))){
+          const b=document.createElement('div');b.className='block';
+          p.appendChild(b);p.dataset.state='blocked';
+        }else if(lockedSet.has(key(r,c))){
+          const l=document.createElement('div');l.className='lock';
+          p.appendChild(l);p.dataset.state='locked';
+        }else if(board[r][c]){
+          const s=document.createElement('div');
+          s.className='stone '+board[r][c];
+          p.appendChild(s);p.dataset.state=board[r][c];
+        }
+      }
+    }
+    curEl.textContent = current.charAt(0).toUpperCase()+current.slice(1);
+    if(status==='playing'){statusEl.textContent='Playing';}
+    else{statusEl.textContent=(winner.charAt(0).toUpperCase()+winner.slice(1))+' wins!';}
+  }
+
+  function setMsg(text,cls){
+    msgEl.textContent=text;
+    msgEl.className='msg'+(cls?(' '+cls):'');
+  }
+
+  function onClick(r,c){
+    if(status!=='playing'){return;} // board locked after win
+    if(blockedSet.has(key(r,c))){
+      setMsg('Illegal move: that intersection is blocked.','err');return;
+    }
+    if(lockedSet.has(key(r,c))){
+      setMsg('Illegal move: that intersection is locked.','err');return;
+    }
+    if(board[r][c]){
+      setMsg('Illegal move: choose an empty intersection.','err');return;
+    }
+    board[r][c]=current;
+    if(checkWin(r,c,current)){
+      winner=current;status='won';
+      render();
+      const w=winner.charAt(0).toUpperCase()+winner.slice(1);
+      setMsg(w+' wins!','win');
+      syncState();
+      return;
+    }
+    current = current==='black' ? 'white' : 'black';
+    render();
+    setMsg((current.charAt(0).toUpperCase()+current.slice(1))+' to move','');
+    syncState();
+  }
+
+  function checkWin(r,c,color){
+    const dirs=[[0,1],[1,0],[1,1],[1,-1]];
+    for(const [dr,dc] of dirs){
+      let count=1;
+      for(let s=1;s<TARGET;s++){
+        const nr=r+dr*s,nc=c+dc*s;
+        if(nr<0||nr>=N||nc<0||nc>=N||board[nr][nc]!==color)break;
+        count++;
+      }
+      for(let s=1;s<TARGET;s++){
+        const nr=r-dr*s,nc=c-dc*s;
+        if(nr<0||nr>=N||nc<0||nc>=N||board[nr][nc]!==color)break;
+        count++;
+      }
+      if(count>=TARGET)return true;
+    }
+    return false;
+  }
+
+  function syncState(){
+    const stones=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      if(board[r][c])stones.push({row:r,col:c,color:board[r][c]});
+    }
+    window.__GAME_STATE__={
+      rows:N,cols:N,target:TARGET,
+      current:current,
+      status: status==='playing'?'playing':(winner+'_win'),
+      won: status!=='playing',
+      winner: winner,
+      stones:stones,
+      blocked:BLOCKED.map(([r,c])=>({row:r,col:c})),
+      locked:LOCKED.map(([r,c])=>({row:r,col:c})),
+      message: msgEl.textContent
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click',reset);
+
+  buildBoard();
+  reset();
+})();
+</script>
+</body>
+</html>

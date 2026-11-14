@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Pipe Slide</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b26;
+    --panel-border: #1c2433;
+    --cell: #080b11;
+    --grid: #64748b;
+    --pipe: #38415a;
+    --pipe-hi: #4a5674;
+    --text: #9aa7bd;
+    --title: #c5cdd8;
+    --btn: #1d2536;
+    --btn-icon: #c8d0dc;
+    --ghost: rgba(56, 65, 90, 0.45);
+    --cell-size: 74px;
+    --gap: 2px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--bg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--text);
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #game {
+    width: 560px;
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 18px;
+    padding: 18px 28px 28px;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.45);
+  }
+  #title {
+    text-align: center;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: var(--title);
+    margin-bottom: 10px;
+    height: 22px;
+    line-height: 22px;
+  }
+  #toolbar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 16px;
+    min-height: 44px;
+    padding-left: 8px;
+  }
+  #undo-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: none;
+    background: var(--btn);
+    color: var(--btn-icon);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.04);
+  }
+  #undo-btn:hover { background: #252f44; }
+  #undo-btn:active { transform: scale(0.96); }
+  #undo-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+  #level-label {
+    font-size: 14px;
+    color: var(--text);
+    opacity: 0.85;
+  }
+  #board-wrap {
+    position: relative;
+    width: calc(6 * var(--cell-size) + 5 * var(--gap));
+    height: calc(6 * var(--cell-size) + 5 * var(--gap));
+    margin: 0 auto;
+  }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(6, var(--cell-size));
+    grid-template-rows: repeat(6, var(--cell-size));
+    gap: var(--gap);
+    width: 100%;
+    height: 100%;
+    background: var(--grid);
+    border: 2px solid var(--grid);
+    border-radius: 4px;
+    position: relative;
+    z-index: 1;
+  }
+  .cell {
+    background: var(--cell);
+    position: relative;
+    width: var(--cell-size);
+    height: var(--cell-size);
+  }
+  #pieces-layer {
+    position: absolute;
+    inset: 2px;
+    z-index: 2;
+    pointer-events: none;
+  }
+  .piece {
+    position: absolute;
+    pointer-events: auto;
+    cursor: grab;
+    transition: left 0.18s ease-out, top 0.18s ease-out;
+    will-change: left, top;
+  }
+  .piece.dragging {
+    transition: none;
+    cursor: grabbing;
+    z-index: 10;
+    opacity: 0.95;
+  }
+  .piece.invalid {
+    filter: brightness(1.15);
+  }
+  .tile {
+    position: absolute;
+    width: var(--cell-size);
+    height: var(--cell-size);
+    overflow: hidden;
+  }
+  /* Pipe drawing via nested divs */
+  .pipe {
+    position: absolute;
+    background: var(--pipe);
+    border-radius: 3px;
+  }
+  /* orientations: NESW bitmask connections from cell center */
+  /* vertical bar */
+  .pipe.v {
+    left: 28%;
+    width: 44%;
+    top: 0;
+    height: 100%;
+  }
+  /* horizontal bar */
+  .pipe.h {
+    top: 28%;
+    height: 44%;
+    left: 0;
+    width: 100%;
+  }
+  /* half pipes from center */
+  .pipe.n { left: 28%; width: 44%; top: 0; height: 56%; border-radius: 3px 3px 0 0; }
+  .pipe.s { left: 28%; width: 44%; bottom: 0; height: 56%; top: auto; border-radius: 0 0 3px 3px; }
+  .pipe.w { top: 28%; height: 44%; left: 0; width: 56%; border-radius: 3px 0 0 3px; }
+  .pipe.e { top: 28%; height: 44%; right: 0; left: auto; width: 56%; border-radius: 0 3px 3px 0; }
+  .pipe.core {
+    left: 28%; top: 28%; width: 44%; height: 44%;
+    border-radius: 2px;
+  }
+  #status {
+    margin-top: 12px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--text);
+    min-height: 18px;
+    opacity: 0.7;
+  }
+  #status.win {
+    color: #7dd3fc;
+    opacity: 1;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+  <div id="game">
+    <div id="title">Pipe Slide</div>
+    <div id="toolbar">
+      <button id="undo-btn" type="button" aria-label="Undo" title="Undo (U)">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M9 14L4 9l5-5" />
+          <path d="M4 9h10a6 6 0 1 1 0 12h-2" />
+        </svg>
+      </button>
+      <div id="level-label">Level 1 — slide the pipes</div>
+    </div>
+    <div id="board-wrap">
+      <div id="board" aria-label="Game board"></div>
+      <div id="pieces-layer"></div>
+    </div>
+    <div id="status"></div>
+  </div>
+
+<script>
+(function () {
+  const ROWS = 6, COLS = 6;
+  const CELL = 74;
+  const GAP = 2;
+  const STEP = CELL + GAP;
+
+  /** @type {{id:string, shape:[number,number][], row:number, col:number, kind:string}[]} */
+  const INITIAL_PIECES = [
+    {
+      id: 'A',
+      kind: 'square',
+      // relative cells for 2x2 ring
+      shape: [[0, 0], [0, 1], [1, 0], [1, 1]],
+      row: 0,
+      col: 0,
+    },
+    {
+      id: 'B',
+      kind: 'square',
+      shape: [[0, 0], [0, 1], [1, 0], [1, 1]],
+      row: 2,
+      col: 3,
+    },
+    {
+      id: 'C',
+      kind: 'bar',
+      shape: [[0, 0], [0, 1], [0, 2], [0, 3]],
+      row: 5,
+      col: 2,
+    },
+  ];
+
+  // Pipe connection patterns from observed cell ink density (N,E,S,W).
+  // 2x2 square = U cup opening upward:
+  //   top row: full vertical bars on inner edges
+  //   bot row: NE / NW corners
+  const SQUARE_PIPES = {
+    '0,0': { n: true, e: true, s: true, w: false, vEdge: 'e' },
+    '0,1': { n: true, e: false, s: true, w: true, vEdge: 'w' },
+    '1,0': { n: true, e: true, s: false, w: false },
+    '1,1': { n: true, e: false, s: false, w: true },
+  };
+  // 1x4 bar = two U cups along the bottom: ∪ ∪
+  const BAR_PIPES = {
+    '0,0': { n: false, e: true, s: true, w: false },
+    '0,1': { n: false, e: false, s: true, w: true },
+    '0,2': { n: false, e: true, s: true, w: false },
+    '0,3': { n: false, e: false, s: true, w: true },
+  };
+
+  const boardEl = document.getElementById('board');
+  const layerEl = document.getElementById('pieces-layer');
+  const undoBtn = document.getElementById('undo-btn');
+  const statusEl = document.getElementById('status');
+
+  /** @type {{id:string, shape:[number,number][], row:number, col:number, kind:string}[]} */
+  let pieces = [];
+  /** @type {object[]} */
+  let history = [];
+  let drag = null;
+
+  function clonePieces(src) {
+    return src.map((p) => ({
+      id: p.id,
+      kind: p.kind,
+      shape: p.shape.map(([r, c]) => [r, c]),
+      row: p.row,
+      col: p.col,
+    }));
+  }
+
+  function buildBoard() {
+    boardEl.innerHTML = '';
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.row = String(r);
+        cell.dataset.col = String(c);
+        boardEl.appendChild(cell);
+      }
+    }
+  }
+
+  function occupiedMap(excludeId) {
+    const map = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+    for (const p of pieces) {
+      if (excludeId && p.id === excludeId) continue;
+      for (const [dr, dc] of p.shape) {
+        const r = p.row + dr;
+        const c = p.col + dc;
+        if (r >= 0 && r < ROWS && c >= 0 && c < COLS) map[r][c] = p.id;
+      }
+    }
+    return map;
+  }
+
+  function canPlace(piece, row, col) {
+    for (const [dr, dc] of piece.shape) {
+      const r = row + dr;
+      const c = col + dc;
+      if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return false;
+    }
+    const map = occupiedMap(piece.id);
+    for (const [dr, dc] of piece.shape) {
+      if (map[row + dr][col + dc]) return false;
+    }
+    return true;
+  }
+
+  function pipeSpec(kind, dr, dc) {
+    const key = dr + ',' + dc;
+    return kind === 'bar' ? BAR_PIPES[key] : SQUARE_PIPES[key];
+  }
+
+  function renderPipes(tileEl, kind, dr, dc) {
+    tileEl.innerHTML = '';
+    const spec = pipeSpec(kind, dr, dc);
+    if (!spec) return;
+
+    // Full vertical bar for top cells of the 2x2 (observed solid vertical ink)
+    if (spec.vEdge === 'e' || spec.vEdge === 'w') {
+      const v = document.createElement('div');
+      v.className = 'pipe v';
+      if (spec.vEdge === 'e') {
+        v.style.left = '48%';
+        v.style.width = '44%';
+      } else {
+        v.style.left = '8%';
+        v.style.width = '44%';
+      }
+      tileEl.appendChild(v);
+      // small inner stub toward center
+      const stub = document.createElement('div');
+      stub.className = 'pipe h';
+      stub.style.width = '40%';
+      stub.style.left = spec.vEdge === 'e' ? '12%' : '48%';
+      stub.style.top = '40%';
+      stub.style.height = '20%';
+      tileEl.appendChild(stub);
+      return;
+    }
+
+    const core = document.createElement('div');
+    core.className = 'pipe core';
+    tileEl.appendChild(core);
+    for (const dir of ['n', 'e', 's', 'w']) {
+      if (spec[dir]) {
+        const p = document.createElement('div');
+        p.className = 'pipe ' + dir;
+        tileEl.appendChild(p);
+      }
+    }
+  }
+
+  function piecePixelPos(piece) {
+    return {
+      left: piece.col * STEP,
+      top: piece.row * STEP,
+    };
+  }
+
+  function pieceSize(piece) {
+    let maxR = 0, maxC = 0;
+    for (const [r, c] of piece.shape) {
+      if (r > maxR) maxR = r;
+      if (c > maxC) maxC = c;
+    }
+    return {
+      w: (maxC + 1) * CELL + maxC * GAP,
+      h: (maxR + 1) * CELL + maxR * GAP,
+    };
+  }
+
+  function renderPieces() {
+    layerEl.innerHTML = '';
+    for (const piece of pieces) {
+      const el = document.createElement('div');
+      el.className = 'piece';
+      el.dataset.id = piece.id;
+      const pos = piecePixelPos(piece);
+      const size = pieceSize(piece);
+      el.style.left = pos.left + 'px';
+      el.style.top = pos.top + 'px';
+      el.style.width = size.w + 'px';
+      el.style.height = size.h + 'px';
+
+      for (const [dr, dc] of piece.shape) {
+        const tile = document.createElement('div');
+        tile.className = 'tile';
+        tile.dataset.row = String(piece.row + dr);
+        tile.dataset.col = String(piece.col + dc);
+        tile.style.left = dc * STEP + 'px';
+        tile.style.top = dr * STEP + 'px';
+        renderPipes(tile, piece.kind, dr, dc);
+        el.appendChild(tile);
+      }
+
+      el.addEventListener('pointerdown', onPointerDown);
+      layerEl.appendChild(el);
+    }
+    updateGameState();
+  }
+
+  function snapDelta(dx, dy) {
+    const dc = Math.round(dx / STEP);
+    const dr = Math.round(dy / STEP);
+    return { dr, dc };
+  }
+
+  function onPointerDown(e) {
+    if (e.button !== 0) return;
+    const el = e.currentTarget;
+    const id = el.dataset.id;
+    const piece = pieces.find((p) => p.id === id);
+    if (!piece) return;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    const startLeft = parseFloat(el.style.left) || 0;
+    const startTop = parseFloat(el.style.top) || 0;
+    drag = {
+      id,
+      el,
+      piece,
+      startX: e.clientX,
+      startY: e.clientY,
+      originRow: piece.row,
+      originCol: piece.col,
+      startLeft,
+      startTop,
+      moved: false,
+    };
+    el.classList.add('dragging');
+  }
+
+  function onPointerMove(e) {
+    if (!drag) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    drag.el.style.left = drag.startLeft + dx + 'px';
+    drag.el.style.top = drag.startTop + dy + 'px';
+
+    const { dr, dc } = snapDelta(dx, dy);
+    const tr = drag.originRow + dr;
+    const tc = drag.originCol + dc;
+    const ok = canPlace(drag.piece, tr, tc);
+    drag.el.classList.toggle('invalid', !ok);
+  }
+
+  function onPointerUp(e) {
+    if (!drag) return;
+    const { el, piece, startX, startY, originRow, originCol, moved } = drag;
+    try { el.releasePointerCapture(e.pointerId); } catch (_) {}
+    el.classList.remove('dragging', 'invalid');
+
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    const { dr, dc } = snapDelta(dx, dy);
+    const tr = originRow + dr;
+    const tc = originCol + dc;
+
+    drag = null;
+
+    if (!moved || (dr === 0 && dc === 0)) {
+      // snap back visually
+      const pos = piecePixelPos(piece);
+      el.style.left = pos.left + 'px';
+      el.style.top = pos.top + 'px';
+      return;
+    }
+
+    if (canPlace(piece, tr, tc)) {
+      history.push(clonePieces(pieces));
+      if (history.length > 100) history.shift();
+      piece.row = tr;
+      piece.col = tc;
+      renderPieces();
+      statusEl.textContent = '';
+      statusEl.classList.remove('win');
+    } else {
+      // bounce back
+      const pos = piecePixelPos(piece);
+      el.style.left = pos.left + 'px';
+      el.style.top = pos.top + 'px';
+    }
+  }
+
+  function undo() {
+    if (!history.length) return;
+    pieces = history.pop();
+    renderPieces();
+    statusEl.textContent = '';
+    statusEl.classList.remove('win');
+  }
+
+  function updateGameState() {
+    const board = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+    const piecesOut = pieces.map((p) => {
+      const cells = p.shape.map(([dr, dc]) => ({
+        row: p.row + dr,
+        col: p.col + dc,
+      }));
+      for (const cell of cells) {
+        if (cell.row >= 0 && cell.row < ROWS && cell.col >= 0 && cell.col < COLS) {
+          board[cell.row][cell.col] = p.id;
+        }
+      }
+      return {
+        id: p.id,
+        kind: p.kind,
+        row: p.row,
+        col: p.col,
+        cells,
+      };
+    });
+
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      pieces: piecesOut,
+      board,
+      historyLength: history.length,
+      // No confirmed win condition — leave false / null
+      won: false,
+    };
+  }
+
+  function resetGame() {
+    pieces = clonePieces(INITIAL_PIECES);
+    history = [];
+    statusEl.textContent = '';
+    statusEl.classList.remove('win');
+    renderPieces();
+  }
+
+  // Events
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
+  undoBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    undo();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'u' || e.key === 'U') {
+      e.preventDefault();
+      undo();
+    }
+  });
+
+  // Init
+  buildBoard();
+  resetGame();
+})();
+</script>
+</body>
+</html>

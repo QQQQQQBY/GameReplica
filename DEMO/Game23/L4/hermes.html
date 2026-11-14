@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game23_4</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: linear-gradient(135deg, #eeece3 0%, #e6ebdd 45%, #dfe8d6 100%);
+    min-height: 100vh;
+    display: flex;
+    align-items: flex-start;
+    gap: 24px;
+    padding: 52px 24px 40px 186px;
+    color: #20251f;
+  }
+  #panel {
+    width: 300px;
+    flex: 0 0 300px;
+    padding: 230px 0 0 8px;
+  }
+  #title {
+    font-size: 44px;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+    margin: 0 0 14px 0;
+    color: #20251f;
+  }
+  #status {
+    background: #fbf7e6;
+    border: 1px solid #e6e0c8;
+    border-radius: 10px;
+    padding: 10px 16px;
+    font-size: 22px;
+    font-weight: 700;
+    color: #2a2f28;
+    display: inline-block;
+    min-width: 120px;
+  }
+  .info { color: #5c6157; font-size: 15px; line-height: 1.5; margin-top: 12px; }
+  .info div { margin: 2px 0; }
+  #restart {
+    margin-top: 22px;
+    background: #d35c42;
+    color: #fff;
+    font-weight: 700;
+    font-size: 16px;
+    border: none;
+    border-radius: 8px;
+    padding: 12px 22px;
+    cursor: pointer;
+  }
+  #restart:hover { background: #c1502f; }
+
+  #board {
+    position: relative;
+    width: 792px;
+    height: 792px;
+    flex: 0 0 auto;
+    border: 1px solid #3d5745;
+    display: grid;
+    grid-template-columns: repeat(8, 99px);
+    grid-template-rows: repeat(8, 99px);
+  }
+  .cell {
+    position: relative;
+    width: 99px; height: 99px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .cell.light { background: #e8d8aa; }
+  .cell.dark  { background: #476650; }
+  .cell.selected { box-shadow: inset 0 0 0 5px #e4b94e; }
+
+  .piece {
+    width: 74px; height: 74px;
+    border-radius: 50%;
+    cursor: pointer;
+    position: relative;
+  }
+  .piece.black {
+    background: radial-gradient(circle at 38% 34%, #3a3a38 0%, #202020 55%, #141414 100%);
+    box-shadow: inset 0 0 0 3px #585856, 0 2px 3px rgba(0,0,0,0.4);
+  }
+  .piece.white {
+    background: radial-gradient(circle at 38% 34%, #fdfbf3 0%, #f8f4e8 55%, #e7e0cc 100%);
+    box-shadow: inset 0 0 0 3px #d9d2bd, 0 2px 3px rgba(0,0,0,0.25);
+  }
+  .piece.king::after {
+    content: "\2605"; /* star crown marker */
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 34px;
+    line-height: 1;
+  }
+  .piece.black.king::after { color: #e4b94e; }
+  .piece.white.king::after { color: #b8892e; }
+
+  .dot {
+    width: 30px; height: 30px;
+    border-radius: 50%;
+    background: #75a264;
+    cursor: pointer;
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+  }
+</style>
+</head>
+<body>
+  <div id="panel">
+    <h1 id="title">Game23_4</h1>
+    <div id="status">Playing</div>
+    <div class="info">
+      <div>Current player: <span id="curPlayer">black</span></div>
+      <div>Rules: Mandatory longest capture &middot; continuous jumps &middot; kings</div>
+      <div>Capture required: <span id="capReq">no</span> &middot; Chain: <span id="chain">none</span></div>
+      <div>Longest remaining route: <span id="route">0</span> &middot; No-progress: <span id="noprog">0</span>/40</div>
+    </div>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="board"></div>
+
+<script>
+(function () {
+  "use strict";
+  const N = 8;
+  const NOPROGRESS_LIMIT = 40;
+
+  const boardEl = document.getElementById("board");
+  const statusEl = document.getElementById("status");
+  const curPlayerEl = document.getElementById("curPlayer");
+  const capReqEl = document.getElementById("capReq");
+  const chainEl = document.getElementById("chain");
+  const routeEl = document.getElementById("route");
+  const noprogEl = document.getElementById("noprog");
+
+  // game state
+  let cells = [];        // 8x8 of piece objects or null
+  let pieceSeq = 0;      // for chain id labels (e.g. W8)
+  let current;           // 'black' | 'white'
+  let selected;          // {row,col} or null
+  let legalTargets;      // list of {row,col,isCapture,captured:[{row,col}],path}
+  let chainPiece;        // {row,col} when a continuation capture is in progress, else null
+  let noProgress;
+  let finished;          // 'black' | 'white' | 'draw' | null
+  let longestRoute;      // longest capture chain length available this turn
+
+  const isDark = (r, c) => ((r + c) % 2 === 1);
+  const inBounds = (r, c) => r >= 0 && r < N && c >= 0 && c < N;
+
+  function newPiece(color) {
+    pieceSeq += 1;
+    return { color: color, king: false, id: (color === "white" ? "W" : "B") + pieceSeq };
+  }
+
+  function initState() {
+    cells = [];
+    pieceSeq = 0;
+    for (let r = 0; r < N; r++) {
+      const row = [];
+      for (let c = 0; c < N; c++) row.push(null);
+      cells.push(row);
+    }
+    // black rows 0-2 on dark squares
+    for (let r = 0; r <= 2; r++)
+      for (let c = 0; c < N; c++)
+        if (isDark(r, c)) cells[r][c] = newPiece("black");
+    // white rows 5-7 on dark squares
+    for (let r = 5; r <= 7; r++)
+      for (let c = 0; c < N; c++)
+        if (isDark(r, c)) cells[r][c] = newPiece("white");
+
+    current = "black";
+    selected = null;
+    legalTargets = [];
+    chainPiece = null;
+    noProgress = 0;
+    finished = null;
+    longestRoute = 0;
+  }
+
+  // directions for a man: black moves down (+1 row), white moves up (-1 row)
+  function stepDirs(piece) {
+    if (piece.king) return [[-1,-1],[-1,1],[1,-1],[1,1]];
+    return piece.color === "black" ? [[1,-1],[1,1]] : [[-1,-1],[-1,1]];
+  }
+  // capture directions: men can capture only forward in this variant's men? Standard
+  // American checkers men capture only forward; kings both ways. We adopt that.
+  function captureDirs(piece) {
+    if (piece.king) return [[-1,-1],[-1,1],[1,-1],[1,1]];
+    return piece.color === "black" ? [[1,-1],[1,1]] : [[-1,-1],[-1,1]];
+  }
+
+  // Compute all maximal capture sequences for a piece at (r,c).
+  // Returns list of paths; each path = {landing:{row,col}, captured:[{row,col},...]}
+  function captureSequences(r, c, piece, boardState) {
+    const results = [];
+    function recurse(cr, cc, captured, king) {
+      const p = { color: piece.color, king: king };
+      let extended = false;
+      const dirs = captureDirs(p);
+      for (const [dr, dc] of dirs) {
+        const mr = cr + dr, mc = cc + dc;      // enemy square
+        const lr = cr + 2*dr, lc = cc + 2*dc;  // landing
+        if (!inBounds(lr, lc)) continue;
+        const enemy = boardState[mr] && boardState[mr][mc];
+        const already = captured.some(x => x.row === mr && x.col === mc);
+        if (enemy && enemy.color !== piece.color && !already &&
+            (boardState[lr][lc] === null || (lr === r && lc === c))) {
+          extended = true;
+          // promotion mid-chain: if a man reaches last row, in American rules the
+          // move ends (no further jump). Handle by checking promotion.
+          let becameKing = king;
+          const promoRow = piece.color === "black" ? N - 1 : 0;
+          if (!king && lr === promoRow) becameKing = true;
+          const newCaptured = captured.concat([{ row: mr, col: mc }]);
+          if (becameKing && !king) {
+            // man just promoted -> chain stops
+            results.push({ landing: { row: lr, col: lc }, captured: newCaptured });
+          } else {
+            recurse(lr, lc, newCaptured, becameKing);
+          }
+        }
+      }
+      if (!extended && captured.length > 0) {
+        results.push({ landing: { row: cr, col: cc }, captured: captured.slice() });
+      }
+    }
+    recurse(r, c, [], piece.king);
+    return results;
+  }
+
+  function simpleMoves(r, c, piece) {
+    const moves = [];
+    for (const [dr, dc] of stepDirs(piece)) {
+      const nr = r + dr, nc = c + dc;
+      if (inBounds(nr, nc) && cells[nr][nc] === null) {
+        moves.push({ row: nr, col: nc, isCapture: false, captured: [] });
+      }
+    }
+    return moves;
+  }
+
+  // Gather all captures for the current player, find max length.
+  function allCaptureInfo(color) {
+    let maxLen = 0;
+    const byPiece = {}; // "r,c" -> [sequences]
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        const p = cells[r][c];
+        if (p && p.color === color) {
+          const seqs = captureSequences(r, c, p, cells);
+          if (seqs.length) {
+            byPiece[r + "," + c] = seqs;
+            for (const s of seqs) maxLen = Math.max(maxLen, s.captured.length);
+          }
+        }
+      }
+    }
+    return { maxLen, byPiece };
+  }
+
+  // Determine legal targets for a selected piece, honoring mandatory-longest-capture.
+  function computeTargetsFor(r, c) {
+    const p = cells[r][c];
+    if (!p || p.color !== current) return [];
+    // If a chain is in progress, only that piece may continue, with its captures.
+    if (chainPiece) {
+      if (chainPiece.row !== r || chainPiece.col !== c) return [];
+      const seqs = captureSequences(r, c, p, cells);
+      // continuation: only single next jumps (length-1 first steps) that belong to a max chain
+      return continuationTargets(r, c, p, seqs);
+    }
+    const info = allCaptureInfo(current);
+    if (info.maxLen > 0) {
+      // capture mandatory; only pieces that can achieve the global max length
+      const seqs = info.byPiece[r + "," + c];
+      if (!seqs) return [];
+      const best = seqs.filter(s => s.captured.length === info.maxLen);
+      if (!best.length) return [];
+      // present first-step landing of each best sequence
+      return firstStepTargets(r, c, p, best);
+    }
+    // no captures: simple moves
+    return simpleMoves(r, c, p);
+  }
+
+  // Given best full sequences, present the immediate landing squares (one jump) that
+  // lead into a best sequence. In this game a click on the landing performs one jump,
+  // then chain continues automatically-required.
+  function firstStepTargets(r, c, p, bestSeqs) {
+    const map = {};
+    for (const s of bestSeqs) {
+      const first = s.captured[0];
+      const dr = Math.sign(first.row - r), dc = Math.sign(first.col - c);
+      const lr = r + 2*dr, lc = c + 2*dc;
+      const key = lr + "," + lc;
+      if (!map[key]) map[key] = { row: lr, col: lc, isCapture: true, captured: [first] };
+    }
+    return Object.values(map);
+  }
+
+  function continuationTargets(r, c, p, seqs) {
+    // only immediate next jumps
+    const map = {};
+    const dirs = captureDirs(p);
+    for (const [dr, dc] of dirs) {
+      const mr = r + dr, mc = c + dc, lr = r + 2*dr, lc = c + 2*dc;
+      if (!inBounds(lr, lc)) continue;
+      const enemy = cells[mr] && cells[mr][mc];
+      if (enemy && enemy.color !== p.color && cells[lr][lc] === null) {
+        map[lr + "," + lc] = { row: lr, col: lc, isCapture: true, captured: [{ row: mr, col: mc }] };
+      }
+    }
+    return Object.values(map);
+  }
+
+  function longestRouteForCurrent() {
+    if (chainPiece) {
+      const p = cells[chainPiece.row][chainPiece.col];
+      const seqs = captureSequences(chainPiece.row, chainPiece.col, p, cells);
+      let m = 0;
+      for (const s of seqs) m = Math.max(m, s.captured.length);
+      return m;
+    }
+    return allCaptureInfo(current).maxLen;
+  }
+
+  function selectPiece(r, c) {
+    if (finished) return;
+    const targets = computeTargetsFor(r, c);
+    if (!targets.length) {
+      // cannot select (e.g., no move / not allowed under mandatory capture)
+      // But allow deselect if clicking currently selected
+      if (selected && selected.row === r && selected.col === c) {
+        selected = null; legalTargets = [];
+      }
+      render();
+      return;
+    }
+    if (selected && selected.row === r && selected.col === c) {
+      selected = null; legalTargets = [];
+    } else {
+      selected = { row: r, col: c };
+      legalTargets = targets;
+    }
+    render();
+  }
+
+  function applyTarget(t) {
+    if (finished || !selected) return;
+    const sr = selected.row, sc = selected.col;
+    const p = cells[sr][sc];
+    const promoRow = p.color === "black" ? N - 1 : 0;
+
+    // move piece
+    cells[sr][sc] = null;
+    cells[t.row][t.col] = p;
+
+    let capturedThisStep = false;
+    if (t.isCapture) {
+      for (const cap of t.captured) { cells[cap.row][cap.col] = null; }
+      capturedThisStep = true;
+    }
+
+    // promotion
+    let justPromoted = false;
+    if (!p.king && t.row === promoRow) { p.king = true; justPromoted = true; }
+
+    if (capturedThisStep && !justPromoted) {
+      // check for continuation
+      const cont = continuationTargets(t.row, t.col, p, null);
+      if (cont.length > 0) {
+        chainPiece = { row: t.row, col: t.col };
+        selected = { row: t.row, col: t.col };
+        legalTargets = cont;
+        // capture => progress: reset no-progress
+        noProgress = 0;
+        render();
+        return;
+      }
+    }
+
+    // turn ends here
+    // No-progress: resets to 0 only on a capture; otherwise increments (any quiet move,
+    // man or king). Observed in original: a quiet man move raised No-progress 0->1.
+    if (capturedThisStep) noProgress = 0;
+    else noProgress += 1;
+
+    chainPiece = null;
+    selected = null;
+    legalTargets = [];
+    current = current === "black" ? "white" : "black";
+
+    evaluateEnd();
+    render();
+  }
+
+  function hasAnyMove(color) {
+    for (let r = 0; r < N; r++)
+      for (let c = 0; c < N; c++) {
+        const p = cells[r][c];
+        if (p && p.color === color) {
+          if (captureSequences(r, c, p, cells).length) return true;
+          if (simpleMoves(r, c, p).length) return true;
+        }
+      }
+    return false;
+  }
+
+  function countPieces(color) {
+    let n = 0;
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++)
+      if (cells[r][c] && cells[r][c].color === color) n++;
+    return n;
+  }
+
+  function evaluateEnd() {
+    if (noProgress >= NOPROGRESS_LIMIT) { finished = "draw"; return; }
+    if (countPieces("white") === 0) { finished = "black"; return; }
+    if (countPieces("black") === 0) { finished = "white"; return; }
+    if (!hasAnyMove(current)) {
+      finished = current === "black" ? "white" : "black";
+    }
+  }
+
+  function statusText() {
+    if (finished === "draw") return "Draw";
+    if (finished === "black") return "Black wins";
+    if (finished === "white") return "White wins";
+    return "Playing";
+  }
+
+  function render() {
+    boardEl.innerHTML = "";
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        const cell = document.createElement("div");
+        cell.className = "cell " + (isDark(r, c) ? "dark" : "light");
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        if (selected && selected.row === r && selected.col === c) cell.classList.add("selected");
+
+        const p = cells[r][c];
+        if (p) {
+          const pe = document.createElement("div");
+          pe.className = "piece " + p.color + (p.king ? " king" : "");
+          pe.dataset.color = p.color;
+          pe.dataset.king = p.king ? "1" : "0";
+          pe.dataset.row = r;
+          pe.dataset.col = c;
+          pe.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            selectPiece(r, c);
+          });
+          cell.appendChild(pe);
+        }
+
+        const target = legalTargets.find(t => t.row === r && t.col === c);
+        if (target) {
+          const dot = document.createElement("div");
+          dot.className = "dot";
+          dot.dataset.row = r;
+          dot.dataset.col = c;
+          dot.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            applyTarget(target);
+          });
+          cell.appendChild(dot);
+        }
+
+        cell.addEventListener("click", function () {
+          const tt = legalTargets.find(t => t.row === r && t.col === c);
+          if (tt) applyTarget(tt);
+        });
+
+        boardEl.appendChild(cell);
+      }
+    }
+
+    // panel
+    statusEl.textContent = statusText();
+    curPlayerEl.textContent = current;
+    const route = finished ? 0 : longestRouteForCurrent();
+    longestRoute = route;
+    capReqEl.textContent = (!finished && route > 0) ? "yes" : "no";
+    chainEl.textContent = chainPiece ? cells[chainPiece.row][chainPiece.col].id : "none";
+    routeEl.textContent = String(route);
+    noprogEl.textContent = String(noProgress);
+
+    updateGameState();
+  }
+
+  function updateGameState() {
+    const pieces = [];
+    for (let r = 0; r < N; r++)
+      for (let c = 0; c < N; c++) {
+        const p = cells[r][c];
+        if (p) pieces.push({ row: r, col: c, color: p.color, king: p.king, id: p.id });
+      }
+    window.__GAME_STATE__ = {
+      rows: N,
+      cols: N,
+      currentPlayer: current,
+      pieces: pieces,
+      blackCount: countPieces("black"),
+      whiteCount: countPieces("white"),
+      selected: selected ? { row: selected.row, col: selected.col } : null,
+      legalTargets: legalTargets.map(t => ({ row: t.row, col: t.col, isCapture: !!t.isCapture })),
+      captureRequired: (!finished && longestRoute > 0),
+      longestRemainingRoute: longestRoute,
+      chain: chainPiece ? cells[chainPiece.row][chainPiece.col].id : null,
+      noProgress: noProgress,
+      noProgressLimit: NOPROGRESS_LIMIT,
+      status: statusText(),
+      finished: finished,
+      winner: (finished === "black" || finished === "white") ? finished : null
+    };
+  }
+
+  document.getElementById("restart").addEventListener("click", function () {
+    initState();
+    render();
+  });
+
+  // init
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

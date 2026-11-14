@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Box Pusher</title>
+<style>
+  :root{
+    --page-bg:#e7efe8;
+    --bar-bg:#fffaf0;
+    --bar-text:#25312e;
+    --restart-bg:#26332f;
+    --undo-bg:#3c4f46;
+    --undo-disabled-bg:#eef4f0;
+    --undo-disabled-text:#aebbb0;
+    --board-border:#27423a;
+    --wall-a:#487a6b;
+    --wall-b:#3c6d5f;
+    --floor:#f4ecd8;
+    --player-fill:#f7faf6;
+    --player-ring:#26364a;
+    --box:#f0bd47;
+    --box-edge:#c8992f;
+    --box-shadow:#a9761f;
+    --box-mark:#7b451c;
+    --goal:#e0806a;
+    --win-bg:#ffe5d8;
+    --win-text:#c0392b;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--bar-text);
+    display:flex;flex-direction:column;align-items:center;
+    min-height:100vh;padding-top:24px;
+  }
+  #topbar{
+    display:flex;align-items:center;gap:14px;
+    width:680px;max-width:94vw;margin-bottom:18px;
+  }
+  #status{
+    flex:1;background:var(--bar-bg);border:1px solid #efe6d2;border-radius:10px;
+    padding:12px 18px;font-size:16px;color:var(--bar-text);
+  }
+  #status.win{background:var(--win-bg);color:var(--win-text);border-color:#f6cdbd;}
+  .btn{
+    border:none;border-radius:8px;padding:11px 20px;font-size:15px;cursor:pointer;
+    color:#fff;font-weight:500;
+  }
+  #undo{background:var(--undo-bg);}
+  #undo:disabled{background:var(--undo-disabled-bg);color:var(--undo-disabled-text);cursor:default;}
+  #restart{background:var(--restart-bg);}
+  #board{
+    background:var(--board-border);
+    border-radius:14px;
+    padding:6px;
+    display:grid;
+    box-shadow:0 18px 40px rgba(60,90,75,.28);
+  }
+  .cell{position:relative;}
+  .cell.wall{
+    background:linear-gradient(180deg,var(--wall-a),var(--wall-b));
+    box-shadow:inset 0 0 0 1px rgba(30,55,45,.35);
+  }
+  .cell.floor{
+    background:var(--floor);
+    box-shadow:inset 0 0 0 1px rgba(30,55,45,.30);
+    border-radius:4px;
+  }
+  /* goal ring */
+  .goal-ring{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:52%;height:52%;border-radius:50%;
+    border:3px dashed var(--goal);
+    pointer-events:none;
+  }
+  /* player */
+  .player{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:58%;height:58%;border-radius:50%;
+    background:var(--player-fill);
+    border:5px solid var(--player-ring);
+  }
+  /* box */
+  .box{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:74%;height:74%;border-radius:8px;
+    background:var(--box);
+    border:1px solid var(--box-edge);
+    box-shadow:inset 0 -7px 0 0 var(--box-shadow);
+    display:flex;align-items:center;justify-content:center;
+    color:var(--box-mark);font-size:22px;font-weight:700;line-height:1;
+  }
+  #controls{margin-top:22px;display:flex;flex-direction:column;align-items:center;gap:10px;}
+  #controls .row{display:flex;gap:12px;}
+  .arrow{
+    width:48px;height:48px;border-radius:10px;border:1px solid #e2e2e2;
+    background:#fff;color:#333;font-size:20px;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;
+    box-shadow:0 2px 4px rgba(0,0,0,.08);
+  }
+</style>
+</head>
+<body>
+  <div id="topbar">
+    <div id="status"></div>
+    <button id="undo" class="btn">Undo</button>
+    <button id="restart" class="btn">Restart</button>
+  </div>
+  <div id="board"></div>
+  <div id="controls">
+    <div class="row"><button class="arrow" data-dir="up">↑</button></div>
+    <div class="row">
+      <button class="arrow" data-dir="left">←</button>
+      <button class="arrow" data-dir="down">↓</button>
+      <button class="arrow" data-dir="right">→</button>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=9, COLS=9, CELL=60;
+  // Static map: 1=wall, 0=floor
+  const WALLS=[
+    [1,1,1,1,1,1,1,1,1],
+    [1,0,0,0,0,1,0,0,1],
+    [1,0,1,0,0,0,0,0,1],
+    [1,0,0,0,1,1,0,0,1],
+    [1,0,0,0,1,0,0,0,1],
+    [1,1,0,0,0,0,0,0,1],
+    [1,1,0,0,0,0,0,0,1],
+    [1,0,0,0,0,0,0,0,1],
+    [1,1,1,1,1,1,1,1,1],
+  ];
+  const GOALS=[[1,6],[2,6],[3,7]];
+  const INIT_BOXES=[[3,2],[5,3],[6,7]];
+  const INIT_PLAYER=[4,1];
+
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const undoBtn=document.getElementById('undo');
+  const restartBtn=document.getElementById('restart');
+
+  let player, boxes, moves, pushes, won, history;
+  const cellEls=[];
+
+  function isGoal(r,c){ return GOALS.some(g=>g[0]===r&&g[1]===c); }
+  function isWall(r,c){ return r<0||c<0||r>=ROWS||c>=COLS||WALLS[r][c]===1; }
+  function boxAt(r,c){ return boxes.findIndex(b=>b[0]===r&&b[1]===c); }
+
+  function buildBoard(){
+    boardEl.style.gridTemplateColumns=`repeat(${COLS},${CELL}px)`;
+    boardEl.style.gridTemplateRows=`repeat(${ROWS},${CELL}px)`;
+    for(let r=0;r<ROWS;r++){
+      cellEls.push([]);
+      for(let c=0;c<COLS;c++){
+        const d=document.createElement('div');
+        d.className='cell '+(WALLS[r][c]===1?'wall':'floor');
+        d.dataset.row=r; d.dataset.col=c;
+        boardEl.appendChild(d);
+        cellEls[r].push(d);
+      }
+    }
+  }
+
+  function reset(){
+    player=INIT_PLAYER.slice();
+    boxes=INIT_BOXES.map(b=>b.slice());
+    moves=0; pushes=0; won=false; history=[];
+    render();
+  }
+
+  function snapshot(){
+    return {player:player.slice(),boxes:boxes.map(b=>b.slice()),moves,pushes};
+  }
+
+  function tryMove(dr,dc){
+    if(won) return;
+    const nr=player[0]+dr, nc=player[1]+dc;
+    if(isWall(nr,nc)) return;                 // E1: into wall
+    const bi=boxAt(nr,nc);
+    if(bi>=0){
+      const br=nr+dr, bc=nc+dc;
+      if(isWall(br,bc)) return;               // E2: box into wall
+      if(boxAt(br,bc)>=0) return;             // E5: box into box
+      history.push(snapshot());
+      boxes[bi]=[br,bc];
+      player=[nr,nc];
+      moves++; pushes++;
+    }else{
+      history.push(snapshot());
+      player=[nr,nc];
+      moves++;
+    }
+    checkWin();
+    render();
+  }
+
+  function undo(){
+    if(won) return;
+    if(history.length===0) return;
+    const s=history.pop();
+    player=s.player; boxes=s.boxes; moves=s.moves; pushes=s.pushes;
+    render();
+  }
+
+  function checkWin(){
+    won=boxes.every(b=>isGoal(b[0],b[1]));
+  }
+
+  function render(){
+    // clear dynamic content
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const el=cellEls[r][c];
+      el.innerHTML='';
+      if(isGoal(r,c) && boxAt(r,c)<0){
+        const g=document.createElement('div'); g.className='goal-ring'; el.appendChild(g);
+      }
+    }
+    // boxes
+    boxes.forEach(b=>{
+      const el=cellEls[b[0]][b[1]];
+      const bx=document.createElement('div');
+      bx.className='box';
+      const onGoal=isGoal(b[0],b[1]);
+      bx.textContent=onGoal?'✓':'+';
+      if(onGoal) bx.dataset.onGoal='true';
+      el.appendChild(bx);
+    });
+    // player
+    const pel=cellEls[player[0]][player[1]];
+    const p=document.createElement('div'); p.className='player'; pel.appendChild(p);
+
+    // status
+    if(won){
+      statusEl.textContent=`You win! · moves ${moves} · pushes ${pushes}`;
+      statusEl.classList.add('win');
+    }else{
+      statusEl.textContent=`Playing · moves ${moves} · pushes ${pushes}`;
+      statusEl.classList.remove('win');
+    }
+    undoBtn.disabled = won || history.length===0;
+
+    updateState();
+  }
+
+  function updateState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      player:{row:player[0],col:player[1]},
+      boxes:boxes.map(b=>({row:b[0],col:b[1],onGoal:isGoal(b[0],b[1])})),
+      goals:GOALS.map(g=>({row:g[0],col:g[1]})),
+      walls:(function(){const w=[];for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)if(WALLS[r][c]===1)w.push([r,c]);return w;})(),
+      moves, pushes, won
+    };
+  }
+
+  // input
+  document.addEventListener('keydown',e=>{
+    const map={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]};
+    if(map[e.key]){ e.preventDefault(); tryMove(map[e.key][0],map[e.key][1]); }
+  });
+  document.querySelectorAll('.arrow').forEach(btn=>{
+    btn.addEventListener('click',()=>{
+      const d={up:[-1,0],down:[1,0],left:[0,-1],right:[0,1]}[btn.dataset.dir];
+      tryMove(d[0],d[1]);
+    });
+  });
+  undoBtn.addEventListener('click',undo);
+  restartBtn.addEventListener('click',reset);
+
+  buildBoard();
+  reset();
+})();
+</script>
+</body>
+</html>

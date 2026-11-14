@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Box Push Puzzle</title>
+<style>
+  :root{
+    --page-bg:#e7efe8;
+    --floor:#f4ecd8;
+    --wall:#427467;
+    --wall-frame:#24493f;
+    --box:#f0bd47;
+    --box-border:#a9651b;
+    --box-sym:#7a4a12;
+    --goal:#ef7d65;
+    --player-fill:#fbfaf6;
+    --player-outline:#26364a;
+    --pill:#fffaf0;
+    --text:#26332f;
+    --restart:#26332f;
+    --undo-bg:#a1afa9;
+    --win-bg:#f6cabb;
+    --win-text:#8a2f22;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--text);
+    min-height:100vh;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    user-select:none;
+  }
+  #topbar{
+    width:560px;
+    max-width:96vw;
+    margin-top:14px;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:10px;
+  }
+  #status{
+    background:var(--pill);
+    border-radius:20px;
+    padding:9px 18px;
+    font-size:17px;
+    font-weight:600;
+    white-space:nowrap;
+    box-shadow:0 1px 2px rgba(0,0,0,0.08);
+  }
+  #status.won{
+    background:var(--win-bg);
+    color:var(--win-text);
+  }
+  #controls{display:flex;gap:10px;}
+  button.ctl{
+    border:none;
+    border-radius:16px;
+    padding:9px 18px;
+    font-size:16px;
+    font-weight:600;
+    cursor:pointer;
+  }
+  #undo{background:var(--undo-bg);color:#eef3ef;}
+  #undo:disabled{opacity:1;cursor:default;color:#e6ece8;}
+  #undo:not(:disabled){background:#3a5f54;color:#fff;}
+  #restart{background:var(--restart);color:#fff;}
+
+  #board{
+    margin-top:16px;
+    display:grid;
+    background:var(--wall-frame);
+    border:6px solid var(--wall-frame);
+    border-radius:8px;
+    gap:2px;
+  }
+  .cell{
+    width:58px;height:58px;
+    position:relative;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .cell.floor{background:var(--floor);}
+  .cell.wall{background:var(--wall);}
+  /* goal ring */
+  .goal-ring{
+    position:absolute;
+    width:34px;height:34px;
+    border-radius:50%;
+    border:3px dashed var(--goal);
+    pointer-events:none;
+  }
+  /* box */
+  .box{
+    position:absolute;
+    width:44px;height:44px;
+    background:linear-gradient(#f6cf6b,var(--box));
+    border:3px solid var(--box-border);
+    border-radius:10px;
+    box-shadow:0 3px 3px rgba(0,0,0,0.18);
+    display:flex;align-items:center;justify-content:center;
+    font-size:26px;font-weight:800;color:var(--box-sym);
+    line-height:1;
+  }
+  .box.on-goal{
+    box-shadow:0 0 0 4px rgba(246,202,187,0.7),0 3px 3px rgba(0,0,0,0.18);
+  }
+  /* player */
+  .player{
+    position:absolute;
+    width:40px;height:40px;
+    background:radial-gradient(circle at 40% 35%,#ffffff,var(--player-fill));
+    border:5px solid var(--player-outline);
+    border-radius:50%;
+  }
+  #dpad{
+    margin-top:16px;
+    display:grid;
+    grid-template-columns:repeat(3,56px);
+    grid-template-rows:repeat(2,56px);
+    gap:8px;
+    justify-content:center;
+  }
+  .arrow{
+    background:#ffffff;
+    border:none;border-radius:12px;
+    font-size:24px;color:var(--text);
+    cursor:pointer;
+    box-shadow:0 1px 2px rgba(0,0,0,0.12);
+  }
+  #btnUp{grid-column:2;grid-row:1;}
+  #btnLeft{grid-column:1;grid-row:2;}
+  #btnDown{grid-column:2;grid-row:2;}
+  #btnRight{grid-column:3;grid-row:2;}
+</style>
+</head>
+<body>
+  <div id="topbar">
+    <div id="status">Playing · moves 0 · pushes 0</div>
+    <div id="controls">
+      <button id="undo" class="ctl" disabled>Undo</button>
+      <button id="restart" class="ctl">Restart</button>
+    </div>
+  </div>
+
+  <div id="board" tabindex="0"></div>
+
+  <div id="dpad">
+    <button id="btnUp" class="arrow">&#8593;</button>
+    <button id="btnLeft" class="arrow">&#8592;</button>
+    <button id="btnDown" class="arrow">&#8595;</button>
+    <button id="btnRight" class="arrow">&#8594;</button>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  // 9x9 wall map: '#'=wall, '.'=floor. Observed from original game.
+  const WALLMAP = [
+    "#########",
+    "#....#..#",
+    "#.#.....#",
+    "#.B.##..#",
+    "#...#...#",
+    "##.B....#",
+    "##.....B#",
+    "#.......#",
+    "#########"
+  ];
+  const ROWS = 9, COLS = 9;
+  // Initial dynamic layout (observed).
+  const INIT = {
+    player: {row:4, col:1},
+    boxes: [ {row:3,col:2}, {row:5,col:3}, {row:6,col:7} ],
+    goals: [ {row:1,col:6}, {row:2,col:6}, {row:3,col:7} ]
+  };
+
+  const walls = [];
+  for (let r=0;r<ROWS;r++){
+    walls.push([]);
+    for (let c=0;c<COLS;c++){
+      walls[r].push(WALLMAP[r][c] === '#');
+    }
+  }
+
+  let state, history;
+
+  function deepCopyDynamic(){
+    return {
+      player:{row:state.player.row,col:state.player.col},
+      boxes:state.boxes.map(b=>({row:b.row,col:b.col}))
+    };
+  }
+
+  function isWall(r,c){
+    if (r<0||c<0||r>=ROWS||c>=COLS) return true;
+    return walls[r][c];
+  }
+  function boxAt(r,c){
+    for (let i=0;i<state.boxes.length;i++){
+      if (state.boxes[i].row===r && state.boxes[i].col===c) return i;
+    }
+    return -1;
+  }
+  function isGoal(r,c){
+    return state.goals.some(g=>g.row===r && g.col===c);
+  }
+  function boxesAllOnGoals(){
+    return state.boxes.every(b=>isGoal(b.row,b.col));
+  }
+
+  function reset(){
+    state = {
+      rows:ROWS, cols:COLS,
+      player:{row:INIT.player.row,col:INIT.player.col},
+      boxes:INIT.boxes.map(b=>({row:b.row,col:b.col})),
+      goals:INIT.goals.map(g=>({row:g.row,col:g.col})),
+      moves:0, pushes:0, won:false
+    };
+    history = [];
+    render();
+  }
+
+  function move(dr,dc){
+    if (state.won) return; // locked after win
+    const pr=state.player.row, pc=state.player.col;
+    const nr=pr+dr, nc=pc+dc;
+    if (isWall(nr,nc)) return; // wall blocks
+    const bi = boxAt(nr,nc);
+    let pushed=false;
+    if (bi !== -1){
+      const br=nr+dr, bc=nc+dc;
+      if (isWall(br,bc) || boxAt(br,bc)!==-1) return; // box blocked
+      // record for undo before mutating
+      history.push(deepCopyDynamic());
+      state.boxes[bi].row=br; state.boxes[bi].col=bc;
+      pushed=true;
+    } else {
+      history.push(deepCopyDynamic());
+    }
+    state.player.row=nr; state.player.col=nc;
+    state.moves += 1;
+    if (pushed) state.pushes += 1;
+    if (boxesAllOnGoals()){ state.won=true; }
+    render();
+  }
+
+  function undo(){
+    if (history.length===0) return;
+    const prev = history.pop();
+    // determine whether the undone step was a push (box positions differ)
+    const wasPush = JSON.stringify(prev.boxes) !== JSON.stringify(state.boxes.map(b=>({row:b.row,col:b.col})));
+    state.player.row=prev.player.row; state.player.col=prev.player.col;
+    state.boxes = prev.boxes.map(b=>({row:b.row,col:b.col}));
+    state.moves = Math.max(0, state.moves-1);
+    if (wasPush) state.pushes = Math.max(0, state.pushes-1);
+    state.won = false; // undo unlocks
+    render();
+  }
+
+  // ---- rendering ----
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const undoEl = document.getElementById('undo');
+
+  function buildBoard(){
+    boardEl.style.gridTemplateColumns = 'repeat('+COLS+', 58px)';
+    boardEl.style.gridTemplateRows = 'repeat('+ROWS+', 58px)';
+    boardEl.innerHTML='';
+    for (let r=0;r<ROWS;r++){
+      for (let c=0;c<COLS;c++){
+        const cell=document.createElement('div');
+        cell.className='cell '+(walls[r][c]?'wall':'floor');
+        cell.dataset.row=r; cell.dataset.col=c;
+        cell.addEventListener('click',onCellClick);
+        boardEl.appendChild(cell);
+      }
+    }
+  }
+
+  function cellEl(r,c){
+    return boardEl.children[r*COLS + c];
+  }
+
+  function render(){
+    // clear dynamic markers
+    for (let i=0;i<boardEl.children.length;i++){
+      const cell=boardEl.children[i];
+      cell.innerHTML='';
+      cell.dataset.player='';
+      cell.dataset.box='';
+      cell.dataset.goal='';
+    }
+    // goals
+    state.goals.forEach(g=>{
+      const cell=cellEl(g.row,g.col);
+      cell.dataset.goal='1';
+      const ring=document.createElement('div');
+      ring.className='goal-ring';
+      cell.appendChild(ring);
+    });
+    // boxes
+    state.boxes.forEach(b=>{
+      const cell=cellEl(b.row,b.col);
+      const onGoal=isGoal(b.row,b.col);
+      cell.dataset.box='1';
+      if (onGoal) cell.dataset.boxOnGoal='1'; else cell.dataset.boxOnGoal='';
+      const box=document.createElement('div');
+      box.className='box'+(onGoal?' on-goal':'');
+      box.textContent = onGoal ? '✓' : '+';
+      cell.appendChild(box);
+    });
+    // player
+    const pc=cellEl(state.player.row,state.player.col);
+    pc.dataset.player='1';
+    const pl=document.createElement('div');
+    pl.className='player';
+    pc.appendChild(pl);
+
+    // status
+    if (state.won){
+      statusEl.classList.add('won');
+      statusEl.textContent='You win! · moves '+state.moves+' · pushes '+state.pushes;
+    } else {
+      statusEl.classList.remove('won');
+      statusEl.textContent='Playing · moves '+state.moves+' · pushes '+state.pushes;
+    }
+    undoEl.disabled = (history.length===0);
+
+    updateGlobalState();
+  }
+
+  function updateGlobalState(){
+    window.__GAME_STATE__ = {
+      rows:ROWS, cols:COLS,
+      player:{row:state.player.row,col:state.player.col},
+      boxes:state.boxes.map(b=>({row:b.row,col:b.col,onGoal:isGoal(b.row,b.col)})),
+      goals:state.goals.map(g=>({row:g.row,col:g.col})),
+      walls:(function(){const w=[];for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)if(walls[r][c])w.push([r,c]);return w;})(),
+      moves:state.moves,
+      pushes:state.pushes,
+      won:state.won
+    };
+  }
+
+  // ---- input ----
+  function onCellClick(e){
+    // click adjacent cell to player => step toward it (single-click move intent)
+    const r=+e.currentTarget.dataset.row, c=+e.currentTarget.dataset.col;
+    const dr=r-state.player.row, dc=c-state.player.col;
+    if (Math.abs(dr)+Math.abs(dc)===1){ move(dr,dc); }
+  }
+
+  document.addEventListener('keydown',function(e){
+    let handled=true;
+    switch(e.key){
+      case 'ArrowUp': move(-1,0); break;
+      case 'ArrowDown': move(1,0); break;
+      case 'ArrowLeft': move(0,-1); break;
+      case 'ArrowRight': move(0,1); break;
+      default: handled=false;
+    }
+    if (handled) e.preventDefault();
+  });
+
+  document.getElementById('btnUp').addEventListener('click',()=>move(-1,0));
+  document.getElementById('btnDown').addEventListener('click',()=>move(1,0));
+  document.getElementById('btnLeft').addEventListener('click',()=>move(0,-1));
+  document.getElementById('btnRight').addEventListener('click',()=>move(0,1));
+  undoEl.addEventListener('click',undo);
+  document.getElementById('restart').addEventListener('click',reset);
+
+  buildBoard();
+  reset();
+  boardEl.focus();
+})();
+</script>
+</body>
+</html>

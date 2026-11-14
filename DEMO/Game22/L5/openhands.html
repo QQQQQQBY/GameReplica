@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game22-5</title>
+<style>
+  :root{
+    --page-bg:#eef2f6;
+    --cell-bg:#f4f7fb;
+    --given-bg:#d8e0eb;
+    --grid-line:#647488;
+    --black:#111827;
+    --white:#ffffff;
+    --ring:#475569;
+    --error:#e11d48;
+    --btn:#243b53;
+    --text:#1f2937;
+    --muted:#64748b;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:var(--text);}
+  #app{display:flex;align-items:flex-start;padding:110px 0 0 200px;gap:230px;}
+  .left{display:flex;flex-direction:column;}
+  h1{font-size:34px;font-weight:600;margin:0 0 18px 0;color:var(--text);}
+  #board{
+    display:grid;
+    grid-template-columns:repeat(10,47px);
+    grid-template-rows:repeat(10,47px);
+    border:2px solid var(--grid-line);
+    background:var(--grid-line);
+    gap:1px;
+    width:472px;
+  }
+  .cell{
+    width:47px;height:47px;
+    background:var(--cell-bg);
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;position:relative;
+    margin:0; /* handled by grid gap */
+  }
+  .cell.given{background:var(--given-bg);cursor:default;}
+  .cell.error{box-shadow:inset 0 0 0 3px var(--error);}
+  .piece{width:34px;height:34px;border-radius:50%;}
+  .piece.black{background:var(--black);}
+  .piece.white{background:var(--white);border:3px solid var(--ring);}
+  .right{display:flex;flex-direction:column;padding-top:14px;}
+  #restart{
+    align-self:flex-start;
+    background:var(--btn);color:#fff;border:none;
+    padding:12px 22px;border-radius:8px;font-size:16px;cursor:pointer;
+    margin-bottom:34px;
+  }
+  .label{font-size:12px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;margin-top:14px;}
+  .value{font-size:34px;font-weight:500;margin-top:2px;color:var(--text);}
+  #status{font-size:34px;font-weight:500;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="left">
+    <h1>Game22-5</h1>
+    <div id="board"></div>
+  </div>
+  <div class="right">
+    <button id="restart">Restart</button>
+    <div class="label">STATUS</div>
+    <div id="status" class="value">Playing</div>
+    <div class="label">ERRORS</div>
+    <div id="errors" class="value">0 / 5</div>
+  </div>
+</div>
+<script>
+(function(){
+  const N=10, MAX_ERRORS=5;
+  // Given cells: null=empty(player editable), 1=black given, 0=white given
+  const GIVENS=[[null,null,null,null,null,null,null,0,null,1],[0,0,null,null,0,null,null,null,1,0],[null,null,null,0,null,null,null,1,0,null],[null,null,null,null,1,null,0,null,1,null],[null,0,0,null,0,null,null,null,1,null],[0,null,null,1,null,null,null,null,0,0],[null,1,null,0,null,1,null,null,null,0],[1,null,0,1,null,1,null,0,1,null],[null,null,null,1,null,null,null,null,null,null],[1,null,null,null,null,null,null,null,1,null]];
+  // Unique solution: 1=black, 0=white. Used for error validation.
+  const SOLUTION=[[1,0,1,0,0,1,1,0,0,1],[0,0,1,1,0,1,1,0,1,0],[1,1,0,0,1,0,0,1,0,1],[0,1,1,0,1,1,0,0,1,0],[1,0,0,1,0,0,1,0,1,1],[0,1,0,1,1,0,1,1,0,0],[0,1,1,0,1,1,0,1,0,0],[1,0,0,1,0,1,0,0,1,1],[0,1,0,1,0,0,1,1,0,1],[1,0,1,0,1,0,0,1,1,0]];
+
+  // cell value: null=empty, 0=white, 1=black
+  let grid, errorFlags, countedWrong, errorCount, status, debounceTimer;
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const errorsEl=document.getElementById('errors');
+  const cellEls=[];
+
+  function isGiven(r,c){return GIVENS[r][c]!==null;}
+
+  function init(){
+    grid=[]; errorFlags=[]; countedWrong=new Set();
+    for(let r=0;r<N;r++){
+      grid.push([]); errorFlags.push([]);
+      for(let c=0;c<N;c++){
+        grid[r].push(isGiven(r,c)?GIVENS[r][c]:null);
+        errorFlags[r].push(false);
+      }
+    }
+    errorCount=0; status='Playing';
+    if(debounceTimer){clearTimeout(debounceTimer);debounceTimer=null;}
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cellEls.length=0;
+    for(let r=0;r<N;r++){
+      cellEls.push([]);
+      for(let c=0;c<N;c++){
+        const cell=document.createElement('div');
+        cell.className='cell'+(isGiven(r,c)?' given':'');
+        cell.dataset.row=r; cell.dataset.col=c;
+        cell.addEventListener('click',()=>onClick(r,c));
+        boardEl.appendChild(cell);
+        cellEls[r].push(cell);
+      }
+    }
+  }
+
+  function onClick(r,c){
+    if(status!=='Playing') return;      // locked after Solved / Game Over
+    if(isGiven(r,c)) return;            // givens locked
+    // cycle empty -> white(0) -> black(1) -> empty
+    let v=grid[r][c];
+    if(v===null) v=0; else if(v===0) v=1; else v=null;
+    grid[r][c]=v;
+    // red flag updates immediately: wrong = non-empty and differs from solution
+    errorFlags[r][c]=(v!==null && v!==SOLUTION[r][c]);
+    render();
+    // debounced cumulative error counting (transient wrong states may not be counted)
+    scheduleErrorCount();
+  }
+
+  function scheduleErrorCount(){
+    if(debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer=setTimeout(commitErrors, 250);
+  }
+
+  function commitErrors(){
+    debounceTimer=null;
+    if(status!=='Playing') return;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      if(errorFlags[r][c]){
+        const key=r+','+c;
+        if(!countedWrong.has(key)){
+          countedWrong.add(key);
+          errorCount++;
+          if(errorCount>=MAX_ERRORS){
+            errorCount=MAX_ERRORS;
+            status='Game Over';
+          }
+        }
+      }
+    }
+    if(status==='Playing' && isSolved()) status='Solved';
+    render();
+  }
+
+  function isSolved(){
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      if(grid[r][c]!==SOLUTION[r][c]) return false;
+    }
+    return true;
+  }
+
+  function render(){
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=cellEls[r][c];
+      cell.classList.toggle('error', errorFlags[r][c]);
+      const v=grid[r][c];
+      cell.dataset.value = (v===null?'empty':(v===1?'black':'white'));
+      cell.dataset.error = errorFlags[r][c] ? 'true':'false';
+      let piece=cell.querySelector('.piece');
+      if(v===null){ if(piece) piece.remove(); }
+      else{
+        if(!piece){ piece=document.createElement('div'); piece.className='piece'; cell.appendChild(piece); }
+        piece.className='piece '+(v===1?'black':'white');
+      }
+    }
+    statusEl.textContent=status;
+    errorsEl.textContent=errorCount+' / '+MAX_ERRORS;
+    updateState();
+  }
+
+  function restart(){ init(); render(); }
+  document.getElementById('restart').addEventListener('click',restart);
+
+  function updateState(){
+    const cells=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      cells.push({row:r,col:c,
+        value: grid[r][c]===null?'empty':(grid[r][c]===1?'black':'white'),
+        given: isGiven(r,c),
+        error: errorFlags[r][c]});
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      cells:cells,
+      errors:errorCount,
+      maxErrors:MAX_ERRORS,
+      status:status,
+      solved:status==='Solved',
+      gameOver:status==='Game Over'
+    };
+  }
+
+  init(); buildBoard(); render();
+})();
+</script>
+</body>
+</html>

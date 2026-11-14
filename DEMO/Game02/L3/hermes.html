@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game2-3</title>
+<style>
+  :root{
+    --bg:#f2f5f9;
+    --cell-border:#d7dde8;
+    --cell-bg:#eef2f7;
+    --panel-line:#d7dde8;
+    --sel:#f2c200;
+    --preview:#2f6bff;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#1e293b;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1120px;margin:0 auto;padding:60px 40px;}
+  .header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;}
+  .title{font-size:26px;font-weight:700;color:#334155;}
+  .btns{display:flex;gap:12px;}
+  button.ctrl{
+    border:none;border-radius:9px;padding:9px 20px;font-size:15px;font-weight:600;
+    color:#fff;cursor:pointer;
+  }
+  #undoBtn{background:#94a3b8;}
+  #undoBtn:disabled{background:#aab6c6;opacity:.6;cursor:default;}
+  #restartBtn{background:#1e293b;}
+
+  .main{display:flex;align-items:flex-start;gap:0;}
+  .board-area{position:relative;display:flex;align-items:flex-start;}
+  .board{
+    position:relative;
+    display:grid;
+    grid-template-columns:repeat(6,67px);
+    grid-template-rows:repeat(6,67px);
+    gap:0;
+  }
+  .cell{
+    width:67px;height:67px;
+    border:1px solid var(--cell-border);
+    background:var(--cell-bg);
+    border-radius:9px;
+    margin:0;
+  }
+  .cell.goal{
+    background:
+      repeating-linear-gradient(45deg,#cfe0f5 0 6px,#eef4fc 6px 12px);
+  }
+  /* piece overlay layer */
+  .piece{
+    position:absolute;
+    border-radius:11px;
+    display:flex;align-items:center;justify-content:center;
+    color:#fff;font-weight:700;font-size:26px;
+    cursor:pointer;
+    box-shadow:inset 0 0 0 2px rgba(0,0,0,.18);
+    user-select:none;
+    padding:3px;
+  }
+  .piece.locked{cursor:not-allowed;}
+  .piece .lockLabel{
+    position:absolute;bottom:5px;left:0;right:0;text-align:center;
+    font-size:12px;font-weight:700;letter-spacing:1px;
+  }
+  .piece.selected{
+    box-shadow:0 0 0 4px var(--sel), inset 0 0 0 2px rgba(0,0,0,.18);
+    z-index:5;
+  }
+  /* move preview ghost */
+  .preview{
+    position:absolute;
+    border:2px dashed var(--preview);
+    border-radius:11px;
+    background:rgba(47,107,255,.08);
+    pointer-events:none;
+    z-index:4;
+  }
+  /* exit marker */
+  .exit{
+    position:absolute;
+    left:402px; /* board width = 6*67 */
+    top:135px;  /* EXIT_ROW(2)*67 + 1 */
+    width:34px;height:65px;
+    display:flex;align-items:center;justify-content:center;
+    background:#e9fbe9;
+    border:2px solid #35b13a;
+    border-left:none;
+    border-radius:0 10px 10px 0;
+    color:#2e9e33;font-size:24px;font-weight:700;
+  }
+
+  .divider{width:1px;background:var(--panel-line);align-self:stretch;margin:0 26px 0 60px;min-height:402px;}
+  .status .lbl{font-size:12px;letter-spacing:2px;color:#94a3b8;font-weight:700;}
+  .status .state{font-size:30px;font-weight:700;margin:4px 0 14px;color:#1e293b;}
+  .status .line{font-size:16px;margin:6px 0;color:#334155;}
+  .status.won .state{color:#16a34a;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div class="title">Game2-3</div>
+    <div class="btns">
+      <button id="undoBtn" class="ctrl" disabled>Undo</button>
+      <button id="restartBtn" class="ctrl">Restart</button>
+    </div>
+  </div>
+  <div class="main">
+    <div class="board-area">
+      <div id="board" class="board"></div>
+      <div id="exit" class="exit">&gt;</div>
+    </div>
+    <div class="divider"></div>
+    <div id="status" class="status">
+      <div class="lbl">STATUS</div>
+      <div id="stateText" class="state">Playing</div>
+      <div class="line">Moves: <span id="moves">0</span></div>
+      <div class="line">B:<span id="lockState">locked</span> | History: <span id="history">0</span></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var ROWS=6, COLS=6, CELL=67;
+  var EXIT_ROW=2; // 0-based row aligned with the ">" exit marker
+
+  // Initial pieces. orient: 'h' horizontal (moves left/right), 'v' vertical (moves up/down).
+  // row,col = top-left cell (0-based). len = number of cells along orientation.
+  var INITIAL=[
+    {id:"E", color:"#0891b2", orient:"h", row:0, col:0, len:3, locked:false},
+    {id:"A", color:"#0f766e", orient:"v", row:1, col:2, len:2, locked:false},
+    {id:"R", color:"#dc2626", orient:"h", row:2, col:0, len:2, locked:false},
+    {id:"B", color:"#c06130", orient:"v", row:0, col:4, len:3, locked:true},
+    {id:"F", color:"#be185d", orient:"h", row:3, col:4, len:2, locked:false},
+    {id:"C", color:"#7c3aed", orient:"h", row:4, col:4, len:2, locked:false},
+    {id:"D", color:"#475569", orient:"v", row:4, col:2, len:2, locked:false},
+    {id:"T", color:"#2563eb", orient:"h", row:5, col:3, len:2, locked:false}
+  ];
+  var GOAL={row:5, col:5};
+  // Inferred target piece: the block that must reach the exit / goal to win.
+  // Not confirmed on the original; kept as inferred logic so the page is playable.
+  var TARGET_PIECE="T";
+
+  var pieces, selected, moves, history, historyStack, won;
+
+  var board=document.getElementById("board");
+  var elMoves=document.getElementById("moves");
+  var elHistory=document.getElementById("history");
+  var elState=document.getElementById("stateText");
+  var elLock=document.getElementById("lockState");
+  var elUndo=document.getElementById("undoBtn");
+  var elRestart=document.getElementById("restartBtn");
+  var statusBox=document.getElementById("status");
+
+  function deepCopy(arr){return arr.map(function(p){return Object.assign({},p);});}
+
+  function cellsOf(p){
+    var out=[];
+    for(var i=0;i<p.len;i++){
+      if(p.orient==="h") out.push({row:p.row, col:p.col+i});
+      else out.push({row:p.row+i, col:p.col});
+    }
+    return out;
+  }
+
+  function occupancy(exclude){
+    var occ={};
+    pieces.forEach(function(p){
+      if(exclude && p.id===exclude.id) return;
+      cellsOf(p).forEach(function(c){occ[c.row+","+c.col]=p.id;});
+    });
+    return occ;
+  }
+
+  function inBounds(row,col){return row>=0&&row<ROWS&&col>=0&&col<COLS;}
+
+  // return array of legal target top-left positions (one cell step) for a piece
+  function legalSteps(p){
+    if(p.locked) return [];
+    var occ=occupancy(p);
+    var steps=[]; // {row,col,dir}
+    var dirs = p.orient==="h" ? [[0,-1,"left"],[0,1,"right"]] : [[-1,0,"up"],[1,0,"down"]];
+    dirs.forEach(function(d){
+      var nr=p.row+d[0], nc=p.col+d[1];
+      // check all cells of moved piece are in bounds and empty
+      var testCells;
+      if(p.orient==="h") testCells=[{row:nr,col:nc+ (d[1]>0? p.len-1:0)}];
+      else testCells=[{row:nr+(d[0]>0? p.len-1:0),col:nc}];
+      // simpler: recompute all cells of shifted piece
+      var ok=true;
+      for(var i=0;i<p.len;i++){
+        var cr = p.orient==="h"? nr : nr+i;
+        var cc = p.orient==="h"? nc+i : nc;
+        if(!inBounds(cr,cc)){ok=false;break;}
+        if(occ[cr+","+cc]){ok=false;break;}
+      }
+      if(ok) steps.push({row:nr,col:nc,dir:d[2]});
+    });
+    return steps;
+  }
+
+  function pieceById(id){return pieces.filter(function(p){return p.id===id;})[0];}
+
+  function tryMove(p, dir){
+    if(!p || p.locked || won) return false;
+    var delta = {up:[-1,0],down:[1,0],left:[0,-1],right:[0,1]}[dir];
+    if(!delta) return false;
+    // orientation constraint
+    if(p.orient==="h" && (dir==="up"||dir==="down")) return false;
+    if(p.orient==="v" && (dir==="left"||dir==="right")) return false;
+    var nr=p.row+delta[0], nc=p.col+delta[1];
+    var occ=occupancy(p);
+    for(var i=0;i<p.len;i++){
+      var cr=p.orient==="h"? nr : nr+i;
+      var cc=p.orient==="h"? nc+i : nc;
+      if(!inBounds(cr,cc)) return false;
+      if(occ[cr+","+cc]) return false;
+    }
+    // commit
+    historyStack.push(deepCopy(pieces));
+    p.row=nr; p.col=nc;
+    moves++; history++;
+    checkWin();
+    render();
+    return true;
+  }
+
+  function checkWin(){
+    var tp=pieceById(TARGET_PIECE);
+    if(!tp){won=false;return;}
+    // win if target piece occupies the goal cell (inferred condition)
+    var onGoal=cellsOf(tp).some(function(c){return c.row===GOAL.row && c.col===GOAL.col;});
+    won = onGoal;
+  }
+
+  function undo(){
+    if(historyStack.length===0) return;
+    pieces=historyStack.pop();
+    moves = Math.max(0, moves-1);
+    history = Math.max(0, history-1);
+    selected=null;
+    won=false; checkWin();
+    render();
+  }
+
+  function restart(){
+    pieces=deepCopy(INITIAL);
+    selected=null; moves=0; history=0; historyStack=[]; won=false;
+    render();
+  }
+
+  function selectPiece(id){
+    if(won) return;
+    var p=pieceById(id);
+    if(!p || p.locked){ return; }
+    selected = (selected===id)? null : id;
+    render();
+  }
+
+  // Click on a cell (row,col): if a piece is selected and this cell is a legal step target, move it.
+  function clickCell(row,col){
+    if(won) return;
+    if(selected){
+      var p=pieceById(selected);
+      var steps=legalSteps(p);
+      var hit=steps.filter(function(s){
+        // does clicked cell fall on the shifted piece footprint?
+        var cells=[];
+        for(var i=0;i<p.len;i++){
+          var cr=p.orient==="h"? s.row : s.row+i;
+          var cc=p.orient==="h"? s.col+i : s.col;
+          cells.push(cr+","+cc);
+        }
+        return cells.indexOf(row+","+col)>=0;
+      })[0];
+      if(hit){ tryMove(p, hit.dir); return; }
+    }
+    // otherwise deselect
+    selected=null; render();
+  }
+
+  function render(){
+    board.innerHTML="";
+    // background cells
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var cell=document.createElement("div");
+        cell.className="cell";
+        if(r===GOAL.row && c===GOAL.col) cell.className+=" goal";
+        cell.setAttribute("data-row",r);
+        cell.setAttribute("data-col",c);
+        cell.style.gridRow=(r+1);
+        cell.style.gridColumn=(c+1);
+        (function(rr,cc){
+          cell.addEventListener("click",function(e){e.stopPropagation();clickCell(rr,cc);});
+        })(r,c);
+        board.appendChild(cell);
+      }
+    }
+    // move preview for selected piece
+    if(selected){
+      var sp=pieceById(selected);
+      if(sp && !sp.locked){
+        legalSteps(sp).forEach(function(s){
+          var gh=document.createElement("div");
+          gh.className="preview";
+          gh.setAttribute("data-preview-dir",s.dir);
+          var w = sp.orient==="h"? sp.len*CELL : CELL;
+          var h = sp.orient==="h"? CELL : sp.len*CELL;
+          gh.style.width=(w-4)+"px";
+          gh.style.height=(h-4)+"px";
+          gh.style.left=(s.col*CELL+2)+"px";
+          gh.style.top=(s.row*CELL+2)+"px";
+          board.appendChild(gh);
+        });
+      }
+    }
+    // pieces
+    pieces.forEach(function(p){
+      var el=document.createElement("div");
+      el.className="piece"+(p.locked?" locked":"")+(selected===p.id?" selected":"");
+      el.setAttribute("data-id",p.id);
+      el.setAttribute("data-row",p.row);
+      el.setAttribute("data-col",p.col);
+      el.setAttribute("data-orient",p.orient);
+      el.setAttribute("data-len",p.len);
+      el.setAttribute("data-locked",p.locked?"true":"false");
+      var w = p.orient==="h"? p.len*CELL : CELL;
+      var h = p.orient==="h"? CELL : p.len*CELL;
+      el.style.width=(w-6)+"px";
+      el.style.height=(h-6)+"px";
+      el.style.left=(p.col*CELL+3)+"px";
+      el.style.top=(p.row*CELL+3)+"px";
+      el.style.background=p.color;
+      var label=document.createElement("span");
+      label.textContent=p.id;
+      el.appendChild(label);
+      if(p.locked){
+        var lk=document.createElement("span");
+        lk.className="lockLabel";
+        lk.textContent="LOCK";
+        el.appendChild(lk);
+      }
+      (function(pid){
+        el.addEventListener("click",function(e){e.stopPropagation();selectPiece(pid);});
+      })(p.id);
+      board.appendChild(el);
+    });
+
+    // status
+    elMoves.textContent=moves;
+    elHistory.textContent=history;
+    elLock.textContent = pieceById("B") && pieceById("B").locked ? "locked" : "free";
+    elUndo.disabled = (historyStack.length===0);
+    if(won){
+      elState.textContent="You Win!";
+      statusBox.classList.add("won");
+    }else{
+      elState.textContent="Playing";
+      statusBox.classList.remove("won");
+    }
+    syncState();
+  }
+
+  function syncState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      cellPx:CELL,
+      pieces:pieces.map(function(p){
+        return {id:p.id, color:p.color, orient:p.orient, row:p.row, col:p.col, len:p.len, locked:!!p.locked,
+                cells:cellsOf(p)};
+      }),
+      goal:{row:GOAL.row, col:GOAL.col},
+      exitRow:EXIT_ROW,
+      targetPiece:TARGET_PIECE,
+      selected:selected,
+      moves:moves,
+      history:history,
+      canUndo:historyStack.length>0,
+      status: won ? "won" : "playing",
+      won:won
+    };
+  }
+
+  // keyboard: move selected piece with arrow keys / WASD (inferred commit method)
+  var KEYMAP={ArrowUp:"up",ArrowDown:"down",ArrowLeft:"left",ArrowRight:"right",
+              w:"up",s:"down",a:"left",d:"right",W:"up",S:"down",A:"left",D:"right"};
+  document.addEventListener("keydown",function(e){
+    var dir=KEYMAP[e.key];
+    if(!dir) return;
+    if(!selected) return;
+    e.preventDefault();
+    tryMove(pieceById(selected), dir);
+  });
+
+  // drag support: pointer down on a piece, up on a cell -> move if legal & in that direction
+  var dragId=null;
+  board.addEventListener("mousedown",function(e){
+    var pe=e.target.closest(".piece");
+    if(pe){ dragId=pe.getAttribute("data-id"); }
+    else dragId=null;
+  });
+  board.addEventListener("mouseup",function(e){
+    if(!dragId) return;
+    var p=pieceById(dragId);
+    var id=dragId; dragId=null;
+    if(!p || p.locked || won) return;
+    // find target cell under pointer
+    var rect=board.getBoundingClientRect();
+    var x=e.clientX-rect.left, y=e.clientY-rect.top;
+    var col=Math.floor(x/CELL), row=Math.floor(y/CELL);
+    if(!inBounds(row,col)) return;
+    // determine direction from piece origin toward target
+    var dr=row-p.row, dc=col-p.col;
+    var dir=null;
+    if(p.orient==="h"){ dir = dc>0? "right" : (dc<0? "left" : null); }
+    else { dir = dr>0? "down" : (dr<0? "up" : null); }
+    if(!dir){ selectPiece(id); return; }
+    // move step by step toward target while legal
+    var guard=0;
+    while(guard++<ROWS){
+      var before=p.row+","+p.col;
+      var stepped=tryMove(p, dir);
+      if(!stepped) break;
+      // stop if reached/passed target line
+      if(p.orient==="h" && ((dir==="right"&&p.col>=col)||(dir==="left"&&p.col<=col))) break;
+      if(p.orient==="v" && ((dir==="down"&&p.row>=row)||(dir==="up"&&p.row<=row))) break;
+      if(before===p.row+","+p.col) break;
+    }
+  });
+
+  elUndo.addEventListener("click",function(e){e.stopPropagation();undo();});
+  elRestart.addEventListener("click",function(e){e.stopPropagation();restart();});
+  document.body.addEventListener("click",function(){ if(selected){selected=null;render();} });
+
+  restart();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game18-1</title>
+<style>
+  :root{
+    --page-bg:#eef2f6;
+    --given-bg:#d7e0ec;
+    --empty-bg:#ffffff;
+    --thick:#0f172a;
+    --thin:#cbd5e1;
+    --given-digit:#0f172a;
+    --user-digit:#1f2937;
+    --navy:#243b53;
+    --red:#7f1d1d;
+    --sel-bg:#fdf3e3;
+    --sel-ring:#b45309;
+    --label:#64748b;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    width:1280px;height:720px;background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--thick);overflow:hidden;position:relative;
+  }
+  #title{position:absolute;left:190px;top:214px;font-size:20px;font-weight:500;color:var(--thick);letter-spacing:.3px;}
+  #board{position:absolute;left:190px;top:274px;width:224px;height:224px;
+    background:var(--thick);
+    display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,1fr);
+    gap:0;border:3px solid var(--thick);}
+  .cell{
+    position:relative;background:var(--empty-bg);
+    display:flex;align-items:center;justify-content:center;
+    font-size:27px;font-weight:400;color:var(--user-digit);
+    cursor:pointer;user-select:none;
+    /* default thin separators */
+    border-right:1px solid var(--thin);
+    border-bottom:1px solid var(--thin);
+  }
+  /* remove separators on last col/row of grid (outer handled by board border) */
+  .cell[data-col="3"]{border-right:none;}
+  .cell[data-row="3"]{border-bottom:none;}
+  /* thick region walls (vertical between col1|2 and col2|3) */
+  .cell[data-col="1"]{border-right:3px solid var(--thick);}
+  .cell[data-col="2"]{border-right:3px solid var(--thick);}
+  /* thick horizontal wall between row1|2 for cols 0 and 1 */
+  .cell[data-row="1"][data-col="0"]{border-bottom:3px solid var(--thick);}
+  .cell[data-row="1"][data-col="1"]{border-bottom:3px solid var(--thick);}
+  .cell.given{background:var(--given-bg);color:var(--given-digit);cursor:not-allowed;font-weight:500;}
+  .cell.selected{background:var(--sel-bg);box-shadow:inset 0 0 0 3px var(--sel-ring);z-index:2;}
+
+  /* panel children use absolute screen coordinates directly on body */
+  #divider{position:absolute;left:866px;top:268px;width:1px;height:243px;background:var(--thin);}
+  #restart{position:absolute;left:1017px;top:209px;width:78px;height:40px;
+    background:var(--navy);color:#fff;border:none;border-radius:8px;
+    font-size:15px;font-weight:600;cursor:pointer;}
+  #statusLabel{position:absolute;left:886px;top:250px;font-size:11px;font-weight:700;
+    letter-spacing:2px;color:var(--label);}
+  #statusValue{position:absolute;left:885px;top:282px;font-size:30px;font-weight:600;color:var(--thick);}
+  #keypadLabel{position:absolute;left:886px;top:340px;font-size:11px;font-weight:700;
+    letter-spacing:2px;color:var(--label);}
+  #keypad{position:absolute;left:885px;top:362px;display:flex;gap:9px;}
+  .keybtn{width:43px;height:43px;background:var(--navy);color:#fff;border:none;border-radius:8px;
+    font-size:20px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+  #delbtn{position:absolute;left:885px;top:415px;width:43px;height:43px;background:var(--red);
+    color:#fff;border:none;border-radius:8px;font-size:20px;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;}
+  #message{position:absolute;left:880px;top:470px;font-size:15px;color:#dc2626;min-height:18px;}
+</style>
+</head>
+<body>
+  <div id="title">Game18-1</div>
+  <div id="board"></div>
+
+  <div id="panel" style="position:static;">
+    <div id="divider"></div>
+    <button id="restart">Restart</button>
+    <div id="statusLabel">STATUS</div>
+    <div id="statusValue">Playing</div>
+    <div id="keypadLabel">KEYPAD</div>
+    <div id="keypad"></div>
+    <button id="delbtn">&#10005;</button>
+    <div id="message"></div>
+  </div>
+
+<script>
+(function(){
+  // --- Puzzle definition (observed) ---
+  const ROWS=4, COLS=4;
+  // given clues: key "r,c" -> value
+  const GIVENS = {
+    "0,1":4, "0,3":4,
+    "1,1":1,
+    "2,0":4, "2,2":4, "2,3":2,
+    "3,1":3, "3,3":3
+  };
+  // empirically confirmed target solution that triggers "Solved"
+  const SOLUTION = [
+    [2,4,2,4],
+    [3,1,3,1],
+    [4,2,4,2],
+    [1,3,1,3]
+  ];
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('statusValue');
+  const messageEl = document.getElementById('message');
+  const keypadEl = document.getElementById('keypad');
+
+  // state
+  let grid;        // current values, 0 = empty
+  let selected;    // {row,col} or null
+  let solved;      // boolean
+
+  const cellEls = {}; // "r,c" -> element
+
+  function isGiven(r,c){ return (r+","+c) in GIVENS; }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const el=document.createElement('div');
+        el.className='cell';
+        el.dataset.row=r;
+        el.dataset.col=c;
+        el.addEventListener('click',()=>onCellClick(r,c));
+        boardEl.appendChild(el);
+        cellEls[r+","+c]=el;
+      }
+    }
+  }
+
+  function buildKeypad(){
+    keypadEl.innerHTML='';
+    for(let n=1;n<=4;n++){
+      const b=document.createElement('button');
+      b.className='keybtn';
+      b.textContent=n;
+      b.dataset.num=n;
+      b.addEventListener('click',()=>onNumber(n));
+      keypadEl.appendChild(b);
+    }
+  }
+
+  function resetState(){
+    grid=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        row.push(isGiven(r,c)?GIVENS[r+","+c]:0);
+      }
+      grid.push(row);
+    }
+    selected=null;
+    solved=false;
+    messageEl.textContent='';
+    render();
+  }
+
+  function clearMessage(){ messageEl.textContent=''; }
+
+  function onCellClick(r,c){
+    if(solved){ return; }
+    clearMessage();
+    if(isGiven(r,c)){
+      selected=null;               // cannot select a clue
+      messageEl.textContent='Invalid move';
+      render();
+      return;
+    }
+    selected={row:r,col:c};
+    render();
+  }
+
+  function onNumber(n){
+    if(solved) return;
+    clearMessage();
+    if(!selected) return;
+    grid[selected.row][selected.col]=n;
+    render();
+    checkSolved();
+  }
+
+  function onDelete(){
+    if(solved) return;
+    clearMessage();
+    if(!selected) return;
+    grid[selected.row][selected.col]=0;
+    render();
+  }
+
+  function boardFull(){
+    for(let r=0;r<ROWS;r++)
+      for(let c=0;c<COLS;c++)
+        if(grid[r][c]===0) return false;
+    return true;
+  }
+
+  function matchesSolution(){
+    for(let r=0;r<ROWS;r++)
+      for(let c=0;c<COLS;c++)
+        if(grid[r][c]!==SOLUTION[r][c]) return false;
+    return true;
+  }
+
+  function checkSolved(){
+    if(boardFull() && matchesSolution()){
+      solved=true;
+      selected=null;
+      render();
+    }
+  }
+
+  function render(){
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const el=cellEls[r+","+c];
+        const v=grid[r][c];
+        el.textContent = v===0 ? '' : v;
+        el.classList.toggle('given', isGiven(r,c));
+        const sel = selected && selected.row===r && selected.col===c;
+        el.classList.toggle('selected', !!sel);
+        el.dataset.value = v===0 ? '' : v;
+        el.dataset.given = isGiven(r,c) ? '1':'0';
+        el.dataset.selected = sel ? '1':'0';
+      }
+    }
+    statusEl.textContent = solved ? 'Solved' : 'Playing';
+    updateGameState();
+  }
+
+  function updateGameState(){
+    const cells=[];
+    for(let r=0;r<ROWS;r++)
+      for(let c=0;c<COLS;c++)
+        cells.push({row:r,col:c,value:grid[r][c],given:isGiven(r,c)});
+    window.__GAME_STATE__ = {
+      rows:ROWS, cols:COLS,
+      grid: grid.map(row=>row.slice()),
+      givens: Object.keys(GIVENS).map(k=>{
+        const [r,c]=k.split(',').map(Number);
+        return {row:r,col:c,value:GIVENS[k]};
+      }),
+      cells: cells,
+      selected: selected ? {row:selected.row,col:selected.col} : null,
+      status: solved ? 'Solved' : 'Playing',
+      solved: solved
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click',resetState);
+  document.getElementById('delbtn').addEventListener('click',onDelete);
+
+  buildBoard();
+  buildKeypad();
+  resetState();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game21-1</title>
+<style>
+  :root{
+    --page-bg:#eef2f6;
+    --cell-bg:#f4f7fb;
+    --given-bg:#d7e0ec;
+    --border-dark:#334155;
+    --thin-line:#c9d4e2;
+    --digit:#1f2937;
+    --clue:#64748b;
+    --title:#243b53;
+    --sel:#2563eb;
+    --keypad-bg:#d8e0ea;
+    --btn-navy:#243b53;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    font-family:Arial, Helvetica, "Segoe UI", sans-serif;
+    color:var(--digit);
+    min-height:100vh;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+  .app{
+    display:flex;
+    align-items:flex-start;
+    gap:120px;
+    padding:40px;
+  }
+  .left{display:flex;flex-direction:column;}
+  .title{
+    font-size:34px;
+    font-weight:400;
+    color:var(--title);
+    margin:0 0 18px 0;
+  }
+  .board{
+    display:grid;
+    grid-template-columns:repeat(3,84px);
+    grid-template-rows:repeat(3,84px);
+    border:3px solid var(--border-dark);
+    background:var(--border-dark);
+  }
+  .cell{
+    position:relative;
+    background:var(--cell-bg);
+    border:1px solid var(--thin-line);
+    cursor:pointer;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    user-select:none;
+    margin:0;
+  }
+  /* thick cage borders */
+  .cell.cage-top{border-top:3px solid var(--border-dark);}
+  .cell.cage-left{border-left:3px solid var(--border-dark);}
+  .cell.cage-right{border-right:3px solid var(--border-dark);}
+  .cell.cage-bottom{border-bottom:3px solid var(--border-dark);}
+
+  .cell.given{background:var(--given-bg);cursor:default;}
+  .cell.selected{
+    box-shadow:inset 0 0 0 3px var(--sel);
+    z-index:2;
+  }
+  .clue{
+    position:absolute;
+    top:4px;left:5px;
+    font-size:12px;
+    color:var(--clue);
+    line-height:1;
+  }
+  .val{
+    font-size:30px;
+    color:var(--digit);
+  }
+
+  .right{display:flex;align-items:flex-start;}
+  .divider{
+    align-self:stretch;
+    width:1px;
+    background:#cbd5e1;
+    margin-right:22px;
+  }
+  .controls{display:flex;flex-direction:column;}
+  .restart{
+    align-self:flex-start;
+    background:var(--btn-navy);
+    color:#fff;
+    border:none;
+    border-radius:8px;
+    padding:12px 18px;
+    font-size:16px;
+    cursor:pointer;
+    margin-bottom:26px;
+  }
+  .label{
+    font-size:12px;
+    letter-spacing:0.5px;
+    color:var(--clue);
+    margin:0 0 6px 0;
+  }
+  .status{
+    font-size:24px;
+    color:var(--title);
+    margin:0 0 26px 0;
+  }
+  .keypad{
+    display:grid;
+    grid-template-columns:repeat(3,58px);
+    grid-auto-rows:56px;
+    gap:9px;
+  }
+  .key{
+    background:var(--keypad-bg);
+    border:none;
+    border-radius:10px;
+    font-size:22px;
+    font-weight:700;
+    color:var(--digit);
+    cursor:pointer;
+  }
+  .key.clear{color:#d97706;font-weight:700;}
+</style>
+</head>
+<body>
+  <div class="app">
+    <div class="left">
+      <h1 class="title">Game21-1</h1>
+      <div class="board" id="board"></div>
+    </div>
+    <div class="right">
+      <div class="divider"></div>
+      <div class="controls">
+        <button class="restart" id="restart">Restart</button>
+        <div class="label">STATUS</div>
+        <div class="status" id="status">Playing</div>
+        <div class="label">KEYPAD</div>
+        <div class="keypad">
+          <button class="key" data-num="1">1</button>
+          <button class="key" data-num="2">2</button>
+          <button class="key" data-num="3">3</button>
+          <button class="key clear" data-clear="1">&#10005;</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=3, COLS=3;
+  // Cages: id -> {target, cells:[[r,c],...], clueAt:[r,c]}
+  const cages=[
+    {id:'A', target:5, cells:[[0,0],[1,0]], clueAt:[0,0], label:'5+'},
+    {id:'B', target:3, cells:[[0,1],[0,2]], clueAt:[0,1], label:'3+'},
+    {id:'C', target:4, cells:[[1,1],[1,2]], clueAt:[1,1], label:'4+'},
+    {id:'D', target:3, cells:[[2,0],[2,1]], clueAt:[2,0], label:'3+'},
+    {id:'E', target:3, cells:[[2,2]], clueAt:[2,2], label:'3'}
+  ];
+  // Map each cell to its cage id
+  const cageOf={};
+  cages.forEach(cg=>cg.cells.forEach(([r,c])=>cageOf[r+'_'+c]=cg.id));
+
+  // Given (pre-filled, locked) cells
+  const givens={ '2_2':3 };
+
+  // grid values (null = empty)
+  let values;
+  let selected=null; // [r,c] or null
+  let solved=false;
+
+  function initValues(){
+    values=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        row.push(givens[r+'_'+c]!==undefined?givens[r+'_'+c]:null);
+      }
+      values.push(row);
+    }
+  }
+
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const cellEls={};
+
+  function sameCage(r1,c1,r2,c2){
+    return cageOf[r1+'_'+c1]===cageOf[r2+'_'+c2];
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.dataset.row=r;
+        cell.dataset.col=c;
+        cell.dataset.cage=cageOf[r+'_'+c];
+        // cage border edges: thick when neighbour is different cage or grid edge
+        if(r===0 || !sameCage(r,c,r-1,c)) cell.classList.add('cage-top');
+        if(c===0 || !sameCage(r,c,r,c-1)) cell.classList.add('cage-left');
+        if(c===COLS-1 || !sameCage(r,c,r,c+1)) cell.classList.add('cage-right');
+        if(r===ROWS-1 || !sameCage(r,c,r+1,c)) cell.classList.add('cage-bottom');
+
+        if(givens[r+'_'+c]!==undefined){
+          cell.classList.add('given');
+        }
+        // clue label on the clue-anchor cell
+        const cg=cages.find(g=>g.clueAt[0]===r && g.clueAt[1]===c);
+        if(cg){
+          const clue=document.createElement('div');
+          clue.className='clue';
+          clue.textContent=cg.label;
+          cell.appendChild(clue);
+        }
+        const val=document.createElement('div');
+        val.className='val';
+        cell.appendChild(val);
+
+        cell.addEventListener('click',()=>onCellClick(r,c));
+        boardEl.appendChild(cell);
+        cellEls[r+'_'+c]=cell;
+      }
+    }
+  }
+
+  function onCellClick(r,c){
+    if(solved) return;
+    if(givens[r+'_'+c]!==undefined) return; // given cells are locked
+    selected=[r,c];
+    render();
+  }
+
+  function placeNumber(n){
+    if(solved) return;
+    if(!selected) return;
+    const [r,c]=selected;
+    if(givens[r+'_'+c]!==undefined) return;
+    values[r][c]=n;
+    checkSolved();
+    render();
+  }
+
+  function clearSelected(){
+    if(solved) return;
+    if(!selected) return;
+    const [r,c]=selected;
+    if(givens[r+'_'+c]!==undefined) return;
+    values[r][c]=null;
+    render();
+  }
+
+  function restart(){
+    initValues();
+    selected=null;
+    solved=false;
+    statusEl.textContent='Playing';
+    render();
+  }
+
+  function isLatinComplete(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++) if(values[r][c]==null) return false;
+    for(let r=0;r<ROWS;r++){
+      const s=new Set();
+      for(let c=0;c<COLS;c++) s.add(values[r][c]);
+      if(s.size!==COLS) return false;
+    }
+    for(let c=0;c<COLS;c++){
+      const s=new Set();
+      for(let r=0;r<ROWS;r++) s.add(values[r][c]);
+      if(s.size!==ROWS) return false;
+    }
+    return true;
+  }
+
+  function cagesSatisfied(){
+    for(const cg of cages){
+      let sum=0;
+      for(const [r,c] of cg.cells){
+        if(values[r][c]==null) return false;
+        sum+=values[r][c];
+      }
+      if(sum!==cg.target) return false;
+    }
+    return true;
+  }
+
+  function checkSolved(){
+    if(isLatinComplete() && cagesSatisfied()){
+      solved=true;
+      statusEl.textContent='Solved';
+    }
+  }
+
+  function render(){
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=cellEls[r+'_'+c];
+        const valEl=cell.querySelector('.val');
+        valEl.textContent=values[r][c]==null?'':values[r][c];
+        const isSel=selected && selected[0]===r && selected[1]===c;
+        cell.classList.toggle('selected',!!isSel);
+      }
+    }
+    updateState();
+  }
+
+  function updateState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      grid:values.map(row=>row.slice()),
+      given:Object.keys(givens).map(k=>{
+        const [r,c]=k.split('_').map(Number);
+        return {row:r,col:c,value:givens[k]};
+      }),
+      cages:cages.map(cg=>({
+        id:cg.id, target:cg.target, op:'+',
+        clue:cg.label,
+        clueAt:{row:cg.clueAt[0],col:cg.clueAt[1]},
+        cells:cg.cells.map(([r,c])=>({row:r,col:c}))
+      })),
+      selected: selected? {row:selected[0],col:selected[1]} : null,
+      status: solved?'Solved':'Playing',
+      solved: solved
+    };
+  }
+
+  // wire up keypad + restart
+  document.querySelectorAll('.key[data-num]').forEach(btn=>{
+    btn.addEventListener('click',()=>placeNumber(parseInt(btn.dataset.num,10)));
+  });
+  document.querySelector('.key[data-clear]').addEventListener('click',clearSelected);
+  document.getElementById('restart').addEventListener('click',restart);
+
+  initValues();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

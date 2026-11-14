@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_2</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    background:#f5f5f5;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    color:#333;
+    display:flex;flex-direction:column;align-items:center;
+    padding-top:16px;
+    -webkit-user-select:none;user-select:none;
+  }
+  #title{font-size:24px;font-weight:700;color:#111;margin:8px 0 16px;text-align:center;}
+  #card{
+    background:#fff;border-radius:12px;
+    box-shadow:0 1px 4px rgba(0,0,0,0.08);
+    padding:44px;
+  }
+  #board{position:relative;}
+  .dot{position:absolute;width:5px;height:5px;border-radius:50%;background:#333;
+       transform:translate(-50%,-50%);}
+  .clue{position:absolute;transform:translate(-50%,-50%);
+        font-weight:700;font-size:17px;color:#333;pointer-events:none;}
+  /* edges: hit-area transparent, visible line via .on / given */
+  .edge{position:absolute;cursor:pointer;}
+  .edge .vis{position:absolute;background:#111;display:none;}
+  .edge.h .vis{left:3px;right:3px;top:50%;height:4px;transform:translateY(-50%);}
+  .edge.v .vis{top:3px;bottom:3px;left:50%;width:4px;transform:translateX(-50%);}
+  .edge.line .vis{display:block;background:#111;}
+  .edge.given .vis{display:block;background:#1a6fd0;}
+  .edge .xmark{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+        color:#cc0000;font-weight:700;font-size:16px;line-height:1;display:none;}
+  .edge.xed .xmark{display:block;}
+  .edge.given{cursor:default;}
+  #status{margin:16px 0 12px;font-size:16px;color:#555;text-align:center;min-height:20px;}
+  #status.won{color:#2e7d32;font-weight:600;}
+  #reset{background:#fff;border:1px solid #ccc;border-radius:6px;
+        padding:8px 20px;font-size:14px;color:#333;cursor:pointer;}
+  #reset:hover{background:#f7f7f7;}
+</style>
+</head>
+<body>
+  <div id="title">Game10_2</div>
+  <div id="card">
+    <div id="board"></div>
+  </div>
+  <div id="status">Playing</div>
+  <button id="reset">重置</button>
+
+<script>
+(function(){
+  var ROWS=6, COLS=6, GAP=46, PAD=0; // grid pixel spacing
+  // clue grid (null = blank)
+  var CLUES=[
+    [0,1,2,null,1,null],
+    [1,2,1,null,1,0],
+    [3,null,0,null,1,null],
+    [null,1,0,1,2,null],
+    [1,2,null,0,null,2],
+    [0,1,2,2,null,null]
+  ];
+  // given (locked, blue) edges
+  // horizontal edge key "h_r_c" for segment between dot(r,c)-(r,c+1)
+  // vertical edge key "v_r_c" for segment between dot(r,c)-(r+1,c)
+  var GIVEN_H = [[3,0]];               // dot(3,0)-(3,1)
+  var GIVEN_V = [[0,2],[4,1]];         // dot(0,2)-(1,2), dot(4,1)-(5,1)
+
+  var board=document.getElementById('board');
+  var statusEl=document.getElementById('status');
+
+  // edge state: 0 empty, 1 line, 2 x
+  var hState, vState, hGiven, vGiven, hEl, vEl;
+
+  function initState(){
+    hState={}; vState={}; hGiven={}; vGiven={};
+    for(var r=0;r<=ROWS;r++)for(var c=0;c<COLS;c++){hState['h_'+r+'_'+c]=0;hGiven['h_'+r+'_'+c]=false;}
+    for(var r2=0;r2<ROWS;r2++)for(var c2=0;c2<=COLS;c2++){vState['v_'+r2+'_'+c2]=0;vGiven['v_'+r2+'_'+c2]=false;}
+    GIVEN_H.forEach(function(g){var k='h_'+g[0]+'_'+g[1];hGiven[k]=true;hState[k]=1;});
+    GIVEN_V.forEach(function(g){var k='v_'+g[0]+'_'+g[1];vGiven[k]=true;vState[k]=1;});
+  }
+
+  function build(){
+    board.innerHTML='';
+    var w=COLS*GAP, h=ROWS*GAP;
+    board.style.width=w+'px';
+    board.style.height=h+'px';
+    hEl={}; vEl={};
+    // dots
+    for(var r=0;r<=ROWS;r++)for(var c=0;c<=COLS;c++){
+      var d=document.createElement('div');d.className='dot';
+      d.style.left=(c*GAP)+'px';d.style.top=(r*GAP)+'px';
+      board.appendChild(d);
+    }
+    // clues
+    for(var rr=0;rr<ROWS;rr++)for(var cc=0;cc<COLS;cc++){
+      var v=CLUES[rr][cc];
+      if(v===null||v===undefined)continue;
+      var el=document.createElement('div');el.className='clue';
+      el.textContent=v;
+      el.setAttribute('data-row',rr);el.setAttribute('data-col',cc);
+      el.style.left=(cc*GAP+GAP/2)+'px';el.style.top=(rr*GAP+GAP/2)+'px';
+      board.appendChild(el);
+    }
+    // horizontal edges
+    for(var hr=0;hr<=ROWS;hr++)for(var hc=0;hc<COLS;hc++){
+      (function(r,c){
+        var k='h_'+r+'_'+c;
+        var e=document.createElement('div');e.className='edge h';
+        e.style.left=(c*GAP)+'px';e.style.top=(r*GAP-6)+'px';
+        e.style.width=GAP+'px';e.style.height='12px';
+        e.setAttribute('data-edge',k);
+        e.innerHTML='<div class="vis"></div><div class="xmark">×</div>';
+        bindEdge(e,'h',r,c,k);
+        board.appendChild(e);hEl[k]=e;
+      })(hr,hc);
+    }
+    // vertical edges
+    for(var vr=0;vr<ROWS;vr++)for(var vc=0;vc<=COLS;vc++){
+      (function(r,c){
+        var k='v_'+r+'_'+c;
+        var e=document.createElement('div');e.className='edge v';
+        e.style.left=(c*GAP-6)+'px';e.style.top=(r*GAP)+'px';
+        e.style.width='12px';e.style.height=GAP+'px';
+        e.setAttribute('data-edge',k);
+        e.innerHTML='<div class="vis"></div><div class="xmark">×</div>';
+        bindEdge(e,'v',r,c,k);
+        board.appendChild(e);vEl[k]=e;
+      })(vr,vc);
+    }
+    render();
+  }
+
+  function bindEdge(e,type,r,c,k){
+    e.addEventListener('click',function(ev){
+      ev.preventDefault();
+      leftClick(type,k);
+    });
+    e.addEventListener('contextmenu',function(ev){
+      ev.preventDefault();
+      rightClick(type,k);
+    });
+  }
+
+  function getState(type,k){return type==='h'?hState[k]:vState[k];}
+  function setState(type,k,v){if(type==='h')hState[k]=v;else vState[k]=v;}
+  function isGiven(type,k){return type==='h'?hGiven[k]:vGiven[k];}
+
+  function leftClick(type,k){
+    if(isGiven(type,k))return;
+    var s=getState(type,k);
+    // line -> empty ; empty/x -> line
+    setState(type,k, s===1?0:1);
+    update();
+  }
+  function rightClick(type,k){
+    if(isGiven(type,k))return;
+    var s=getState(type,k);
+    // x -> empty ; empty/line -> x
+    setState(type,k, s===2?0:2);
+    update();
+  }
+
+  function render(){
+    function apply(type,k,el){
+      el.className='edge '+type+(isGiven(type,k)?' given':'');
+      var s=getState(type,k);
+      if(isGiven(type,k)) return; // given shows blue vis via .given class
+      if(s===1) el.classList.add('line');
+      else if(s===2) el.classList.add('xed');
+    }
+    for(var k in hEl) apply('h',k,hEl[k]);
+    for(var k2 in vEl) apply('v',k2,vEl[k2]);
+  }
+
+  // ---- win check: single closed loop + all clues satisfied ----
+  function lineOn(type,k){return getState(type,k)===1;}
+
+  function countCellEdges(r,c){
+    var n=0;
+    if(lineOn('h','h_'+r+'_'+c))n++;       // top
+    if(lineOn('h','h_'+(r+1)+'_'+c))n++;   // bottom
+    if(lineOn('v','v_'+r+'_'+c))n++;       // left
+    if(lineOn('v','v_'+r+'_'+(c+1)))n++;   // right
+    return n;
+  }
+
+  function checkWin(){
+    // 1. clues satisfied
+    for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+      var v=CLUES[r][c];
+      if(v===null||v===undefined)continue;
+      if(countCellEdges(r,c)!==v)return false;
+    }
+    // 2. build adjacency over dots via line edges; degree must be 0 or 2
+    var deg={}; var adj={}; var totalLines=0;
+    function key(r,c){return r+','+c;}
+    function add(a,b){ if(!adj[a])adj[a]=[]; adj[a].push(b); }
+    // horizontal lines connect (r,c)-(r,c+1)
+    for(var hr=0;hr<=ROWS;hr++)for(var hc=0;hc<COLS;hc++){
+      if(lineOn('h','h_'+hr+'_'+hc)){
+        totalLines++;
+        var a=key(hr,hc), b=key(hr,hc+1);
+        deg[a]=(deg[a]||0)+1; deg[b]=(deg[b]||0)+1;
+        add(a,b); add(b,a);
+      }
+    }
+    // vertical lines connect (r,c)-(r+1,c)
+    for(var vr=0;vr<ROWS;vr++)for(var vc=0;vc<=COLS;vc++){
+      if(lineOn('v','v_'+vr+'_'+vc)){
+        totalLines++;
+        var a2=key(vr,vc), b2=key(vr+1,vc);
+        deg[a2]=(deg[a2]||0)+1; deg[b2]=(deg[b2]||0)+1;
+        add(a2,b2); add(b2,a2);
+      }
+    }
+    if(totalLines===0)return false;
+    var nodes=Object.keys(deg);
+    for(var i=0;i<nodes.length;i++){ if(deg[nodes[i]]!==2)return false; }
+    // 3. single connected component among used nodes
+    var seen={}; var stack=[nodes[0]]; seen[nodes[0]]=true; var cnt=1;
+    while(stack.length){
+      var cur=stack.pop();
+      var nb=adj[cur]||[];
+      for(var j=0;j<nb.length;j++){ if(!seen[nb[j]]){seen[nb[j]]=true;cnt++;stack.push(nb[j]);} }
+    }
+    if(cnt!==nodes.length)return false; // more than one loop
+    return true;
+  }
+
+  function updateGameState(won){
+    var hEdges=[]; for(var r=0;r<=ROWS;r++){var row=[];for(var c=0;c<COLS;c++){var k='h_'+r+'_'+c;row.push({state:['empty','line','x'][hState[k]],given:hGiven[k]});}hEdges.push(row);}
+    var vEdges=[]; for(var r2=0;r2<ROWS;r2++){var row2=[];for(var c2=0;c2<=COLS;c2++){var k2='v_'+r2+'_'+c2;row2.push({state:['empty','line','x'][vState[k2]],given:vGiven[k2]});}vEdges.push(row2);}
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      clues:CLUES,
+      hEdges:hEdges,   // hEdges[r][c] = edge between dot(r,c)-(r,c+1)
+      vEdges:vEdges,   // vEdges[r][c] = edge between dot(r,c)-(r+1,c)
+      solved:won,
+      status: won?'完成! 🎉':'Playing'
+    };
+  }
+
+  function update(){
+    render();
+    var won=checkWin();
+    if(won){ statusEl.textContent='完成! 🎉'; statusEl.classList.add('won'); }
+    else { statusEl.textContent='Playing'; statusEl.classList.remove('won'); }
+    updateGameState(won);
+  }
+
+  function reset(){
+    initState();
+    render();
+    update();
+  }
+
+  document.getElementById('reset').addEventListener('click',reset);
+  // prevent default context menu on whole board
+  board.addEventListener('contextmenu',function(e){e.preventDefault();});
+
+  initState();
+  build();
+  update();
+})();
+</script>
+</body>
+</html>

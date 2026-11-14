@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game16-5</title>
+<style>
+  :root{
+    --bg:#eef1f5;
+    --cell-bg:#e9f0e5;
+    --cell-border:#d5ddd2;
+    --green:#3a9d5d;
+    --brown:#b5651d;
+    --lock-bg:#5a6b82;
+    --target:#e0921f;
+    --ink:#243447;
+    --muted:#8a97a5;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);}
+  .wrap{padding:230px 40px 40px 150px;}
+  .top{display:flex;align-items:center;justify-content:space-between;max-width:965px;margin-bottom:22px;}
+  h1{font-size:28px;font-weight:400;margin:0;color:#33404d;}
+  #restart{background:#28323e;color:#fff;border:none;border-radius:8px;padding:14px 22px;font-size:16px;cursor:pointer;}
+  #restart:hover{background:#333f4d;}
+  .main{display:flex;align-items:flex-start;}
+  /* board: 11 cells per row, then wrap */
+  #board{display:grid;grid-template-columns:repeat(11,60px);gap:8px;width:calc(11*60px + 10*8px);}
+  .cell{
+    position:relative;width:60px;height:60px;border-radius:12px;
+    background:var(--cell-bg);border:1px solid var(--cell-border);
+    display:flex;align-items:center;justify-content:center;cursor:default;
+  }
+  .cell .idx{position:absolute;top:3px;left:6px;font-size:11px;color:var(--muted);}
+  .cell.frog{cursor:pointer;}
+  /* frog disk */
+  .disk{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;}
+  .cell[data-type="G"] .disk{background:var(--green);}
+  .cell[data-type="B"] .disk{background:var(--brown);}
+  /* arrow triangles (white) */
+  .arrow{width:0;height:0;}
+  .cell[data-type="G"] .arrow{border-top:11px solid transparent;border-bottom:11px solid transparent;border-left:16px solid #fff;margin-left:4px;}
+  .cell[data-type="B"] .arrow{border-top:11px solid transparent;border-bottom:11px solid transparent;border-right:16px solid #fff;margin-right:4px;}
+  /* target (cell 5) dashed border always */
+  .cell.target{border:2px dashed var(--target);}
+  /* target bullseye when empty */
+  .cell.target.empty .bullseye{
+    width:20px;height:20px;border-radius:50%;border:3px solid var(--target);
+    display:flex;align-items:center;justify-content:center;
+  }
+  .cell.target.empty .bullseye::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--target);}
+  /* lock cell */
+  .cell.lock{background:var(--lock-bg);border-color:#4a596e;}
+  .cell.lock .idx{color:#cdd6e2;}
+  .lockicon{width:26px;height:26px;}
+  /* status panel */
+  .panel{margin-left:36px;padding-left:36px;border-left:1px solid #cdd5dd;min-width:160px;}
+  .panel .row{margin-bottom:16px;}
+  .panel .label{font-size:12px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;}
+  .panel .value{font-size:30px;font-weight:600;margin-top:2px;color:#2a3746;}
+  .panel .value.small{font-size:26px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>Game16-5</h1>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="main">
+    <div id="board"></div>
+    <div class="panel">
+      <div class="row"><div class="label">Status</div><div class="value" id="v-status">Playing</div></div>
+      <div class="row"><div class="label">Moves</div><div class="value small" id="v-moves">0 / 34</div></div>
+      <div class="row"><div class="label">Long</div><div class="value small" id="v-long">12</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const N = 12;
+  const CAP = 34;
+  // cell values: 'G' green(→), 'B' brown(←), '.' empty, 'L' lock
+  const INIT = ['G','G','G','G','G','.','L','B','B','B','B','B'];
+  const TARGET_CELL = 5;   // bullseye/target position
+  const LOCK_CELL = 6;     // starts locked
+
+  let cells, moves, status, unlocked;
+
+  const boardEl = document.getElementById('board');
+  const vStatus = document.getElementById('v-status');
+  const vMoves  = document.getElementById('v-moves');
+  const vLong   = document.getElementById('v-long');
+
+  function reset(){
+    cells = INIT.slice();
+    moves = 0;
+    status = 'playing';      // 'playing' | 'solved' | 'over'
+    unlocked = false;
+    render();
+  }
+
+  // legal destination for the frog at index i (or null). Frog moves in its facing
+  // direction to the nearest empty cell, allowed only if at most 2 frogs are jumped
+  // (landing distance <= 3). Lock 'L' is an impassable wall (blocks and cannot be landed on).
+  function destOf(i){
+    const c = cells[i];
+    if(c!=='G' && c!=='B') return null;
+    const dir = (c==='G') ? 1 : -1;
+    for(let d=1; d<=3; d++){
+      const j = i + dir*d;
+      if(j<0 || j>=N) return null;
+      if(cells[j]==='L') return null;         // wall blocks the path
+      if(cells[j]==='.'){                      // nearest empty found
+        return j;                              // reachable (d<=3, <=2 frogs jumped)
+      }
+      // else occupied by a frog -> continue (jumping over it)
+    }
+    return null; // nearest empty is farther than 3 -> illegal
+  }
+
+  function tryMove(i){
+    if(status!=='playing') return;
+    const j = destOf(i);
+    if(j===null) return;           // invalid: no move, no count change
+    cells[j] = cells[i];
+    cells[i] = '.';
+    moves++;
+    // unlock: when the target cell (5) first becomes occupied
+    if(!unlocked && cells[TARGET_CELL]!=='.' && cells[TARGET_CELL]!=='L'){
+      if(cells[LOCK_CELL]==='L') cells[LOCK_CELL]='.';
+      unlocked = true;
+    }
+    // win check: exact mirror
+    if(isSolved()){
+      status='solved';
+    } else if(moves>=CAP){
+      status='over';
+    }
+    render();
+  }
+
+  function isSolved(){
+    for(let k=0;k<=4;k++) if(cells[k]!=='B') return false;
+    for(let k=7;k<=11;k++) if(cells[k]!=='G') return false;
+    if(cells[5]!=='.' || cells[6]!=='.') return false;
+    return true;
+  }
+
+  // ---- LONG: optimal moves remaining to the mirror, under an idealized
+  // "jump to nearest empty (any distance)" model. Starts at 12, decreases to 0.
+  const MIRROR = 'BBBBB..GGGGG';
+  function normalize(arr){ return arr.join('').replace(/L/g,'.'); }
+  function idealMoves(s){
+    const res=[];
+    for(let i=0;i<N;i++){
+      const c=s[i];
+      if(c==='G'){
+        for(let j=i+1;j<N;j++){ if(s[j]==='.'){res.push([i,j]);break;} }
+      } else if(c==='B'){
+        for(let j=i-1;j>=0;j--){ if(s[j]==='.'){res.push([i,j]);break;} }
+      }
+    }
+    return res;
+  }
+  function applyStr(s,m){
+    const a=m[0],b=m[1],l=s.split('');
+    l[b]=l[a]; l[a]='.'; return l.join('');
+  }
+  function computeLong(){
+    const start = normalize(cells);
+    if(start===MIRROR) return 0;
+    const seen=new Set([start]); let frontier=[start]; let dist=0;
+    while(frontier.length && dist<60){
+      dist++;
+      const next=[];
+      for(const s of frontier){
+        for(const m of idealMoves(s)){
+          const ns=applyStr(s,m);
+          if(ns===MIRROR) return dist;
+          if(!seen.has(ns)){ seen.add(ns); next.push(ns); }
+        }
+      }
+      frontier=next;
+    }
+    return dist; // fallback
+  }
+
+  function updateGlobalState(){
+    const green=[], brown=[], empties=[];
+    let lock=null;
+    for(let i=0;i<N;i++){
+      if(cells[i]==='G') green.push(i);
+      else if(cells[i]==='B') brown.push(i);
+      else if(cells[i]==='L') lock=i;
+      else empties.push(i);
+    }
+    window.__GAME_STATE__ = {
+      cols: N,
+      cells: cells.slice(),          // e.g. ['G','G',...]
+      green, brown, empties,
+      lock,                          // null once unlocked
+      targetCell: TARGET_CELL,
+      moves, cap: CAP,
+      long: (status==='playing'||status==='solved') ? computeLong() : computeLong(),
+      status,                        // 'playing' | 'solved' | 'over'
+      solved: status==='solved',
+      gameOver: status==='over',
+      unlocked
+    };
+  }
+
+  function statusText(){
+    if(status==='solved') return 'Solved';
+    if(status==='over') return 'Game Over';
+    return 'Playing';
+  }
+
+  const LOCK_SVG = '<svg class="lockicon" viewBox="0 0 24 24" fill="none">'
+    + '<rect x="4" y="10" width="16" height="11" rx="2" fill="#e7b53b"/>'
+    + '<path d="M7 10V7a5 5 0 0 1 10 0v3" stroke="#e7b53b" stroke-width="2.4" fill="none"/>'
+    + '<circle cx="12" cy="15" r="1.7" fill="#5a6b82"/>'
+    + '</svg>';
+
+  function render(){
+    boardEl.innerHTML='';
+    for(let i=0;i<N;i++){
+      const v = cells[i];
+      const cell = document.createElement('div');
+      cell.className='cell';
+      cell.setAttribute('data-cell', i);
+      cell.setAttribute('data-type', v);
+      const idx=document.createElement('div'); idx.className='idx'; idx.textContent=i; cell.appendChild(idx);
+
+      if(i===TARGET_CELL){
+        cell.classList.add('target');
+        if(v==='.') cell.classList.add('empty');
+      }
+      if(v==='G' || v==='B'){
+        cell.classList.add('frog');
+        const disk=document.createElement('div'); disk.className='disk';
+        const ar=document.createElement('div'); ar.className='arrow';
+        disk.appendChild(ar); cell.appendChild(disk);
+        cell.addEventListener('click', ()=>tryMove(i));
+      } else if(v==='L'){
+        cell.classList.add('lock');
+        cell.setAttribute('data-type','L');
+        const li=document.createElement('div'); li.innerHTML=LOCK_SVG; cell.appendChild(li);
+      } else { // empty
+        if(i===TARGET_CELL){
+          const b=document.createElement('div'); b.className='bullseye'; cell.appendChild(b);
+        }
+      }
+      boardEl.appendChild(cell);
+    }
+    vStatus.textContent = statusText();
+    vMoves.textContent = moves + ' / ' + CAP;
+    updateGlobalState();
+    vLong.textContent = window.__GAME_STATE__.long;
+  }
+
+  document.getElementById('restart').addEventListener('click', reset);
+  reset();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280, initial-scale=1">
+<title>Game 9.3</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body{
+    width:1280px; height:720px;
+    background:#0d1117;            /* page bg approx (13,17,23) */
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow:hidden;
+  }
+  /* The framed stage box: x[363-916] y[51-654] */
+  .stage{
+    position:absolute;
+    left:363px; top:51px;
+    width:553px;
+    height:603px;
+    background:#0d1117;
+    border:2px solid #64669b;       /* grid color (96,102,155) */
+    border-radius:8px;
+    overflow:hidden;
+  }
+  /* Title banner centered just above the top frame edge (x[605-680] y[29-46]) */
+  .title{
+    position:absolute;
+    left:242px;                      /* 605-363 */
+    top:-22px;                       /* above frame top */
+    width:75px;
+    height:18px;
+    background:linear-gradient(180deg,#202f4f 0%,#2c3f64 45%,#3a5380 100%);
+    border-radius:9px;
+    display:flex; align-items:center; justify-content:center;
+    color:#cdd6f4;
+    font-size:9px; font-weight:700; letter-spacing:1px;
+    text-shadow:0 0 2px #1f2a44;
+    z-index:5; user-select:none;
+  }
+
+  /* Grid layer (corridor lines). Built in JS. */
+  .grid-layer{ position:absolute; inset:0; }
+  .gline{ position:absolute; background:#64669b; opacity:0.55; }
+  .gv{ width:9px; }
+  .gh{ height:9px; }
+
+  /* The center composite object (dark area + cyan spiral + blue blob).
+     We place an absolutely positioned "object" layer that hosts all the
+     cyan segments and the dark fill and the blue blob, so segments can be
+     anywhere within the stage regardless of which cycle state we are in. */
+  .obj-layer{ position:absolute; inset:0; }
+
+  .dark-fill{
+    position:absolute;
+    /* dark fill ~ RGB(20,30,40). approx region x[454-560] y[280-460] */
+    left:91px; top:229px;            /* 454-363, 280-51 */
+    width:108px; height:181px;       /* rough dark block */
+    background:#141e28;
+    border-radius:10px;
+  }
+  /* second dark area on the right (where blue lives) */
+  .dark-fill2{
+    position:absolute;
+    left:191px; top:229px;            /* 554-363 */
+    width:128px; height:181px;
+    background:#141e28;
+    border-radius:10px;
+  }
+  .blue-blob{
+    position:absolute;
+    left:265px; top:316px;            /* 627-363 =264? blue x627-651 y366-389 */
+    width:25px; height:24px;
+    background:#3b82f6;               /* (59,130,246) */
+    border-radius:4px;
+  }
+  /* Cyan segments. Each is a positioned div; we toggle visibility/geometry per state. */
+  .seg{
+    position:absolute;
+    background:#22d3ee;               /* (34,211,238) */
+    border-radius:5px;
+    pointer-events:none;
+  }
+  /* invisible click target covering the cyan shape's reachable area */
+  .click-zone{
+    position:absolute;
+    left:121px; top:147px;            /* x484, y198 - covers cyan across all states */
+    width:200px; height:270px;
+    cursor:pointer;
+    background:transparent;
+    z-index:6;
+  }
+</style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <div class="title">PANEL</div>
+    <div class="grid-layer" id="gridLayer"></div>
+    <div class="obj-layer" id="objLayer">
+      <div class="dark-fill"></div>
+      <div class="dark-fill2"></div>
+      <div class="blue-blob" id="blueBlob"></div>
+      <!-- cyan segments (created in JS) -->
+    </div>
+    <div class="click-zone" id="clickZone"></div>
+  </div>
+
+<script>
+/* ===== Build the grid-maze background =====
+   Vertical lines x-centres (abs): 416,491,565,639,713,788,862
+   Horizontal lines y-centres (abs): 154,229,304,379,451,526,600
+   Frame-relative: subtract 363 / 51. */
+(function buildGrid(){
+  const layer=document.getElementById('gridLayer');
+  const vx=[53,128,202,276,350,425,499];   // 416..862 - 363
+  const hy=[103,178,253,328,400,475,549];   // 154..600 - 51
+  vx.forEach(x=>{
+    const d=document.createElement('div');
+    d.className='gline gv';
+    d.style.left=(x-4)+'px';
+    d.style.top='0px';
+    d.style.height='603px';
+    layer.appendChild(d);
+  });
+  hy.forEach(y=>{
+    const d=document.createElement('div');
+    d.className='gline gh';
+    d.style.top=(y-4)+'px';
+    d.style.left='0px';
+    d.style.width='553px';
+    layer.appendChild(d);
+  });
+})();
+
+/* ===== Cyan shape =====
+   4 cycle states, each defined by a list of segment rectangles in
+   ABSOLUTE screen px {seg, x, y, w, h}. Segment names: left/top/right/bottom.
+   Coordinates are reverse-engineered from original screenshots. */
+const STAGE_X=363, STAGE_Y=51;
+
+const STATES = [
+  // State 0 — spiral: left(full) + top(left-half) + right(top-half) + bottom(right-half)
+  [
+    {seg:'left',   x:486, y:297, w:11, h:118},
+    {seg:'top',    x:484, y:299, w:89, h:10},
+    {seg:'right',  x:561, y:297, w:11, h:88},
+    {seg:'bottom', x:559, y:373, w:68, h:10}
+  ],
+  // State 1 — U-shape: left(top portion) + top(full) + right(full)
+  [
+    {seg:'left',   x:561, y:192, w:11, h:44},
+    {seg:'top',    x:559, y:224, w:88, h:11},
+    {seg:'right',  x:635, y:222, w:11, h:143}
+  ],
+  // State 2 — short horizontal bar (bottom-right)
+  [
+    {seg:'bottom', x:652, y:373, w:25, h:10}
+  ],
+  // State 3 — short vertical bar (bottom-right)
+  [
+    {seg:'right',  x:635, y:391, w:10, h:24}
+  ]
+];
+
+const objLayer=document.getElementById('objLayer');
+const SEG_NAMES=['left','top','right','bottom'];
+const segEls={};
+SEG_NAMES.forEach(n=>{
+  const d=document.createElement('div');
+  d.className='seg';
+  d.dataset.seg=n;
+  d.style.display='none';
+  objLayer.appendChild(d);
+  segEls[n]=d;
+});
+
+let stateIdx=0;
+let clickCount=0;
+
+function applyState(idx){
+  const segs=STATES[idx];
+  const present={};
+  segs.forEach(s=>{ present[s.seg]=s; });
+  SEG_NAMES.forEach(n=>{
+    const el=segEls[n]; const s=present[n];
+    if(s){
+      el.style.display='block';
+      el.style.left=(s.x-STAGE_X)+'px';
+      el.style.top =(s.y-STAGE_Y)+'px';
+      el.style.width =s.w+'px';
+      el.style.height=s.h+'px';
+    } else {
+      el.style.display='none';
+    }
+  });
+  updateGameState(idx, segs);
+}
+
+function bboxOf(segs){
+  if(!segs.length) return null;
+  const x0=Math.min(...segs.map(s=>s.x)), x1=Math.max(...segs.map(s=>s.x+s.w));
+  const y0=Math.min(...segs.map(s=>s.y)), y1=Math.max(...segs.map(s=>s.y+s.h));
+  return {x:x0,y:y0,w:x1-x0,h:y1-y0};
+}
+
+function updateGameState(idx, segs){
+  const bb=bboxOf(segs)||{x:0,y:0,w:0,h:0};
+  window.__GAME_STATE__={
+    stateIndex: idx,
+    stateName: ['spiral','u-shape','hbar','vbar'][idx],
+    stage:{x:STAGE_X,y:STAGE_Y,w:553,h:603},
+    cyan:{
+      bbox:{x:bb.x-STAGE_X,y:bb.y-STAGE_Y,w:bb.w,h:bb.h},
+      bboxAbs:{x:bb.x,y:bb.y,w:bb.w,h:bb.h},
+      segments: segs.map(s=>({name:s.seg, x:s.x-STAGE_X, y:s.y-STAGE_Y, w:s.w, h:s.h}))
+    },
+    blueBlob:{x:627-STAGE_X,y:366-STAGE_Y,w:25,h:24},
+    clicks: clickCount,
+    won:null
+  };
+}
+
+document.getElementById('clickZone').addEventListener('click',function(e){
+  e.preventDefault();
+  clickCount++;
+  stateIdx=(stateIdx+1)%STATES.length;
+  applyState(stateIdx);
+});
+
+applyState(0);
+
+/* DEBUG overlay - shows current state & segment positions */
+(function(){
+  const dbg=document.createElement('div');
+  dbg.id='dbg';
+  dbg.style.cssText='position:absolute;left:920px;top:300px;width:340px;height:200px;background:#111;color:#0f0;font:11px monospace;padding:6px;z-index:99;white-space:pre;';
+  document.body.appendChild(dbg);
+  function refresh(){
+    const s=window.__GAME_STATE__;
+    let t='stateIdx='+s.stateIndex+' ('+s.stateName+') clicks='+s.clicks+'\n';
+    t+='seg positions (screen px):\n';
+    SEG_NAMES.forEach(n=>{
+      const el=segEls[n];
+      if(el.style.display!=='none'){
+        const L=parseFloat(el.style.left), T=parseFloat(el.style.top);
+        const W=parseFloat(el.style.width), H=parseFloat(el.style.height);
+        t+=n+': screen('+(L+365)+','+(T+53)+') w='+W+' h='+H+'\n';
+      } else t+=n+': hidden\n';
+    });
+    dbg.textContent=t;
+  }
+  refresh();
+  document.getElementById('clickZone').addEventListener('click',refresh);
+})();
+</script>
+</body>
+</html>

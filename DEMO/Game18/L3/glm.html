@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Grid Quest</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:100%; height:100%; }
+  body {
+    background:#eef2f6;
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    color:#0f172a;
+    overflow:hidden;
+    user-select:none;
+  }
+  /* page stage sized like the original screenshot 1280x720 */
+  #stage {
+    position:relative;
+    width:1280px;
+    height:720px;
+    margin:0 auto;
+    background:#eef2f6;
+  }
+
+  /* ---------- LEFT BOARD ---------- */
+  #board {
+    position:absolute;
+    left:185px;
+    top:170px;
+    /* grid 6x6, cell 52px, wall thickness ~4px => use gaps */
+    display:grid;
+    grid-template-columns: repeat(6, 52px);
+    grid-template-rows: repeat(6, 52px);
+    gap:4px;
+    padding:0;
+    /* outer border frame like original dark line */
+    border:2px solid #0f172a;
+    border-radius:4px;
+    background:#0f172a; /* gap color shows the dark wall lines */
+  }
+  .cell {
+    width:52px; height:52px;
+    background:#ffffff;
+    position:relative;
+    cursor:pointer;
+  }
+  /* obstacle cell: light-bluegray with a small dark pixel icon */
+  .cell.obstacle {
+    background:#d7e0ec;
+    cursor:default;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .cell.obstacle .icon {
+    width:18px; height:18px;
+    background:#0f172a;
+    /* simple distinct shapes via inline svg-like boxes set per-cell */
+  }
+  /* piece: orange border + light-yellow fill, occupying whole cell */
+  .cell.piece {
+    background:#fdf3e3;
+    box-shadow: inset 0 0 0 4px #b45309;
+    cursor:pointer;
+  }
+  /* error flash on a cell (brief) */
+  .cell.errorflash {
+    box-shadow: inset 0 0 0 4px #c04040;
+  }
+
+  /* ---------- RIGHT PANEL (static legend) ---------- */
+  #panel {
+    position:absolute;
+    left:866px;
+    top:157px;
+    width:229px;
+    height:302px;
+  }
+  /* top icon box */
+  #iconBox {
+    position:absolute;
+    left:40px; top:0;
+    width:90px; height:60px;
+    border:2px solid #1f2937;
+    background:#eef2f6;
+    display:flex; align-items:center; justify-content:center;
+  }
+  #iconBox .inner {
+    width:60px; height:34px;
+    background:#243b53;
+    position:relative;
+  }
+  #iconBox .inner::before{
+    content:""; position:absolute; left:8px; top:8px; width:8px; height:8px; background:#0369a1;
+  }
+  /* tile row: 4 small dark tiles */
+  #tileRow {
+    position:absolute; left:0; top:88px;
+    display:flex; gap:6px;
+  }
+  .tile {
+    width:50px; height:50px;
+    border:2px solid #1f2937;
+    background:#243b53;
+    position:relative;
+  }
+  .tile .t1::before{content:"";position:absolute;left:10px;top:10px;width:12px;height:12px;background:#0f172a;}
+  .tile .t2::before{content:"";position:absolute;left:22px;top:10px;width:12px;height:12px;background:#0f172a;}
+  /* sprite preview box */
+  #spriteBox {
+    position:absolute; left:0; top:200px;
+    width:120px; height:90px;
+    border:2px solid #1f2937;
+    background:#eef2f6;
+  }
+  #spriteBox .sprite {
+    position:absolute; left:8px; top:8px;
+    width:100px; height:70px;
+    background:#243b53;
+  }
+  /* red+orange pixel sprite inside */
+  #spriteBox .px {
+    position:absolute;
+    width:8px; height:8px;
+  }
+  /* error display area (under sprite) */
+  #errorArea {
+    position:absolute; left:0; top:300px;
+    width:130px; height:50px;
+  }
+  #errorArea .epx {
+    position:absolute;
+    width:6px; height:6px;
+    background:#c04040;
+  }
+  #errorArea .epx.orange{ background:#b45309; }
+</style>
+</head>
+<body>
+<div id="stage">
+
+  <!-- LEFT BOARD: 6x6 -->
+  <div id="board"></div>
+
+  <!-- RIGHT PANEL (static) -->
+  <div id="panel">
+    <div id="iconBox"><div class="inner"></div></div>
+    <div id="tileRow">
+      <div class="tile"><div class="t1"></div></div>
+      <div class="tile"><div class="t2"></div></div>
+      <div class="tile"><div class="t1"></div></div>
+      <div class="tile"><div class="t2"></div></div>
+    </div>
+    <div id="spriteBox">
+      <div class="sprite"></div>
+      <!-- red+orange pixels making a tiny figure -->
+      <div class="px" style="left:16px;top:20px;background:#b02020"></div>
+      <div class="px" style="left:24px;top:20px;background:#b02020"></div>
+      <div class="px" style="left:32px;top:20px;background:#b02020"></div>
+      <div class="px" style="left:16px;top:28px;background:#b02020"></div>
+      <div class="px" style="left:24px;top:28px;background:#b45309"></div>
+      <div class="px" style="left:32px;top:28px;background:#b02020"></div>
+      <div class="px" style="left:16px;top:36px;background:#b02020"></div>
+      <div class="px" style="left:24px;top:36px;background:#b02020"></div>
+      <div class="px" style="left:32px;top:36px;background:#b02020"></div>
+    </div>
+    <div id="errorArea"></div>
+  </div>
+
+</div>
+
+<script>
+(function(){
+  const COLS=6, ROWS=6;
+  // obstacle cells (col,row), 0-based
+  const OBSTACLES=[[1,0],[1,1],[3,5],[4,5]];
+
+  // grid state: 2D array of cell objects
+  const grid=[];
+  for(let r=0;r<ROWS;r++){
+    const row=[];
+    for(let c=0;c<COLS;c++){ row.push({col:c,row:r,type:'empty'}); }
+    grid.push(row);
+  }
+  for(const [c,r] of OBSTACLES){ grid[r][c].type='obstacle'; }
+
+  let piecePos=null; // {col,row} or null
+  let lastError=false;
+
+  // ---------- build DOM ----------
+  const boardEl=document.getElementById('board');
+  const cellEls=[]; // [r][c]
+  for(let r=0;r<ROWS;r++){
+    const rowArr=[];
+    for(let c=0;c<COLS;c++){
+      const el=document.createElement('div');
+      el.className='cell';
+      el.dataset.col=c; el.dataset.row=r;
+      if(grid[r][c].type==='obstacle'){
+        el.classList.add('obstacle');
+        const ic=document.createElement('div'); ic.className='icon';
+        // distinct simple shapes per obstacle
+        const idx=OBSTACLES.findIndex(([cc,rr])=>cc===c&&rr===r);
+        ic.style.clipPath = ['polygon(50% 0,100% 100%,0 100%)','circle(45% at 50% 50%)','polygon(0 0,100% 0,100% 100%,0 100%)','polygon(50% 0,100% 50%,50% 100%,0 50%)'][idx]||'none';
+        el.appendChild(ic);
+      }
+      el.addEventListener('click', onCellClick);
+      boardEl.appendChild(el);
+      rowArr.push(el);
+    }
+    cellEls.push(rowArr);
+  }
+
+  function render(){
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const el=cellEls[r][c];
+        el.classList.remove('piece');
+        if(piecePos && piecePos.col===c && piecePos.row===r){ el.classList.add('piece'); }
+      }
+    }
+  }
+
+  function showError(){
+    const area=document.getElementById('errorArea');
+    area.innerHTML='';
+    lastError=true;
+    // place a small cluster of red/orange pixels (the "error" figure)
+    const layout=[
+      [0,0,'r'],[1,0,'r'],[2,0,'r'],[3,0,'r'],[4,0,'r'],
+      [0,1,'r'],[1,1,'o'],[2,1,'r'],[3,1,'o'],[4,1,'r'],
+      [0,2,'o'],[1,2,'r'],[2,2,'o'],[3,2,'r'],[4,2,'o'],
+      [0,3,'r'],[1,3,'o'],[2,3,'r'],[3,3,'o'],[4,3,'r'],
+    ];
+    for(const [x,y,t] of layout){
+      const d=document.createElement('div');
+      d.className='epx'+(t==='o'?' orange':'');
+      d.style.left=(x*6)+'px'; d.style.top=(y*6)+'px';
+      area.appendChild(d);
+    }
+  }
+  function clearError(){
+    document.getElementById('errorArea').innerHTML='';
+    lastError=false;
+  }
+
+  // ---------- movement logic (queen-like) ----------
+  function inBounds(c,r){ return c>=0&&c<COLS&&r>=0&&r<ROWS; }
+
+  function pathClear(sc,sr,tc,tr){
+    // target must be empty
+    if(grid[tr][tc].type!=='empty') return false;
+    if(grid[tr][tc]===grid[sr][sc]) return false;
+    const dc=Math.sign(tc-sc), dr=Math.sign(tr-sr);
+    // require straight line or diagonal
+    if(dc!==0 && dr!==0 && Math.abs(tc-sc)!==Math.abs(tr-sr)) return false;
+    // check intermediate cells (not endpoints) are not obstacles
+    let cx=sc+dc, cy=sr+dr;
+    while(!(cx===tc && cy===tr)){
+      if(!inBounds(cx,cy)) return false;
+      if(grid[cy][cx].type==='obstacle') return false;
+      // also cannot pass over a cell occupied by piece (only one piece, so only origin)
+      cx+=dc; cy+=dr;
+    }
+    return true;
+  }
+
+  function onCellClick(e){
+    const el=e.currentTarget;
+    const c=+el.dataset.col, r=+el.dataset.row;
+    const cell=grid[r][c];
+
+    if(cell.type==='obstacle'){
+      // invalid: error figure, piece does not move
+      showError();
+      updateState(); return;
+    }
+    if(cell.type!=='empty'){
+      // clicking current piece cell or non-empty: no-op
+      updateState(); return;
+    }
+    // empty cell
+    if(piecePos===null){
+      // first placement
+      piecePos={col:c,row:r};
+      clearError();
+    } else {
+      // attempt queen move
+      if(piecePos.col===c && piecePos.row===r){ updateState(); return; }
+      if(pathClear(piecePos.col,piecePos.row,c,r)){
+        piecePos={col:c,row:r};
+        clearError();
+      } else {
+        // invalid move: error, piece stays
+        showError();
+      }
+    }
+    render();
+    updateState();
+  }
+
+  // ---------- exposed state ----------
+  function updateState(){
+    const cells=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const t = (piecePos && piecePos.col===c && piecePos.row===r) ? 'piece'
+              : grid[r][c].type==='obstacle' ? 'obstacle' : 'empty';
+      cells.push({col:c,row:r,type:t});
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      piece: piecePos ? {col:piecePos.col,row:piecePos.row} : null,
+      cells: cells,
+      obstacleCount: OBSTACLES.length,
+      errorShown: lastError,
+      hasPiece: piecePos!==null
+    };
+  }
+
+  render();
+  updateState();
+  // expose helpers for testing
+  window.__GAME__={reset:function(){piecePos=null;clearError();render();updateState();}};
+})();
+</script>
+</body>
+</html>

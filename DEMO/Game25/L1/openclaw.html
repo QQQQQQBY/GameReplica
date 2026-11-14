@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 25-1</title>
+<style>
+  :root{
+    --page-bg:#f2ebe0;
+    --panel:#d4a843;
+    --line:#5c4a1e;
+    --dot:#6b5230;
+    --title:#2c2416;
+    --bar-bg:#fafaf8;
+    --bar-border:#e2ded7;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    color:var(--title);
+    min-height:100vh;
+  }
+  .wrap{max-width:760px;margin:0 auto;padding:24px 28px 40px;}
+  header{
+    display:flex;align-items:center;justify-content:space-between;
+    margin-bottom:18px;
+  }
+  h1{font-size:44px;font-weight:600;margin:0;letter-spacing:-.5px;}
+  #restart{
+    font-size:16px;
+    background:#fff;
+    border:1px solid #d9d5cd;
+    border-radius:8px;
+    padding:9px 18px;
+    color:var(--title);
+    cursor:pointer;
+  }
+  #restart:focus{outline:2px solid #4a90d9;outline-offset:1px;}
+  #restart:active{background:#f3f1ec;}
+  .statusbar{
+    display:flex;align-items:center;gap:8px;
+    background:var(--bar-bg);
+    border:1px solid #e2ded7;
+    border-radius:10px;
+    padding:16px 22px;
+    font-size:16px;color:#4a463c;
+    margin-bottom:18px;
+  }
+  .statusbar .seg{flex:0 0 auto;}
+  .statusbar .seg b{color:var(--title);}
+  .statusbar .msg{flex:1 1 auto;text-align:right;color:#7a756a;}
+  .statusbar .msg.win{color:#2e7d32;font-weight:600;}
+  .statusbar .msg.illegal{color:#c62828;}
+  .statusbar .spacer{flex:1 1 auto;}
+
+  .board{
+    position:relative;
+    width:704px;max-width:100%;
+    aspect-ratio:1/1;
+    background:var(--panel);
+    border-radius:16px;
+    box-shadow:0 10px 24px rgba(0,0,0,.12);
+    margin:0 auto;
+  }
+  /* grid area: intersections span from 12% to 88% of the board (5x5) */
+  .grid{
+    position:absolute;
+    left:12%;top:12%;width:76%;height:76%;
+  }
+  .gline{position:absolute;background:var(--line);}
+  .gline.h{left:0;width:100%;height:2px;}
+  .gline.v{top:0;height:100%;width:2px;}
+  .tengen{
+    position:absolute;
+    width:16px;height:16px;border-radius:50%;
+    background:var(--dot);
+    transform:translate(-50%,-50%);
+  }
+  .pt{
+    position:absolute;
+    width:88px;height:88px;
+    transform:translate(-50%,-50%);
+    border-radius:50%;
+    cursor:pointer;
+    z-index:2;
+  }
+  .board.locked .pt{cursor:default;}
+  .stone{
+    position:absolute;
+    width:88px;height:88px;
+    border-radius:50%;
+    transform:translate(-50%,-50%);
+    pointer-events:none;
+    z-index:3;
+  }
+  .stone.black{
+    background:radial-gradient(circle at 36% 32%, #6f6f6f 0%, #2b2b2b 42%, #050505 100%);
+    box-shadow:0 4px 8px rgba(0,0,0,.4);
+  }
+  .stone.white{
+    background:radial-gradient(circle at 36% 32%, #ffffff 0%, #f2f2f2 55%, #d9d9d9 100%);
+    box-shadow:0 4px 8px rgba(0,0,0,.28);
+    border:1px solid #cfcfcf;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Game 25-1</h1>
+    <button id="restart">Restart</button>
+  </header>
+  <div class="statusbar">
+    <span class="seg">Current: <b id="current">Black</b></span>
+    <span class="spacer"></span>
+    <span class="seg">Status: <b id="status">Playing</b></span>
+    <span class="spacer"></span>
+    <span class="seg">Target: <b id="target">3</b></span>
+    <span class="spacer"></span>
+    <span class="msg" id="message">Black to move</span>
+  </div>
+  <div class="board" id="board">
+    <div class="grid" id="grid"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const SIZE = 5;      // 5x5 intersections
+  const TARGET = 3;    // 3 in a row to win
+
+  const boardEl = document.getElementById('board');
+  const gridEl = document.getElementById('grid');
+  const currentEl = document.getElementById('current');
+  const statusEl = document.getElementById('status');
+  const messageEl = document.getElementById('message');
+  const restartBtn = document.getElementById('restart');
+
+  let cells;      // 2D array [row][col] -> null | 'black' | 'white'
+  let current;    // 'black' | 'white'
+  let winner;     // null | 'black' | 'white'
+
+  function cap(s){ return s.charAt(0).toUpperCase()+s.slice(1); }
+
+  // build grid lines + intersection hit targets
+  function buildGrid(){
+    gridEl.innerHTML='';
+    // lines
+    for(let i=0;i<SIZE;i++){
+      const p = (i/(SIZE-1))*100;
+      const h = document.createElement('div');
+      h.className='gline h'; h.style.top=p+'%';
+      gridEl.appendChild(h);
+      const v = document.createElement('div');
+      v.className='gline v'; v.style.left=p+'%';
+      gridEl.appendChild(v);
+    }
+    // tengen (center dot) at (2,2)
+    const t = document.createElement('div');
+    t.className='tengen';
+    t.style.left = (2/(SIZE-1))*100 + '%';
+    t.style.top  = (2/(SIZE-1))*100 + '%';
+    gridEl.appendChild(t);
+    // intersection hit targets
+    for(let r=0;r<SIZE;r++){
+      for(let c=0;c<SIZE;c++){
+        const pt = document.createElement('div');
+        pt.className='pt';
+        pt.style.left=(c/(SIZE-1))*100+'%';
+        pt.style.top=(r/(SIZE-1))*100+'%';
+        pt.dataset.row=r;
+        pt.dataset.col=c;
+        pt.addEventListener('click', onPoint);
+        gridEl.appendChild(pt);
+      }
+    }
+  }
+
+  function reset(){
+    cells = Array.from({length:SIZE},()=>Array(SIZE).fill(null));
+    current='black';
+    winner=null;
+    render();
+  }
+
+  function checkWin(r,c,color){
+    const dirs=[[0,1],[1,0],[1,1],[1,-1]];
+    for(const [dr,dc] of dirs){
+      let count=1;
+      for(const s of [1,-1]){
+        let rr=r+dr*s, cc=c+dc*s;
+        while(rr>=0&&rr<SIZE&&cc>=0&&cc<SIZE&&cells[rr][cc]===color){
+          count++; rr+=dr*s; cc+=dc*s;
+        }
+      }
+      if(count>=TARGET) return true;
+    }
+    return false;
+  }
+
+  function onPoint(e){
+    const r=+e.currentTarget.dataset.row;
+    const c=+e.currentTarget.dataset.col;
+    if(winner){ return; }                 // board locked after win
+    if(cells[r][c]!==null){                // illegal: occupied
+      setMessage('Illegal move: choose an empty intersection.','illegal');
+      updateState();
+      return;
+    }
+    cells[r][c]=current;
+    const won = checkWin(r,c,current);
+    if(won){
+      winner=current;
+    } else {
+      current = current==='black' ? 'white' : 'black';
+    }
+    render();
+  }
+
+  function setMessage(text, kind){
+    messageEl.textContent=text;
+    messageEl.className='msg'+(kind?(' '+kind):'');
+  }
+
+  function renderStones(){
+    // remove old stones
+    gridEl.querySelectorAll('.stone').forEach(s=>s.remove());
+    for(let r=0;r<SIZE;r++){
+      for(let c=0;c<SIZE;c++){
+        if(cells[r][c]){
+          const st=document.createElement('div');
+          st.className='stone '+cells[r][c];
+          st.style.left=(c/(SIZE-1))*100+'%';
+          st.style.top=(r/(SIZE-1))*100+'%';
+          st.dataset.row=r; st.dataset.col=c;
+          st.dataset.color=cells[r][c];
+          gridEl.appendChild(st);
+        }
+      }
+    }
+  }
+
+  function render(){
+    renderStones();
+    if(winner){
+      currentEl.textContent=cap(winner);
+      statusEl.textContent=cap(winner)+' wins!';
+      setMessage(cap(winner)+' wins!','win');
+      boardEl.classList.add('locked');
+    } else {
+      currentEl.textContent=cap(current);
+      statusEl.textContent='Playing';
+      setMessage(cap(current)+' to move','');
+      boardEl.classList.remove('locked');
+    }
+    updateState();
+  }
+
+  function updateState(){
+    const stones=[];
+    for(let r=0;r<SIZE;r++)
+      for(let c=0;c<SIZE;c++)
+        if(cells[r][c]) stones.push({row:r,col:c,color:cells[r][c]});
+    window.__GAME_STATE__={
+      rows:SIZE, cols:SIZE, target:TARGET,
+      current: winner ? winner : current,
+      status: winner ? (cap(winner)+' wins!') : 'Playing',
+      winner: winner,
+      gameOver: !!winner,
+      tengen:{row:2,col:2},
+      stones: stones,
+      message: messageEl.textContent
+    };
+  }
+
+  restartBtn.addEventListener('click', reset);
+
+  buildGrid();
+  reset();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_5</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #f5f5f5;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  #app {
+    display: flex; flex-direction: column; align-items: center;
+    padding-top: 20px;
+  }
+  #title {
+    font-size: 26px; font-weight: 800; color: #000; margin: 4px 0 14px;
+  }
+  #card {
+    background: #fff; border-radius: 14px;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+    padding: 24px 30px;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  #board {
+    position: relative;
+    /* 11 cells * 34 = 374 plus margins for dot overhang */
+  }
+  .cell {
+    position: absolute;
+    background: #fff;
+    z-index: 1;
+  }
+  .cell.inside { background: #fff5d7; }
+  .clue {
+    position: absolute; z-index: 4;
+    color: #222; font-size: 16px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: none;
+    transform: translate(-50%, -50%);
+  }
+  .marker {
+    position: absolute; z-index: 4;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 20px; line-height: 1;
+  }
+  .star { color: #b8860b; }
+  .star.inside { color: #0a7a2a; }
+  .tri { width: 0; height: 0; }
+  .dot {
+    position: absolute; z-index: 5;
+    width: 5px; height: 5px; border-radius: 50%;
+    background: #333;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  .edge {
+    position: absolute; z-index: 3;
+    cursor: pointer;
+  }
+  /* hit area is larger than the visible line */
+  .edge .line {
+    position: absolute; z-index: 3;
+    border-radius: 3px;
+    pointer-events: none;
+  }
+  /* horizontal edge hit box */
+  .edge.h { height: 16px; }
+  .edge.v { width: 16px; }
+
+  #status { color: #888; font-size: 16px; margin-top: 16px; }
+  #status.won { color: #0a7a2a; font-weight: 700; }
+  #counters { color: #555; font-size: 15px; margin-top: 8px; letter-spacing: .5px; }
+  #counters span { margin: 0 10px; }
+  #resetBtn {
+    margin-top: 14px;
+    background: #fff; border: 1px solid #ccc; border-radius: 6px;
+    color: #333; font-size: 14px; padding: 6px 18px; cursor: pointer;
+  }
+  #resetBtn:hover { background: #f0f0f0; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game10_5</div>
+  <div id="card">
+    <div id="board"></div>
+    <div id="status">Playing</div>
+    <div id="counters">
+      <span id="cSeg">线段 6 / 64</span>
+      <span id="cTre">宝藏在环内 0/4</span>
+      <span id="cFor">禁区在环外 3/4</span>
+    </div>
+    <button id="resetBtn">重置</button>
+  </div>
+</div>
+<script>
+(function(){
+  "use strict";
+  // ---- Level definition (observed, 0-based) ----
+  const DOTS = 12;        // 12x12 dot lattice
+  const N = DOTS - 1;     // 11x11 cells
+  const GAP = 34;         // px between dots
+  const PAD = 12;         // board internal padding so edge dots not clipped
+  const TARGET_SEG = 64;
+
+  // clue numbers, null = empty
+  const CLUES = [
+    [null,0,null,3,null,0,null,null,null,0,null],
+    [1,null,2,1,null,null,0,1,null,null,0],
+    [3,null,1,null,1,null,2,null,null,null,0],
+    [null,null,1,null,null,1,null,0,2,null,null],
+    [null,2,2,null,null,0,0,1,3,0,1],
+    [null,2,1,1,0,null,null,null,2,3,null],
+    [null,1,1,null,0,null,null,null,0,null,2],
+    [1,1,1,null,null,null,0,null,0,null,null],
+    [null,null,0,null,null,null,2,null,0,0,2],
+    [0,null,0,0,1,null,null,3,null,0,null],
+    [0,0,0,0,0,0,null,null,1,null,null]
+  ];
+
+  // given (locked) blue segments
+  const GIVEN_H = [[4,2],[7,0],[11,9]];      // H(r,c): top edge of cell(r,c)
+  const GIVEN_V = [[0,4],[4,4],[8,11]];      // V(r,c): left edge of cell(r,c)
+  // given (locked) gray X marks
+  const GIVEN_XH = [[1,6],[4,6],[7,8],[10,1]];
+  const GIVEN_XV = [[0,2],[1,6],[4,0],[6,4],[8,8]];
+  // treasures (stars) at cells
+  const STARS = [[2,7],[5,6],[6,7],[9,8]];
+  // forbidden zones (triangles) at cells
+  const TRIS = [[0,6],[2,5],[5,0],[9,5]];
+
+  // ---- runtime state ----
+  // edge state maps. key "r,c". value: 0 empty, 1 player line, 2 player X
+  let hState, vState;
+  const board = document.getElementById('board');
+
+  function key(r,c){ return r + ',' + c; }
+
+  function isGivenH(r,c){ return GIVEN_H.some(e=>e[0]===r&&e[1]===c); }
+  function isGivenV(r,c){ return GIVEN_V.some(e=>e[0]===r&&e[1]===c); }
+  function isGivenXH(r,c){ return GIVEN_XH.some(e=>e[0]===r&&e[1]===c); }
+  function isGivenXV(r,c){ return GIVEN_XV.some(e=>e[0]===r&&e[1]===c); }
+
+  // does a horizontal edge H(r,c) carry a line? (given blue OR player line)
+  function hasLineH(r,c){ return isGivenH(r,c) || hState[key(r,c)]===1; }
+  function hasLineV(r,c){ return isGivenV(r,c) || vState[key(r,c)]===1; }
+
+  function px(dotIdx){ return PAD + dotIdx*GAP; }
+
+  function initState(){
+    hState = {}; vState = {};
+  }
+
+  // ---- inside/outside via left ray cast per row ----
+  // cell(r,c) inside if number of vertical lines to its left (cols 0..c) is odd
+  function computeInside(){
+    const inside = [];
+    for(let r=0;r<N;r++){
+      inside[r]=[];
+      let cross=0;
+      for(let c=0;c<N;c++){
+        // vertical line at column c is left edge of cell(r,c) = V(r,c)
+        if(hasLineV(r,c)) cross++;
+        inside[r][c] = (cross%2)===1;
+      }
+    }
+    return inside;
+  }
+
+  function countSegments(){
+    let n = GIVEN_H.length + GIVEN_V.length;
+    for(const k in hState) if(hState[k]===1) n++;
+    for(const k in vState) if(vState[k]===1) n++;
+    return n;
+  }
+
+  // ---- build DOM once ----
+  function buildBoard(){
+    board.innerHTML='';
+    const size = PAD*2 + (DOTS-1)*GAP;
+    board.style.width = size+'px';
+    board.style.height = size+'px';
+
+    // cells (background layer)
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const d=document.createElement('div');
+        d.className='cell';
+        d.dataset.row=r; d.dataset.col=c;
+        d.style.left = px(c)+'px';
+        d.style.top = px(r)+'px';
+        d.style.width = GAP+'px';
+        d.style.height = GAP+'px';
+        board.appendChild(d);
+      }
+    }
+
+    // horizontal edges H(r,c): r 0..11, c 0..10
+    for(let r=0;r<DOTS;r++){
+      for(let c=0;c<N;c++){
+        const e=document.createElement('div');
+        e.className='edge h';
+        e.dataset.type='h'; e.dataset.row=r; e.dataset.col=c;
+        e.style.left = px(c)+'px';
+        e.style.top = (px(r)-8)+'px';
+        e.style.width = GAP+'px';
+        const line=document.createElement('div');
+        line.className='line';
+        line.style.left='0'; line.style.top='6px';
+        line.style.width=GAP+'px'; line.style.height='5px';
+        e.appendChild(line);
+        board.appendChild(e);
+      }
+    }
+    // vertical edges V(r,c): r 0..10, c 0..11
+    for(let r=0;r<N;r++){
+      for(let c=0;c<DOTS;c++){
+        const e=document.createElement('div');
+        e.className='edge v';
+        e.dataset.type='v'; e.dataset.row=r; e.dataset.col=c;
+        e.style.left = (px(c)-8)+'px';
+        e.style.top = px(r)+'px';
+        e.style.height = GAP+'px';
+        const line=document.createElement('div');
+        line.className='line';
+        line.style.top='0'; line.style.left='6px';
+        line.style.height=GAP+'px'; line.style.width='5px';
+        e.appendChild(line);
+        board.appendChild(e);
+      }
+    }
+
+    // clues
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const v=CLUES[r][c];
+        if(v===null||v===undefined) continue;
+        const q=document.createElement('div');
+        q.className='clue';
+        q.dataset.row=r; q.dataset.col=c;
+        q.dataset.value=v;
+        q.textContent=v;
+        q.style.left=(px(c)+GAP/2)+'px';
+        q.style.top=(px(r)+GAP/2)+'px';
+        board.appendChild(q);
+      }
+    }
+
+    // stars
+    STARS.forEach(([r,c])=>{
+      const s=document.createElement('div');
+      s.className='marker star';
+      s.dataset.type='star'; s.dataset.row=r; s.dataset.col=c;
+      s.textContent='★';
+      s.style.left=(px(c)+GAP/2)+'px';
+      s.style.top=(px(r)+GAP/2)+'px';
+      board.appendChild(s);
+    });
+    // triangles (drawn with CSS borders)
+    TRIS.forEach(([r,c])=>{
+      const t=document.createElement('div');
+      t.className='marker tri';
+      t.dataset.type='tri'; t.dataset.row=r; t.dataset.col=c;
+      t.style.left=(px(c)+GAP/2)+'px';
+      t.style.top=(px(r)+GAP/2)+'px';
+      t.style.borderLeft='7px solid transparent';
+      t.style.borderRight='7px solid transparent';
+      t.style.borderBottom='12px solid #888';
+      t.style.marginTop='-6px';
+      board.appendChild(t);
+    });
+
+    // dots (top layer)
+    for(let r=0;r<DOTS;r++){
+      for(let c=0;c<DOTS;c++){
+        const d=document.createElement('div');
+        d.className='dot';
+        d.style.left=px(c)+'px';
+        d.style.top=px(r)+'px';
+        board.appendChild(d);
+      }
+    }
+
+    // event handlers on edges
+    board.querySelectorAll('.edge').forEach(e=>{
+      e.addEventListener('click', onEdgeClick);
+      e.addEventListener('contextmenu', onEdgeRight);
+    });
+  }
+
+  function onEdgeClick(ev){
+    ev.preventDefault();
+    const e=ev.currentTarget;
+    const type=e.dataset.type, r=+e.dataset.row, c=+e.dataset.col;
+    if(type==='h'){
+      if(isGivenH(r,c)) return;            // locked blue line
+      const k=key(r,c);
+      hState[k] = (hState[k]===1)?0:1;     // toggle empty<->line
+    } else {
+      if(isGivenV(r,c)) return;
+      const k=key(r,c);
+      vState[k] = (vState[k]===1)?0:1;
+    }
+    render();
+  }
+  function onEdgeRight(ev){
+    ev.preventDefault();
+    const e=ev.currentTarget;
+    const type=e.dataset.type, r=+e.dataset.row, c=+e.dataset.col;
+    if(type==='h'){
+      if(isGivenH(r,c)||isGivenXH(r,c)) return;
+      const k=key(r,c);
+      hState[k] = (hState[k]===2)?0:2;     // toggle empty<->redX
+    } else {
+      if(isGivenV(r,c)||isGivenXV(r,c)) return;
+      const k=key(r,c);
+      vState[k] = (vState[k]===2)?0:2;
+    }
+    render();
+  }
+
+  // ---- win check (inferred) ----
+  function checkWin(state){
+    // all treasures inside, all forbidden outside
+    if(state.treasuresInside !== STARS.length) return false;
+    if(state.forbiddenOutside !== TRIS.length) return false;
+    // every clue satisfied
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      const v=CLUES[r][c];
+      if(v===null) continue;
+      let cnt=0;
+      if(hasLineH(r,c)) cnt++;      // top
+      if(hasLineH(r+1,c)) cnt++;    // bottom
+      if(hasLineV(r,c)) cnt++;      // left
+      if(hasLineV(r,c+1)) cnt++;    // right
+      if(cnt!==v) return false;
+    }
+    // single closed loop: every dot has even degree (0 or 2) and at least one edge
+    // build degree map
+    let anyEdge=false;
+    for(let r=0;r<DOTS;r++) for(let c=0;c<DOTS;c++){
+      let deg=0;
+      if(c<N && hasLineH(r,c)) deg++;        // right along top? H(r,c) touches dot(r,c) & dot(r,c+1)
+      if(c>0 && hasLineH(r,c-1)) deg++;
+      if(r<N && hasLineV(r,c)) deg++;
+      if(r>0 && hasLineV(r-1,c)) deg++;
+      if(deg!==0 && deg!==2) return false;
+      if(deg>0) anyEdge=true;
+    }
+    return anyEdge;
+  }
+
+  // ---- render from state ----
+  function render(){
+    const inside = computeInside();
+    // cells
+    board.querySelectorAll('.cell').forEach(d=>{
+      const r=+d.dataset.row, c=+d.dataset.col;
+      if(inside[r][c]) d.classList.add('inside'); else d.classList.remove('inside');
+    });
+    // edges
+    board.querySelectorAll('.edge').forEach(e=>{
+      const type=e.dataset.type, r=+e.dataset.row, c=+e.dataset.col;
+      const line=e.querySelector('.line');
+      let st; // 'blue','black','graytX','redX','empty'
+      if(type==='h'){
+        if(isGivenH(r,c)) st='blue';
+        else if(isGivenXH(r,c)) st='grayX';
+        else if(hState[key(r,c)]===1) st='black';
+        else if(hState[key(r,c)]===2) st='redX';
+        else st='empty';
+      } else {
+        if(isGivenV(r,c)) st='blue';
+        else if(isGivenXV(r,c)) st='grayX';
+        else if(vState[key(r,c)]===1) st='black';
+        else if(vState[key(r,c)]===2) st='redX';
+        else st='empty';
+      }
+      e.dataset.state=st;
+      // reset
+      line.style.background='transparent';
+      line.textContent='';
+      // remove any prior X glyph
+      let xg=e.querySelector('.xglyph'); if(xg) xg.remove();
+      if(st==='blue'){ line.style.background='#1a6fd0'; }
+      else if(st==='black'){ line.style.background='#121212'; }
+      else if(st==='grayX' || st==='redX'){
+        const g=document.createElement('div');
+        g.className='xglyph';
+        g.textContent='✕';
+        g.style.position='absolute';
+        g.style.zIndex='4';
+        g.style.color = (st==='grayX')?'#99aaaa':'#cc0000';
+        g.style.fontSize='13px';
+        g.style.fontWeight='700';
+        g.style.pointerEvents='none';
+        if(type==='h'){ g.style.left='50%'; g.style.top='8px'; }
+        else { g.style.left='8px'; g.style.top='50%'; }
+        g.style.transform='translate(-50%,-50%)';
+        e.appendChild(g);
+      }
+    });
+    // stars color
+    let treasuresInside=0;
+    board.querySelectorAll('.star').forEach(s=>{
+      const r=+s.dataset.row, c=+s.dataset.col;
+      if(inside[r][c]){ s.classList.add('inside'); treasuresInside++; }
+      else s.classList.remove('inside');
+    });
+    // triangles color
+    let forbiddenOutside=0;
+    board.querySelectorAll('.tri').forEach(t=>{
+      const r=+t.dataset.row, c=+t.dataset.col;
+      if(inside[r][c]){ t.style.borderBottomColor='#cc0000'; t.dataset.inside='1'; }
+      else { t.style.borderBottomColor='#888'; t.dataset.inside='0'; forbiddenOutside++; }
+    });
+
+    const seg = countSegments();
+    // counters
+    document.getElementById('cSeg').textContent = '线段 '+seg+' / '+TARGET_SEG;
+    document.getElementById('cTre').textContent = '宝藏在环内 '+treasuresInside+'/'+STARS.length;
+    document.getElementById('cFor').textContent = '禁区在环外 '+forbiddenOutside+'/'+TRIS.length;
+
+    // build state object
+    const hLines=[], vLines=[], hX=[], vX=[];
+    for(let r=0;r<DOTS;r++) for(let c=0;c<N;c++){
+      if(hasLineH(r,c)) hLines.push([r,c]);
+      if(hState[key(r,c)]===2) hX.push([r,c]);
+    }
+    for(let r=0;r<N;r++) for(let c=0;c<DOTS;c++){
+      if(hasLineV(r,c)) vLines.push([r,c]);
+      if(vState[key(r,c)]===2) vX.push([r,c]);
+    }
+    const insideCells=[];
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++) if(inside[r][c]) insideCells.push([r,c]);
+
+    const state = {
+      dots: DOTS, rows: N, cols: N, targetSegments: TARGET_SEG,
+      segments: seg,
+      treasuresInside: treasuresInside, treasuresTotal: STARS.length,
+      forbiddenOutside: forbiddenOutside, forbiddenTotal: TRIS.length,
+      clues: CLUES,
+      givenLines: { h: GIVEN_H, v: GIVEN_V },
+      givenX: { h: GIVEN_XH, v: GIVEN_XV },
+      playerLines: { h: hLines.filter(e=>!isGivenH(e[0],e[1])), v: vLines.filter(e=>!isGivenV(e[0],e[1])) },
+      playerX: { h: hX, v: vX },
+      allLines: { h: hLines, v: vLines },
+      stars: STARS.map(([r,c])=>({row:r,col:c,inside:inside[r][c]})),
+      triangles: TRIS.map(([r,c])=>({row:r,col:c,inside:inside[r][c]})),
+      insideCells: insideCells,
+      status: 'playing',
+      won: false
+    };
+    state.won = checkWin(state);
+    if(state.won){ state.status='won'; }
+    const statusEl=document.getElementById('status');
+    if(state.won){ statusEl.textContent='You Win!'; statusEl.classList.add('won'); }
+    else { statusEl.textContent='Playing'; statusEl.classList.remove('won'); }
+
+    window.__GAME_STATE__ = state;
+  }
+
+  function reset(){
+    initState();
+    render();
+  }
+
+  document.getElementById('resetBtn').addEventListener('click', reset);
+  // prevent browser context menu on whole board so right-click works
+  board.addEventListener('contextmenu', e=>e.preventDefault());
+
+  // init
+  initState();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

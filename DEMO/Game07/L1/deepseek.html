@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280, height=720">
+<title>Peg Transfer Game</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+    background: #000;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    width: 1280px;
+    height: 720px;
+    overflow: hidden;
+    font-family: 'Segoe UI', Arial, sans-serif;
+}
+#game-container {
+    width: 1280px;
+    height: 720px;
+    background: #eef1f4;
+    position: relative;
+    overflow: hidden;
+}
+#header {
+    position: absolute;
+    top: 20px;
+    left: 0;
+    width: 100%;
+    text-align: center;
+    color: #2b2f36;
+    font-size: 18px;
+    font-weight: bold;
+    letter-spacing: 2px;
+}
+#header .goal {
+    display: inline-block;
+    margin: 0 8px;
+    font-size: 24px;
+}
+#header .goal.red { color: #d00; }
+#header .goal.blue { color: #00d; }
+
+/* Diamond board */
+.board {
+    position: absolute;
+}
+.hole {
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 3px 3px, #c8cdd3, #a0a5ab);
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.3), 0 1px 0 rgba(255,255,255,0.5);
+    cursor: default;
+    transform: translate(-50%, -50%);
+}
+.hole.has-peg {
+    background: radial-gradient(circle at 3px 3px, #4a5058, #2b2f36);
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.5), 0 1px 0 rgba(255,255,255,0.2);
+}
+.hole.empty {
+    background: radial-gradient(circle at 3px 3px, #fff, #e8e8e8);
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.2), 0 1px 0 rgba(255,255,255,0.8);
+}
+
+/* Connector lines */
+.connector-line {
+    position: absolute;
+    background: #2b2f36;
+    transform-origin: left center;
+    pointer-events: none;
+}
+.connector-number {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: bold;
+    cursor: pointer;
+    transform: translate(-50%, -50%);
+    z-index: 10;
+    user-select: none;
+}
+.connector-number.red {
+    background: #e03030;
+    color: #fff;
+    box-shadow: 0 0 4px rgba(200,0,0,0.5);
+}
+.connector-number.blue {
+    background: #3030e0;
+    color: #fff;
+    box-shadow: 0 0 4px rgba(0,0,200,0.5);
+}
+.connector-number:hover {
+    transform: translate(-50%, -50%) scale(1.15);
+    box-shadow: 0 0 8px rgba(255,255,255,0.7);
+}
+.connector-number:active {
+    transform: translate(-50%, -50%) scale(0.95);
+}
+
+/* Bottom bar */
+#footer {
+    position: absolute;
+    bottom: 10px;
+    left: 0;
+    width: 100%;
+    text-align: center;
+    color: #888;
+    font-size: 12px;
+}
+</style>
+</head>
+<body>
+<div id="game-container">
+    <div id="header">
+        <span>PEG TRANSFER</span>
+    </div>
+    <div id="footer">Click connector numbers to transfer pegs</div>
+</div>
+
+<script>
+// Game state
+const BOARD_SIZE = 7; // 7x7 diamond grid
+const TOTAL_ROWS = 13; // 1,2,3,4,5,6,7,6,5,4,3,2,1
+
+// Diamond centers in game-container coordinates
+const DIAMONDS = {
+    TL: { id: 'TL', cx: 414, cy: 310, label: 'TL' },
+    TR: { id: 'TR', cx: 751, cy: 310, label: 'TR' },
+    C:  { id: 'C',  cx: 527, cy: 422, label: 'C' },
+    BL: { id: 'BL', cx: 414, cy: 534, label: 'BL' },
+    BC: { id: 'BC', cx: 527, cy: 646, label: 'BC' },
+    BR: { id: 'BR', cx: 751, cy: 646, label: 'BR' },
+};
+
+// Connector definitions: {from, to, redPos, bluePos, redNum, blueNum}
+const CONNECTORS = [
+    { id: 'TL-C', from: 'TL', to: 'C', redX: 418, redY: 307, blueX: 412, blueY: 310, redNum: 3, blueNum: 2 },
+    { id: 'C-TR', from: 'C', to: 'TR', redX: 754, redY: 307, blueX: 748, blueY: 310, redNum: 2, blueNum: 3 },
+    { id: 'TL-BL', from: 'TL', to: 'BL', redX: 412, redY: 531, blueX: 412, blueY: 535, redNum: 2, blueNum: 0 },
+    { id: 'C-BL', from: 'C', to: 'BL', redX: 524, redY: 423, blueX: 524, blueY: 428, redNum: 1, blueNum: 0 },
+    { id: 'C-BC', from: 'C', to: 'BC', redX: 530, redY: 643, blueX: 524, blueY: 646, redNum: 2, blueNum: 3 },
+    { id: 'BC-BR', from: 'BC', to: 'BR', redX: 754, redY: 643, blueX: 748, blueY: 646, redNum: 2, blueNum: 3 },
+];
+
+// Game state: each diamond has a 13-row array of peg states
+const gameState = {
+    diamonds: {},
+    moves: 0,
+};
+
+function getHoleCount(rowIdx) {
+    return rowIdx <= 6 ? rowIdx + 1 : 13 - rowIdx;
+}
+
+function getHolePos(diamond, rowIdx, colIdx) {
+    const spacing = 8;
+    const d = DIAMONDS[diamond];
+    const y = d.cy + (rowIdx - 6) * spacing;
+    let x;
+    if (rowIdx <= 6) {
+        x = d.cx + (colIdx * 2 - rowIdx) * spacing / 2;
+    } else {
+        x = d.cx + (colIdx * 2 - (12 - rowIdx)) * spacing / 2;
+    }
+    return { x, y };
+}
+
+function initDiamond(id) {
+    const state = [];
+    for (let rowIdx = 0; rowIdx < TOTAL_ROWS; rowIdx++) {
+        const count = getHoleCount(rowIdx);
+        const row = [];
+        for (let colIdx = 0; colIdx < count; colIdx++) {
+            // Rows 1 and 11 are empty (index 1 and 11)
+            const isEmpty = (rowIdx === 1 || rowIdx === 11);
+            row.push(!isEmpty);
+        }
+        state.push(row);
+    }
+    return state;
+}
+
+function resetGame() {
+    for (const [id, d] of Object.entries(DIAMONDS)) {
+        gameState.diamonds[id] = initDiamond(id);
+    }
+    gameState.moves = 0;
+    renderAll();
+}
+
+function transferPegs(fromDiamond, toDiamond, count) {
+    const fromState = gameState.diamonds[fromDiamond];
+    const toState = gameState.diamonds[toDiamond];
+    if (!fromState || !toState) return;
+
+    let transferred = 0;
+    // Find pegs to remove from source (from top to bottom, left to right)
+    const pegsToRemove = [];
+    for (let rowIdx = 0; rowIdx < TOTAL_ROWS && transferred < count; rowIdx++) {
+        const row = fromState[rowIdx];
+        for (let colIdx = 0; colIdx < row.length && transferred < count; colIdx++) {
+            if (row[colIdx]) {
+                pegsToRemove.push({ rowIdx, colIdx });
+                transferred++;
+            }
+        }
+    }
+
+    // Find empty holes to fill in target (from bottom to top, right to left)
+    const holesToFill = [];
+    let filled = 0;
+    for (let rowIdx = TOTAL_ROWS - 1; rowIdx >= 0 && filled < count; rowIdx--) {
+        const row = toState[rowIdx];
+        for (let colIdx = row.length - 1; colIdx >= 0 && filled < count; colIdx--) {
+            if (!row[colIdx]) {
+                holesToFill.push({ rowIdx, colIdx });
+                filled++;
+            }
+        }
+    }
+
+    const actual = Math.min(transferred, filled);
+    for (let i = 0; i < actual; i++) {
+        const from = pegsToRemove[i];
+        const to = holesToFill[i];
+        fromState[from.rowIdx][from.colIdx] = false;
+        toState[to.rowIdx][to.colIdx] = true;
+    }
+
+    gameState.moves++;
+    return actual;
+}
+
+// Render functions
+function createHoleElement(diamond, rowIdx, colIdx, hasPeg) {
+    const pos = getHolePos(diamond, rowIdx, colIdx);
+    const el = document.createElement('div');
+    el.className = 'hole ' + (hasPeg ? 'has-peg' : 'empty');
+    el.style.left = pos.x + 'px';
+    el.style.top = pos.y + 'px';
+    el.dataset.diamond = diamond;
+    el.dataset.row = rowIdx;
+    el.dataset.col = colIdx;
+    return el;
+}
+
+function renderDiamond(id) {
+    const container = document.getElementById('game-container');
+    // Remove old holes for this diamond
+    const oldHoles = container.querySelectorAll(`.hole[data-diamond="${id}"]`);
+    oldHoles.forEach(el => el.remove());
+
+    const state = gameState.diamonds[id];
+    if (!state) return;
+
+    for (let rowIdx = 0; rowIdx < TOTAL_ROWS; rowIdx++) {
+        const row = state[rowIdx];
+        for (let colIdx = 0; colIdx < row.length; colIdx++) {
+            const el = createHoleElement(id, rowIdx, colIdx, row[colIdx]);
+            container.appendChild(el);
+        }
+    }
+}
+
+function renderConnectors() {
+    const container = document.getElementById('game-container');
+    // Remove old connector elements
+    const oldConns = container.querySelectorAll('.connector-line, .connector-number');
+    oldConns.forEach(el => el.remove());
+
+    CONNECTORS.forEach(conn => {
+        const fromD = DIAMONDS[conn.from];
+        const toD = DIAMONDS[conn.to];
+
+        // Draw connector line
+        const dx = toD.cx - fromD.cx;
+        const dy = toD.cy - fromD.cy;
+        const length = Math.sqrt(dx * dx + dy * dy);
+        const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+
+        const line = document.createElement('div');
+        line.className = 'connector-line';
+        line.style.width = length + 'px';
+        line.style.height = '3px';
+        line.style.left = fromD.cx + 'px';
+        line.style.top = fromD.cy + 'px';
+        line.style.transform = `rotate(${angle}deg)`;
+        container.appendChild(line);
+
+        // Red number
+        if (conn.redNum > 0) {
+            const redBtn = document.createElement('div');
+            redBtn.className = 'connector-number red';
+            redBtn.style.left = conn.redX + 'px';
+            redBtn.style.top = conn.redY + 'px';
+            redBtn.textContent = conn.redNum;
+            redBtn.addEventListener('click', () => {
+                transferPegs(conn.from, conn.to, conn.redNum);
+                renderAll();
+            });
+            container.appendChild(redBtn);
+        }
+
+        // Blue number
+        if (conn.blueNum > 0) {
+            const blueBtn = document.createElement('div');
+            blueBtn.className = 'connector-number blue';
+            blueBtn.style.left = conn.blueX + 'px';
+            blueBtn.style.top = conn.blueY + 'px';
+            blueBtn.textContent = conn.blueNum;
+            blueBtn.addEventListener('click', () => {
+                transferPegs(conn.to, conn.from, conn.blueNum);
+                renderAll();
+            });
+            container.appendChild(blueBtn);
+        }
+    });
+}
+
+function renderAll() {
+    for (const id of Object.keys(DIAMONDS)) {
+        renderDiamond(id);
+    }
+    renderConnectors();
+    updateGameState();
+}
+
+function updateGameState() {
+    const state = {};
+    for (const [id, d] of Object.entries(DIAMONDS)) {
+        const diamondState = gameState.diamonds[id];
+        const pegs = [];
+        const empty = [];
+        for (let rowIdx = 0; rowIdx < TOTAL_ROWS; rowIdx++) {
+            const row = diamondState[rowIdx];
+            for (let colIdx = 0; colIdx < row.length; colIdx++) {
+                const pos = getHolePos(id, rowIdx, colIdx);
+                if (row[colIdx]) {
+                    pegs.push({ row: rowIdx, col: colIdx });
+                } else {
+                    empty.push({ row: rowIdx, col: colIdx });
+                }
+            }
+        }
+        state[id] = {
+            cx: d.cx, cy: d.cy,
+            totalHoles: 48,
+            pegs: pegs.length,
+            empty: empty.length,
+            pegPositions: pegs,
+            emptyPositions: empty,
+        };
+    }
+    window.__GAME_STATE__ = {
+        diamonds: state,
+        moves: gameState.moves,
+        connectors: CONNECTORS.map(c => ({
+            id: c.id,
+            from: c.from,
+            to: c.to,
+            redNum: c.redNum,
+            blueNum: c.blueNum,
+        })),
+    };
+}
+
+// Initialize
+resetGame();
+</script>
+</body>
+</html>

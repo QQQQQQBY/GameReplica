@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mini Golf Game</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            overflow: hidden;
+            touch-action: none;
+            font-family: Arial, sans-serif;
+        }
+
+        #game-container {
+            width: 800px;
+            height: 600px;
+            position: relative;
+            background: linear-gradient(to bottom, #d1e8e4, #a3c9c2);
+            margin: 0 auto;
+        }
+
+        #platform {
+            position: absolute;
+            width: 700px;
+            height: 80px;
+            background-color: #8ec76f;
+            border-radius: 40px;
+            bottom: 100px;
+            left: 50px;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+        }
+
+        #hole {
+            position: absolute;
+            width: 50px;
+            height: 50px;
+            background: radial-gradient(circle, #7a2a1a 0%, #e85034 70%);
+            border-radius: 50%;
+            right: 70px;
+            bottom: 115px;
+            box-shadow: inset 0 2px 8px rgba(0,0,0,0.5);
+        }
+
+        #ball {
+            position: absolute;
+            width: 30px;
+            height: 30px;
+            background: radial-gradient(circle at 30% 30%, #7ed06d, #57b846);
+            border-radius: 50%;
+            left: 120px;
+            bottom: 165px;
+            cursor: grab;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+            z-index: 10;
+            transform: translate(0, 0);
+        }
+
+        #ball.dragging {
+            cursor: grabbing;
+        }
+
+        #aim-line {
+            position: absolute;
+            height: 2px;
+            background-color: white;
+            transform-origin: left center;
+            z-index: 5;
+            pointer-events: none;
+            display: none;
+            box-shadow: 0 0 2px rgba(0,0,0,0.3);
+        }
+
+        #stroke-counter {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 24px;
+            font-weight: bold;
+            color: #335c32;
+            text-shadow: 0 1px 2px rgba(255,255,255,0.5);
+        }
+
+        .hole-effect {
+            animation: holeIn 0.3s ease-in forwards;
+        }
+
+        @keyframes holeIn {
+            0% { transform: scale(1); opacity: 1; }
+            100% { transform: scale(0); opacity: 0; }
+        }
+
+        .success-message {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 48px;
+            font-weight: bold;
+            color: #e85034;
+            text-shadow: 2px 2px 4px rgba(255,255,255,0.8);
+            z-index: 20;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <div id="stroke-counter">Strokes: <span id="strokes">0</span></div>
+        <div id="platform"></div>
+        <div id="hole" data-row="0" data-col="0"></div>
+        <div id="aim-line"></div>
+        <div id="ball" data-row="0" data-col="0"></div>
+        <div class="success-message" id="success">Hole In!</div>
+    </div>
+
+    <script>
+        const gameContainer = document.getElementById('game-container');
+        const ball = document.getElementById('ball');
+        const platform = document.getElementById('platform');
+        const hole = document.getElementById('hole');
+        const aimLine = document.getElementById('aim-line');
+        const strokesEl = document.getElementById('strokes');
+        const successEl = document.getElementById('success');
+
+        // Game state
+        window.__GAME_STATE__ = {
+            width: 800,
+            height: 600,
+            ball: { x: 120, y: 435, vx: 0, vy: 0, moving: false },
+            hole: { x: 680, y: 460, radius: 25 },
+            platform: { x: 50, y: 420, width: 700, height: 80 },
+            strokes: 0,
+            won: false,
+            dragging: false,
+            dragStart: { x: 0, y: 0 },
+            dragCurrent: { x: 0, y: 0 }
+        };
+
+        const ballRadius = 15;
+        const gravity = 0.3;
+        const friction = 0.98;
+        const bounceFactor = 0.6;
+        const powerMultiplier = 0.15;
+
+        let isDragging = false;
+        let dragStartX, dragStartY;
+        let animationId = null;
+
+        function updateBallPosition() {
+            ball.style.left = window.__GAME_STATE__.ball.x + 'px';
+            ball.style.bottom = (window.__GAME_STATE__.height - window.__GAME_STATE__.ball.y - ballRadius * 2) + 'px';
+        }
+
+        function showSuccess() {
+            window.__GAME_STATE__.won = true;
+            successEl.style.display = 'block';
+            ball.classList.add('hole-effect');
+
+            setTimeout(() => {
+                resetGame();
+            }, 1500);
+        }
+
+        function resetGame() {
+            window.__GAME_STATE__.ball.x = 120;
+            window.__GAME_STATE__.ball.y = 435;
+            window.__GAME_STATE__.ball.vx = 0;
+            window.__GAME_STATE__.ball.vy = 0;
+            window.__GAME_STATE__.ball.moving = false;
+            window.__GAME_STATE__.won = false;
+            window.__GAME_STATE__.strokes = 0;
+            strokesEl.textContent = '0';
+            successEl.style.display = 'none';
+            ball.classList.remove('hole-effect');
+            ball.style.transform = 'scale(1)';
+            ball.style.opacity = '1';
+            updateBallPosition();
+        }
+
+        function checkHoleCollision() {
+            const state = window.__GAME_STATE__;
+            const dx = state.ball.x + ballRadius - state.hole.x - state.hole.radius;
+            const dy = state.ball.y + ballRadius - state.hole.y - state.hole.radius;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+
+            if (distance < state.hole.radius - 5 && Math.abs(state.ball.vx) < 2 && Math.abs(state.ball.vy) < 2) {
+                return true;
+            }
+            return false;
+        }
+
+        function physicsLoop() {
+            const state = window.__GAME_STATE__;
+
+            if (!state.ball.moving || state.won) {
+                animationId = requestAnimationFrame(physicsLoop);
+                return;
+            }
+
+            // Apply gravity
+            state.ball.vy += gravity;
+
+            // Update position
+            state.ball.x += state.ball.vx;
+            state.ball.y += state.ball.vy;
+
+            // Platform collision (the green platform)
+            const platformTop = state.platform.y;
+            if (state.ball.y + ballRadius * 2 >= platformTop &&
+                state.ball.x + ballRadius * 2 >= state.platform.x &&
+                state.ball.x <= state.platform.x + state.platform.width) {
+
+                if (state.ball.vy > 0) {
+                    state.ball.y = platformTop - ballRadius * 2;
+                    state.ball.vy *= -bounceFactor;
+                    state.ball.vx *= friction;
+
+                    // If barely moving, stop
+                    if (Math.abs(state.ball.vy) < 0.5) {
+                        state.ball.vy = 0;
+                    }
+                }
+            }
+
+            // Apply friction when on platform
+            if (state.ball.y + ballRadius * 2 >= platformTop - 1 && state.ball.vy === 0) {
+                state.ball.vx *= 0.98;
+                if (Math.abs(state.ball.vx) < 0.1) {
+                    state.ball.vx = 0;
+                    state.ball.moving = false;
+                }
+            }
+
+            // Wall collisions (left/right)
+            if (state.ball.x < 0) {
+                state.ball.x = 0;
+                state.ball.vx *= -bounceFactor;
+            }
+            if (state.ball.x + ballRadius * 2 > state.width) {
+                state.ball.x = state.width - ballRadius * 2;
+                state.ball.vx *= -bounceFactor;
+            }
+
+            // Ground collision (bottom)
+            if (state.ball.y + ballRadius * 2 > state.height) {
+                // Fell off, reset
+                state.ball.moving = false;
+                setTimeout(() => {
+                    state.ball.x = 120;
+                    state.ball.y = 435;
+                    state.ball.vx = 0;
+                    state.ball.vy = 0;
+                    updateBallPosition();
+                }, 500);
+            }
+
+            // Top collision
+            if (state.ball.y < 0) {
+                state.ball.y = 0;
+                state.ball.vy *= -bounceFactor;
+            }
+
+            // Check hole
+            if (checkHoleCollision()) {
+                state.ball.moving = false;
+                showSuccess();
+            }
+
+            updateBallPosition();
+            animationId = requestAnimationFrame(physicsLoop);
+        }
+
+        function updateAimLine(mouseX, mouseY) {
+            const state = window.__GAME_STATE__;
+            const ballCenterX = state.ball.x + ballRadius;
+            const ballCenterY = state.ball.y + ballRadius;
+
+            const dx = ballCenterX - mouseX;
+            const dy = ballCenterY - mouseY;
+
+            const length = Math.sqrt(dx * dx + dy * dy);
+            const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+
+            if (length > 5) {
+                aimLine.style.display = 'block';
+                aimLine.style.left = ballCenterX + 'px';
+                aimLine.style.top = ballCenterY + 'px';
+                aimLine.style.width = Math.min(length, 150) + 'px';
+                aimLine.style.transform = `rotate(${angle}deg)`;
+            } else {
+                aimLine.style.display = 'none';
+            }
+        }
+
+        function shoot(mouseX, mouseY) {
+            const state = window.__GAME_STATE__;
+            if (state.ball.moving || state.won) return;
+
+            const ballCenterX = state.ball.x + ballRadius;
+            const ballCenterY = state.ball.y + ballRadius;
+
+            const dx = ballCenterX - mouseX;
+            const dy = ballCenterY - mouseY;
+
+            const power = Math.min(Math.sqrt(dx * dx + dy * dy), 150) * powerMultiplier;
+            const angle = Math.atan2(dy, dx);
+
+            state.ball.vx = Math.cos(angle) * power;
+            state.ball.vy = Math.sin(angle) * power;
+            state.ball.moving = true;
+            state.strokes++;
+            strokesEl.textContent = state.strokes;
+
+            aimLine.style.display = 'none';
+        }
+
+        // Mouse event listeners
+        ball.addEventListener('mousedown', (e) => {
+            const state = window.__GAME_STATE__;
+            if (state.ball.moving || state.won) return;
+
+            isDragging = true;
+            state.dragging = true;
+            ball.classList.add('dragging');
+
+            const rect = gameContainer.getBoundingClientRect();
+            dragStartX = e.clientX - rect.left;
+            dragStartY = e.clientY - rect.top;
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (!isDragging) return;
+
+            const rect = gameContainer.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+
+            updateAimLine(mouseX, mouseY);
+        });
+
+        document.addEventListener('mouseup', (e) => {
+            if (!isDragging) return;
+
+            const rect = gameContainer.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+
+            isDragging = false;
+            window.__GAME_STATE__.dragging = false;
+            ball.classList.remove('dragging');
+
+            shoot(mouseX, mouseY);
+        });
+
+        // Touch support
+        ball.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const state = window.__GAME_STATE__;
+            if (state.ball.moving || state.won) return;
+
+            isDragging = true;
+            state.dragging = true;
+            ball.classList.add('dragging');
+
+            const touch = e.touches[0];
+            const rect = gameContainer.getBoundingClientRect();
+            dragStartX = touch.clientX - rect.left;
+            dragStartY = touch.clientY - rect.top;
+        });
+
+        document.addEventListener('touchmove', (e) => {
+            if (!isDragging) return;
+            e.preventDefault();
+
+            const touch = e.touches[0];
+            const rect = gameContainer.getBoundingClientRect();
+            const mouseX = touch.clientX - rect.left;
+            const mouseY = touch.clientY - rect.top;
+
+            updateAimLine(mouseX, mouseY);
+        });
+
+        document.addEventListener('touchend', (e) => {
+            if (!isDragging) return;
+
+            const touch = e.changedTouches[0];
+            const rect = gameContainer.getBoundingClientRect();
+            const mouseX = touch.clientX - rect.left;
+            const mouseY = touch.clientY - rect.top;
+
+            isDragging = false;
+            window.__GAME_STATE__.dragging = false;
+            ball.classList.remove('dragging');
+
+            shoot(mouseX, mouseY);
+        });
+
+        // Start physics loop
+        animationId = requestAnimationFrame(physicsLoop);
+
+        // Initial position update
+        updateBallPosition();
+    </script>
+</body>
+</html>

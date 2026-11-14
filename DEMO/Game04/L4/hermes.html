@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 4-4</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;}
+  body{
+    background:radial-gradient(120% 90% at 50% 0%, #1b232b 0%, #12171b 70%);
+    color:#e8edf2;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+    display:flex;flex-direction:column;align-items:center;
+  }
+  .wrap{width:640px;max-width:96vw;}
+  header{display:flex;align-items:center;justify-content:space-between;margin:14px 4px 8px;}
+  h1{font-size:30px;font-weight:600;margin:0;color:#eef2f6;letter-spacing:.5px;}
+  .btns{display:flex;gap:10px;}
+  button{
+    background:#222a32;color:#c7d0d8;border:1px solid #3a444e;border-radius:9px;
+    padding:8px 16px;font-size:15px;cursor:pointer;font-family:inherit;
+  }
+  button:hover{background:#2a333c;}
+  button:disabled{color:#5a636c;cursor:default;background:#1e262d;}
+  #restart{color:#e8edf2;border-color:#4a5560;}
+  .board-panel{
+    background:#161d24;border:1px solid #2a333c;border-radius:16px;
+    padding:12px;margin:6px auto;
+  }
+  .board{
+    display:grid;grid-template-columns:repeat(6,92px);grid-template-rows:repeat(6,92px);
+    gap:9px;
+  }
+  .cell{
+    width:92px;height:92px;border-radius:12px;position:relative;
+    background:#27323c;border:1px solid #1f2831;box-sizing:border-box;
+    transition:background .18s ease, box-shadow .18s ease;
+  }
+  .cell.clickable{cursor:pointer;}
+  /* lit normal */
+  .cell.lit{
+    background:radial-gradient(circle at 50% 45%, #fff2a8 0%, #ffdf7f 55%, #f5c94d 100%);
+    box-shadow:0 0 10px rgba(255,210,90,.25);border-color:#e0b64a;
+  }
+  .cell.lit::after{
+    content:"";position:absolute;left:50%;top:47%;width:34px;height:34px;
+    transform:translate(-50%,-50%);border-radius:50%;
+    background:radial-gradient(circle,#fff7cf 0%, rgba(255,247,207,.35) 60%, transparent 75%);
+  }
+  /* diamond obstacle */
+  .cell.diamond{
+    background:
+      repeating-linear-gradient(45deg, rgba(180,195,210,.10) 0 3px, transparent 3px 9px),
+      #262c34;
+    border-color:#333c46;
+  }
+  .cell.diamond::after{
+    content:"";position:absolute;left:50%;top:50%;width:26px;height:26px;
+    transform:translate(-50%,-50%) rotate(45deg);
+    border:2px solid #aeb6c0;border-radius:4px;
+  }
+  /* goal cell markers */
+  .cell.goal.lit.pristine{
+    background:radial-gradient(circle at 50% 45%, #b8b69c 0%, #9a9986 55%, #83826f 100%);
+    box-shadow:none;border-color:#7c7b68;
+  }
+  .cell.goal.lit.pristine::after{
+    content:"";position:absolute;left:50%;top:50%;width:52px;height:52px;
+    transform:translate(-50%,-50%);border-radius:50%;
+    background:radial-gradient(circle, rgba(220,215,180,.35) 0%, rgba(220,215,180,.12) 45%, transparent 70%);
+  }
+  .cell.goal.lit.pristine::before{
+    content:"";position:absolute;left:50%;top:50%;width:24px;height:26px;z-index:1;
+    transform:translate(-50%,-50%);border:2px solid rgba(235,232,205,.6);
+    border-radius:5px;
+  }
+  .cell.goal:not(.lit)::before{
+    content:"";position:absolute;left:50%;top:50%;width:24px;height:24px;
+    transform:translate(-50%,-50%);border:1.5px solid rgba(160,170,180,.28);border-radius:5px;
+  }
+  .status{
+    display:flex;justify-content:space-between;margin:12px 6px 20px;
+    font-size:16px;color:#9aa4ad;
+  }
+  .status b{color:#e8edf2;font-weight:600;}
+  .status.won b#statusVal{color:#7fe08a;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Game 4-4</h1>
+    <div class="btns">
+      <button id="undo">Undo</button>
+      <button id="restart">Restart</button>
+    </div>
+  </header>
+  <div class="board-panel">
+    <div class="board" id="board"></div>
+  </div>
+  <div class="status" id="status">
+    <span>Status: <b id="statusVal">Playing</b></span>
+    <span>Moves: <b id="movesVal">0</b> / <span id="maxMoves">22</span></span>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const ROWS=6, COLS=6, MAX_MOVES=22;
+  const DIAMONDS=[[1,1],[2,3],[3,4],[4,2]];
+  const GOALS=[[4,4],[5,3]];
+  // initial lit map (true=lit). Diamonds are neither lit nor clickable.
+  // 0-based rows top->bottom.
+  const INITIAL_LIT=[
+    [1,1,1,0,1,1],
+    [1,0,1,1,0,1],
+    [1,1,1,0,1,1],
+    [1,0,1,1,0,1],
+    [1,1,0,0,1,1],
+    [0,1,1,1,0,0]
+  ];
+
+  const key=(r,c)=>r+","+c;
+  const diamondSet=new Set(DIAMONDS.map(([r,c])=>key(r,c)));
+  const goalSet=new Set(GOALS.map(([r,c])=>key(r,c)));
+  const isDiamond=(r,c)=>diamondSet.has(key(r,c));
+  const isGoal=(r,c)=>goalSet.has(key(r,c));
+  const inBounds=(r,c)=>r>=0&&r<ROWS&&c>=0&&c<COLS;
+
+  // Toggle response: which cells flip when clicking (r,c).
+  // Normal cells: plus-shape (self + up/down/left/right), skipping off-board and diamonds.
+  // Special observed wiring for (5,0).
+  function responseFor(r,c){
+    if(key(r,c)==="5,0"){
+      return [[0,0],[1,0],[2,0],[3,0],[5,1]];
+    }
+    const out=[];
+    const cand=[[r,c],[r-1,c],[r+1,c],[r,c-1],[r,c+1]];
+    for(const [rr,cc] of cand){
+      if(!inBounds(rr,cc)) continue;
+      if(isDiamond(rr,cc)) continue; // diamonds absorb/block
+      out.push([rr,cc]);
+    }
+    return out;
+  }
+  // A cell is clickable if it is not a diamond and not a goal cell.
+  function isClickable(r,c){ return !isDiamond(r,c) && !isGoal(r,c); }
+
+  // State
+  let lit, moves, history, touchedGoal, won;
+
+  function freshState(){
+    lit = INITIAL_LIT.map(row=>row.slice());
+    moves = 0;
+    history = [];
+    // track whether a goal cell has ever been toggled (loses pristine olive look)
+    touchedGoal = {};
+    GOALS.forEach(([r,c])=>{ touchedGoal[key(r,c)]=false; });
+    won = false;
+  }
+
+  // Win check (inferred, unconfirmed): all non-diamond cells cleared (unlit).
+  // NOTE: not observed in original; original never showed a win in exploration.
+  function checkWin(){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      if(isDiamond(r,c)) continue;
+      if(lit[r][c]) return false;
+    }
+    return true;
+  }
+
+  // DOM
+  const boardEl=document.getElementById('board');
+  const cellEls={};
+  function buildBoard(){
+    boardEl.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const d=document.createElement('div');
+        d.className='cell';
+        d.dataset.row=r; d.dataset.col=c;
+        if(isDiamond(r,c)) d.classList.add('diamond');
+        if(isGoal(r,c)) d.classList.add('goal');
+        if(isClickable(r,c)){
+          d.classList.add('clickable');
+          d.addEventListener('click',()=>onCellClick(r,c));
+        }
+        boardEl.appendChild(d);
+        cellEls[key(r,c)]=d;
+      }
+    }
+  }
+
+  function render(){
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const el=cellEls[key(r,c)];
+        if(isDiamond(r,c)){ continue; }
+        el.classList.toggle('lit', !!lit[r][c]);
+        if(isGoal(r,c)){
+          // pristine olive look only if lit AND never toggled
+          if(lit[r][c] && !touchedGoal[key(r,c)]){
+            el.classList.add('pristine');
+          }else{
+            el.classList.remove('pristine');
+          }
+        }
+      }
+    }
+    document.getElementById('movesVal').textContent=moves;
+    const sv=document.getElementById('statusVal');
+    const st=document.getElementById('status');
+    if(won){ sv.textContent='You Win!'; st.classList.add('won'); }
+    else{ sv.textContent='Playing'; st.classList.remove('won'); }
+    document.getElementById('undo').disabled = history.length===0;
+    updateGlobalState();
+  }
+
+  function onCellClick(r,c){
+    if(won) return;
+    if(!isClickable(r,c)) return;
+    // snapshot for undo
+    history.push({lit:lit.map(row=>row.slice()), moves:moves,
+                  touchedGoal:Object.assign({},touchedGoal), won:won});
+    const flips=responseFor(r,c);
+    for(const [rr,cc] of flips){
+      lit[rr][cc]^=1;
+      if(isGoal(rr,cc)) touchedGoal[key(rr,cc)]=true;
+    }
+    moves++;
+    won=checkWin();
+    render();
+  }
+
+  function undo(){
+    if(history.length===0) return;
+    const prev=history.pop();
+    lit=prev.lit.map(row=>row.slice());
+    moves=prev.moves;
+    touchedGoal=Object.assign({},prev.touchedGoal);
+    won=prev.won;
+    render();
+  }
+
+  function restart(){
+    freshState();
+    render();
+  }
+
+  function updateGlobalState(){
+    const cells=[];
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        let type='normal';
+        if(isDiamond(r,c)) type='diamond';
+        else if(isGoal(r,c)) type='goal';
+        cells.push({
+          row:r, col:c, type:type,
+          lit: isDiamond(r,c) ? false : !!lit[r][c],
+          clickable: isClickable(r,c)
+        });
+      }
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      moves:moves, maxMoves:MAX_MOVES,
+      status: won ? 'won' : 'playing',
+      won:won,
+      diamonds:DIAMONDS.map(([r,c])=>({row:r,col:c})),
+      goals:GOALS.map(([r,c])=>({row:r,col:c,
+        lit:!!lit[r][c], touched:touchedGoal[key(r,c)]})),
+      cells:cells,
+      canUndo: history.length>0
+    };
+  }
+
+  document.getElementById('undo').addEventListener('click',undo);
+  document.getElementById('restart').addEventListener('click',restart);
+
+  freshState();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

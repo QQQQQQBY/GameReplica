@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game22-5</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    background:#eef2f6;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#1e293b;
+  }
+  #app{
+    position:relative;
+    max-width:1100px;
+    margin:0 auto;
+    padding:96px 40px 40px 200px;
+  }
+  #title{
+    position:absolute;
+    left:200px; top:100px;
+    font-size:30px; font-weight:600; color:#1e293b;
+    margin:0;
+  }
+  #board{
+    position:absolute;
+    left:205px; top:151px;
+    width:471px; height:471px;
+    display:grid;
+    grid-template-columns:repeat(10,1fr);
+    grid-template-rows:repeat(10,1fr);
+    border:1px solid #64748b;
+    box-sizing:border-box;
+    background:#64748b;
+    gap:1px;
+  }
+  .cell{
+    position:relative;
+    background:#f4f7fb;
+    border:0;
+    padding:0;
+    margin:0;
+    cursor:pointer;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    outline:none;
+  }
+  .cell.given{ background:#d8e0eb; cursor:default; }
+  .cell.locked{ cursor:default; }
+  .stone{
+    width:60%;
+    height:60%;
+    border-radius:50%;
+    box-sizing:border-box;
+    display:none;
+  }
+  .cell.white .stone{ display:block; background:#f9f9fa; border:3px solid #475569; }
+  .cell.black .stone{ display:block; background:#111827; border:0; }
+  .cell.error{ box-shadow:inset 0 0 0 3px #dc2626; z-index:2; }
+
+  #panel{
+    position:absolute;
+    left:918px; top:100px;
+    width:200px;
+  }
+  #restart{
+    background:#243b53;
+    color:#fff;
+    border:0;
+    border-radius:6px;
+    padding:12px 20px;
+    font-size:16px;
+    cursor:pointer;
+  }
+  #restart:hover{ background:#2d4a68; }
+  .label{
+    color:#94a3b8;
+    font-size:12px;
+    letter-spacing:1px;
+    margin-top:22px;
+  }
+  .value{
+    font-size:26px;
+    font-weight:600;
+    color:#1e293b;
+    margin-top:4px;
+  }
+  #panel-info{ border-left:1px solid #cbd5e1; padding-left:16px; margin-top:20px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <h1 id="title">Game22-5</h1>
+  <div id="board" aria-label="board"></div>
+  <div id="panel">
+    <button id="restart">Restart</button>
+    <div id="panel-info">
+      <div class="label">STATUS</div>
+      <div class="value" id="status">Playing</div>
+      <div class="label">ERRORS</div>
+      <div class="value" id="errors">0 / 5</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const N = 10;
+  const MAX_ERRORS = 5;
+  // Given clues: 'W' white, 'B' black. Keyed by "r,c".
+  const GIVENS = {
+    "0,7":"W","0,9":"B",
+    "1,0":"W","1,1":"W","1,4":"W","1,8":"B","1,9":"W",
+    "2,3":"W","2,7":"B","2,8":"W",
+    "3,4":"B","3,6":"W","3,8":"B",
+    "4,1":"W","4,2":"W","4,4":"W","4,8":"B",
+    "5,0":"W","5,3":"B","5,8":"W","5,9":"W",
+    "6,1":"B","6,3":"W","6,5":"B","6,9":"W",
+    "7,0":"B","7,2":"W","7,3":"B","7,5":"B","7,7":"W","7,8":"B",
+    "8,3":"B",
+    "9,0":"B","9,8":"B"
+  };
+
+  // grid values: null=empty, 'W'=white, 'B'=black
+  let grid, flagged, errors, status, seenCenters;
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const errorsEl = document.getElementById('errors');
+  const cellEls = [];
+
+  function isGiven(r,c){ return GIVENS.hasOwnProperty(r+","+c); }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cellEls.length=0;
+    for(let r=0;r<N;r++){
+      cellEls[r]=[];
+      for(let c=0;c<N;c++){
+        const btn=document.createElement('button');
+        btn.className='cell';
+        btn.dataset.row=r;
+        btn.dataset.col=c;
+        const stone=document.createElement('span');
+        stone.className='stone';
+        btn.appendChild(stone);
+        btn.addEventListener('click',()=>onCell(r,c));
+        boardEl.appendChild(btn);
+        cellEls[r][c]=btn;
+      }
+    }
+  }
+
+  function reset(){
+    grid=[];
+    flagged=[];
+    for(let r=0;r<N;r++){
+      grid[r]=[]; flagged[r]=[];
+      for(let c=0;c<N;c++){
+        grid[r][c]= isGiven(r,c) ? GIVENS[r+","+c] : null;
+        flagged[r][c]=false;
+      }
+    }
+    errors=0;
+    seenCenters=new Set();
+    status='playing';
+    render();
+    updateState();
+  }
+
+  function onCell(r,c){
+    if(status!=='playing') return;
+    if(isGiven(r,c)) return;
+    // cycle empty -> W -> B -> empty
+    const v=grid[r][c];
+    grid[r][c] = v===null ? 'W' : (v==='W' ? 'B' : null);
+    evaluate();
+    render();
+    updateState();
+  }
+
+  // find centers of same-color triples (row & col)
+  function currentTripleCenters(){
+    const set=new Set();
+    for(let r=0;r<N;r++){
+      for(let c=0;c+2<N;c++){
+        const a=grid[r][c],b=grid[r][c+1],d=grid[r][c+2];
+        if(a!==null && a===b && b===d) set.add((r)+","+(c+1));
+      }
+    }
+    for(let c=0;c<N;c++){
+      for(let r=0;r+2<N;r++){
+        const a=grid[r][c],b=grid[r+1][c],d=grid[r+2][c];
+        if(a!==null && a===b && b===d) set.add((r+1)+","+(c));
+      }
+    }
+    return set;
+  }
+
+  function boardFull(){
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++) if(grid[r][c]===null) return false;
+    return true;
+  }
+
+  function lineCount(vals,ch){ return vals.filter(x=>x===ch).length; }
+
+  function isValidSolution(){
+    // full, each row/col 5 B & 5 W, no triples, unique rows & cols
+    if(!boardFull()) return false;
+    for(let r=0;r<N;r++){
+      const row=grid[r];
+      if(lineCount(row,'B')!==N/2 || lineCount(row,'W')!==N/2) return false;
+      for(let c=0;c+2<N;c++) if(row[c]===row[c+1] && row[c+1]===row[c+2]) return false;
+    }
+    for(let c=0;c<N;c++){
+      const col=[]; for(let r=0;r<N;r++) col.push(grid[r][c]);
+      if(lineCount(col,'B')!==N/2 || lineCount(col,'W')!==N/2) return false;
+      for(let r=0;r+2<N;r++) if(col[r]===col[r+1] && col[r+1]===col[r+2]) return false;
+    }
+    const rows=new Set(), cols=new Set();
+    for(let r=0;r<N;r++) rows.add(grid[r].join(''));
+    if(rows.size!==N) return false;
+    for(let c=0;c<N;c++){ let s=''; for(let r=0;r<N;r++) s+=grid[r][c]; cols.add(s); }
+    if(cols.size!==N) return false;
+    return true;
+  }
+
+  function evaluate(){
+    // Count each newly-seen triple center once (cumulative, never decremented).
+    // Persistently red-mark only non-given centers; given centers still count.
+    const centers=currentTripleCenters();
+    centers.forEach(key=>{
+      if(!seenCenters.has(key)){
+        seenCenters.add(key);
+        errors++;
+        const [r,c]=key.split(',').map(Number);
+        if(!isGiven(r,c)) flagged[r][c]=true;
+      }
+    });
+    if(errors>=MAX_ERRORS){
+      errors=MAX_ERRORS;
+      status='gameover';
+      return;
+    }
+    if(isValidSolution()){
+      status='solved';
+    }
+  }
+
+  function render(){
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const el=cellEls[r][c];
+        el.classList.remove('white','black','error','given','locked');
+        if(isGiven(r,c)) el.classList.add('given');
+        const v=grid[r][c];
+        if(v==='W') el.classList.add('white');
+        else if(v==='B') el.classList.add('black');
+        if(flagged[r][c]) el.classList.add('error');
+        if(status!=='playing') el.classList.add('locked');
+        el.dataset.value = v===null ? 'empty' : (v==='W'?'white':'black');
+        el.dataset.given = isGiven(r,c) ? '1':'0';
+        el.dataset.error = flagged[r][c] ? '1':'0';
+      }
+    }
+    statusEl.textContent = status==='playing' ? 'Playing' : (status==='solved' ? 'Solved' : 'Game Over');
+    errorsEl.textContent = errors + ' / ' + MAX_ERRORS;
+  }
+
+  function updateState(){
+    const cells=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      cells.push({row:r,col:c,value: grid[r][c]===null?'empty':(grid[r][c]==='W'?'white':'black'),
+                  given:isGiven(r,c), error:flagged[r][c]});
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      status: status==='playing'?'playing':(status==='solved'?'solved':'gameover'),
+      errors: errors,
+      maxErrors: MAX_ERRORS,
+      cells: cells,
+      grid: grid.map(row=>row.map(v=> v===null?'empty':(v==='W'?'white':'black'))),
+      givens: Object.keys(GIVENS).map(k=>{const [r,c]=k.split(',').map(Number);return {row:r,col:c,value:GIVENS[k]==='W'?'white':'black'};})
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click',reset);
+
+  buildBoard();
+  reset();
+})();
+</script>
+</body>
+</html>

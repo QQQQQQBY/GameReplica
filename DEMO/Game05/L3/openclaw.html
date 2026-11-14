@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 5-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: linear-gradient(135deg, #eef1f7 0%, #e6f0ee 100%);
+    min-height: 100vh;
+  }
+  .wrap { max-width: 940px; margin: 0 auto; padding: 40px 40px 60px; }
+  .title { font-size: 40px; font-weight: 700; color: #1c1f24; margin: 0 0 4px; }
+  .status { font-size: 16px; color: #4a4f57; margin: 0 0 24px; font-weight: 600; }
+  .topbar { display: flex; justify-content: space-between; align-items: flex-start; }
+  #restart {
+    background: #14161a; color: #fff; border: none; border-radius: 10px;
+    font-size: 16px; font-weight: 600; padding: 12px 22px; cursor: pointer;
+  }
+  #restart:hover { background: #24272d; }
+  .card {
+    background: #ffffff; border-radius: 16px; padding: 24px;
+    box-shadow: 0 8px 30px rgba(30,40,60,0.06);
+  }
+  .card { display: flex; justify-content: center; }
+  #board {
+    position: relative;
+    background: #ffffff;
+    border: 4px solid #1c1f24;
+    border-radius: 8px;
+    margin: 0 auto;
+    /* 5x5 cells, each 93x95, plus small gaps handled by absolute layout */
+  }
+  .cell {
+    position: absolute;
+    background: #f2f3f5;
+    border-radius: 8px;
+  }
+  .marker {
+    position: absolute;
+    border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 700; letter-spacing: 0.5px;
+  }
+  .marker-false {
+    background: repeating-linear-gradient(45deg,#f7c9c9,#f7c9c9 8px,#fdeaea 8px,#fdeaea 16px);
+    color: #c0392b;
+  }
+  .marker-key {
+    background: repeating-linear-gradient(45deg,#bfe6c4,#bfe6c4 8px,#e6f6e8 8px,#e6f6e8 16px);
+    color: #218838;
+  }
+  .marker-exit-red {
+    background: repeating-linear-gradient(45deg,#f5b5b5,#f5b5b5 8px,#fce3e3 8px,#fce3e3 16px);
+    color: #c0392b;
+  }
+  .marker-exit-yellow {
+    background: repeating-linear-gradient(45deg,#f2d24d,#f2d24d 8px,#fbeeae 8px,#fbeeae 16px);
+    color: #7a5c00;
+  }
+  .block {
+    position: absolute;
+    border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 26px; font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 3px 6px rgba(0,0,0,0.18);
+    user-select: none;
+    transition: none;
+  }
+  .block[data-block="C"] { background: #1aa3b0; }
+  .block[data-block="D"] { background: #7c4dff; }
+  .block[data-block="T"] { background: #e8352e; }
+  .block[data-block="E"] { background: #2f6fe0; }
+  .block[data-block="B"] { background: #2f6fe0; border: 4px solid #f2c200; }
+  .block[data-block="K"] { background: #1f9d55; }
+  .block[data-block="A"] { background: #6b7280; }        /* gray while locked */
+  .block[data-block="A"].unlocked { background: #2f6fe0; } /* blue after unlock */
+  .block.selected { outline: 4px solid #14161a; outline-offset: -2px; z-index: 5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div>
+      <h1 class="title">Game 5-3</h1>
+      <div class="status" id="status">Locked</div>
+    </div>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="card">
+    <div id="board"></div>
+  </div>
+  <p style="text-align:center;color:#8a9099;font-size:15px;margin-top:18px;">Select a block, then use the arrow keys to move it one cell at a time.</p>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var COLS = 5, ROWS = 5;
+  var CELL = 93, GAP = 2, PAD = 4; // board inner padding + cell size + gap
+  // board pixel size
+  var BW = COLS * CELL + (COLS + 1) * GAP;
+  var BH = ROWS * CELL + (ROWS + 1) * GAP;
+
+  var boardEl = document.getElementById("board");
+  var statusEl = document.getElementById("status");
+  boardEl.style.width = BW + "px";
+  boardEl.style.height = BH + "px";
+
+  // pixel position for a cell (col,row)
+  function px(col) { return GAP + col * (CELL + GAP); }
+  function py(row) { return GAP + row * (CELL + GAP); }
+
+  // ---- Static markers (floor). Fixed positions, never move. ----
+  // type: false | key | exitRed | exitYellow
+  var MARKERS = [
+    { type: "false",       col: 1, row: 3, label: "FALSE", cls: "marker-false" },
+    { type: "key",         col: 1, row: 4, label: "KEY",   cls: "marker-key" },
+    { type: "exitRed",     col: 2, row: 3, label: "EXIT",  cls: "marker-exit-red" },
+    { type: "exitRed",     col: 2, row: 4, label: "EXIT",  cls: "marker-exit-red" },
+    { type: "exitYellow",  col: 3, row: 3, label: "EXIT",  cls: "marker-exit-yellow" },
+    { type: "exitYellow",  col: 3, row: 4, label: "EXIT",  cls: "marker-exit-yellow" }
+  ];
+
+  // ---- Blocks initial layout ----
+  function initialBlocks() {
+    return [
+      { id: "C", col: 0, row: 0, w: 1, h: 2 },
+      { id: "D", col: 3, row: 0, w: 2, h: 1 },
+      { id: "T", col: 1, row: 1, w: 2, h: 2 },
+      { id: "E", col: 4, row: 2, w: 1, h: 1 },
+      { id: "A", col: 2, row: 3, w: 1, h: 1 },
+      { id: "B", col: 3, row: 3, w: 1, h: 1 },
+      { id: "K", col: 0, row: 4, w: 1, h: 1 }
+    ];
+  }
+
+  var state = {
+    rows: ROWS, cols: COLS,
+    blocks: [],
+    selected: null,
+    status: "Locked",   // Locked | Unlocked | Wrong exit | You Win
+    unlocked: false,
+    won: false,
+    locked: false       // board input locked (after win)
+  };
+
+  var blockEls = {};   // id -> element
+  var cellEls = [];
+
+  function buildStatic() {
+    boardEl.innerHTML = "";
+    cellEls = [];
+    // background empty cells
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var cell = document.createElement("div");
+        cell.className = "cell";
+        cell.style.left = px(c) + "px";
+        cell.style.top = py(r) + "px";
+        cell.style.width = CELL + "px";
+        cell.style.height = CELL + "px";
+        cell.setAttribute("data-cell", c + "," + r);
+        boardEl.appendChild(cell);
+        cellEls.push(cell);
+      }
+    }
+    // markers (floor)
+    MARKERS.forEach(function (m) {
+      var el = document.createElement("div");
+      el.className = "marker " + m.cls;
+      el.style.left = px(m.col) + "px";
+      el.style.top = py(m.row) + "px";
+      el.style.width = CELL + "px";
+      el.style.height = CELL + "px";
+      el.textContent = m.label;
+      el.setAttribute("data-marker", m.type);
+      el.setAttribute("data-pos", m.col + "," + m.row);
+      boardEl.appendChild(el);
+    });
+  }
+
+  function buildBlocks() {
+    // remove existing block els
+    Object.keys(blockEls).forEach(function (k) {
+      if (blockEls[k] && blockEls[k].parentNode) blockEls[k].parentNode.removeChild(blockEls[k]);
+    });
+    blockEls = {};
+    state.blocks.forEach(function (b) {
+      var el = document.createElement("div");
+      el.className = "block";
+      el.setAttribute("data-block", b.id);
+      el.textContent = b.id;
+      el.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        selectBlock(b.id);
+      });
+      boardEl.appendChild(el);
+      blockEls[b.id] = el;
+    });
+    renderBlocks();
+  }
+
+  function renderBlocks() {
+    state.blocks.forEach(function (b) {
+      var el = blockEls[b.id];
+      if (!el) return;
+      el.style.left = px(b.col) + "px";
+      el.style.top = py(b.row) + "px";
+      el.style.width = (b.w * CELL + (b.w - 1) * GAP) + "px";
+      el.style.height = (b.h * CELL + (b.h - 1) * GAP) + "px";
+      el.setAttribute("data-col", b.col);
+      el.setAttribute("data-row", b.row);
+      el.setAttribute("data-w", b.w);
+      el.setAttribute("data-h", b.h);
+      // selection
+      if (state.selected === b.id) el.classList.add("selected");
+      else el.classList.remove("selected");
+      // A unlocked color
+      if (b.id === "A") {
+        if (state.unlocked) el.classList.add("unlocked");
+        else el.classList.remove("unlocked");
+      }
+    });
+  }
+
+  function getBlock(id) {
+    for (var i = 0; i < state.blocks.length; i++) if (state.blocks[i].id === id) return state.blocks[i];
+    return null;
+  }
+
+  // occupancy grid excluding a given block id
+  function cellsOf(b) {
+    var out = [];
+    for (var dc = 0; dc < b.w; dc++)
+      for (var dr = 0; dr < b.h; dr++)
+        out.push([b.col + dc, b.row + dr]);
+    return out;
+  }
+
+  function isOccupied(col, row, ignoreId) {
+    for (var i = 0; i < state.blocks.length; i++) {
+      var b = state.blocks[i];
+      if (b.id === ignoreId) continue;
+      if (col >= b.col && col < b.col + b.w && row >= b.row && row < b.row + b.h) return true;
+    }
+    return false;
+  }
+
+  function selectBlock(id) {
+    if (state.locked) return;
+    state.selected = id;
+    renderBlocks();
+    exposeState();
+  }
+
+  var DIRS = {
+    ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0]
+  };
+
+  function tryMove(dx, dy) {
+    if (state.locked) return;
+    if (!state.selected) return;
+    var b = getBlock(state.selected);
+    if (!b) return;
+    var nc = b.col + dx, nr = b.row + dy;
+    // bounds
+    if (nc < 0 || nr < 0 || nc + b.w > COLS || nr + b.h > ROWS) return;
+    // collision: check new cells
+    for (var dc = 0; dc < b.w; dc++) {
+      for (var dr = 0; dr < b.h; dr++) {
+        if (isOccupied(nc + dc, nr + dr, b.id)) return;
+      }
+    }
+    b.col = nc; b.row = nr;
+    afterMove(b);
+    renderBlocks();
+    exposeState();
+  }
+
+  function markerAt(col, row, type) {
+    return MARKERS.some(function (m) { return m.col === col && m.row === row && m.type === type; });
+  }
+
+  // check if block fully covers both cells of a given exit column
+  function blockCoversCells(b, cells) {
+    return cells.every(function (p) {
+      return p[0] >= b.col && p[0] < b.col + b.w && p[1] >= b.row && p[1] < b.row + b.h;
+    });
+  }
+
+  function afterMove(b) {
+    // Unlock: K onto KEY
+    if (!state.unlocked && b.id === "K" && markerAt(b.col, b.row, "key")) {
+      state.unlocked = true;
+      setStatus("Unlocked");
+    }
+    // Win/Wrong-exit evaluation applies to target block T
+    if (b.id === "T") {
+      var yellow = [[3, 3], [3, 4]];
+      var red = [[2, 3], [2, 4]];
+      if (blockCoversCells(b, yellow)) {
+        state.won = true;
+        state.locked = true;
+        state.selected = null;
+        setStatus("You Win");
+      } else if (blockCoversCells(b, red)) {
+        setStatus("Wrong exit");
+      } else {
+        // moving T off a wrong exit clears the message back to current base state
+        if (state.status === "Wrong exit") {
+          setStatus(state.unlocked ? "Unlocked" : "Locked");
+        }
+      }
+    }
+  }
+
+  function setStatus(s) {
+    state.status = s;
+    statusEl.textContent = s;
+  }
+
+  function reset() {
+    state.blocks = initialBlocks();
+    state.selected = "T"; // T shown selected initially
+    state.unlocked = false;
+    state.won = false;
+    state.locked = false;
+    setStatus("Locked");
+    buildStatic();
+    buildBlocks();
+    exposeState();
+  }
+
+  function exposeState() {
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      status: state.status,
+      unlocked: state.unlocked,
+      won: state.won,
+      locked: state.locked,
+      selected: state.selected,
+      blocks: state.blocks.map(function (b) {
+        return { id: b.id, col: b.col, row: b.row, w: b.w, h: b.h,
+                 selected: state.selected === b.id,
+                 color: (b.id === "A" && !state.unlocked) ? "gray" : undefined };
+      }),
+      markers: MARKERS.map(function (m) {
+        return { type: m.type, col: m.col, row: m.row };
+      })
+    };
+  }
+
+  // keyboard
+  document.addEventListener("keydown", function (e) {
+    if (DIRS[e.key]) {
+      e.preventDefault();
+      tryMove(DIRS[e.key][0], DIRS[e.key][1]);
+    }
+  });
+
+  // click empty board does nothing to selection (keep selected)
+  document.getElementById("restart").addEventListener("click", reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

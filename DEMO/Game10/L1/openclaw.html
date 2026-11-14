@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_1</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #f5f5f5;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  #app {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 26px;
+  }
+  #title {
+    font-size: 22px;
+    font-weight: 700;
+    color: #111;
+    margin-bottom: 12px;
+  }
+  #card {
+    background: #ffffff;
+    border-radius: 12px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.08);
+    padding: 22px;
+  }
+  #board {
+    position: relative;
+  }
+  .dot {
+    position: absolute;
+    width: 6px;
+    height: 6px;
+    background: #333333;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 3;
+    pointer-events: none;
+  }
+  .clue {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    font-size: 15px;
+    font-weight: 700;
+    color: #222222;
+    z-index: 2;
+    pointer-events: none;
+    user-select: none;
+  }
+  .edge {
+    position: absolute;
+    z-index: 4;
+    cursor: pointer;
+    background: transparent;
+  }
+  .edge.h {
+    transform: translate(-50%, -50%);
+  }
+  .edge.v {
+    transform: translate(-50%, -50%);
+  }
+  /* visible line drawn via inner marker */
+  .edge .line {
+    position: absolute;
+    background: #000000;
+    display: none;
+  }
+  .edge.h .line {
+    left: 3px;
+    right: 3px;
+    top: 50%;
+    height: 3px;
+    transform: translateY(-50%);
+  }
+  .edge.v .line {
+    top: 3px;
+    bottom: 3px;
+    left: 50%;
+    width: 3px;
+    transform: translateX(-50%);
+  }
+  .edge[data-state="line"] .line {
+    display: block;
+  }
+  .edge .cross {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    color: #cc0000;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1;
+    display: none;
+    pointer-events: none;
+  }
+  .edge[data-state="cross"] .cross {
+    display: block;
+  }
+  #status {
+    margin-top: 16px;
+    font-size: 15px;
+    color: #777777;
+    text-align: center;
+    height: 20px;
+  }
+  #status.won {
+    color: #2e7d32;
+    font-weight: 700;
+  }
+  #reset-btn {
+    display: block;
+    margin: 10px auto 0;
+    padding: 5px 14px;
+    font-size: 14px;
+    color: #111;
+    background: #fafafa;
+    border: 1px solid #bbb;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  #reset-btn:hover {
+    border-color: #888;
+    background: #f0f0f0;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game10_1</div>
+  <div id="card">
+    <div id="board"></div>
+    <div id="status">Playing</div>
+    <button id="reset-btn">重置</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ---- Puzzle definition (observed clues; -1 = no clue) ----
+  var ROWS = 5, COLS = 5;
+  var CLUES = [
+    [ 1, -1,  0,  0,  0],
+    [-1,  2,  1,  1, -1],
+    [ 1,  1, -1,  1,  2],
+    [ 2,  1, -1,  0,  2],
+    [ 1, -1, -1,  3, -1]
+  ];
+
+  // ---- Geometry ----
+  var SPACING = 46;      // px between adjacent dots
+  var ORIGIN = 24;       // px offset of dot(0,0) inside #board
+  var HIT = 24;          // clickable thickness of an edge
+
+  var board = document.getElementById('board');
+  var statusEl = document.getElementById('status');
+  var resetBtn = document.getElementById('reset-btn');
+
+  var boardW = ORIGIN * 2 + SPACING * COLS;
+  var boardH = ORIGIN * 2 + SPACING * ROWS;
+  board.style.width = boardW + 'px';
+  board.style.height = boardH + 'px';
+
+  function dotX(c) { return ORIGIN + c * SPACING; }
+  function dotY(r) { return ORIGIN + r * SPACING; }
+
+  // Edge state stores:
+  // H[r][c] : horizontal edge between dot(r,c) and dot(r,c+1); r in 0..ROWS, c in 0..COLS-1
+  // V[r][c] : vertical edge between dot(r,c) and dot(r+1,c); r in 0..ROWS-1, c in 0..COLS
+  var H = [], V = [];
+  var hEls = [], vEls = [];
+
+  function makeGrid(arr, elArr, rMax, cMax) {
+    for (var r = 0; r < rMax; r++) {
+      arr.push([]); elArr.push([]);
+      for (var c = 0; c < cMax; c++) {
+        arr[r].push('empty');
+        elArr[r].push(null);
+      }
+    }
+  }
+  makeGrid(H, hEls, ROWS + 1, COLS);
+  makeGrid(V, vEls, ROWS, COLS + 1);
+
+  // ---- Build DOM: dots ----
+  for (var r = 0; r <= ROWS; r++) {
+    for (var c = 0; c <= COLS; c++) {
+      var d = document.createElement('div');
+      d.className = 'dot';
+      d.style.left = dotX(c) + 'px';
+      d.style.top = dotY(r) + 'px';
+      d.setAttribute('data-dot-row', r);
+      d.setAttribute('data-dot-col', c);
+      board.appendChild(d);
+    }
+  }
+
+  // ---- Build DOM: clues ----
+  for (var r = 0; r < ROWS; r++) {
+    for (var c = 0; c < COLS; c++) {
+      if (CLUES[r][c] < 0) continue;
+      var cl = document.createElement('div');
+      cl.className = 'clue';
+      cl.textContent = String(CLUES[r][c]);
+      cl.style.left = (dotX(c) + SPACING / 2) + 'px';
+      cl.style.top = (dotY(r) + SPACING / 2) + 'px';
+      cl.setAttribute('data-clue-row', r);
+      cl.setAttribute('data-clue-col', c);
+      cl.setAttribute('data-clue', CLUES[r][c]);
+      board.appendChild(cl);
+    }
+  }
+
+  // ---- Build DOM: edges ----
+  function makeEdge(orient, r, c) {
+    var e = document.createElement('div');
+    e.className = 'edge ' + orient;
+    e.setAttribute('data-orient', orient);
+    e.setAttribute('data-row', r);
+    e.setAttribute('data-col', c);
+    e.setAttribute('data-state', 'empty');
+
+    var line = document.createElement('div');
+    line.className = 'line';
+    e.appendChild(line);
+    var cross = document.createElement('span');
+    cross.className = 'cross';
+    cross.textContent = '\u00D7';
+    e.appendChild(cross);
+
+    if (orient === 'h') {
+      // between dot(r,c) and dot(r,c+1)
+      e.style.left = (dotX(c) + SPACING / 2) + 'px';
+      e.style.top = dotY(r) + 'px';
+      e.style.width = SPACING + 'px';
+      e.style.height = HIT + 'px';
+    } else {
+      // between dot(r,c) and dot(r+1,c)
+      e.style.left = dotX(c) + 'px';
+      e.style.top = (dotY(r) + SPACING / 2) + 'px';
+      e.style.width = HIT + 'px';
+      e.style.height = SPACING + 'px';
+    }
+
+    e.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      leftClick(orient, r, c);
+    });
+    e.addEventListener('contextmenu', function (ev) {
+      ev.preventDefault();
+      rightClick(orient, r, c);
+    });
+    board.appendChild(e);
+    return e;
+  }
+
+  for (var r = 0; r <= ROWS; r++) {
+    for (var c = 0; c < COLS; c++) {
+      hEls[r][c] = makeEdge('h', r, c);
+    }
+  }
+  for (var r = 0; r < ROWS; r++) {
+    for (var c = 0; c <= COLS; c++) {
+      vEls[r][c] = makeEdge('v', r, c);
+    }
+  }
+
+  // ---- State getters/setters ----
+  function getState(orient, r, c) {
+    return orient === 'h' ? H[r][c] : V[r][c];
+  }
+  function setState(orient, r, c, s) {
+    if (orient === 'h') H[r][c] = s; else V[r][c] = s;
+    var el = orient === 'h' ? hEls[r][c] : vEls[r][c];
+    el.setAttribute('data-state', s);
+  }
+
+  // Left click: line -> empty ; empty/cross -> line
+  function leftClick(orient, r, c) {
+    var s = getState(orient, r, c);
+    setState(orient, r, c, s === 'line' ? 'empty' : 'line');
+    update();
+  }
+  // Right click: cross -> empty ; empty/line -> cross
+  function rightClick(orient, r, c) {
+    var s = getState(orient, r, c);
+    setState(orient, r, c, s === 'cross' ? 'empty' : 'cross');
+    update();
+  }
+
+  // ---- Win check: single closed loop satisfying all clues ----
+  function checkWin() {
+    // 1) every clue cell has exactly clue lines
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        if (CLUES[r][c] < 0) continue;
+        var cnt = 0;
+        if (H[r][c] === 'line') cnt++;
+        if (H[r + 1][c] === 'line') cnt++;
+        if (V[r][c] === 'line') cnt++;
+        if (V[r][c + 1] === 'line') cnt++;
+        if (cnt !== CLUES[r][c]) return false;
+      }
+    }
+    // 2) every dot has degree 0 or 2, count lines
+    var lineEdges = [];
+    var deg = {};
+    function key(r, c) { return r + ',' + c; }
+    function addEdge(a, b) {
+      lineEdges.push([a, b]);
+      deg[key(a[0], a[1])] = (deg[key(a[0], a[1])] || 0) + 1;
+      deg[key(b[0], b[1])] = (deg[key(b[0], b[1])] || 0) + 1;
+    }
+    for (var r = 0; r <= ROWS; r++)
+      for (var c = 0; c < COLS; c++)
+        if (H[r][c] === 'line') addEdge([r, c], [r, c + 1]);
+    for (var r = 0; r < ROWS; r++)
+      for (var c = 0; c <= COLS; c++)
+        if (V[r][c] === 'line') addEdge([r, c], [r + 1, c]);
+
+    if (lineEdges.length === 0) return false;
+    for (var k in deg) {
+      if (deg[k] !== 0 && deg[k] !== 2) return false;
+    }
+    // 3) single connected loop: BFS over used vertices, must reach all
+    var adj = {};
+    function push(a, b) {
+      (adj[key(a[0], a[1])] = adj[key(a[0], a[1])] || []).push(key(b[0], b[1]));
+    }
+    for (var i = 0; i < lineEdges.length; i++) {
+      push(lineEdges[i][0], lineEdges[i][1]);
+      push(lineEdges[i][1], lineEdges[i][0]);
+    }
+    var nodes = Object.keys(adj);
+    var seen = {};
+    var stack = [nodes[0]];
+    var count = 0;
+    while (stack.length) {
+      var n = stack.pop();
+      if (seen[n]) continue;
+      seen[n] = true; count++;
+      var ns = adj[n];
+      for (var j = 0; j < ns.length; j++) if (!seen[ns[j]]) stack.push(ns[j]);
+    }
+    return count === nodes.length;
+  }
+
+  // ---- Build global state object ----
+  function buildState(won) {
+    function collect(orient, arr) {
+      var lines = [], crosses = [];
+      for (var r = 0; r < arr.length; r++) {
+        for (var c = 0; c < arr[r].length; c++) {
+          if (arr[r][c] === 'line') lines.push({ row: r, col: c });
+          else if (arr[r][c] === 'cross') crosses.push({ row: r, col: c });
+        }
+      }
+      return { lines: lines, crosses: crosses };
+    }
+    var hData = collect('h', H);
+    var vData = collect('v', V);
+    var clueList = [];
+    for (var r = 0; r < ROWS; r++)
+      for (var c = 0; c < COLS; c++)
+        if (CLUES[r][c] >= 0) clueList.push({ row: r, col: c, value: CLUES[r][c] });
+
+    return {
+      rows: ROWS,
+      cols: COLS,
+      dotRows: ROWS + 1,
+      dotCols: COLS + 1,
+      clues: clueList,
+      // horizontal edges: between dot(row,col) and dot(row,col+1)
+      hLines: hData.lines,
+      hCrosses: hData.crosses,
+      // vertical edges: between dot(row,col) and dot(row+1,col)
+      vLines: vData.lines,
+      vCrosses: vData.crosses,
+      status: won ? 'won' : 'playing',
+      won: won
+    };
+  }
+
+  function update() {
+    var won = checkWin();
+    if (won) {
+      statusEl.textContent = '\u5B8C\u6210! \uD83C\uDF89'; // 完成! 🎉
+      statusEl.classList.add('won');
+    } else {
+      statusEl.textContent = 'Playing';
+      statusEl.classList.remove('won');
+    }
+    window.__GAME_STATE__ = buildState(won);
+  }
+
+  function resetBoard() {
+    for (var r = 0; r <= ROWS; r++)
+      for (var c = 0; c < COLS; c++) setState('h', r, c, 'empty');
+    for (var r = 0; r < ROWS; r++)
+      for (var c = 0; c <= COLS; c++) setState('v', r, c, 'empty');
+    update();
+  }
+
+  resetBtn.addEventListener('click', resetBoard);
+  // suppress context menu on whole board so right-click marks work cleanly
+  board.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  // initial
+  update();
+})();
+</script>
+</body>
+</html>

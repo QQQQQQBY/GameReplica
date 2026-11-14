@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>连接</title>
+<style>
+  html,body{margin:0;padding:0;background:#12141c;color:#e5e7eb;
+    font-family:"PingFang SC","Microsoft YaHei",system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;}
+  #app{min-height:100vh;display:flex;flex-direction:column;align-items:center;}
+  #topbar{width:100%;max-width:640px;margin-top:18px;display:flex;flex-direction:column;
+    align-items:center;gap:8px;user-select:none;}
+  #titleRow{display:flex;align-items:center;justify-content:center;gap:12px;font-size:22px;font-weight:700;}
+  #logo{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#3b82f6,#22c55e);
+    display:inline-block;}
+  #title{letter-spacing:2px;}
+  #progress{color:#22c55e;font-weight:700;}
+  #statusRow{display:flex;align-items:center;gap:10px;font-size:13px;color:#9ca3af;}
+  #board{position:relative;margin-top:22px;background:#242838;border-radius:14px;padding:8px;
+    display:grid;gap:6px;}
+  .cell{position:relative;background:#0d0f16;border-radius:9px;box-sizing:border-box;}
+  .cell.wall{background:#0d0f16;}
+  /* path segment overlay drawn via ::before layers using inline gradient handled in JS */
+  .dot{position:absolute;border-radius:50%;left:50%;top:50%;transform:translate(-50%,-50%);
+    z-index:3;box-shadow:0 0 6px rgba(0,0,0,.4);}
+  .key{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:12px;height:12px;
+    border-radius:50%;background:#eab308;border:2px solid #ef4444;z-index:2;}
+  .chest{position:absolute;inset:3px;border-radius:8px;z-index:2;display:flex;
+    align-items:center;justify-content:center;font-size:26px;}
+  .chest.closed{background:linear-gradient(160deg,#92400e,#5a2409);border:2px solid #b45309;}
+  .chest.open{background:#163b2c;border:1px solid #14532d;}
+  .lockhole{width:14px;height:16px;background:#fdd835;border-radius:3px 3px 6px 6px;position:relative;}
+  .lockhole::after{content:"";position:absolute;left:50%;top:3px;transform:translateX(-50%);
+    width:4px;height:8px;background:#5a2409;border-radius:2px;}
+  .seg{position:absolute;background:currentColor;z-index:1;border-radius:6px;}
+  #win{position:absolute;inset:0;background:rgba(6,10,16,.82);border-radius:14px;display:none;
+    flex-direction:column;align-items:center;justify-content:center;z-index:10;gap:14px;}
+  #win.show{display:flex;}
+  #win h2{margin:0;font-size:30px;color:#22c55e;}
+  button.reset{margin-top:6px;background:#1f2430;color:#e5e7eb;border:1px solid #3a4150;
+    border-radius:8px;padding:8px 18px;font-size:14px;cursor:pointer;}
+  button.reset:hover{background:#2a3140;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <div id="titleRow"><span id="logo"></span><span id="title">连接</span>
+      <span id="progress">0/6</span></div>
+    <div id="statusRow"><span id="hint">连接相同颜色的点 · 路径经过钥匙可打开宝箱</span></div>
+  </div>
+  <div id="board">
+    <div id="win"><h2>完成!</h2><button class="reset" id="winReset">再玩一次</button></div>
+  </div>
+  <button class="reset" id="restart">重新开始</button>
+</div>
+<script>
+(function(){
+  const ROWS=7, COLS=6, CELL=64, GAP=6, PAD=8;
+  const COLORS={
+    cyan:'#06b6d4', purple:'#a855f7', red:'#ef4444',
+    yellow:'#eab308', blue:'#3b82f6', green:'#22c55e'
+  };
+  // level definition (row,col 0-based)
+  const ENDPOINTS={
+    cyan:[[0,2],[1,3]],
+    purple:[[1,4],[4,0]],
+    red:[[3,1],[6,5]],
+    yellow:[[4,1],[6,0]],
+    blue:[[4,4],[6,1]],
+    green:[[4,5],[5,5]]
+  };
+  const CHESTS=[{pos:[1,2],key:[2,2]},{pos:[5,4],key:[3,3]}]; // key opens this chest
+  const KEYS=[[2,2],[3,3]];
+
+  const board=document.getElementById('board');
+  const progressEl=document.getElementById('progress');
+  const winEl=document.getElementById('win');
+
+  board.style.gridTemplateColumns=`repeat(${COLS},${CELL}px)`;
+  board.style.gridTemplateRows=`repeat(${ROWS},${CELL}px)`;
+
+  let cells=[];       // cells[r][c] DOM
+  let state;          // game state object
+
+  function keyStr(r,c){return r+','+c;}
+
+  function initState(){
+    const endpointMap={}; // "r,c"->color
+    for(const col in ENDPOINTS){
+      ENDPOINTS[col].forEach(([r,c])=>{endpointMap[keyStr(r,c)]=col;});
+    }
+    const chests=CHESTS.map(ch=>({pos:ch.pos.slice(),key:ch.key.slice(),open:false}));
+    state={
+      rows:ROWS, cols:COLS,
+      endpoints:endpointMap,
+      colors:Object.keys(ENDPOINTS),
+      chests:chests,
+      keys:KEYS.map(k=>k.slice()),
+      paths:{},          // color -> array of [r,c]
+      active:null,       // color currently being drawn
+      connected:{},      // color -> bool
+      connectedCount:0,
+      total:Object.keys(ENDPOINTS).length,
+      won:false
+    };
+    Object.keys(ENDPOINTS).forEach(c=>{state.paths[c]=[];state.connected[c]=false;});
+  }
+
+  function chestAt(r,c){
+    return state.chests.find(ch=>ch.pos[0]===r&&ch.pos[1]===c);
+  }
+  function keyAt(r,c){
+    return state.keys.some(k=>k[0]===r&&k[1]===c);
+  }
+  // returns color occupying a cell via path (non-endpoint), or null
+  function pathColorAt(r,c){
+    for(const col of state.colors){
+      const p=state.paths[col];
+      for(let i=0;i<p.length;i++){ if(p[i][0]===r&&p[i][1]===c) return col; }
+    }
+    return null;
+  }
+  function endpointColorAt(r,c){ return state.endpoints[keyStr(r,c)]||null; }
+
+  function isBlocked(r,c){ // closed chest blocks
+    const ch=chestAt(r,c); return ch && !ch.open;
+  }
+  function inBounds(r,c){return r>=0&&r<ROWS&&c>=0&&c<COLS;}
+  function adjacent(a,b){return Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])===1;}
+
+  function openChestByKey(r,c){
+    state.chests.forEach(ch=>{ if(ch.key[0]===r&&ch.key[1]===c) ch.open=true; });
+  }
+
+  function clearColorPath(col){ state.paths[col]=[]; state.connected[col]=false; }
+
+  function recount(){
+    let n=0; state.colors.forEach(c=>{ if(state.connected[c]) n++; });
+    state.connectedCount=n;
+    state.won = (n===state.total);
+  }
+
+  function handleCell(r,c){
+    if(state.won) return;
+    const ep=endpointColorAt(r,c);
+    const activeCol=state.active;
+
+    // Case 1: no active path -> must click an endpoint to start
+    if(!activeCol){
+      if(ep){
+        // start fresh path from this endpoint (reset that color's path)
+        clearColorPath(ep);
+        state.active=ep;
+        state.paths[ep]=[[r,c]];
+      }
+      render(); return;
+    }
+
+    // There is an active path
+    const path=state.paths[activeCol];
+    const head=path[path.length-1];
+
+    // click on same active endpoint start again / clicking head -> deselect
+    if(head[0]===r&&head[1]===c){
+      // clicking head: finish selection (deselect) if it's an endpoint & alone
+      state.active=null; render(); return;
+    }
+    // click previous cell -> backtrack one step
+    if(path.length>=2){
+      const prev=path[path.length-2];
+      if(prev[0]===r&&prev[1]===c){ path.pop(); render(); return; }
+    }
+
+    if(!adjacent(head,[r,c])){
+      // clicking a different endpoint (not adjacent) -> switch/start that color
+      if(ep){ clearColorPath(ep); state.active=ep; state.paths[ep]=[[r,c]]; render(); }
+      return;
+    }
+    // adjacent target
+    if(isBlocked(r,c)) return;                 // closed chest wall
+    const otherPath=pathColorAt(r,c);
+    if(otherPath && otherPath!==activeCol) return; // occupied by another color
+    const epHere=endpointColorAt(r,c);
+    if(epHere && epHere!==activeCol) return;    // different color endpoint
+
+    // extend
+    path.push([r,c]);
+    if(keyAt(r,c)) openChestByKey(r,c);
+
+    // completion: reached the matching other endpoint
+    if(epHere===activeCol){
+      const pair=ENDPOINTS[activeCol];
+      const startIsEp = endpointColorAt(path[0][0],path[0][1])===activeCol;
+      const endIsEp = true;
+      if(startIsEp && endIsEp){
+        state.connected[activeCol]=true;
+        state.active=null;
+      }
+    }
+    recount();
+    render();
+  }
+
+  function buildDOM(){
+    // remove old cells (keep win overlay)
+    [...board.querySelectorAll('.cell')].forEach(e=>e.remove());
+    cells=[];
+    for(let r=0;r<ROWS;r++){
+      cells[r]=[];
+      for(let c=0;c<COLS;c++){
+        const d=document.createElement('div');
+        d.className='cell';
+        d.dataset.row=r; d.dataset.col=c;
+        d.addEventListener('click',()=>handleCell(r,c));
+        board.appendChild(d);
+        cells[r][c]=d;
+      }
+    }
+  }
+
+  function render(){
+    recount();
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const d=cells[r][c];
+      d.innerHTML='';
+      d.className='cell';
+      // chest
+      const ch=chestAt(r,c);
+      if(ch){
+        const cd=document.createElement('div');
+        cd.className='chest '+(ch.open?'open':'closed');
+        cd.dataset.state=ch.open?'open':'closed';
+        if(ch.open){ cd.textContent='🎁'; }
+        else{ const lh=document.createElement('div'); lh.className='lockhole'; cd.appendChild(lh); }
+        d.appendChild(cd);
+      }
+      // key marker (hide once path covers it or chest opened? keep visible if not covered)
+      if(keyAt(r,c)){
+        const covered=pathColorAt(r,c);
+        if(!covered){ const k=document.createElement('div'); k.className='key'; d.appendChild(k); }
+      }
+    }
+    // draw paths (segments)
+    for(const col of state.colors){
+      const p=state.paths[col];
+      for(let i=0;i<p.length;i++){
+        const [r,c]=p[i];
+        const cell=cells[r][c];
+        // center node
+        addNode(cell,col);
+        // segment to next
+        if(i<p.length-1){ addSeg(cell,col,p[i][0],p[i][1],p[i+1][0],p[i+1][1]); }
+      }
+    }
+    // endpoints (dots) on top
+    for(const key in state.endpoints){
+      const [r,c]=key.split(',').map(Number);
+      const col=state.endpoints[key];
+      const cell=cells[r][c];
+      const dot=document.createElement('div');
+      dot.className='dot';
+      const size=Math.round(CELL*0.6);
+      dot.style.width=size+'px'; dot.style.height=size+'px';
+      dot.style.background=COLORS[col];
+      dot.dataset.color=col;
+      dot.dataset.endpoint='true';
+      cell.appendChild(dot);
+    }
+    // progress
+    progressEl.textContent=state.connectedCount+'/'+state.total;
+    if(state.won) winEl.classList.add('show'); else winEl.classList.remove('show');
+    syncGlobal();
+  }
+
+  function addNode(cell,col){
+    const n=document.createElement('div');
+    n.className='seg';
+    n.style.color=COLORS[col];
+    const w=Math.round(CELL*0.34);
+    n.style.width=w+'px'; n.style.height=w+'px';
+    n.style.left='50%'; n.style.top='50%'; n.style.transform='translate(-50%,-50%)';
+    n.style.borderRadius='50%';
+    cell.appendChild(n);
+  }
+  function addSeg(cell,col,r1,c1,r2,c2){
+    const n=document.createElement('div');
+    n.className='seg';
+    n.style.color=COLORS[col];
+    const thick=Math.round(CELL*0.34);
+    if(r1===r2){ // horizontal
+      n.style.height=thick+'px'; n.style.top='50%'; n.style.transform='translateY(-50%)';
+      if(c2>c1){ n.style.left='50%'; n.style.right='-'+(GAP)+'px'; n.style.width='calc(50% + '+GAP+'px)'; }
+      else { n.style.right='50%'; n.style.left='-'+(GAP)+'px'; n.style.width='calc(50% + '+GAP+'px)'; }
+    } else { // vertical
+      n.style.width=thick+'px'; n.style.left='50%'; n.style.transform='translateX(-50%)';
+      if(r2>r1){ n.style.top='50%'; n.style.height='calc(50% + '+GAP+'px)'; }
+      else { n.style.bottom='50%'; n.style.height='calc(50% + '+GAP+'px)'; }
+    }
+    cell.appendChild(n);
+  }
+
+  function syncGlobal(){
+    const pathsOut={};
+    state.colors.forEach(col=>{ pathsOut[col]=state.paths[col].map(p=>({row:p[0],col:p[1]})); });
+    const endpointsOut={};
+    state.colors.forEach(col=>{
+      endpointsOut[col]=ENDPOINTS[col].map(p=>({row:p[0],col:p[1]}));
+    });
+    window.__GAME_STATE__={
+      rows:state.rows, cols:state.cols,
+      colors:state.colors.slice(),
+      endpoints:endpointsOut,
+      chests:state.chests.map(ch=>({row:ch.pos[0],col:ch.pos[1],
+        keyRow:ch.key[0],keyCol:ch.key[1],open:ch.open})),
+      keys:state.keys.map(k=>({row:k[0],col:k[1]})),
+      paths:pathsOut,
+      activeColor:state.active,
+      connected:Object.assign({},state.connected),
+      connectedCount:state.connectedCount,
+      total:state.total,
+      won:state.won
+    };
+  }
+
+  function reset(){ initState(); buildDOM(); render(); }
+
+  document.getElementById('restart').addEventListener('click',reset);
+  document.getElementById('winReset').addEventListener('click',reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

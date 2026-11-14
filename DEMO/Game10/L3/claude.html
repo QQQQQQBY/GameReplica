@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_3</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #f5f5f5;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  #app {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 16px;
+  }
+  #title {
+    font-size: 24px;
+    font-weight: 700;
+    color: #111;
+    margin: 4px 0 9px 0;
+    text-align: center;
+  }
+  #card {
+    background: #ffffff;
+    border-radius: 16px;
+    box-shadow: 0 1px 6px rgba(0,0,0,0.08);
+    padding: 44px;
+  }
+  #board {
+    position: relative;
+    width: 322px;
+    height: 322px;
+  }
+  .dot {
+    position: absolute;
+    width: 5px;
+    height: 5px;
+    margin-left: -2.5px;
+    margin-top: -2.5px;
+    background: #333;
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .num {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    margin-left: -11px;
+    margin-top: -11px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 17px;
+    font-weight: 700;
+    color: #222;
+    pointer-events: none;
+    user-select: none;
+  }
+  /* edge hit areas */
+  .edge {
+    position: absolute;
+    z-index: 5;
+  }
+  .edge.h {
+    width: 46px;
+    height: 16px;
+    margin-top: -8px;
+  }
+  .edge.v {
+    width: 16px;
+    height: 46px;
+    margin-left: -8px;
+  }
+  .edge:not(.given) {
+    cursor: pointer;
+  }
+  /* visible line */
+  .edge .seg {
+    position: absolute;
+    display: none;
+    background: #111;
+    border-radius: 2px;
+  }
+  .edge.h .seg {
+    left: 6px;
+    top: 6.5px;
+    width: 34px;
+    height: 3px;
+  }
+  .edge.v .seg {
+    top: 6px;
+    left: 6.5px;
+    width: 3px;
+    height: 34px;
+  }
+  .edge.line .seg { display: block; }
+  .edge.given.line .seg { background: #1a6fd0; }
+  /* X mark */
+  .edge .xmark {
+    position: absolute;
+    display: none;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 15px;
+    line-height: 1;
+    font-weight: 700;
+    color: #cc0000;
+    pointer-events: none;
+    user-select: none;
+  }
+  .edge.x .xmark { display: block; }
+  .edge.given.x .xmark { color: #99aaaa; }
+
+  #status {
+    margin: 22px 0 14px 0;
+    font-size: 15px;
+    color: #555;
+    text-align: center;
+    min-height: 20px;
+  }
+  #status.solved {
+    color: #0a7a2a;
+    font-weight: 700;
+  }
+  #reset {
+    background: #ffffff;
+    border: 1px solid #999;
+    border-radius: 6px;
+    color: #000;
+    font-size: 14px;
+    padding: 7px 20px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  #reset:active { background: #f0f0f0; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game10_3</div>
+  <div id="card">
+    <div id="board"></div>
+  </div>
+  <div id="status">Playing</div>
+  <button id="reset">重置</button>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ----- puzzle definition -----
+  var ROWS = 7, COLS = 7;          // cells
+  var DR = 8, DC = 8;              // dots
+  var GAP = 46;                    // dot spacing
+
+  // clues[r][c] : 0..3 or null
+  var clues = [
+    [null, 0,    1,    null, null, null, 1   ],
+    [null, 1,    2,    null, 0,    null, null],
+    [1,    1,    1,    null, null, 2,    0   ],
+    [null, 3,    1,    0,    null, 2,    0   ],
+    [2,    null, 0,    null, 0,    3,    null],
+    [2,    null, 1,    1,    1,    2,    null],
+    [null, 1,    1,    2,    3,    null, 0   ]
+  ];
+
+  // given (locked) marks
+  // H edges: r in 0..7, c in 0..6 ; V edges: r in 0..6, c in 0..7
+  var givenLineH = [[1,3],[6,2]];
+  var givenLineV = [[2,2],[5,1]];
+  var givenXH    = [[1,5],[4,3],[7,6]];
+  var givenXV    = [[2,4],[5,4]];
+
+  // ----- state -----
+  // hState[r][c], vState[r][c] in 'empty' | 'line' | 'x'
+  var hState, vState, hGiven, vGiven;
+
+  function keyIn(list, r, c) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i][0] === r && list[i][1] === c) return true;
+    }
+    return false;
+  }
+
+  function initState() {
+    hState = []; hGiven = [];
+    for (var r = 0; r <= ROWS; r++) {
+      hState.push([]); hGiven.push([]);
+      for (var c = 0; c < COLS; c++) {
+        var isLine = keyIn(givenLineH, r, c);
+        var isX = keyIn(givenXH, r, c);
+        hGiven[r][c] = isLine || isX;
+        hState[r][c] = isLine ? 'line' : (isX ? 'x' : 'empty');
+      }
+    }
+    vState = []; vGiven = [];
+    for (var r2 = 0; r2 < ROWS; r2++) {
+      vState.push([]); vGiven.push([]);
+      for (var c2 = 0; c2 <= COLS; c2++) {
+        var isLine2 = keyIn(givenLineV, r2, c2);
+        var isX2 = keyIn(givenXV, r2, c2);
+        vGiven[r2][c2] = isLine2 || isX2;
+        vState[r2][c2] = isLine2 ? 'line' : (isX2 ? 'x' : 'empty');
+      }
+    }
+  }
+
+  // ----- DOM build -----
+  var board = document.getElementById('board');
+  var statusEl = document.getElementById('status');
+  var hEls = {}, vEls = {};
+
+  function makeEdge(type, r, c) {
+    var el = document.createElement('div');
+    el.className = 'edge ' + type;
+    el.setAttribute('data-type', type);
+    el.setAttribute('data-r', r);
+    el.setAttribute('data-c', c);
+    if (type === 'h') {
+      el.style.left = (c * GAP) + 'px';
+      el.style.top = (r * GAP) + 'px';
+    } else {
+      el.style.left = (c * GAP) + 'px';
+      el.style.top = (r * GAP) + 'px';
+    }
+    var seg = document.createElement('div');
+    seg.className = 'seg';
+    el.appendChild(seg);
+    var xm = document.createElement('div');
+    xm.className = 'xmark';
+    xm.textContent = '✕';
+    el.appendChild(xm);
+    return el;
+  }
+
+  function buildBoard() {
+    board.innerHTML = '';
+    hEls = {}; vEls = {};
+    // edges first (below dots/numbers)
+    for (var r = 0; r <= ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var e = makeEdge('h', r, c);
+        board.appendChild(e);
+        hEls[r + '_' + c] = e;
+      }
+    }
+    for (var r2 = 0; r2 < ROWS; r2++) {
+      for (var c2 = 0; c2 <= COLS; c2++) {
+        var e2 = makeEdge('v', r2, c2);
+        board.appendChild(e2);
+        vEls[r2 + '_' + c2] = e2;
+      }
+    }
+    // numbers
+    for (var rc = 0; rc < ROWS; rc++) {
+      for (var cc = 0; cc < COLS; cc++) {
+        if (clues[rc][cc] !== null) {
+          var n = document.createElement('div');
+          n.className = 'num';
+          n.style.left = (cc * GAP + GAP / 2) + 'px';
+          n.style.top = (rc * GAP + GAP / 2) + 'px';
+          n.textContent = String(clues[rc][cc]);
+          board.appendChild(n);
+        }
+      }
+    }
+    // dots on top
+    for (var dr = 0; dr < DR; dr++) {
+      for (var dc = 0; dc < DC; dc++) {
+        var d = document.createElement('div');
+        d.className = 'dot';
+        d.style.left = (dc * GAP) + 'px';
+        d.style.top = (dr * GAP) + 'px';
+        board.appendChild(d);
+      }
+    }
+    attachHandlers();
+  }
+
+  function applyClasses(el, state, given) {
+    el.classList.remove('line', 'x', 'given');
+    if (given) el.classList.add('given');
+    if (state === 'line') el.classList.add('line');
+    else if (state === 'x') el.classList.add('x');
+  }
+
+  function refresh() {
+    for (var r = 0; r <= ROWS; r++)
+      for (var c = 0; c < COLS; c++)
+        applyClasses(hEls[r + '_' + c], hState[r][c], hGiven[r][c]);
+    for (var r2 = 0; r2 < ROWS; r2++)
+      for (var c2 = 0; c2 <= COLS; c2++)
+        applyClasses(vEls[r2 + '_' + c2], vState[r2][c2], vGiven[r2][c2]);
+    updateStatusAndState();
+  }
+
+  // ----- interactions -----
+  function leftToggle(state) {
+    return state === 'line' ? 'empty' : 'line';
+  }
+  function rightToggle(state) {
+    return state === 'x' ? 'empty' : 'x';
+  }
+
+  function onEdge(type, r, c, isRight) {
+    if (type === 'h') {
+      if (hGiven[r][c]) return;
+      hState[r][c] = isRight ? rightToggle(hState[r][c]) : leftToggle(hState[r][c]);
+    } else {
+      if (vGiven[r][c]) return;
+      vState[r][c] = isRight ? rightToggle(vState[r][c]) : leftToggle(vState[r][c]);
+    }
+    refresh();
+  }
+
+  function attachHandlers() {
+    function handler(isRight) {
+      return function (ev) {
+        ev.preventDefault();
+        var el = ev.currentTarget;
+        var type = el.getAttribute('data-type');
+        var r = parseInt(el.getAttribute('data-r'), 10);
+        var c = parseInt(el.getAttribute('data-c'), 10);
+        onEdge(type, r, c, isRight);
+      };
+    }
+    var all = board.querySelectorAll('.edge');
+    for (var i = 0; i < all.length; i++) {
+      all[i].addEventListener('click', handler(false));
+      all[i].addEventListener('contextmenu', handler(true));
+    }
+  }
+
+  // ----- win detection (generic slitherlink rules) -----
+  function isSolved() {
+    // 1. clue satisfaction
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        if (clues[r][c] === null) continue;
+        var cnt = 0;
+        if (hState[r][c] === 'line') cnt++;
+        if (hState[r + 1][c] === 'line') cnt++;
+        if (vState[r][c] === 'line') cnt++;
+        if (vState[r][c + 1] === 'line') cnt++;
+        if (cnt !== clues[r][c]) return false;
+      }
+    }
+    // 2. build adjacency of dots via line edges
+    var deg = {};
+    var adj = {};
+    function id(r, c) { return r + ',' + c; }
+    function add(a, b) {
+      (adj[a] = adj[a] || []).push(b);
+      (adj[b] = adj[b] || []).push(a);
+      deg[a] = (deg[a] || 0) + 1;
+      deg[b] = (deg[b] || 0) + 1;
+    }
+    var edgeCount = 0;
+    for (var r2 = 0; r2 <= ROWS; r2++)
+      for (var c2 = 0; c2 < COLS; c2++)
+        if (hState[r2][c2] === 'line') { add(id(r2, c2), id(r2, c2 + 1)); edgeCount++; }
+    for (var r3 = 0; r3 < ROWS; r3++)
+      for (var c3 = 0; c3 <= COLS; c3++)
+        if (vState[r3][c3] === 'line') { add(id(r3, c3), id(r3 + 1, c3)); edgeCount++; }
+
+    if (edgeCount === 0) return false;
+    // 3. every used dot must have degree exactly 2
+    var nodes = Object.keys(deg);
+    for (var i = 0; i < nodes.length; i++) {
+      if (deg[nodes[i]] !== 2) return false;
+    }
+    // 4. single connected loop: BFS from one node covers all used nodes
+    var start = nodes[0];
+    var seen = {};
+    var stack = [start];
+    var seenCount = 0;
+    while (stack.length) {
+      var x = stack.pop();
+      if (seen[x]) continue;
+      seen[x] = true; seenCount++;
+      var ns = adj[x];
+      for (var j = 0; j < ns.length; j++)
+        if (!seen[ns[j]]) stack.push(ns[j]);
+    }
+    return seenCount === nodes.length;
+  }
+
+  function updateStatusAndState() {
+    var solved = isSolved();
+    if (solved) {
+      statusEl.textContent = '完成! 🎉'; // 完成! 🎉
+      statusEl.classList.add('solved');
+    } else {
+      statusEl.textContent = 'Playing';
+      statusEl.classList.remove('solved');
+    }
+    exposeState(solved);
+  }
+
+  // ----- global state object -----
+  function exposeState(solved) {
+    var hEdges = [];
+    for (var r = 0; r <= ROWS; r++) {
+      var row = [];
+      for (var c = 0; c < COLS; c++)
+        row.push({ r: r, c: c, state: hState[r][c], given: hGiven[r][c] });
+      hEdges.push(row);
+    }
+    var vEdges = [];
+    for (var r2 = 0; r2 < ROWS; r2++) {
+      var row2 = [];
+      for (var c2 = 0; c2 <= COLS; c2++)
+        row2.push({ r: r2, c: c2, state: vState[r2][c2], given: vGiven[r2][c2] });
+      vEdges.push(row2);
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      dotRows: DR,
+      dotCols: DC,
+      clues: clues,
+      hEdges: hEdges,   // horizontal edges [8][7]
+      vEdges: vEdges,   // vertical edges [7][8]
+      solved: solved,
+      status: solved ? 'solved' : 'playing'
+    };
+  }
+
+  // ----- reset -----
+  function resetGame() {
+    initState();
+    refresh();
+  }
+
+  document.getElementById('reset').addEventListener('click', resetGame);
+  // suppress default context menu on the whole board area
+  board.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  // ----- boot -----
+  initState();
+  buildBoard();
+  refresh();
+})();
+</script>
+</body>
+</html>

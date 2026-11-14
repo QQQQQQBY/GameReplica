@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 4-2</title>
+<style>
+  :root {
+    --amber: #d29a1f;
+    --amber-ring: #f5c94a;
+    --amber-dot: #faedb2;
+    --off: #2a3542;
+    --off-edge: #313d4b;
+    --panel-border: #2b3543;
+    --text: #e8edf2;
+    --text-dim: #93a0ad;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: linear-gradient(135deg, #0e1621 0%, #131b26 55%, #171f2b 100%);
+    color: var(--text);
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  .wrap {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 24px 16px 40px;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 8px 4px 20px;
+  }
+  h1 {
+    font-size: 44px;
+    font-weight: 400;
+    margin: 0;
+    letter-spacing: 1px;
+  }
+  .buttons { display: flex; gap: 12px; }
+  button.ctl {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.18);
+    color: var(--text);
+    font-size: 17px;
+    padding: 10px 18px;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  button.ctl:hover:not(:disabled) {
+    background: rgba(255,255,255,0.08);
+  }
+  button.ctl:disabled {
+    color: #55606c;
+    border-color: rgba(255,255,255,0.07);
+    cursor: default;
+  }
+  .board {
+    background: rgba(255,255,255,0.015);
+    border: 1px solid var(--panel-border);
+    border-radius: 14px;
+    padding: 14px;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+  }
+  .cell {
+    position: relative;
+    aspect-ratio: 1 / 1;
+    border-radius: 12px;
+    background: linear-gradient(145deg, var(--off-edge), var(--off));
+    cursor: pointer;
+    border: none;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .cell.on {
+    background: var(--amber);
+  }
+  .cell.on .ring {
+    width: 46%;
+    height: 46%;
+    border-radius: 50%;
+    background: var(--amber-ring);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .cell.on .ring .dot {
+    width: 42%;
+    height: 42%;
+    border-radius: 50%;
+    background: var(--amber-dot);
+  }
+  .cell .ring, .cell .dot { display: none; }
+  .cell.on .ring, .cell.on .dot { display: flex; }
+  .status {
+    margin-top: 20px;
+    background: rgba(255,255,255,0.02);
+    border: 1px solid var(--panel-border);
+    border-radius: 12px;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    color: var(--text-dim);
+    font-size: 17px;
+  }
+  .status .k { color: var(--text-dim); }
+  .status .v { color: var(--text); }
+  .board.locked .cell { cursor: default; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Game 4-2</h1>
+    <div class="buttons">
+      <button class="ctl" id="undoBtn" disabled>Undo</button>
+      <button class="ctl" id="restartBtn">Restart</button>
+    </div>
+  </header>
+  <div class="board" id="board"></div>
+  <div class="status">
+    <div><span class="k">Status:</span> <span class="v" id="statusText">Playing</span></div>
+    <div><span class="k">Moves:</span> <span class="v" id="movesText">0 / 20</span></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var ROWS = 5, COLS = 5, MAX_MOVES = 20;
+
+  // Fixed initial layout (true = ON). Row-major, 0-based.
+  var INITIAL = [
+    [1,1,0,1,1],
+    [1,1,1,0,1],
+    [0,1,1,0,1],
+    [0,1,0,1,1],
+    [1,0,0,0,1]
+  ];
+
+  var boardEl = document.getElementById("board");
+  var undoBtn = document.getElementById("undoBtn");
+  var restartBtn = document.getElementById("restartBtn");
+  var statusText = document.getElementById("statusText");
+  var movesText = document.getElementById("movesText");
+
+  var grid, moves, status, history, cells;
+
+  function cloneGrid(g) { return g.map(function (r) { return r.slice(); }); }
+
+  function buildCells() {
+    boardEl.innerHTML = "";
+    cells = [];
+    for (var r = 0; r < ROWS; r++) {
+      var row = [];
+      for (var c = 0; c < COLS; c++) {
+        var btn = document.createElement("button");
+        btn.className = "cell";
+        btn.setAttribute("data-row", r);
+        btn.setAttribute("data-col", c);
+        var ring = document.createElement("span");
+        ring.className = "ring";
+        var dot = document.createElement("span");
+        dot.className = "dot";
+        ring.appendChild(dot);
+        btn.appendChild(ring);
+        (function (rr, cc) {
+          btn.addEventListener("click", function () { onCellClick(rr, cc); });
+        })(r, c);
+        boardEl.appendChild(btn);
+        row.push(btn);
+      }
+      cells.push(row);
+    }
+  }
+
+  function reset() {
+    grid = cloneGrid(INITIAL);
+    moves = 0;
+    status = "Playing";
+    history = [];
+    render();
+  }
+
+  function inBounds(r, c) { return r >= 0 && r < ROWS && c >= 0 && c < COLS; }
+
+  function toggle(g, r, c) {
+    var deltas = [[0,0],[1,0],[-1,0],[0,1],[0,-1]];
+    for (var i = 0; i < deltas.length; i++) {
+      var nr = r + deltas[i][0], nc = c + deltas[i][1];
+      if (inBounds(nr, nc)) g[nr][nc] ^= 1;
+    }
+  }
+
+  function allOff() {
+    for (var r = 0; r < ROWS; r++)
+      for (var c = 0; c < COLS; c++)
+        if (grid[r][c]) return false;
+    return true;
+  }
+
+  function isTerminal() { return status === "You win!" || status === "Failed"; }
+
+  function onCellClick(r, c) {
+    if (isTerminal()) return;
+    history.push(cloneGrid(grid));
+    toggle(grid, r, c);
+    moves += 1;
+    if (allOff()) {
+      status = "You win!";
+    } else if (moves >= MAX_MOVES) {
+      status = "Failed";
+    }
+    render();
+  }
+
+  function onUndo() {
+    if (history.length === 0 || isTerminal()) return;
+    grid = history.pop();
+    moves -= 1;
+    if (moves < 0) moves = 0;
+    status = "Playing";
+    render();
+  }
+
+  function render() {
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var on = grid[r][c] === 1;
+        var el = cells[r][c];
+        el.classList.toggle("on", on);
+        el.setAttribute("data-on", on ? "1" : "0");
+      }
+    }
+    movesText.textContent = moves + " / " + MAX_MOVES;
+    statusText.textContent = status;
+    undoBtn.disabled = (history.length === 0) || isTerminal();
+    boardEl.classList.toggle("locked", isTerminal());
+    updateState();
+  }
+
+  function updateState() {
+    var lights = [];
+    for (var r = 0; r < ROWS; r++)
+      for (var c = 0; c < COLS; c++)
+        if (grid[r][c]) lights.push({ row: r, col: c });
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      maxMoves: MAX_MOVES,
+      moves: moves,
+      status: status,
+      won: status === "You win!",
+      failed: status === "Failed",
+      locked: isTerminal(),
+      canUndo: !(history.length === 0 || isTerminal()),
+      grid: grid.map(function (row) { return row.slice(); }),
+      lights: lights
+    };
+  }
+
+  undoBtn.addEventListener("click", onUndo);
+  restartBtn.addEventListener("click", reset);
+
+  buildCells();
+  reset();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_4</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{background:#f5f5f5;font-family:-apple-system,"Segoe UI",Roboto,Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+       width:1280px;min-height:720px;position:relative;overflow:hidden;user-select:none;-webkit-user-select:none;}
+  #title{position:absolute;left:0;top:18px;width:1280px;text-align:center;font-size:22px;font-weight:700;color:#1e1e1e;}
+  #card{position:absolute;left:415px;top:54px;width:450px;height:451px;background:#ffffff;border-radius:16px;
+        box-shadow:0 1px 4px rgba(0,0,0,0.08);}
+  #board{position:absolute;left:460px;top:98px;width:360px;height:360px;}
+  .cell{position:absolute;width:40px;height:40px;box-sizing:border-box;}
+  .cell.inside{background:#fff5d7;}
+  .dot{position:absolute;width:6px;height:6px;margin-left:-3px;margin-top:-3px;border-radius:50%;background:#333;
+       pointer-events:none;z-index:3;}
+  .glyph{position:absolute;width:40px;height:40px;margin-left:-20px;margin-top:-20px;display:flex;
+         align-items:center;justify-content:center;pointer-events:none;z-index:4;}
+  .clue{font-size:17px;font-weight:700;color:#222;}
+  .star{font-size:20px;line-height:1;color:#b8860b;}
+  .star.inside{color:#0a7a2a;}
+  .tri{font-size:15px;line-height:1;color:#888888;}
+  .tri.inside{color:#e03131;}
+  .edge{position:absolute;z-index:5;cursor:pointer;}
+  .edge .bar{position:absolute;border-radius:2px;display:none;}
+  .edge.h{width:40px;height:16px;margin-top:-8px;}
+  .edge.v{width:16px;height:40px;margin-left:-8px;}
+  .edge.h .bar{left:0;top:6px;width:40px;height:4px;}
+  .edge.v .bar{left:6px;top:0;width:4px;height:40px;}
+  .edge.on .bar{display:block;background:#111111;}
+  .edge.given .bar{display:block;background:#1a6fd0;}
+  .edge.given{cursor:default;}
+  .edge.blocked{cursor:default;}
+  .edge.blocked .xm{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+        color:#9aa2a2;font-size:14px;line-height:1;font-weight:700;}
+  #status{position:absolute;left:0;top:517px;width:1280px;text-align:center;font-size:15px;color:#6b7280;}
+  #status.won{color:#0a7a2a;font-weight:700;}
+  #counts{position:absolute;left:0;top:547px;width:1280px;text-align:center;font-size:13px;color:#6b7280;}
+  #counts .sep{display:inline-block;width:24px;}
+  #resetWrap{position:absolute;left:0;top:576px;width:1280px;text-align:center;}
+  #resetBtn{font-size:13px;color:#374151;background:#fff;border:1px solid #d1d5db;border-radius:6px;
+        padding:6px 16px;cursor:pointer;}
+  #resetBtn:hover{background:#f9fafb;}
+</style>
+</head>
+<body>
+  <div id="title">Game10_4</div>
+  <div id="card"></div>
+  <div id="board"></div>
+  <div id="status">Playing</div>
+  <div id="counts"></div>
+  <div id="resetWrap"><button id="resetBtn">重置</button></div>
+
+<script>
+"use strict";
+// ---- Level data (0-based; H(dr,dc) horizontal, V(dr,dc) vertical) ----
+const ROWS=9, COLS=9;               // cells; dots are (ROWS+1)x(COLS+1)
+const CLUES={
+ "0,0":2,"0,1":3,"0,3":0,"0,5":1,"0,6":0,"0,8":0,
+ "1,0":3,"1,1":1,"1,3":0,"1,5":3,"1,8":1,
+ "2,1":2,"2,2":2,"2,3":0,"2,6":3,"2,7":2,
+ "3,2":2,"3,3":2,"3,4":2,"3,5":1,"3,6":1,"3,7":1,"3,8":2,
+ "4,0":1,"4,2":0,"4,3":1,"4,6":1,"4,7":3,
+ "5,2":0,"5,3":1,"5,4":0,"5,6":0,
+ "6,2":2,"6,6":2,"6,7":3,
+ "7,0":1,"7,2":3,"7,3":2,"7,4":2,"7,5":2,"7,6":1,
+ "8,0":0,"8,1":0,"8,4":3,"8,7":0
+};
+const TREASURES=[[3,0],[5,1],[6,4]];
+const FORBIDDEN=[[1,2],[6,1],[8,3]];
+const BLOCKED=[["H",1,1],["V",1,8],["H",3,8],["V",4,6],["H",6,6],["V",7,9],["H",9,2]];
+const GIVEN=[["V",1,6],["H",2,8],["V",4,0],["H",6,7],["V",7,2]];
+
+const CS=40;   // cell size in px
+const ek=(t,dr,dc)=>t+"_"+dr+"_"+dc;
+const givenSet=new Set(GIVEN.map(e=>ek(e[0],e[1],e[2])));
+const blockedSet=new Set(BLOCKED.map(e=>ek(e[0],e[1],e[2])));
+const drawn=new Set();   // player-drawn edges (keys)
+
+const board=document.getElementById('board');
+const statusEl=document.getElementById('status');
+const countsEl=document.getElementById('counts');
+
+// ---- Build DOM ----
+const cellEls={}, starEls={}, triEls={}, edgeEls={};
+// cell highlight layer (behind)
+for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+  const d=document.createElement('div');
+  d.className='cell';
+  d.style.left=(c*CS)+'px'; d.style.top=(r*CS)+'px';
+  d.dataset.row=r; d.dataset.col=c;
+  board.appendChild(d); cellEls[r+","+c]=d;
+}
+// clues / stars / triangles
+for(const key in CLUES){
+  const [r,c]=key.split(",").map(Number);
+  const g=document.createElement('div'); g.className='glyph';
+  g.style.left=(c*CS+CS/2)+'px'; g.style.top=(r*CS+CS/2)+'px';
+  const s=document.createElement('span'); s.className='clue'; s.textContent=CLUES[key];
+  g.appendChild(s); board.appendChild(g);
+}
+for(const [r,c] of TREASURES){
+  const g=document.createElement('div'); g.className='glyph';
+  g.style.left=(c*CS+CS/2)+'px'; g.style.top=(r*CS+CS/2)+'px';
+  const s=document.createElement('span'); s.className='star'; s.textContent='★';
+  g.appendChild(s); board.appendChild(g); starEls[r+","+c]=s;
+}
+for(const [r,c] of FORBIDDEN){
+  const g=document.createElement('div'); g.className='glyph';
+  g.style.left=(c*CS+CS/2)+'px'; g.style.top=(r*CS+CS/2)+'px';
+  const s=document.createElement('span'); s.className='tri'; s.textContent='▲';
+  g.appendChild(s); board.appendChild(g); triEls[r+","+c]=s;
+}
+// dots
+for(let dr=0;dr<=ROWS;dr++)for(let dc=0;dc<=COLS;dc++){
+  const d=document.createElement('div'); d.className='dot';
+  d.style.left=(dc*CS)+'px'; d.style.top=(dr*CS)+'px';
+  board.appendChild(d);
+}
+// edges (hitboxes + visible bars)
+function addEdge(t,dr,dc){
+  const key=ek(t,dr,dc);
+  const e=document.createElement('div');
+  e.className='edge '+(t==='H'?'h':'v');
+  e.dataset.type=t; e.dataset.dr=dr; e.dataset.dc=dc; e.dataset.key=key;
+  if(t==='H'){ e.style.left=(dc*CS)+'px'; e.style.top=(dr*CS)+'px'; }
+  else { e.style.left=(dc*CS)+'px'; e.style.top=(dr*CS)+'px'; }
+  const bar=document.createElement('div'); bar.className='bar'; e.appendChild(bar);
+  if(blockedSet.has(key)){
+    e.classList.add('blocked');
+    const x=document.createElement('span'); x.className='xm'; x.textContent='×'; e.appendChild(x);
+  } else if(givenSet.has(key)){
+    e.classList.add('given');
+  }
+  e.addEventListener('click',()=>onEdgeClick(t,dr,dc));
+  board.appendChild(e); edgeEls[key]=e;
+}
+for(let dr=0;dr<=ROWS;dr++)for(let dc=0;dc<COLS;dc++) addEdge('H',dr,dc);
+for(let dr=0;dr<ROWS;dr++)for(let dc=0;dc<=COLS;dc++) addEdge('V',dr,dc);
+
+// ---- Logic ----
+function isOn(t,dr,dc){
+  const k=ek(t,dr,dc);
+  if(blockedSet.has(k)) return false;
+  return givenSet.has(k)||drawn.has(k);
+}
+function onEdgeClick(t,dr,dc){
+  const k=ek(t,dr,dc);
+  if(blockedSet.has(k)||givenSet.has(k)) return; // blocked & given fixed: no-op
+  if(drawn.has(k)) drawn.delete(k); else drawn.add(k);
+  render();
+}
+// even-odd fill: cell (r,c) inside if #on vertical edges V(r,0..c) is odd
+function cellInside(r,c){
+  let cnt=0;
+  for(let cc=0;cc<=c;cc++) if(isOn('V',r,cc)) cnt++;
+  return (cnt%2)===1;
+}
+function vertexDegree(dr,dc){
+  let d=0;
+  if(dc<COLS && isOn('H',dr,dc)) d++;
+  if(dc>0 && isOn('H',dr,dc-1)) d++;
+  if(dr<ROWS && isOn('V',dr,dc)) d++;
+  if(dr>0 && isOn('V',dr-1,dc)) d++;
+  return d;
+}
+function cluesSatisfied(){
+  for(const key in CLUES){
+    const [r,c]=key.split(",").map(Number);
+    let cnt=0;
+    if(isOn('H',r,c))cnt++; if(isOn('H',r+1,c))cnt++;
+    if(isOn('V',r,c))cnt++; if(isOn('V',r,c+1))cnt++;
+    if(cnt!==CLUES[key]) return false;
+  }
+  return true;
+}
+function validLoop(){
+  let any=false;
+  for(let dr=0;dr<=ROWS;dr++)for(let dc=0;dc<=COLS;dc++){
+    const d=vertexDegree(dr,dc);
+    if(d!==0 && d!==2) return false;
+    if(d>0) any=true;
+  }
+  return any;
+}
+
+function render(){
+  // edge visuals
+  for(const key in edgeEls){
+    const el=edgeEls[key];
+    const on=drawn.has(key);
+    el.classList.toggle('on', on && !el.classList.contains('given') && !el.classList.contains('blocked'));
+  }
+  // inside cells + glyph colors
+  const insideCells=[];
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const ins=cellInside(r,c);
+    cellEls[r+","+c].classList.toggle('inside', ins);
+    if(ins) insideCells.push([r,c]);
+  }
+  let tIn=0;
+  for(const [r,c] of TREASURES){
+    const ins=cellInside(r,c); if(ins) tIn++;
+    starEls[r+","+c].classList.toggle('inside', ins);
+  }
+  let fOut=0;
+  for(const [r,c] of FORBIDDEN){
+    const ins=cellInside(r,c); if(!ins) fOut++;
+    triEls[r+","+c].classList.toggle('inside', ins);
+  }
+  const won = validLoop() && cluesSatisfied() && tIn===TREASURES.length && fOut===FORBIDDEN.length;
+  statusEl.textContent = won ? "完成! 🎉" : "Playing";
+  statusEl.classList.toggle('won', won);
+  countsEl.innerHTML = "宝藏在环内 "+tIn+"/"+TREASURES.length
+      +'<span class="sep"></span>'+"禁区在环外 "+fOut+"/"+FORBIDDEN.length;
+  updateState(insideCells,tIn,fOut,won);
+}
+
+function reset(){ drawn.clear(); render(); }
+document.getElementById('resetBtn').addEventListener('click',reset);
+
+// ---- window.__GAME_STATE__ ----
+function updateState(insideCells,tIn,fOut,won){
+  const drawnEdges=[...drawn].map(k=>{const [t,dr,dc]=k.split("_"); return {type:t,dr:+dr,dc:+dc};});
+  window.__GAME_STATE__={
+    rows:ROWS, cols:COLS,
+    clues:Object.keys(CLUES).map(k=>{const [r,c]=k.split(",").map(Number);return {row:r,col:c,value:CLUES[k]};}),
+    treasures:TREASURES.map(([r,c])=>({row:r,col:c,inside:cellInside(r,c)})),
+    forbidden:FORBIDDEN.map(([r,c])=>({row:r,col:c,inside:cellInside(r,c)})),
+    givenEdges:GIVEN.map(e=>({type:e[0],dr:e[1],dc:e[2]})),
+    blockedEdges:BLOCKED.map(e=>({type:e[0],dr:e[1],dc:e[2]})),
+    drawnEdges:drawnEdges,
+    insideCells:insideCells.map(([r,c])=>({row:r,col:c})),
+    treasuresInside:tIn,
+    forbiddenOutside:fOut,
+    won:won,
+    status: won?"won":"playing"
+  };
+}
+render();
+</script>
+</body>
+</html>

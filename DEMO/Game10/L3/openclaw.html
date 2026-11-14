@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_3</title>
+<style>
+  html,body{margin:0;padding:0;background:#f2f3f5;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #title{text-align:center;font-size:24px;font-weight:700;color:#222;margin-top:20px;}
+  #wrap{display:flex;flex-direction:column;align-items:center;}
+  #card{position:relative;background:#fff;border-radius:14px;box-shadow:0 1px 6px rgba(0,0,0,0.08);margin-top:16px;}
+  #board{position:relative;}
+  .dot{position:absolute;width:4px;height:4px;background:#666;border-radius:50%;transform:translate(-50%,-50%);}
+  .num{position:absolute;transform:translate(-50%,-50%);font-size:16px;font-weight:700;color:#444;user-select:none;}
+  /* edge hit areas and visuals */
+  .edge{position:absolute;cursor:pointer;}
+  .edge .line{position:absolute;background:transparent;border-radius:3px;}
+  .edge.h{}
+  .edge.v{}
+  .edge.h .line{left:6px;right:6px;top:50%;height:4px;transform:translateY(-50%);}
+  .edge.v .line{top:6px;bottom:6px;left:50%;width:4px;transform:translateX(-50%);}
+  /* states */
+  .edge[data-state="line"][data-given="user"] .line{background:#333;}
+  .edge[data-state="line"][data-given="given"] .line{background:#2f7bd6;height:5px;width:5px;}
+  .edge.h[data-state="line"][data-given="given"] .line{height:5px;}
+  .edge.v[data-state="line"][data-given="given"] .line{width:5px;}
+  .mark{position:absolute;transform:translate(-50%,-50%);font-size:16px;font-weight:700;pointer-events:none;user-select:none;}
+  .mark.given{color:#a9b7bd;}
+  .mark.user{color:#e23b3b;}
+  #status{margin-top:14px;font-size:15px;color:#777;}
+  #status.done{color:#1a9d3b;font-weight:700;}
+  #reset{margin-top:14px;margin-bottom:24px;background:#fff;border:1px solid #ccc;border-radius:6px;padding:8px 18px;font-size:14px;color:#333;cursor:pointer;}
+</style>
+</head>
+<body oncontextmenu="return false;">
+<div id="title">Game10_3</div>
+<div id="wrap">
+  <div id="card">
+    <div id="board"></div>
+  </div>
+  <div id="status">Playing</div>
+  <button id="reset">重置</button>
+</div>
+<script>
+(function(){
+  // ---- Geometry ----
+  var ROWS=7, COLS=7;            // cells
+  var DR=ROWS+1, DC=COLS+1;      // dots 8x8
+  var PAD=44;                    // padding inside card to first dot
+  var GAP=46;                    // distance between dots
+  var boardW = PAD*2 + GAP*(DC-1);
+  var boardH = PAD*2 + GAP*(DR-1);
+
+  var card=document.getElementById('card');
+  var board=document.getElementById('board');
+  card.style.width=boardW+'px';
+  card.style.height=boardH+'px';
+  board.style.width=boardW+'px';
+  board.style.height=boardH+'px';
+
+  function dx(c){return PAD + c*GAP;}
+  function dy(r){return PAD + r*GAP;}
+
+  // ---- Clues (observed) ----
+  var cluesData={
+    "0,1":0,"0,2":1,"0,6":1,
+    "1,1":1,"1,2":2,"1,4":0,
+    "2,0":1,"2,1":1,"2,2":1,"2,5":2,"2,6":0,
+    "3,1":3,"3,2":1,"3,3":0,"3,5":2,"3,6":0,
+    "4,0":2,"4,2":0,"4,4":0,"4,5":3,
+    "5,0":2,"5,2":1,"5,3":1,"5,4":1,"5,5":2,
+    "6,1":1,"6,2":1,"6,3":2,"6,4":3,"6,6":0
+  };
+
+  // ---- Given hints (observed) ----
+  var givenLines=[["H",1,3],["V",2,2],["V",5,1],["H",6,2]];
+  var givenX=[["H",1,5],["V",2,4],["H",4,3],["V",5,4],["H",7,6]];
+
+  // ---- Edge state model ----
+  // edgeState key "H,r,c" or "V,r,c" -> {state:'empty'|'line'|'x', given:'given'|'user'}
+  var edges={}; // key -> element
+  var state={}; // key -> 'empty'|'line'|'x'
+  var given={};  // key -> 'given-line'|'given-x' if predefined
+
+  function key(t,r,c){return t+","+r+","+c;}
+
+  givenLines.forEach(function(e){given[key(e[0],e[1],e[2])]='given-line';});
+  givenX.forEach(function(e){given[key(e[0],e[1],e[2])]='given-x';});
+
+  // ---- Build dots ----
+  for(var r=0;r<DR;r++){
+    for(var c=0;c<DC;c++){
+      var d=document.createElement('div');
+      d.className='dot';
+      d.setAttribute('data-dot', r+','+c);
+      d.style.left=dx(c)+'px';
+      d.style.top=dy(r)+'px';
+      board.appendChild(d);
+    }
+  }
+
+  // ---- Build numbers ----
+  Object.keys(cluesData).forEach(function(k){
+    var parts=k.split(','); var r=+parts[0], c=+parts[1];
+    var n=document.createElement('div');
+    n.className='num';
+    n.setAttribute('data-cell', r+','+c);
+    n.setAttribute('data-value', cluesData[k]);
+    n.textContent=cluesData[k];
+    n.style.left=(dx(c)+GAP/2)+'px';
+    n.style.top=(dy(r)+GAP/2)+'px';
+    board.appendChild(n);
+  });
+
+  // ---- Build edges (H and V) with hit areas + visuals + marks ----
+  var HIT=22; // hit thickness
+  function makeEdge(t,r,c){
+    var k=key(t,r,c);
+    var el=document.createElement('div');
+    el.className='edge '+t.toLowerCase();
+    el.setAttribute('data-edge', k);
+    var gv = given[k];
+    state[k]='empty';
+    var givenAttr='user';
+    if(gv==='given-line'){state[k]='line'; givenAttr='given';}
+    else if(gv==='given-x'){state[k]='x'; givenAttr='given';}
+    el.setAttribute('data-state', state[k]);
+    el.setAttribute('data-given', givenAttr);
+    // position
+    if(t==='H'){
+      var x1=dx(c), x2=dx(c+1), y=dy(r);
+      el.style.left=x1+'px';
+      el.style.top=(y-HIT/2)+'px';
+      el.style.width=(x2-x1)+'px';
+      el.style.height=HIT+'px';
+    }else{
+      var y1=dy(r), y2=dy(r+1), x=dx(c);
+      el.style.left=(x-HIT/2)+'px';
+      el.style.top=y1+'px';
+      el.style.width=HIT+'px';
+      el.style.height=(y2-y1)+'px';
+    }
+    var line=document.createElement('div'); line.className='line';
+    el.appendChild(line);
+    // mark element (X)
+    var mark=document.createElement('div');
+    mark.className='mark';
+    mark.style.left=(t==='H'?(el.offsetWidth):0); // set later
+    el.appendChild(mark);
+    // place mark at center of hit area
+    // we'll position via absolute center
+    mark.style.position='absolute';
+    if(t==='H'){ mark.style.left='50%'; mark.style.top='50%'; }
+    else { mark.style.left='50%'; mark.style.top='50%'; }
+    renderEdge(k, el, mark, givenAttr);
+    // events
+    el.addEventListener('click', function(ev){ ev.preventDefault(); onLeft(k); });
+    el.addEventListener('contextmenu', function(ev){ ev.preventDefault(); onRight(k); });
+    board.appendChild(el);
+    edges[k]={el:el, mark:mark, given:givenAttr, type:t, r:r, c:c};
+  }
+
+  function renderEdge(k, el, mark, givenAttr){
+    el.setAttribute('data-state', state[k]);
+    el.setAttribute('data-given', givenAttr);
+    if(state[k]==='x'){
+      mark.textContent='✕';
+      mark.className='mark '+(givenAttr==='given'?'given':'user');
+      mark.style.display='block';
+    }else{
+      mark.textContent='';
+      mark.style.display='none';
+    }
+  }
+
+  for(var r=0;r<DR;r++){
+    for(var c=0;c<DC-1;c++){ makeEdge('H',r,c); }
+  }
+  for(var r=0;r<DR-1;r++){
+    for(var c=0;c<DC;c++){ makeEdge('V',r,c); }
+  }
+
+  function isGiven(k){ return given[k]==='given-line' || given[k]==='given-x'; }
+
+  function onLeft(k){
+    if(isGiven(k)) return; // locked
+    if(state[k]==='line'){ state[k]='empty'; }
+    else { state[k]='line'; }
+    update(k);
+  }
+  function onRight(k){
+    if(isGiven(k)) return; // locked
+    if(state[k]==='x'){ state[k]='empty'; }
+    else { state[k]='x'; }
+    update(k);
+  }
+
+  function update(k){
+    var e=edges[k];
+    renderEdge(k, e.el, e.mark, e.given);
+    checkWin();
+    exposeState();
+  }
+
+  // ---- Win check: all clue cells satisfied AND lines form single closed loop ----
+  function cellEdgeKeys(r,c){
+    return [key('H',r,c), key('H',r+1,c), key('V',r,c), key('V',r,c+1)];
+  }
+  function edgeDots(t,r,c){
+    if(t==='H') return [[r,c],[r,c+1]];
+    return [[r,c],[r+1,c]];
+  }
+
+  function checkWin(){
+    // clue check
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var kk=r+','+c;
+        if(!(kk in cluesData)) continue;
+        var cnt=0;
+        cellEdgeKeys(r,c).forEach(function(ek){ if(state[ek]==='line') cnt++; });
+        if(cnt!==cluesData[kk]){ setStatus(false); return; }
+      }
+    }
+    // gather line edges
+    var lineEdges=[];
+    Object.keys(state).forEach(function(k){ if(state[k]==='line') lineEdges.push(k); });
+    if(lineEdges.length===0){ setStatus(false); return; }
+    // degree check: every dot touched by lines has degree exactly 2
+    var deg={}, adj={};
+    function dkey(r,c){return r+'_'+c;}
+    lineEdges.forEach(function(k){
+      var p=k.split(','); var t=p[0], r=+p[1], c=+p[2];
+      var dd=edgeDots(t,r,c);
+      var a=dkey(dd[0][0],dd[0][1]), b=dkey(dd[1][0],dd[1][1]);
+      deg[a]=(deg[a]||0)+1; deg[b]=(deg[b]||0)+1;
+      (adj[a]=adj[a]||[]).push(b);
+      (adj[b]=adj[b]||[]).push(a);
+    });
+    var nodes=Object.keys(deg);
+    for(var i=0;i<nodes.length;i++){ if(deg[nodes[i]]!==2){ setStatus(false); return; } }
+    // connectivity: single loop => BFS from any node reaches all
+    var seen={}; var stack=[nodes[0]]; seen[nodes[0]]=true; var cnt2=1;
+    while(stack.length){
+      var n=stack.pop();
+      (adj[n]||[]).forEach(function(m){ if(!seen[m]){seen[m]=true;cnt2++;stack.push(m);} });
+    }
+    if(cnt2!==nodes.length){ setStatus(false); return; }
+    setStatus(true);
+  }
+
+  var won=false;
+  function setStatus(w){
+    won=w;
+    var s=document.getElementById('status');
+    if(w){ s.textContent='完成! 🎉'; s.className='done'; }
+    else { s.textContent='Playing'; s.className=''; }
+  }
+
+  // ---- Reset ----
+  document.getElementById('reset').addEventListener('click', function(){
+    Object.keys(state).forEach(function(k){
+      if(given[k]==='given-line') state[k]='line';
+      else if(given[k]==='given-x') state[k]='x';
+      else state[k]='empty';
+      var e=edges[k];
+      renderEdge(k, e.el, e.mark, e.given);
+    });
+    setStatus(false);
+    exposeState();
+  });
+
+  // ---- Global state ----
+  function exposeState(){
+    var lines=[], xs=[];
+    Object.keys(state).forEach(function(k){
+      var p=k.split(','); var t=p[0], r=+p[1], c=+p[2];
+      var o={type:t, row:r, col:c, given:isGiven(k)};
+      if(state[k]==='line') lines.push(o);
+      else if(state[k]==='x') xs.push(o);
+    });
+    var clues=[];
+    Object.keys(cluesData).forEach(function(k){
+      var p=k.split(','); clues.push({row:+p[0], col:+p[1], value:cluesData[k]});
+    });
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS, dotRows:DR, dotCols:DC,
+      clues:clues,
+      lines:lines,   // drawn line segments (edges), incl given
+      marks:xs,      // X marks, incl given
+      won:won,
+      status: won ? '完成! 🎉' : 'Playing'
+    };
+  }
+
+  setStatus(false);
+  exposeState();
+})();
+</script>
+</body>
+</html>

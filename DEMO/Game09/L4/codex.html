@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game9_4</title>
+<style>
+  :root{
+    --bg:#0a0e14; --panel:#141924; --panel-border:#252b3a;
+    --board-bg:#080b11; --pipe:#647488; --block:#39415a;
+    --head:#3b82f6; --trail:#22d3ee; --text:#c3cad6; --muted:#7d879b;
+    --hl:#131a26; --fail:#ef4444;
+    --cell:37px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex; flex-direction:column; align-items:center; justify-content:flex-start;
+    padding-top:26px; gap:14px; user-select:none;
+  }
+  .title-pill{
+    background:#2b3550; color:#8fb4ff; font-size:13px; font-weight:700;
+    padding:4px 12px; border-radius:8px; letter-spacing:.5px;
+  }
+  .panel{
+    background:var(--panel); border:1px solid var(--panel-border);
+    border-radius:14px; padding:22px; box-shadow:0 20px 60px rgba(0,0,0,.5);
+  }
+  .statusbar{
+    display:flex; align-items:center; justify-content:center; gap:16px;
+    height:44px; margin-bottom:14px;
+  }
+  #resetBtn{
+    background:#1b2130; color:var(--text); border:1px solid var(--panel-border);
+    border-radius:8px; padding:9px 18px; font-size:14px; cursor:pointer;
+  }
+  #resetBtn:hover{ background:#232b3d; }
+  #status{ font-size:14px; color:var(--muted); }
+  #status.fail{ color:var(--fail); font-weight:700; }
+  .board{
+    position:relative; background:var(--board-bg); border-radius:8px;
+    width:calc(var(--cell) * 15); height:calc(var(--cell) * 15);
+  }
+  .cell{
+    position:absolute; width:var(--cell); height:var(--cell);
+  }
+  /* pipe pieces */
+  .pipe-dot{
+    position:absolute; left:50%; top:50%; width:9px; height:9px;
+    transform:translate(-50%,-50%); border-radius:50%; background:var(--pipe);
+  }
+  .pipe-r{ position:absolute; left:50%; top:50%; width:calc(50% + 1px); height:8px;
+    transform:translateY(-50%); background:var(--pipe); }
+  .pipe-l{ position:absolute; right:50%; top:50%; width:calc(50% + 1px); height:8px;
+    transform:translateY(-50%); background:var(--pipe); }
+  .pipe-d{ position:absolute; left:50%; top:50%; width:8px; height:calc(50% + 1px);
+    transform:translateX(-50%); background:var(--pipe); }
+  .pipe-u{ position:absolute; left:50%; bottom:50%; width:8px; height:calc(50% + 1px);
+    transform:translateX(-50%); background:var(--pipe); }
+  /* block */
+  .cell.block{ background:var(--block); border-radius:0; }
+  .cell.block.rt{ border-top-right-radius:11px; }
+  .cell.block.lt{ border-top-left-radius:11px; }
+  .cell.block.rb{ border-bottom-right-radius:11px; }
+  .cell.block.lb{ border-bottom-left-radius:11px; }
+  .cell.block .pipe-dot,.cell.block .pipe-r,.cell.block .pipe-l,
+  .cell.block .pipe-d,.cell.block .pipe-u{ display:none; }
+  /* hover highlight */
+  .cell.hl::after{
+    content:""; position:absolute; inset:3px; border-radius:8px; background:var(--hl);
+  }
+  /* trail overlay pieces */
+  .tr-dot{ position:absolute; left:50%; top:50%; width:12px; height:12px;
+    transform:translate(-50%,-50%); border-radius:4px; background:var(--trail); z-index:2;}
+  .tr-r{ position:absolute; left:50%; top:50%; width:calc(50% + 2px); height:11px;
+    transform:translateY(-50%); background:var(--trail); z-index:2;}
+  .tr-l{ position:absolute; right:50%; top:50%; width:calc(50% + 2px); height:11px;
+    transform:translateY(-50%); background:var(--trail); z-index:2;}
+  .tr-d{ position:absolute; left:50%; top:50%; width:11px; height:calc(50% + 2px);
+    transform:translateX(-50%); background:var(--trail); z-index:2;}
+  .tr-u{ position:absolute; left:50%; bottom:50%; width:11px; height:calc(50% + 2px);
+    transform:translateX(-50%); background:var(--trail); z-index:2;}
+  /* head */
+  .head{
+    position:absolute; width:24px; height:24px; border-radius:6px;
+    background:var(--head); z-index:3; transform:translate(-50%,-50%);
+  }
+  .board.failed{ filter:saturate(.35) brightness(.6); }
+</style>
+</head>
+<body>
+  <div class="title-pill">Game9_4</div>
+  <div class="panel">
+    <div class="statusbar">
+      <button id="resetBtn">重置</button>
+      <span id="status"></span>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+<script>
+(function(){
+  const COLS=15, ROWS=15, GOAL=44, MAX_STEPS=90;
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const resetBtn=document.getElementById('resetBtn');
+
+  // Blocks observed in the original (approximate positions).
+  const BLOCKS = new Set([
+    "2,0","3,0","2,1","3,1","2,2","3,2","2,3","3,3", // top-left tall block
+    "9,7","10,7","9,8","10,8",                         // mid-right block
+    "7,13","8,13","7,14","8,14",                       // bottom-left block
+    "11,13","12,13","11,14","12,14"                    // bottom-right block
+  ]);
+  const START = {c:7, r:7};
+  const key=(c,r)=>c+","+r;
+  const inB=(c,r)=>c>=0&&c<COLS&&r>=0&&r<ROWS;
+  const isBlock=(c,r)=>BLOCKS.has(key(c,r));
+
+  // Build a fully-connected corridor maze (randomized DFS with fixed seed),
+  // over all non-block cells. Adjacency stored as set of "a|b" undirected edges.
+  function rng(seed){ let s=seed>>>0; return ()=>{ s=(s*1664525+1013904223)>>>0; return s/4294967296; }; }
+  function buildMaze(){
+    const rand=rng(20240613);
+    const openCells=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++) if(!isBlock(c,r)) openCells.push([c,r]);
+    const edges=new Set();
+    const addEdge=(a,b)=>{ const [x,y]=[key(a[0],a[1]),key(b[0],b[1])]; edges.add(x<y?x+"|"+y:y+"|"+x); };
+    // DFS spanning tree from START to guarantee connectivity
+    const visited=new Set([key(START.c,START.r)]);
+    const stack=[[START.c,START.r]];
+    const dirs=[[0,-1],[0,1],[-1,0],[1,0]];
+    while(stack.length){
+      const [c,r]=stack[stack.length-1];
+      const nbrs=[];
+      for(const [dc,dr] of dirs){
+        const nc=c+dc, nr=r+dr;
+        if(inB(nc,nr)&&!isBlock(nc,nr)&&!visited.has(key(nc,nr))) nbrs.push([nc,nr]);
+      }
+      if(nbrs.length){
+        const [nc,nr]=nbrs[(rand()*nbrs.length)|0];
+        addEdge([c,r],[nc,nr]); visited.add(key(nc,nr)); stack.push([nc,nr]);
+      } else stack.pop();
+    }
+    return edges;
+  }
+  const EDGES=buildMaze();
+  // Ensure the confirmed initial downward corridor from the head exists.
+  (function ensureHeadDown(){
+    const a=key(START.c,START.r), b=key(START.c,START.r+1);
+    if(!isBlock(START.c,START.r+1)) EDGES.add(a<b?a+"|"+b:b+"|"+a);
+  })();
+  const hasEdge=(c,r,nc,nr)=>{
+    const a=key(c,r), b=key(nc,nr);
+    return EDGES.has(a<b?a+"|"+b:b+"|"+a);
+  };
+  function neighbors(c,r){
+    const out=[];
+    for(const [dc,dr] of [[0,-1],[0,1],[-1,0],[1,0]]){
+      const nc=c+dc,nr=r+dr;
+      if(inB(nc,nr)&&hasEdge(c,r,nc,nr)) out.push([nc,nr]);
+    }
+    return out;
+  }
+
+  // ---- game state ----
+  let state;
+  function freshState(){
+    // Path starts with only the head (progress counter N = 1 at reset).
+    // A decorative "entry" nub points downward from the head (matches original).
+    const path=[{c:START.c,r:START.r}];
+    return { path, stepsLeft:MAX_STEPS, over:false, won:false };
+  }
+
+  // ---- rendering ----
+  const cellEls=[];
+  function buildCells(){
+    board.innerHTML='';
+    cellEls.length=0;
+    for(let r=0;r<ROWS;r++){
+      cellEls[r]=[];
+      for(let c=0;c<COLS;c++){
+        const el=document.createElement('div');
+        el.className='cell';
+        el.style.left=(c*37)+'px'; el.style.top=(r*37)+'px';
+        el.dataset.col=c; el.dataset.row=r;
+        if(isBlock(c,r)){
+          el.classList.add('block');
+          el.dataset.type='block';
+        } else {
+          el.dataset.type='corridor';
+          // draw pipe pieces
+          const dot=document.createElement('div'); dot.className='pipe-dot'; el.appendChild(dot);
+          if(hasEdge(c,r,c+1,r)){ const p=document.createElement('div'); p.className='pipe-r'; el.appendChild(p); }
+          if(hasEdge(c,r,c-1,r)){ const p=document.createElement('div'); p.className='pipe-l'; el.appendChild(p); }
+          if(hasEdge(c,r,c,r+1)){ const p=document.createElement('div'); p.className='pipe-d'; el.appendChild(p); }
+          if(hasEdge(c,r,c,r-1)){ const p=document.createElement('div'); p.className='pipe-u'; el.appendChild(p); }
+        }
+        board.appendChild(el);
+        cellEls[r][c]=el;
+      }
+    }
+    // round outer corners of block groups
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      if(!isBlock(c,r)) continue;
+      const el=cellEls[r][c];
+      const up=isBlock(c,r-1), dn=isBlock(c,r+1), lf=isBlock(c-1,r), rt=isBlock(c+1,r);
+      if(!up&&!lf) el.classList.add('lt');
+      if(!up&&!rt) el.classList.add('rt');
+      if(!dn&&!lf) el.classList.add('lb');
+      if(!dn&&!rt) el.classList.add('rb');
+    }
+    // head element
+    const head=document.createElement('div'); head.className='head'; head.id='head';
+    board.appendChild(head);
+  }
+
+  function inPath(c,r){ return state.path.some(p=>p.c===c&&p.r===r); }
+  function tip(){ return state.path[state.path.length-1]; }
+
+  function clearTrail(){
+    board.querySelectorAll('.tr-dot,.tr-r,.tr-l,.tr-d,.tr-u').forEach(e=>e.remove());
+    cellEls.forEach(row=>row.forEach(el=>{ if(el){ el.dataset.trail='0'; el.classList.remove('trail'); }}));
+  }
+  function seg(el,cls){ const s=document.createElement('div'); s.className=cls; el.appendChild(s); }
+
+  function render(){
+    clearTrail();
+    // draw trail along path (skip head cell dot but connect segments)
+    for(let i=0;i<state.path.length;i++){
+      const p=state.path[i];
+      const el=cellEls[p.r][p.c];
+      el.dataset.trail='1'; el.classList.add('trail');
+      seg(el,'tr-dot');
+      const prev=state.path[i-1], next=state.path[i+1];
+      const link=(o)=>{
+        if(!o) return;
+        if(o.c===p.c+1) seg(el,'tr-r');
+        else if(o.c===p.c-1) seg(el,'tr-l');
+        else if(o.r===p.r+1) seg(el,'tr-d');
+        else if(o.r===p.r-1) seg(el,'tr-u');
+      };
+      link(prev); link(next);
+    }
+    // decorative entry nub pointing down from head origin
+    const hCell=cellEls[state.path[0].r][state.path[0].c];
+    if(state.path.length<2){ seg(hCell,'tr-d'); }
+    // head at first path cell (fixed origin)
+    const head=document.getElementById('head');
+    const h=state.path[0];
+    head.style.left=(h.c*37+18.5)+'px';
+    head.style.top=(h.r*37+18.5)+'px';
+    head.style.display='block';
+    board.classList.toggle('failed', state.over && !state.won);
+
+    // status text
+    const n=state.path.length;
+    if(state.won){
+      statusEl.textContent = n+"/"+GOAL+" · 完成";
+      statusEl.classList.remove('fail');
+    } else if(state.over){
+      statusEl.textContent = "✕ 失败! 剩余步数不足";
+      statusEl.classList.add('fail');
+    } else {
+      statusEl.textContent = n+"/"+GOAL+" · 剩余: "+state.stepsLeft+" · Playing";
+      statusEl.classList.remove('fail');
+    }
+    updateGlobal();
+  }
+
+  function updateGlobal(){
+    window.__GAME_STATE__ = {
+      rows:ROWS, cols:COLS, goal:GOAL,
+      head:{row:state.path[0].r, col:state.path[0].c},
+      path: state.path.map(p=>({row:p.r, col:p.c})),
+      pathLength: state.path.length,
+      progress: state.path.length,
+      stepsLeft: state.stepsLeft,
+      maxSteps: MAX_STEPS,
+      blocks: Array.from(BLOCKS).map(s=>{const [c,r]=s.split(',').map(Number);return {row:r,col:c};}),
+      playing: !state.over,
+      won: state.won,
+      lost: state.over && !state.won
+    };
+  }
+
+  // ---- interaction ----
+  function tryClickCell(c,r){
+    if(state.over) return;
+    if(!inB(c,r)) return;
+    if(isBlock(c,r)) return;              // E1: clicking a block does nothing (no step cost)
+    const t=tip();
+    // retract: clicking current tip (and path length>1)
+    if(c===t.c && r===t.r){
+      if(state.path.length>1){
+        state.path.pop();
+        state.stepsLeft--;                // C4/C3
+        checkEnd(); render();
+      }
+      return;
+    }
+    // extend: clicking a corridor cell adjacent to tip, connected, not already in path
+    const adjacent = (Math.abs(c-t.c)+Math.abs(r-t.r))===1;
+    if(adjacent && hasEdge(t.c,t.r,c,r) && !inPath(c,r)){
+      state.path.push({c,r});
+      state.stepsLeft--;                  // C2/C4
+      checkWin();
+      checkEnd(); render();
+      return;
+    }
+    // otherwise: it's an open corridor cell but not reachable in one step -> wasted move
+    // (only count corridor cells, matches observation E2). already excluded blocks above.
+    state.stepsLeft--;                    // E2
+    checkEnd(); render();
+  }
+
+  function checkWin(){
+    if(state.path.length>=GOAL){ state.won=true; state.over=true; }
+  }
+  function checkEnd(){
+    if(!state.won && state.stepsLeft<=0){ state.stepsLeft=0; state.over=true; } // F1
+  }
+
+  board.addEventListener('click', e=>{
+    const cell=e.target.closest('.cell');
+    if(!cell) return;
+    tryClickCell(+cell.dataset.col, +cell.dataset.row);
+  });
+  board.addEventListener('mouseover', e=>{
+    const cell=e.target.closest('.cell');
+    board.querySelectorAll('.cell.hl').forEach(x=>x.classList.remove('hl'));
+    if(cell && cell.dataset.type==='corridor') cell.classList.add('hl');
+  });
+  board.addEventListener('mouseleave', ()=>{
+    board.querySelectorAll('.cell.hl').forEach(x=>x.classList.remove('hl'));
+  });
+
+  function reset(){
+    state=freshState();
+    render();
+  }
+  resetBtn.addEventListener('click', reset);
+
+  // init
+  buildCells();
+  reset();
+})();
+</script>
+</body>
+</html>

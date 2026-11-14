@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 4-2</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background:
+      radial-gradient(1200px 800px at 50% 40%, #141b21 0%, #101417 70%, #0d1013 100%);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #e6ebf0;
+    -webkit-font-smoothing: antialiased;
+  }
+  #app {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 24px 16px;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 22px;
+  }
+  #title {
+    font-size: 38px;
+    font-weight: 500;
+    letter-spacing: 0.5px;
+    color: #e9eef3;
+  }
+  #buttons { display: flex; gap: 10px; }
+  button.topbtn {
+    font-size: 16px;
+    padding: 9px 18px;
+    border-radius: 10px;
+    background: #1c232b;
+    color: #d7dee5;
+    border: 1px solid #2b343d;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s, opacity 0.12s;
+  }
+  button.topbtn:hover:not(:disabled) { background: #232c35; }
+  button.topbtn:disabled {
+    color: #4a545e;
+    opacity: 0.55;
+    cursor: default;
+    border-color: #232a31;
+  }
+  #panel {
+    background: #161c22;
+    border: 1px solid #232b33;
+    border-radius: 16px;
+    padding: 14px;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.35);
+  }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    grid-template-rows: repeat(5, 1fr);
+    gap: 12px;
+  }
+  .tile {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    border-radius: 12px;
+    border: none;
+    cursor: pointer;
+    padding: 0;
+    transition: none;
+  }
+  .tile.off {
+    background: #28333d;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.02);
+  }
+  .tile.lit {
+    background: linear-gradient(180deg, #ffdf5c 0%, #f2c235 100%);
+    box-shadow: 0 0 14px rgba(255, 210, 70, 0.35);
+  }
+  .tile.lit::after {
+    content: "";
+    position: absolute;
+    left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    width: 42%; height: 42%;
+    border-radius: 50%;
+    background: #fff7b8;
+  }
+  #board.locked .tile { cursor: default; }
+  #status {
+    margin-top: 14px;
+    background: #171c21;
+    border: 1px solid #222a31;
+    border-radius: 10px;
+    padding: 14px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 16px;
+  }
+  #status .label { color: #7b858e; }
+  #status .value { color: #eef2f6; font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div id="title">Game 4-2</div>
+    <div id="buttons">
+      <button id="undoBtn" class="topbtn" disabled>Undo</button>
+      <button id="restartBtn" class="topbtn">Restart</button>
+    </div>
+  </header>
+
+  <div id="panel">
+    <div id="board" aria-label="Lights Out board"></div>
+  </div>
+
+  <div id="status">
+    <div><span class="label">Status: </span><span class="value" id="statusText">Playing</span></div>
+    <div><span class="label">Moves: </span><span class="value"><span id="movesText">0</span> / <span id="maxMovesText">20</span></span></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var ROWS = 5, COLS = 5, MAX_MOVES = 20;
+
+  // Initial lit layout (observed, deterministic). 1 = lit, 0 = off.
+  // Rows top->bottom, cols left->right (0-based).
+  var INITIAL = [
+    [1,1,0,1,1],
+    [1,1,1,0,1],
+    [0,1,1,0,1],
+    [0,1,0,1,1],
+    [1,0,0,0,1]
+  ];
+
+  var boardEl = document.getElementById('board');
+  var undoBtn = document.getElementById('undoBtn');
+  var restartBtn = document.getElementById('restartBtn');
+  var statusText = document.getElementById('statusText');
+  var movesText = document.getElementById('movesText');
+
+  var grid;        // current lit state [r][c] -> 0/1
+  var moves;       // number of moves used
+  var status;      // 'playing' | 'won' | 'failed'
+  var history;     // stack of previous grid snapshots (for undo)
+  var tiles = [];  // DOM elements [r][c]
+
+  function cloneGrid(g) {
+    return g.map(function (row) { return row.slice(); });
+  }
+
+  function buildBoard() {
+    boardEl.innerHTML = '';
+    tiles = [];
+    for (var r = 0; r < ROWS; r++) {
+      var rowArr = [];
+      for (var c = 0; c < COLS; c++) {
+        var t = document.createElement('button');
+        t.className = 'tile off';
+        t.setAttribute('data-row', r);
+        t.setAttribute('data-col', c);
+        t.setAttribute('data-lit', '0');
+        (function (rr, cc) {
+          t.addEventListener('click', function () { onTileClick(rr, cc); });
+        })(r, c);
+        boardEl.appendChild(t);
+        rowArr.push(t);
+      }
+      tiles.push(rowArr);
+    }
+  }
+
+  function isAllOff() {
+    for (var r = 0; r < ROWS; r++)
+      for (var c = 0; c < COLS; c++)
+        if (grid[r][c]) return false;
+    return true;
+  }
+
+  function toggle(r, c) {
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+    grid[r][c] ^= 1;
+  }
+
+  function applyPress(r, c) {
+    toggle(r, c);
+    toggle(r - 1, c);
+    toggle(r + 1, c);
+    toggle(r, c - 1);
+    toggle(r, c + 1);
+  }
+
+  function onTileClick(r, c) {
+    if (status !== 'playing') return;          // locked after terminal
+    history.push(cloneGrid(grid));             // snapshot for undo
+    applyPress(r, c);
+    moves += 1;
+    // evaluate terminal
+    if (isAllOff()) {
+      status = 'won';
+    } else if (moves >= MAX_MOVES) {
+      status = 'failed';
+    }
+    render();
+  }
+
+  function onUndo() {
+    if (status !== 'playing') return;          // cannot undo terminal
+    if (moves <= 0 || history.length === 0) return;
+    grid = history.pop();
+    moves -= 1;
+    render();
+  }
+
+  function onRestart() {
+    init();
+  }
+
+  function render() {
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var lit = grid[r][c] === 1;
+        var t = tiles[r][c];
+        t.className = 'tile ' + (lit ? 'lit' : 'off');
+        t.setAttribute('data-lit', lit ? '1' : '0');
+      }
+    }
+    movesText.textContent = String(moves);
+    if (status === 'won') statusText.textContent = 'You win!';
+    else if (status === 'failed') statusText.textContent = 'Failed';
+    else statusText.textContent = 'Playing';
+
+    // Undo enabled only while playing and there is a move to undo
+    undoBtn.disabled = !(status === 'playing' && moves > 0);
+
+    // Lock board visuals on terminal
+    if (status === 'playing') boardEl.classList.remove('locked');
+    else boardEl.classList.add('locked');
+
+    updateState();
+  }
+
+  function updateState() {
+    var boxes = [];
+    for (var r = 0; r < ROWS; r++)
+      for (var c = 0; c < COLS; c++)
+        if (grid[r][c]) boxes.push({ row: r, col: c });
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      maxMoves: MAX_MOVES,
+      moves: moves,
+      status: status,                 // 'playing' | 'won' | 'failed'
+      statusLabel: statusText.textContent,
+      lit: grid.map(function (row) { return row.slice(); }),
+      litCells: boxes,                // 0-based {row,col} of lit tiles
+      won: status === 'won',
+      failed: status === 'failed',
+      locked: status !== 'playing',
+      canUndo: (status === 'playing' && moves > 0)
+    };
+  }
+
+  function init() {
+    grid = cloneGrid(INITIAL);
+    moves = 0;
+    status = 'playing';
+    history = [];
+    render();
+  }
+
+  undoBtn.addEventListener('click', onUndo);
+  restartBtn.addEventListener('click', onRestart);
+
+  buildBoard();
+  init();
+})();
+</script>
+</body>
+</html>

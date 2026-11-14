@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game16-5</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #eef2f6;
+    font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #243b53;
+  }
+  #app {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+    margin: 0 auto;
+  }
+  .header { }
+  .title {
+    position: absolute;
+    left: 60px; top: 135px;
+    font-size: 30px; font-weight: 700; color: #334155; letter-spacing: 0.5px;
+  }
+  .restart-btn {
+    position: absolute;
+    right: 140px; top: 232px;
+    background: #243b53;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 9px 20px;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .restart-btn:hover { background: #2e496a; }
+  .main { }
+  .board-wrap {
+    position: absolute;
+    left: 154px; top: 296px;
+  }
+  #board {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    width: 754px;   /* 11 tiles * 62 + 10 gaps * ~6 -> keeps 11 on first row */
+  }
+  .cell {
+    position: relative;
+    width: 62px;
+    height: 62px;
+    background: #e7f0e7;
+    border: 1px solid #d3e0d3;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: default;
+  }
+  .cell .idx {
+    position: absolute;
+    top: 3px; left: 5px;
+    font-size: 11px;
+    color: #8aa08a;
+    line-height: 1;
+  }
+  .piece {
+    width: 40px; height: 40px;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+  }
+  .piece.green { background: #2f9e63; }
+  .piece.brown { background: #a3622a; }
+  .piece .arrow {
+    width: 0; height: 0;
+    border-top: 9px solid transparent;
+    border-bottom: 9px solid transparent;
+  }
+  .piece.green .arrow { border-left: 13px solid #fff; margin-left: 3px; }
+  .piece.brown .arrow { border-right: 13px solid #fff; margin-right: 3px; }
+  /* target cell */
+  .cell.target { border: 2px dashed #e0a53a; }
+  .cell.target .bullseye {
+    width: 26px; height: 26px;
+    border-radius: 50%;
+    border: 3px solid #e0a53a;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .cell.target .bullseye .dot {
+    width: 8px; height: 8px; border-radius: 50%; background: #e0a53a;
+  }
+  /* lock cell */
+  .cell.lock { background: #647388; border-color: #55637a; }
+  .cell.lock .padlock { font-size: 26px; line-height: 1; }
+  .panel {
+    position: absolute;
+    left: 955px; top: 300px;
+    width: 220px;
+    border-left: 1px solid #d5dde6;
+    padding-left: 20px;
+  }
+  .panel .row { margin-bottom: 26px; }
+  .panel .label {
+    font-size: 13px;
+    letter-spacing: 1px;
+    color: #94a3b8;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+  .panel .value { font-size: 30px; font-weight: 700; color: #243b53; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="header">
+    <div class="title">Game16-5</div>
+    <button class="restart-btn" id="restartBtn">Restart</button>
+  </div>
+  <div class="main">
+    <div class="board-wrap">
+      <div id="board"></div>
+    </div>
+    <div class="panel">
+      <div class="row">
+        <div class="label">STATUS</div>
+        <div class="value" id="statusVal">Playing</div>
+      </div>
+      <div class="row">
+        <div class="label">MOVES</div>
+        <div class="value" id="movesVal">0 / 34</div>
+      </div>
+      <div class="row">
+        <div class="label">LONG</div>
+        <div class="value" id="longVal">12</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var N = 12;              // number of cells
+  var MOVE_LIMIT = 34;     // observed move cap
+  var LONG = 12;           // static level parameter (observed constant)
+  var TARGET_INDEX = 5;    // fixed target cell (bullseye)
+  var LOCK_INDEX = 6;      // initial lock cell
+
+  // cell content codes:
+  //  'G' green right-arrow, 'B' brown left-arrow, '_' empty, 'L' locked
+  function initialCells() {
+    var c = [];
+    for (var i = 0; i < N; i++) {
+      if (i <= 4) c.push('G');
+      else if (i === TARGET_INDEX) c.push('_');   // target = empty landing cell
+      else if (i === LOCK_INDEX) c.push('L');
+      else c.push('B');
+    }
+    return c;
+  }
+
+  var state = {
+    cells: initialCells(),
+    moves: 0,
+    limit: MOVE_LIMIT,
+    long: LONG,
+    targetIndex: TARGET_INDEX,
+    lockOpened: false,
+    status: 'Playing',  // 'Playing' | 'Game Over' | 'You Win'
+    won: false
+  };
+
+  var boardEl = document.getElementById('board');
+  var statusEl = document.getElementById('statusVal');
+  var movesEl = document.getElementById('movesVal');
+  var longEl = document.getElementById('longVal');
+
+  // ---- game logic ----
+
+  // Determine if a green at i can move (returns destination index or -1)
+  function greenDest(cells, i) {
+    if (cells[i] !== 'G') return -1;
+    if (i + 1 < N && cells[i + 1] === '_') return i + 1;          // step right
+    if (i + 2 < N && cells[i + 1] === 'B' && cells[i + 2] === '_') return i + 2; // jump over brown
+    return -1;
+  }
+  function brownDest(cells, i) {
+    if (cells[i] !== 'B') return -1;
+    if (i - 1 >= 0 && cells[i - 1] === '_') return i - 1;         // step left
+    if (i - 2 >= 0 && cells[i - 1] === 'G' && cells[i - 2] === '_') return i - 2; // jump over green
+    return -1;
+  }
+
+  function anyMovesLeft() {
+    for (var i = 0; i < N; i++) {
+      if (state.cells[i] === 'G' && greenDest(state.cells, i) !== -1) return true;
+      if (state.cells[i] === 'B' && brownDest(state.cells, i) !== -1) return true;
+    }
+    return false;
+  }
+
+  // Win check (inferred, standard Toads&Frogs full swap):
+  // all browns strictly left of all greens. Marked inferred; unreachable within limit.
+  function checkWin(cells) {
+    var gs = [], bs = [];
+    for (var i = 0; i < N; i++) {
+      if (cells[i] === 'G') gs.push(i);
+      if (cells[i] === 'B') bs.push(i);
+    }
+    if (gs.length === 0 || bs.length === 0) return false;
+    return Math.max.apply(null, bs) < Math.min.apply(null, gs);
+  }
+
+  function tryMove(i) {
+    if (state.status !== 'Playing') return;
+    var c = state.cells;
+    var dest = -1;
+    if (c[i] === 'G') dest = greenDest(c, i);
+    else if (c[i] === 'B') dest = brownDest(c, i);
+    else return; // clicking empty/target/lock: no effect
+    if (dest === -1) return; // illegal move, no counter change
+
+    // perform move
+    c[dest] = c[i];
+    c[i] = '_';
+    state.moves += 1;
+
+    // lock opens once the target cell becomes occupied for the first time
+    if (!state.lockOpened && c[TARGET_INDEX] !== '_' && c[TARGET_INDEX] !== 'L') {
+      if (c[LOCK_INDEX] === 'L') c[LOCK_INDEX] = '_';
+      state.lockOpened = true;
+    }
+
+    // evaluate terminal conditions
+    if (checkWin(c)) {
+      state.won = true;
+      state.status = 'You Win';
+    } else if (state.moves >= state.limit) {
+      state.status = 'Game Over';
+    }
+
+    render();
+  }
+
+  function restart() {
+    state.cells = initialCells();
+    state.moves = 0;
+    state.lockOpened = false;
+    state.status = 'Playing';
+    state.won = false;
+    render();
+  }
+
+  // ---- rendering ----
+  function render() {
+    boardEl.innerHTML = '';
+    for (var i = 0; i < N; i++) {
+      var cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.setAttribute('data-index', i);
+      cell.setAttribute('data-content', state.cells[i]);
+
+      var idx = document.createElement('span');
+      idx.className = 'idx';
+      idx.textContent = i;
+      cell.appendChild(idx);
+
+      var code = state.cells[i];
+      if (code === 'G' || code === 'B') {
+        var piece = document.createElement('div');
+        piece.className = 'piece ' + (code === 'G' ? 'green' : 'brown');
+        piece.setAttribute('data-dir', code === 'G' ? 'right' : 'left');
+        var arrow = document.createElement('span');
+        arrow.className = 'arrow';
+        piece.appendChild(arrow);
+        (function (index) {
+          piece.addEventListener('click', function (e) {
+            e.stopPropagation();
+            tryMove(index);
+          });
+        })(i);
+        cell.appendChild(piece);
+      } else if (code === 'L') {
+        cell.classList.add('lock');
+        var lock = document.createElement('span');
+        lock.className = 'padlock';
+        lock.textContent = '\uD83D\uDD12'; // 🔒
+        cell.appendChild(lock);
+      }
+
+      // target decoration is a fixed property of TARGET_INDEX
+      if (i === TARGET_INDEX && code !== 'L') {
+        cell.classList.add('target');
+        if (code === '_') {
+          var be = document.createElement('span');
+          be.className = 'bullseye';
+          var dot = document.createElement('span');
+          dot.className = 'dot';
+          be.appendChild(dot);
+          cell.appendChild(be);
+        }
+      }
+
+      // clicking a whole cell (empty/target/lock) attempts a move too (no-op for non-pieces)
+      (function (index) {
+        cell.addEventListener('click', function () { tryMove(index); });
+      })(i);
+
+      boardEl.appendChild(cell);
+    }
+
+    statusEl.textContent = state.status;
+    movesEl.textContent = state.moves + ' / ' + state.limit;
+    longEl.textContent = state.long;
+
+    updateGlobalState();
+  }
+
+  function updateGlobalState() {
+    var pieces = [];
+    for (var i = 0; i < N; i++) {
+      var code = state.cells[i];
+      if (code === 'G' || code === 'B') {
+        pieces.push({
+          index: i,
+          type: code === 'G' ? 'green' : 'brown',
+          dir: code === 'G' ? 'right' : 'left'
+        });
+      }
+    }
+    window.__GAME_STATE__ = {
+      cols: N,
+      rows: 1,
+      cells: state.cells.slice(),          // e.g. ['G','G',...,'B']
+      pieces: pieces,
+      targetIndex: state.targetIndex,
+      lockIndex: LOCK_INDEX,
+      lockOpened: state.lockOpened,
+      moves: state.moves,
+      moveLimit: state.limit,
+      long: state.long,
+      status: state.status,
+      won: state.won,
+      gameOver: state.status === 'Game Over'
+    };
+  }
+
+  document.getElementById('restartBtn').addEventListener('click', restart);
+
+  render();
+})();
+</script>
+</body>
+</html>

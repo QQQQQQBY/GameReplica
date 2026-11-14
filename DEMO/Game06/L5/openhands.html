@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flow Connect</title>
+<style>
+  :root{
+    --bg:#12141c;
+    --card:#0d0f16;
+    --cell:#0d0f16;
+    --grid:#282838;
+    --text:#e8eaf2;
+    --muted:#9aa0b4;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+    font-family:'Segoe UI',system-ui,-apple-system,Arial,sans-serif;
+    -webkit-user-select:none;user-select:none;}
+  #app{min-height:100vh;display:flex;flex-direction:column;align-items:center;}
+  #card{background:var(--card);border-radius:16px;margin-top:26px;
+    padding:16px 24px 26px 24px;box-shadow:0 8px 40px rgba(0,0,0,0.5);}
+  #topbar{display:flex;justify-content:center;margin-bottom:4px;}
+  #level-pill{font-size:12px;color:var(--muted);letter-spacing:1px;}
+  #header{display:flex;align-items:center;gap:12px;margin:6px 0 14px 4px;}
+  #logo{width:34px;height:34px;border-radius:8px;
+    background:
+      linear-gradient(135deg,#06b6d4 0 50%,#a855f7 50% 100%);
+    position:relative;flex:0 0 auto;}
+  #logo::after{content:"";position:absolute;inset:8px;border-radius:4px;
+    background:var(--card);}
+  #title{font-size:22px;font-weight:800;letter-spacing:.5px;}
+  #subtitle{font-size:12px;color:var(--muted);margin-left:2px;}
+  #status{display:flex;gap:22px;margin:2px 4px 12px 4px;font-size:13px;color:var(--muted);}
+  #status b{color:var(--text);font-weight:700;}
+  #board{position:relative;display:grid;background:var(--cell);
+    border:2px solid var(--grid);border-radius:10px;overflow:hidden;}
+  .cell{position:relative;border:1px solid var(--grid);
+    display:flex;align-items:center;justify-content:center;}
+  .dot{width:56%;height:56%;border-radius:50%;z-index:3;
+    box-shadow:0 0 6px rgba(0,0,0,0.4);}
+  .cell.completed-endpoint .dot{box-shadow:0 0 10px 2px currentColor;}
+  /* pipe fill layers */
+  .pipe{position:absolute;background:currentColor;z-index:2;}
+  .pipe.center{width:44%;height:44%;border-radius:6px;left:28%;top:28%;}
+  .pipe.up{width:34%;height:50%;left:33%;top:0;}
+  .pipe.down{width:34%;height:50%;left:33%;top:50%;}
+  .pipe.left{width:50%;height:34%;left:0;top:33%;}
+  .pipe.right{width:50%;height:34%;left:50%;top:33%;}
+  #footer{margin-top:16px;display:flex;gap:12px;justify-content:center;}
+  button.ctl{background:#1b2030;color:var(--text);border:1px solid #313850;
+    padding:8px 16px;border-radius:8px;font-size:13px;cursor:pointer;}
+  button.ctl:hover{background:#242b40;}
+  #win-banner{position:fixed;inset:0;display:none;align-items:center;justify-content:center;
+    background:rgba(6,8,14,0.72);z-index:50;}
+  #win-box{background:var(--card);border:1px solid #313850;border-radius:14px;
+    padding:28px 40px;text-align:center;}
+  #win-box h2{margin:0 0 8px 0;color:#22c55e;font-size:26px;}
+  #win-box p{margin:0 0 16px 0;color:var(--muted);}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="card">
+    <div id="topbar"><span id="level-pill">GAME 6 · 5</span></div>
+    <div id="header">
+      <div id="logo"></div>
+      <div>
+        <div id="title">Flow Connect</div>
+        <div id="subtitle">Connect the matching colors</div>
+      </div>
+    </div>
+    <div id="status">
+      <span>Pipe <b id="pipe-count">0</b>/<b id="pipe-total">5</b></span>
+      <span>Flow <b id="flow-pct">0</b>%</span>
+      <span>Moves <b id="moves">0</b></span>
+    </div>
+    <div id="board"></div>
+    <div id="footer">
+      <button class="ctl" id="btn-reset">Restart</button>
+    </div>
+  </div>
+</div>
+<div id="win-banner"><div id="win-box">
+  <h2>You Win!</h2><p>All colors connected and board filled.</p>
+  <button class="ctl" id="btn-again">Play Again</button>
+</div></div>
+
+<script>
+(function(){
+  "use strict";
+  const ROWS=8, COLS=8, CELL=65;
+  const COLORS={
+    red:"#ef4444", green:"#22c55e", blue:"#3b82f6",
+    cyan:"#06b6d4", purple:"#a855f7"
+  };
+  // Endpoints observed from original (0-based row,col)
+  const ENDPOINTS={
+    cyan:[[0,4],[3,1]],
+    purple:[[0,5],[1,4]],
+    blue:[[2,7],[4,6]],
+    green:[[4,5],[7,0]],
+    red:[[6,0],[6,2]]
+  };
+
+  const boardEl=document.getElementById('board');
+  boardEl.style.gridTemplateColumns=`repeat(${COLS},${CELL}px)`;
+  boardEl.style.gridTemplateRows=`repeat(${ROWS},${CELL}px)`;
+
+  // cell model
+  const cells=[]; // cells[r][c] = {el, endpointColor|null}
+  const endpointAt={}; // "r,c" -> color
+  for(const color in ENDPOINTS){
+    for(const [r,c] of ENDPOINTS[color]) endpointAt[r+","+c]=color;
+  }
+
+  const cellEls=[];
+  for(let r=0;r<ROWS;r++){
+    cells[r]=[];
+    for(let c=0;c<COLS;c++){
+      const el=document.createElement('div');
+      el.className='cell';
+      el.dataset.row=r; el.dataset.col=c;
+      const ep=endpointAt[r+","+c]||null;
+      if(ep){
+        const dot=document.createElement('div');
+        dot.className='dot';
+        dot.style.background=COLORS[ep];
+        el.appendChild(dot);
+        el.dataset.endpoint=ep;
+      }
+      boardEl.appendChild(el);
+      cells[r][c]={el, endpoint:ep, color:null, dirs:{}};
+      cellEls.push(el);
+    }
+  }
+
+  // paths[color] = array of [r,c] in order
+  const paths={};
+  for(const color in ENDPOINTS) paths[color]=[];
+
+  let moves=0;
+  let won=false;
+  let active=null;       // color currently being drawn
+  let dragging=false;
+
+  function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+  function key(r,c){return r+","+c;}
+  function adjacent(a,b){return (Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1]))===1;}
+
+  function isEndpoint(r,c,color){
+    const eps=ENDPOINTS[color];
+    return (eps[0][0]===r&&eps[0][1]===c)||(eps[1][0]===r&&eps[1][1]===c);
+  }
+
+  function occupantColor(r,c){
+    for(const color in paths){
+      for(const p of paths[color]) if(p[0]===r&&p[1]===c) return color;
+    }
+    return null;
+  }
+
+  // Remove a color's path entirely
+  function clearPath(color){ paths[color]=[]; }
+
+  // Truncate all OTHER paths that pass through (r,c) (except endpoints of that color)
+  function removeCellFromOtherPaths(r,c,keepColor){
+    for(const color in paths){
+      if(color===keepColor) continue;
+      const arr=paths[color];
+      const idx=arr.findIndex(p=>p[0]===r&&p[1]===c);
+      if(idx>=0){
+        // if it's that color's endpoint we cannot overwrite -> block instead
+        // caller ensures we don't call for endpoints of others
+        paths[color]=arr.slice(0,idx);
+      }
+    }
+  }
+
+  function startDraw(r,c){
+    const ep=cells[r][c].endpoint;
+    if(!ep){
+      // if cell is part of some path, allow continuing that path from its tail
+      const oc=occupantColor(r,c);
+      if(oc){
+        active=oc;
+        const arr=paths[oc];
+        const idx=arr.findIndex(p=>p[0]===r&&p[1]===c);
+        paths[oc]=arr.slice(0,idx+1);
+        dragging=true;
+        render();
+      }
+      return;
+    }
+    active=ep;
+    // starting from an endpoint resets that color's path to just this endpoint
+    clearPath(ep);
+    paths[ep]=[[r,c]];
+    dragging=true;
+    render();
+  }
+
+  function extendTo(r,c){
+    if(!dragging||!active||won) return;
+    if(r<0||r>=ROWS||c<0||c>=COLS) return;
+    const arr=paths[active];
+    if(arr.length===0) return;
+    const last=arr[arr.length-1];
+    if(last[0]===r&&last[1]===c) return;
+    // backtrack: if target is the previous cell, pop
+    if(arr.length>=2){
+      const prev=arr[arr.length-2];
+      if(prev[0]===r&&prev[1]===c){ arr.pop(); render(); return; }
+    }
+    if(!adjacent(last,[r,c])) return;
+    // if target already in this path (loop) ignore
+    if(arr.some(p=>p[0]===r&&p[1]===c)) return;
+    // if target is an endpoint of a DIFFERENT color -> not allowed
+    const tep=cells[r][c].endpoint;
+    if(tep && tep!==active) return;
+    // if target is other color's endpoint we blocked above.
+    // if target occupied by other color path (non-endpoint), overwrite it
+    const oc=occupantColor(r,c);
+    if(oc && oc!==active){
+      if(cells[r][c].endpoint===oc) return; // its endpoint, block
+      removeCellFromOtherPaths(r,c,active);
+    }
+    arr.push([r,c]);
+    render();
+    // if reached the other endpoint, path complete for this color; stop drawing further
+    if(tep===active && !(arr[0][0]===r&&arr[0][1]===c)){
+      dragging=false;
+    }
+  }
+
+  function endDraw(){
+    if(dragging){ moves++; }
+    dragging=false; active=null;
+    render();
+    checkWin();
+  }
+
+  function pipeCompleted(color){
+    const arr=paths[color];
+    if(arr.length<2) return false;
+    const [a,b]=ENDPOINTS[color];
+    const first=arr[0], last=arr[arr.length-1];
+    const hitA=(first[0]===a[0]&&first[1]===a[1])||(last[0]===a[0]&&last[1]===a[1]);
+    const hitB=(first[0]===b[0]&&first[1]===b[1])||(last[0]===b[0]&&last[1]===b[1]);
+    return hitA&&hitB;
+  }
+
+  function render(){
+    // clear pipes and endpoint states
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const cd=cells[r][c];
+      const el=cd.el;
+      // remove pipe elements
+      [...el.querySelectorAll('.pipe')].forEach(p=>p.remove());
+      el.classList.remove('completed-endpoint');
+      el.style.color='';
+    }
+    // draw each path
+    for(const color in paths){
+      const arr=paths[color];
+      for(let i=0;i<arr.length;i++){
+        const [r,c]=arr[i];
+        const el=cells[r][c].el;
+        el.style.color=COLORS[color];
+        const parts=new Set(['center']);
+        if(i>0){
+          const [pr,pc]=arr[i-1];
+          parts.add(pr<r?'up':pr>r?'down':pc<c?'left':'right');
+        }
+        if(i<arr.length-1){
+          const [nr,nc]=arr[i+1];
+          parts.add(nr<r?'up':nr>r?'down':nc<c?'left':'right');
+        }
+        parts.forEach(p=>{
+          const seg=document.createElement('div');
+          seg.className='pipe '+p;
+          el.appendChild(seg);
+        });
+      }
+      // mark completed endpoints glow
+      if(pipeCompleted(color)){
+        for(const [r,c] of ENDPOINTS[color]) cells[r][c].el.classList.add('completed-endpoint');
+      }
+    }
+    updateStatus();
+    updateState();
+  }
+
+  function filledCells(){
+    const s=new Set();
+    for(const color in paths) for(const p of paths[color]) s.add(key(p[0],p[1]));
+    return s.size;
+  }
+
+  function completedCount(){
+    let n=0; for(const color in paths) if(pipeCompleted(color)) n++; return n;
+  }
+
+  function updateStatus(){
+    document.getElementById('pipe-count').textContent=completedCount();
+    document.getElementById('pipe-total').textContent=Object.keys(ENDPOINTS).length;
+    document.getElementById('flow-pct').textContent=Math.round(100*filledCells()/(ROWS*COLS));
+    document.getElementById('moves').textContent=moves;
+  }
+
+  function checkWin(){
+    const allDone=completedCount()===Object.keys(ENDPOINTS).length;
+    const allFilled=filledCells()===ROWS*COLS;
+    if(allDone&&allFilled){
+      won=true;
+      document.getElementById('win-banner').style.display='flex';
+    }
+  }
+
+  function updateState(){
+    const flows={};
+    for(const color in paths) flows[color]=paths[color].map(p=>({row:p[0],col:p[1]}));
+    const eps={};
+    for(const color in ENDPOINTS) eps[color]=ENDPOINTS[color].map(p=>({row:p[0],col:p[1]}));
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      colors:Object.keys(ENDPOINTS),
+      endpoints:eps,
+      flows:flows,
+      pipesCompleted:completedCount(),
+      pipesTotal:Object.keys(ENDPOINTS).length,
+      cellsFilled:filledCells(),
+      cellsTotal:ROWS*COLS,
+      moves:moves,
+      won:won
+    };
+  }
+
+  // ---- pointer handling (supports drag from game-server & clicks) ----
+  function cellFromPoint(clientX,clientY){
+    const el=document.elementFromPoint(clientX,clientY);
+    if(!el) return null;
+    const cellEl=el.closest?el.closest('.cell'):null;
+    if(!cellEl||cellEl.parentElement!==boardEl) return null;
+    return [parseInt(cellEl.dataset.row),parseInt(cellEl.dataset.col)];
+  }
+
+  boardEl.addEventListener('mousedown',e=>{
+    if(won) return;
+    const rc=cellFromPoint(e.clientX,e.clientY);
+    if(!rc) return;
+    e.preventDefault();
+    startDraw(rc[0],rc[1]);
+  });
+  window.addEventListener('mousemove',e=>{
+    if(!dragging) return;
+    const rc=cellFromPoint(e.clientX,e.clientY);
+    if(rc) extendTo(rc[0],rc[1]);
+  });
+  window.addEventListener('mouseup',e=>{
+    if(dragging||active) endDraw();
+  });
+
+  // touch support
+  boardEl.addEventListener('touchstart',e=>{
+    if(won) return;
+    const t=e.touches[0]; const rc=cellFromPoint(t.clientX,t.clientY);
+    if(rc){ e.preventDefault(); startDraw(rc[0],rc[1]); }
+  },{passive:false});
+  window.addEventListener('touchmove',e=>{
+    if(!dragging) return;
+    const t=e.touches[0]; const rc=cellFromPoint(t.clientX,t.clientY);
+    if(rc){ e.preventDefault(); extendTo(rc[0],rc[1]); }
+  },{passive:false});
+  window.addEventListener('touchend',e=>{ if(dragging||active) endDraw(); });
+
+  function resetGame(){
+    for(const color in ENDPOINTS) paths[color]=[];
+    moves=0; won=false; active=null; dragging=false;
+    document.getElementById('win-banner').style.display='none';
+    render();
+  }
+  document.getElementById('btn-reset').addEventListener('click',resetGame);
+  document.getElementById('btn-again').addEventListener('click',resetGame);
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pipe Flow</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #0d1117;
+    color: #c8d0dc;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+  #game-root {
+    width: 1280px;
+    height: 720px;
+    margin: 0 auto;
+    position: relative;
+    background: #0d1117;
+  }
+  #header {
+    position: absolute;
+    top: 22px;
+    left: 0; right: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    pointer-events: none;
+  }
+  #logo {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 40% 35%, #6aa8f0 0%, #3b6fb8 45%, #1e3a5f 100%);
+    box-shadow: 0 0 12px rgba(80,140,220,0.45);
+    margin-bottom: 6px;
+  }
+  #title {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #b8c4d4;
+    text-shadow: 0 1px 0 #000;
+  }
+  #badge {
+    position: absolute;
+    top: 112px;
+    right: 360px;
+    width: 78px;
+    height: 32px;
+    border-radius: 8px;
+    background: #394456;
+    border: 1px solid #4a5a70;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: 600;
+    color: #a8b4c4;
+    pointer-events: none;
+  }
+  #board-wrap {
+    position: absolute;
+    left: 380px;
+    top: 118px;
+    width: 520px;
+    height: 520px;
+  }
+  #board {
+    position: relative;
+    width: 520px;
+    height: 520px;
+  }
+  .pipe-h, .pipe-v {
+    position: absolute;
+    background: #64748b;
+    border-radius: 4px;
+    z-index: 1;
+  }
+  .pipe-h.filled, .pipe-v.filled {
+    background: #22d3ee;
+    box-shadow: 0 0 6px rgba(34,211,238,0.55);
+  }
+  .pipe-h.partial, .pipe-v.partial {
+    background: linear-gradient(90deg, #22d3ee 0%, #22d3ee var(--fill,50%), #64748b var(--fill,50%), #64748b 100%);
+  }
+  .pipe-v.partial {
+    background: linear-gradient(180deg, #22d3ee 0%, #22d3ee var(--fill,50%), #64748b var(--fill,50%), #64748b 100%);
+  }
+  .node {
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    margin-left: -9px;
+    margin-top: -9px;
+    border-radius: 50%;
+    background: #64748b;
+    z-index: 3;
+    cursor: pointer;
+  }
+  .node.joint {
+    width: 14px;
+    height: 14px;
+    margin-left: -7px;
+    margin-top: -7px;
+  }
+  .node.filled {
+    background: #22d3ee;
+    box-shadow: 0 0 8px rgba(34,211,238,0.6);
+  }
+  .node.source {
+    width: 28px;
+    height: 28px;
+    margin-left: -14px;
+    margin-top: -14px;
+    background: radial-gradient(circle at 40% 35%, #60a5fa 0%, #3b82f6 55%, #1d4ed8 100%);
+    box-shadow: 0 0 14px rgba(59,130,246,0.75);
+    border: 2px solid #93c5fd;
+    z-index: 5;
+  }
+  .node.source.filled {
+    background: radial-gradient(circle at 40% 35%, #60a5fa 0%, #3b82f6 55%, #1d4ed8 100%);
+  }
+  .node.tip {
+    box-shadow: 0 0 12px rgba(34,211,238,0.9);
+  }
+  #status {
+    position: absolute;
+    bottom: 28px;
+    left: 0; right: 0;
+    text-align: center;
+    font-size: 18px;
+    font-weight: 600;
+    color: #e2e8f0;
+    min-height: 28px;
+  }
+  #status.win {
+    color: #4ade80;
+    text-shadow: 0 0 10px rgba(74,222,128,0.5);
+  }
+</style>
+</head>
+<body>
+<div id="game-root">
+  <div id="header">
+    <div id="logo"></div>
+    <div id="title">Pipe Flow</div>
+  </div>
+  <div id="badge">1</div>
+  <div id="board-wrap">
+    <div id="board"></div>
+  </div>
+  <div id="status"></div>
+</div>
+<script>
+(function () {
+  // 8x8 nodes. Coordinates are node indices (col, row), 0-based, top-left origin.
+  const N = 8;
+  const CELL = 65;
+  const ORIGIN = 32; // pixel offset inside board for node (0,0)
+
+  // Horizontal pipes H[row][col] connects (col,row)-(col+1,row)
+  // Vertical pipes V[col][row] connects (col,row)-(col,row+1)
+  // Layout observed from original maze screenshots + water-flow probes.
+  // Pipe map from mid-edge brightness (max>=90) + water-flow proven links.
+  const H = [
+    [1,1,0,1,0,1,1],
+    [1,1,1,1,1,0,1],
+    [0,1,1,1,1,1,1],
+    [0,1,1,0,1,0,1],
+    [1,1,1,1,1,1,1],
+    [1,1,1,0,1,0,0],
+    [1,1,0,1,1,0,0],
+    [1,1,0,1,1,1,0],
+  ];
+  const V = [
+    [1,0,1,0,1,0,1],
+    [1,1,1,1,1,0,1],
+    [1,1,1,1,1,0,1],
+    [1,0,1,1,1,1,1],
+    [1,1,1,1,1,1,1], // includes U/D from source (water-proven)
+    [1,1,1,0,1,0,1],
+    [0,1,1,1,0,1,1],
+    [1,1,1,0,1,1,1],
+  ];
+
+  const SOURCE = { c: 4, r: 4 };
+  // Cycle order observed on original: Down → Left → Up → Right
+  const DIRS = [
+    { name: 'D', dc: 0, dr: 1 },
+    { name: 'L', dc: -1, dr: 0 },
+    { name: 'U', dc: 0, dr: -1 },
+    { name: 'R', dc: 1, dr: 0 },
+  ];
+
+  // Game state
+  // filledEdges: Set of "H:c,r" or "V:c,r"
+  // filledNodes: Set of "c,r"
+  // sourceDir: index into available dirs from source
+  // tip: {c,r} current flow tip (for cycling)
+  // path: ordered list of nodes from source along current flow tree (primary path)
+  // edgeDir: map edgeKey -> direction of fill for partial rendering
+  let state = {
+    filledEdges: new Set(),
+    filledNodes: new Set(),
+    sourceDirIdx: 0,
+    tip: null,
+    path: [],
+    won: false,
+    moves: 0,
+  };
+
+  function key(c, r) { return c + ',' + r; }
+  function edgeH(c, r) { return 'H:' + c + ',' + r; } // between (c,r)-(c+1,r)
+  function edgeV(c, r) { return 'V:' + c + ',' + r; } // between (c,r)-(c,r+1)
+
+  function hasPipe(c1, r1, c2, r2) {
+    if (r1 === r2 && Math.abs(c1 - c2) === 1) {
+      const c = Math.min(c1, c2);
+      return !!H[r1][c];
+    }
+    if (c1 === c2 && Math.abs(r1 - r2) === 1) {
+      const r = Math.min(r1, r2);
+      return !!V[c1][r];
+    }
+    return false;
+  }
+
+  function edgeBetween(c1, r1, c2, r2) {
+    if (r1 === r2 && Math.abs(c1 - c2) === 1) {
+      return edgeH(Math.min(c1, c2), r1);
+    }
+    if (c1 === c2 && Math.abs(r1 - r2) === 1) {
+      return edgeV(c1, Math.min(r1, r2));
+    }
+    return null;
+  }
+
+  function neighbors(c, r) {
+    const out = [];
+    for (const d of DIRS) {
+      const nc = c + d.dc, nr = r + d.dr;
+      if (nc < 0 || nr < 0 || nc >= N || nr >= N) continue;
+      if (hasPipe(c, r, nc, nr)) out.push({ c: nc, r: nr, dir: d.name, dc: d.dc, dr: d.dr });
+    }
+    return out;
+  }
+
+  function availableDirs(c, r) {
+    return neighbors(c, r);
+  }
+
+  function px(c, r) {
+    return { x: ORIGIN + c * CELL, y: ORIGIN + r * CELL };
+  }
+
+  // Build DOM
+  const board = document.getElementById('board');
+  const pipeEls = {};
+  const nodeEls = {};
+
+  function buildBoard() {
+    board.innerHTML = '';
+    // pipes first
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N - 1; c++) {
+        if (!H[r][c]) continue;
+        const el = document.createElement('div');
+        el.className = 'pipe-h';
+        el.dataset.edge = edgeH(c, r);
+        const p1 = px(c, r), p2 = px(c + 1, r);
+        el.style.left = p1.x + 'px';
+        el.style.top = (p1.y - 4) + 'px';
+        el.style.width = (p2.x - p1.x) + 'px';
+        el.style.height = '8px';
+        board.appendChild(el);
+        pipeEls[edgeH(c, r)] = el;
+      }
+    }
+    for (let c = 0; c < N; c++) {
+      for (let r = 0; r < N - 1; r++) {
+        if (!V[c][r]) continue;
+        const el = document.createElement('div');
+        el.className = 'pipe-v';
+        el.dataset.edge = edgeV(c, r);
+        const p1 = px(c, r), p2 = px(c, r + 1);
+        el.style.left = (p1.x - 4) + 'px';
+        el.style.top = p1.y + 'px';
+        el.style.width = '8px';
+        el.style.height = (p2.y - p1.y) + 'px';
+        board.appendChild(el);
+        pipeEls[edgeV(c, r)] = el;
+      }
+    }
+    // nodes
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        const el = document.createElement('div');
+        const isSource = c === SOURCE.c && r === SOURCE.r;
+        el.className = 'node' + (isSource ? ' source' : ' joint');
+        el.dataset.c = c;
+        el.dataset.r = r;
+        const p = px(c, r);
+        el.style.left = p.x + 'px';
+        el.style.top = p.y + 'px';
+        el.addEventListener('click', () => onNodeClick(c, r));
+        board.appendChild(el);
+        nodeEls[key(c, r)] = el;
+      }
+    }
+  }
+
+  function clearFlow() {
+    state.filledEdges = new Set();
+    state.filledNodes = new Set([key(SOURCE.c, SOURCE.r)]);
+    state.tip = null;
+    state.path = [{ c: SOURCE.c, r: SOURCE.r }];
+    state.won = false;
+    state.preview = null;
+  }
+
+  function totalPipeCount() {
+    let n = 0;
+    for (let r = 0; r < N; r++) for (let c = 0; c < N - 1; c++) if (H[r][c]) n++;
+    for (let c = 0; c < N; c++) for (let r = 0; r < N - 1; r++) if (V[c][r]) n++;
+    return n;
+  }
+
+  // Auto-fill from a node in a given direction.
+  // Continues while there is exactly one unfilled exit, OR a straight-ahead unfilled exit
+  // (prefer straight at junctions). Stops at true branches with no straight option.
+  function floodFrom(startC, startR, dirName) {
+    const dir0 = DIRS.find(d => d.name === dirName);
+    if (!dir0) return [];
+    let c = startC + dir0.dc;
+    let r = startR + dir0.dr;
+    if (!hasPipe(startC, startR, c, r)) return [];
+
+    const added = [];
+    let prevC = startC, prevR = startR;
+    let curDir = dirName;
+
+    const firstEdge = edgeBetween(startC, startR, c, r);
+    state.filledEdges.add(firstEdge);
+    state.filledNodes.add(key(c, r));
+    added.push({ c, r });
+    state.path.push({ c, r });
+
+    while (true) {
+      const nbs = neighbors(c, r);
+      const exits = nbs.filter(n => {
+        if (n.c === prevC && n.r === prevR) return false;
+        const ek = edgeBetween(c, r, n.c, n.r);
+        return !state.filledEdges.has(ek);
+      });
+      if (exits.length === 0) break;
+
+      let next = null;
+      if (exits.length === 1) {
+        next = exits[0];
+      } else {
+        // prefer straight
+        const straight = exits.find(n => n.dir === curDir);
+        if (straight) next = straight;
+        else break; // true branch — wait for player
+      }
+
+      const ek = edgeBetween(c, r, next.c, next.r);
+      state.filledEdges.add(ek);
+      state.filledNodes.add(key(next.c, next.r));
+      added.push({ c: next.c, r: next.r });
+      state.path.push({ c: next.c, r: next.r });
+      prevC = c; prevR = r;
+      curDir = next.dir;
+      c = next.c; r = next.r;
+    }
+    state.tip = { c, r };
+    return added;
+  }
+
+  // Set source direction: fill exactly one step + optional partial preview on next edge.
+  function applySourceDirection(dirIdx) {
+    const dirs = availableDirs(SOURCE.c, SOURCE.r);
+    if (!dirs.length) return;
+    state.sourceDirIdx = ((dirIdx % dirs.length) + dirs.length) % dirs.length;
+    clearFlow();
+    const d = dirs[state.sourceDirIdx];
+    const nc = SOURCE.c + d.dc, nr = SOURCE.r + d.dr;
+    if (!hasPipe(SOURCE.c, SOURCE.r, nc, nr)) return;
+    const ek = edgeBetween(SOURCE.c, SOURCE.r, nc, nr);
+    state.filledEdges.add(ek);
+    state.filledNodes.add(key(nc, nr));
+    state.path.push({ c: nc, r: nr });
+    state.tip = { c: nc, r: nr };
+    // Choose a default partial preview out from the arrived tip (not back to source)
+    const outs = neighbors(nc, nr).filter(n => !(n.c === SOURCE.c && n.r === SOURCE.r));
+    if (outs.length) {
+      // Prefer continuing "forward-ish": first available in DIRS order from current arrival dir
+      const prefer = outs.find(o => o.dir === d.dir) || outs[0];
+      state.preview = { fromC: nc, fromR: nr, toC: prefer.c, toR: prefer.r, fill: 0.45 };
+      if (!state.tipDir) state.tipDir = {};
+      // align tipDir so first click on tip advances past this preview
+      const idx = outs.findIndex(o => o.c === prefer.c && o.r === prefer.r);
+      state.tipDir[key(nc, nr)] = idx; // next cycleTip uses this as phase start
+    } else {
+      state.preview = null;
+    }
+    checkWin();
+  }
+
+  // At a tip/junction node, cycle outflow among exits that are not the path parent.
+  // States: for each out direction, flood that way; plus one "retracted" state.
+  function cycleTip(c, r) {
+    const k = key(c, r);
+    if (!state.filledNodes.has(k)) return false;
+
+    // Find path index of this node
+    let pathIdx = -1;
+    for (let i = state.path.length - 1; i >= 0; i--) {
+      if (state.path[i].c === c && state.path[i].r === r) { pathIdx = i; break; }
+    }
+    if (pathIdx < 0) {
+      // Node filled but not on primary path — adopt as tip by rebuilding path via BFS from source
+      // Fallback: just try to flood from here toward a free neighbor
+      const outs = neighbors(c, r).filter(n => !state.filledEdges.has(edgeBetween(c, r, n.c, n.r)));
+      if (!outs.length) return false;
+      if (!state.tipDir) state.tipDir = {};
+      const tk = key(c, r);
+      const idx = (state.tipDir[tk] || 0) % outs.length;
+      state.tipDir[tk] = idx + 1;
+      // Ensure path ends here
+      state.path.push({ c, r });
+      floodFrom(c, r, outs[idx].dir);
+      checkWin();
+      return true;
+    }
+
+    // Available out directions: neighbors except parent
+    const parent = pathIdx > 0 ? state.path[pathIdx - 1] : null;
+    const outs = neighbors(c, r).filter(n => {
+      if (!parent) return true;
+      return !(n.c === parent.c && n.r === parent.r);
+    });
+
+    if (!state.tipDir) state.tipDir = {};
+    const tk = key(c, r);
+    const phaseCount = outs.length + 1; // outs + retracted
+    const phase = (state.tipDir[tk] || 0) % phaseCount;
+    state.tipDir[tk] = phase + 1;
+
+    // Truncate path/edges to this node first
+    const keepNodes = new Set();
+    const keepEdges = new Set();
+    for (let i = 0; i <= pathIdx; i++) {
+      const n = state.path[i];
+      keepNodes.add(key(n.c, n.r));
+      if (i > 0) {
+        const p = state.path[i - 1];
+        keepEdges.add(edgeBetween(p.c, p.r, n.c, n.r));
+      }
+    }
+    state.filledNodes = keepNodes;
+    state.filledEdges = keepEdges;
+    state.path = state.path.slice(0, pathIdx + 1);
+
+    if (phase >= outs.length) {
+      // Retracted: if not source, pull back one edge so tip is parent
+      if (pathIdx > 0 && !(c === SOURCE.c && r === SOURCE.r)) {
+        const p = state.path[pathIdx - 1];
+        const ek = edgeBetween(p.c, p.r, c, r);
+        state.filledEdges.delete(ek);
+        state.filledNodes.delete(key(c, r));
+        state.path.pop();
+        state.tip = { c: p.c, r: p.r };
+      } else {
+        state.tip = { c, r };
+      }
+      checkWin();
+      return true;
+    }
+
+    const chosen = outs[phase];
+    state.preview = null;
+    floodFrom(c, r, chosen.dir);
+    checkWin();
+    return true;
+  }
+
+  function onNodeClick(c, r) {
+    if (state.won) return;
+    state.moves++;
+
+    // Source click: cycle direction
+    if (c === SOURCE.c && r === SOURCE.r) {
+      const dirs = availableDirs(SOURCE.c, SOURCE.r);
+      if (!dirs.length) return;
+      // First click starts at dir 0; subsequent clicks advance
+      if (state.filledEdges.size === 0 && state.sourceDirIdx === 0 && !state.started) {
+        state.started = true;
+        applySourceDirection(0);
+      } else {
+        state.started = true;
+        const next = (state.sourceDirIdx + 1) % dirs.length;
+        applySourceDirection(next);
+      }
+      state.tipDir = {};
+      render();
+      syncGameState();
+      return;
+    }
+
+    // Click filled node (junction/tip): cycle its outflow
+    if (state.filledNodes.has(key(c, r))) {
+      cycleTip(c, r);
+      render();
+      syncGameState();
+      return;
+    }
+
+    // Click unfilled node adjacent to tip: try extend if pipe exists
+    if (state.tip) {
+      const t = state.tip;
+      if (hasPipe(t.c, t.r, c, r)) {
+        const ek = edgeBetween(t.c, t.r, c, r);
+        if (!state.filledEdges.has(ek)) {
+          // determine dir
+          let dirName = null;
+          if (c === t.c + 1) dirName = 'R';
+          else if (c === t.c - 1) dirName = 'L';
+          else if (r === t.r + 1) dirName = 'D';
+          else if (r === t.r - 1) dirName = 'U';
+          if (dirName) {
+            floodFrom(t.c, t.r, dirName);
+            render();
+            syncGameState();
+            return;
+          }
+        }
+      }
+    }
+
+    // Click node that is one step from a filled node along a pipe: treat filled neighbor as tip
+    for (const d of DIRS) {
+      const fc = c - d.dc, fr = r - d.dr;
+      if (fc < 0 || fr < 0 || fc >= N || fr >= N) continue;
+      if (!state.filledNodes.has(key(fc, fr))) continue;
+      if (!hasPipe(fc, fr, c, r)) continue;
+      // Use that filled node as tip and flood
+      // Rebuild path to end at (fc,fr) if needed
+      let pathIdx = -1;
+      for (let i = state.path.length - 1; i >= 0; i--) {
+        if (state.path[i].c === fc && state.path[i].r === fr) { pathIdx = i; break; }
+      }
+      if (pathIdx >= 0) {
+        // truncate beyond
+        const keepNodes = new Set();
+        const keepEdges = new Set();
+        for (let i = 0; i <= pathIdx; i++) {
+          const n = state.path[i];
+          keepNodes.add(key(n.c, n.r));
+          if (i > 0) {
+            const p = state.path[i - 1];
+            keepEdges.add(edgeBetween(p.c, p.r, n.c, n.r));
+          }
+        }
+        state.filledNodes = keepNodes;
+        state.filledEdges = keepEdges;
+        state.path = state.path.slice(0, pathIdx + 1);
+      }
+      floodFrom(fc, fr, d.name);
+      render();
+      syncGameState();
+      return;
+    }
+  }
+
+  function checkWin() {
+    // Win when all pipes are filled [inferred from pipe-fill goal]
+    const total = totalPipeCount();
+    state.won = state.filledEdges.size >= total && total > 0;
+    const status = document.getElementById('status');
+    if (state.won) {
+      status.textContent = 'You Win!';
+      status.className = 'win';
+    } else {
+      status.textContent = '';
+      status.className = '';
+    }
+  }
+
+  function render() {
+    // pipes
+    for (const [ek, el] of Object.entries(pipeEls)) {
+      el.classList.remove('filled', 'partial');
+      el.style.removeProperty('--fill');
+      if (state.filledEdges.has(ek)) {
+        el.classList.add('filled');
+      }
+    }
+    // partial preview edge
+    if (state.preview) {
+      const p = state.preview;
+      const ek = edgeBetween(p.fromC, p.fromR, p.toC, p.toR);
+      const el = pipeEls[ek];
+      if (el && !state.filledEdges.has(ek)) {
+        el.classList.add('partial');
+        const fillPct = Math.round((p.fill || 0.45) * 100) + '%';
+        // orient gradient: for H, if filling left->right vs right->left
+        if (p.fromR === p.toR) {
+          if (p.toC > p.fromC) {
+            el.style.background = `linear-gradient(90deg, #22d3ee 0%, #22d3ee ${fillPct}, #64748b ${fillPct}, #64748b 100%)`;
+          } else {
+            el.style.background = `linear-gradient(270deg, #22d3ee 0%, #22d3ee ${fillPct}, #64748b ${fillPct}, #64748b 100%)`;
+          }
+        } else {
+          if (p.toR > p.fromR) {
+            el.style.background = `linear-gradient(180deg, #22d3ee 0%, #22d3ee ${fillPct}, #64748b ${fillPct}, #64748b 100%)`;
+          } else {
+            el.style.background = `linear-gradient(0deg, #22d3ee 0%, #22d3ee ${fillPct}, #64748b ${fillPct}, #64748b 100%)`;
+          }
+        }
+      }
+    }
+    // nodes
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        const el = nodeEls[key(c, r)];
+        const isSource = c === SOURCE.c && r === SOURCE.r;
+        el.className = 'node' + (isSource ? ' source' : ' joint');
+        if (state.filledNodes.has(key(c, r)) && !isSource) el.classList.add('filled');
+        if (state.tip && state.tip.c === c && state.tip.r === r) el.classList.add('tip');
+      }
+    }
+  }
+
+  function syncGameState() {
+    const nodes = [];
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        nodes.push({
+          col: c,
+          row: r,
+          filled: state.filledNodes.has(key(c, r)),
+          isSource: c === SOURCE.c && r === SOURCE.r,
+        });
+      }
+    }
+    const edges = [];
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N - 1; c++) {
+        if (!H[r][c]) continue;
+        edges.push({ type: 'H', c1: c, r1: r, c2: c + 1, r2: r, filled: state.filledEdges.has(edgeH(c, r)) });
+      }
+    }
+    for (let c = 0; c < N; c++) {
+      for (let r = 0; r < N - 1; r++) {
+        if (!V[c][r]) continue;
+        edges.push({ type: 'V', c1: c, r1: r, c2: c, r2: r + 1, filled: state.filledEdges.has(edgeV(c, r)) });
+      }
+    }
+    const dirs = availableDirs(SOURCE.c, SOURCE.r);
+    const dirName = dirs.length ? dirs[state.sourceDirIdx % dirs.length].dir : null;
+    window.__GAME_STATE__ = {
+      rows: N,
+      cols: N,
+      source: { col: SOURCE.c, row: SOURCE.r },
+      sourceDir: dirName,
+      tip: state.tip ? { col: state.tip.c, row: state.tip.r } : null,
+      filledNodeCount: state.filledNodes.size,
+      filledEdgeCount: state.filledEdges.size,
+      totalEdges: totalPipeCount(),
+      moves: state.moves,
+      won: state.won,
+      path: state.path.map(p => ({ col: p.c, row: p.r })),
+      nodes,
+      edges,
+    };
+  }
+
+  // Init
+  buildBoard();
+  clearFlow();
+  // Initial: source only, no outflow (matches original reset screenshot)
+  state.sourceDirIdx = 0;
+  render();
+  syncGameState();
+})();
+</script>
+</body>
+</html>

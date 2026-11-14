@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_1</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: #0a0e17;
+    color: #cdd5e0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;
+    width: 100%; height: 100%;
+  }
+  body {
+    display: flex; flex-direction: column; align-items: center;
+    padding-top: 24px;
+    min-height: 100vh;
+  }
+  .title-badge {
+    background: #1e2740;
+    color: #7aa2f7;
+    font-size: 13px; font-weight: 600;
+    letter-spacing: .5px;
+    padding: 4px 12px;
+    border-radius: 7px;
+    margin-bottom: 14px;
+  }
+  .card {
+    background: #141824;
+    border: 1px solid #232838;
+    border-radius: 14px;
+    padding: 20px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.35);
+  }
+  .toolbar {
+    display: flex; align-items: center; gap: 26px;
+    padding: 4px 6px 16px 6px;
+  }
+  .reset-btn {
+    background: #1b2130;
+    border: 1px solid #2a3346;
+    color: #d3dae6;
+    font-size: 14px;
+    padding: 9px 20px;
+    border-radius: 9px;
+    cursor: pointer;
+    transition: background .12s;
+  }
+  .reset-btn:hover { background: #232c3e; }
+  .status { color: #9aa4b2; font-size: 15px; }
+  .status .solved { color: #34d3e6; }
+
+  .board {
+    position: relative;
+    background: #0a0e18;
+    border-radius: 10px;
+    display: grid;
+    grid-template-columns: repeat(5, var(--cell));
+    grid-template-rows: repeat(5, var(--cell));
+    --cell: 104px;
+  }
+  .cell {
+    position: relative;
+    width: var(--cell); height: var(--cell);
+    cursor: pointer;
+  }
+  .cell .hl {
+    position: absolute; inset: 6px;
+    border-radius: 12px;
+    background: transparent;
+    transition: background .1s;
+    pointer-events: none;
+  }
+  .cell:hover .hl { background: rgba(255,255,255,0.045); }
+
+  /* pipe parts */
+  .node {
+    position: absolute; left: 44px; top: 44px;
+    width: 16px; height: 16px;
+    border-radius: 50%;
+    background: #616b7d;
+    display: none;
+    z-index: 2;
+  }
+  .stub {
+    position: absolute;
+    background: #616b7d;
+    display: none;
+    z-index: 1;
+  }
+  .stub.up    { left: 46px; top: 0;    width: 12px; height: 58px; border-radius: 6px; }
+  .stub.down  { left: 46px; top: 46px; width: 12px; height: 58px; border-radius: 6px; }
+  .stub.left  { left: 0;    top: 46px; width: 58px; height: 12px; border-radius: 6px; }
+  .stub.right { left: 46px; top: 46px; width: 58px; height: 12px; border-radius: 6px; }
+
+  .cell[data-o-up="1"]    .stub.up    { display: block; }
+  .cell[data-o-down="1"]  .stub.down  { display: block; }
+  .cell[data-o-left="1"]  .stub.left  { display: block; }
+  .cell[data-o-right="1"] .stub.right { display: block; }
+  .cell[data-has-pipe="1"] .node { display: block; }
+
+  /* powered (connected to source) => cyan */
+  .cell[data-powered="1"] .node,
+  .cell[data-powered="1"] .stub { background: #34d3e6; }
+
+  /* source cell */
+  .cell.source .node { display: none; }
+  .cell.source .source-box {
+    position: absolute; left: 35px; top: 35px;
+    width: 34px; height: 34px;
+    background: #3b82f6;
+    border-radius: 6px;
+    z-index: 3;
+  }
+  .cell.source .stub { background: #34d3e6; }
+
+  .board.locked .cell { cursor: default; }
+</style>
+</head>
+<body>
+  <div class="title-badge">Game9_1</div>
+  <div class="card">
+    <div class="toolbar">
+      <button class="reset-btn" id="resetBtn">重置</button>
+      <div class="status" id="status"></div>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+
+<script>
+(function () {
+  const ROWS = 5, COLS = 5;
+  const SRC = { row: 2, col: 2 };
+
+  // Initial layout: openings per cell as a string of directions U/D/L/R.
+  // (best-effort reconstruction of the observed fixed level; source overrides center)
+  const INIT = [
+    ["R",  "LR", "LD", "LR", "LD"],
+    ["UR", "R",  "UR", "LD", "UD"],
+    ["DR", "UD", "L",  "UR", "LD"],   // (2,2) is the source, dir = L
+    ["UD", "UD", "LR", "L",  "UD"],
+    ["UR", "U",  "LU", "LU", "LU"],
+  ];
+
+  // clockwise rotation of a single direction
+  const CW = { U: "R", R: "D", D: "L", L: "U" };
+  const OPP = { U: "D", D: "U", L: "R", R: "L" };
+  const DELTA = { U: [-1, 0], D: [1, 0], L: [0, -1], R: [0, 1] };
+
+  // state
+  let cells = [];       // cells[r][c] = { openings:Set, hasPipe:bool, powered:bool, el, isSource }
+  let sourceDir = "L";
+  let locked = false;
+
+  const boardEl = document.getElementById("board");
+  const statusEl = document.getElementById("status");
+
+  function buildDOM() {
+    boardEl.innerHTML = "";
+    cells = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) {
+        const el = document.createElement("div");
+        el.className = "cell";
+        el.dataset.row = r;
+        el.dataset.col = c;
+        el.innerHTML =
+          '<div class="hl"></div>' +
+          '<div class="stub up"></div>' +
+          '<div class="stub down"></div>' +
+          '<div class="stub left"></div>' +
+          '<div class="stub right"></div>' +
+          '<div class="node"></div>';
+        const isSource = (r === SRC.row && c === SRC.col);
+        if (isSource) {
+          el.classList.add("source");
+          const box = document.createElement("div");
+          box.className = "source-box";
+          el.appendChild(box);
+        }
+        el.addEventListener("click", () => onCellClick(r, c));
+        boardEl.appendChild(el);
+        row.push({ openings: new Set(), hasPipe: true, powered: false, el, isSource });
+      }
+      cells.push(row);
+    }
+  }
+
+  function initState() {
+    sourceDir = "L";
+    locked = false;
+    boardEl.classList.remove("locked");
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = cells[r][c];
+        cell.powered = false;
+        if (cell.isSource) {
+          cell.openings = new Set([sourceDir]);
+        } else {
+          cell.openings = new Set(INIT[r][c].split(""));
+        }
+      }
+    }
+    recompute();
+  }
+
+  function rotateCell(cell) {
+    const next = new Set();
+    cell.openings.forEach(d => next.add(CW[d]));
+    cell.openings = next;
+  }
+
+  function onCellClick(r, c) {
+    if (locked) return;
+    const cell = cells[r][c];
+    if (cell.isSource) {
+      sourceDir = CW[sourceDir];
+      cell.openings = new Set([sourceDir]);
+    } else {
+      rotateCell(cell);
+    }
+    recompute();
+  }
+
+  // flood fill from source through mutually matching openings
+  function recompute() {
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        cells[r][c].powered = false;
+
+    const start = cells[SRC.row][SRC.col];
+    start.powered = true;
+    const stack = [[SRC.row, SRC.col]];
+    while (stack.length) {
+      const [r, c] = stack.pop();
+      const cell = cells[r][c];
+      cell.openings.forEach(d => {
+        const [dr, dc] = DELTA[d];
+        const nr = r + dr, nc = c + dc;
+        if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) return;
+        const nb = cells[nr][nc];
+        if (nb.powered) return;
+        if (nb.openings.has(OPP[d])) {
+          nb.powered = true;
+          stack.push([nr, nc]);
+        }
+      });
+    }
+    render();
+  }
+
+  function render() {
+    let connected = 0;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = cells[r][c];
+        const el = cell.el;
+        el.dataset.oUp = cell.openings.has("U") ? "1" : "0";
+        el.dataset.oDown = cell.openings.has("D") ? "1" : "0";
+        el.dataset.oLeft = cell.openings.has("L") ? "1" : "0";
+        el.dataset.oRight = cell.openings.has("R") ? "1" : "0";
+        el.dataset.hasPipe = "1";
+        el.dataset.powered = cell.powered ? "1" : "0";
+        if (cell.powered) connected++;
+      }
+    }
+    const total = ROWS * COLS;
+    const solved = connected === total;
+    if (solved && !locked) { locked = true; boardEl.classList.add("locked"); }
+    statusEl.innerHTML = connected + "/" + total + " · " +
+      (solved ? '<span class="solved">Solved</span>' : "Playing");
+    updateGlobalState(connected, total, solved);
+  }
+
+  function updateGlobalState(connected, total, solved) {
+    const list = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = cells[r][c];
+        list.push({
+          row: r, col: c,
+          isSource: cell.isSource,
+          openings: Array.from(cell.openings).sort(),
+          powered: cell.powered
+        });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS, cols: COLS,
+      source: { row: SRC.row, col: SRC.col, dir: sourceDir },
+      cells: list,
+      connected: connected,
+      total: total,
+      solved: solved,
+      locked: locked
+    };
+  }
+
+  document.getElementById("resetBtn").addEventListener("click", initState);
+
+  buildDOM();
+  initState();
+})();
+</script>
+</body>
+</html>

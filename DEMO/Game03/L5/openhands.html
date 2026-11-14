@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game3-5</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef2f6;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1e293b;
+  }
+  #app { padding: 18px 24px; }
+  #topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+  #title { font-size: 26px; font-weight: 600; color: #1e293b; }
+  #restart {
+    background: #ffffff; color: #475569;
+    border: 1px solid #cbd5e1; border-radius: 8px;
+    padding: 8px 20px; font-size: 15px; cursor: pointer;
+  }
+  #restart:hover { background: #f1f5f9; }
+  #main { display: flex; align-items: flex-start; gap: 40px; }
+
+  /* ---- board ---- */
+  #board { display: grid; gap: 0; }
+  .cell, .clue, .corner {
+    width: 46px; height: 46px;
+    display: flex; align-items: center; justify-content: center;
+    user-select: none;
+  }
+  .corner { width: 110px; }
+  .clue.rowclue { width: 110px; }
+
+  .clue {
+    background: #243b53; color: #cbd5e1;
+    font-size: 12px; line-height: 1.15; font-weight: 600;
+    border: 1px solid #1b2d40;
+    text-align: center;
+  }
+  .clue.colclue { flex-direction: column; }
+  .clue.rowclue { flex-direction: row; gap: 7px; padding: 0 12px; justify-content: flex-end; }
+  .clue.hidden { background: #fee2e2; color: #dc2626; font-size: 20px; font-weight: 700; }
+  .clue.edge { border: 2px solid #f59e0b; }
+
+  .cell {
+    background: #f4f7fb;
+    border: 1px solid #64748b;
+    cursor: pointer;
+    position: relative;
+  }
+  .cell.filled { background: #0f172a; }
+  .cell.given-filled { background: #0f172a; border: 5px solid #f4f7fb; box-shadow: inset 0 0 0 1px #cbd5e1; cursor: default; }
+  .cell.given-empty { background: #ffffff; border: 5px solid #f4f7fb; box-shadow: inset 0 0 0 1px #cbd5e1; cursor: default; }
+  .cell.marked { background: #dbe4ee; color: #94a3b8; font-size: 22px; font-weight: 700; }
+  .cell.error { background: #ef4444; color: #ffffff; font-size: 24px; font-weight: 800; }
+
+  /* ---- panel ---- */
+  #panel { min-width: 240px; padding-top: 4px; }
+  #panel .label { font-size: 12px; letter-spacing: 1px; color: #94a3b8; font-weight: 600; }
+  #status { font-size: 30px; font-weight: 600; margin: 6px 0 16px; color: #1e293b; }
+  #panel .stat { font-size: 16px; color: #334155; margin: 4px 0; }
+  .btn {
+    display: block; width: 100%;
+    margin-top: 12px; padding: 13px 0;
+    background: #243b53; color: #ffffff;
+    border: 2px solid transparent; border-radius: 10px;
+    font-size: 16px; cursor: pointer; text-align: center;
+  }
+  .btn.active { background: #0f172a; border-color: #93c5fd; box-shadow: 0 0 0 2px rgba(147,197,253,0.4); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <div id="title">Game3-5</div>
+    <button id="restart">Restart</button>
+  </div>
+  <div id="main">
+    <div id="board"></div>
+    <div id="panel">
+      <div class="label">STATUS</div>
+      <div id="status">Playing</div>
+      <div class="stat" id="errors">Errors: 0 / 6</div>
+      <div class="stat" id="reveals">Reveal: 2</div>
+      <button class="btn active" data-mode="fill">Fill</button>
+      <button class="btn" data-mode="mark">Mark Empty</button>
+      <button class="btn" data-mode="reveal">Reveal Clue</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const N = 12;
+  const MAX_ERRORS = 6;
+  const INIT_REVEALS = 2;
+
+  // Solution: 1 = filled (part of picture), 0 = empty
+  const SOLUTION = [
+    [0,0,0,1,1,1,1,1,1,1,0,0],
+    [0,0,1,1,0,0,0,0,1,1,1,0],
+    [0,1,1,0,1,1,1,1,0,0,1,1],
+    [1,1,0,0,1,0,0,1,0,0,1,1],
+    [1,0,0,1,1,1,0,1,1,0,0,1],
+    [1,0,1,1,0,1,1,0,1,1,0,1],
+    [1,0,1,1,0,1,1,0,1,1,0,1],
+    [1,0,0,1,1,0,1,1,1,0,0,1],
+    [1,1,0,0,1,0,0,1,0,0,1,1],
+    [0,1,1,0,1,1,1,1,0,0,1,1],
+    [0,0,1,1,0,0,0,0,1,1,1,0],
+    [0,0,0,1,1,1,1,1,1,1,0,0]
+  ];
+
+  const ROW_CLUES = [
+    [7],[2,3],[2,4,2],[2,1,1,2],[1,3,2,1],[1,2,2,2,1],
+    [1,2,2,2,1],[1,2,3,1],[2,1,1,2],[2,4,2],[2,3],[7]
+  ];
+  const COL_CLUES = [
+    [6],[2,2],[2,2,2],[2,4,2],[1,3,3,1],[1,1,3,1,1],
+    [1,1,3,1,1],[1,3,3,1],[2,4,2],[2,2,2],[3,3],[8]
+  ];
+
+  const HIDDEN_ROWS = [2,5,6,9];
+  const HIDDEN_COLS = [3,5,6,8];
+  const EDGE_ROWS = [0,11];
+  const EDGE_COLS = [0,11];
+
+  const GIVEN_FILLED = [[0,3],[0,9],[5,0],[6,11],[11,8]];
+  const GIVEN_EMPTY  = [[1,0],[3,2],[4,1],[7,10],[10,7]];
+
+  const state = {
+    rows: N, cols: N,
+    mode: 'fill',
+    errors: 0,
+    maxErrors: MAX_ERRORS,
+    reveals: INIT_REVEALS,
+    status: 'playing',
+    rowClues: ROW_CLUES,
+    colClues: COL_CLUES,
+    solution: SOLUTION,
+    cells: [],
+    revealedRows: {},
+    revealedCols: {}
+  };
+
+  function isGiven(r, c) {
+    const t = state.cells[r][c];
+    return t === 'given-filled' || t === 'given-empty';
+  }
+
+  function initState() {
+    state.mode = 'fill';
+    state.errors = 0;
+    state.reveals = INIT_REVEALS;
+    state.status = 'playing';
+    state.revealedRows = {};
+    state.revealedCols = {};
+    state.cells = [];
+    for (let r = 0; r < N; r++) {
+      const row = [];
+      for (let c = 0; c < N; c++) row.push('empty');
+      state.cells.push(row);
+    }
+    GIVEN_FILLED.forEach(([r, c]) => state.cells[r][c] = 'given-filled');
+    GIVEN_EMPTY.forEach(([r, c]) => state.cells[r][c] = 'given-empty');
+    HIDDEN_ROWS.forEach(r => state.revealedRows[r] = false);
+    HIDDEN_COLS.forEach(c => state.revealedCols[c] = false);
+  }
+
+  function cellIsFilled(r, c) {
+    const t = state.cells[r][c];
+    return t === 'filled' || t === 'given-filled';
+  }
+
+  function lineRowComplete(r) {
+    for (let c = 0; c < N; c++) {
+      if (state.solution[r][c] === 1 && !cellIsFilled(r, c)) return false;
+    }
+    return true;
+  }
+  function lineColComplete(c) {
+    for (let r = 0; r < N; r++) {
+      if (state.solution[r][c] === 1 && !cellIsFilled(r, c)) return false;
+    }
+    return true;
+  }
+
+  function autoRevealLines() {
+    HIDDEN_ROWS.forEach(r => {
+      if (!state.revealedRows[r] && lineRowComplete(r)) state.revealedRows[r] = true;
+    });
+    HIDDEN_COLS.forEach(c => {
+      if (!state.revealedCols[c] && lineColComplete(c)) state.revealedCols[c] = true;
+    });
+  }
+
+  function checkWin() {
+    for (let r = 0; r < N; r++)
+      for (let c = 0; c < N; c++)
+        if (state.solution[r][c] === 1 && !cellIsFilled(r, c)) return false;
+    return true;
+  }
+
+  function clickCell(r, c) {
+    if (state.status !== 'playing') return;
+    if (isGiven(r, c)) return;
+    const cur = state.cells[r][c];
+
+    if (state.mode === 'fill') {
+      if (cur === 'filled') {
+        state.cells[r][c] = 'empty';
+      } else if (cur === 'error') {
+        return; // already wrong; no re-count
+      } else {
+        if (state.solution[r][c] === 1) {
+          state.cells[r][c] = 'filled';
+        } else {
+          state.cells[r][c] = 'error';
+          state.errors++;
+          if (state.errors >= state.maxErrors) state.status = 'gameover';
+        }
+      }
+    } else if (state.mode === 'mark') {
+      if (cur === 'marked') state.cells[r][c] = 'empty';
+      else if (cur === 'empty' || cur === 'filled') state.cells[r][c] = 'marked';
+      // error cells stay
+    } else if (state.mode === 'reveal') {
+      return; // reveal acts on clues, not cells
+    }
+
+    if (state.status === 'playing') {
+      autoRevealLines();
+      if (checkWin()) {
+        state.status = 'solved';
+        HIDDEN_ROWS.forEach(r => state.revealedRows[r] = true);
+        HIDDEN_COLS.forEach(c => state.revealedCols[c] = true);
+      }
+    }
+    render();
+  }
+
+  function clickClue(type, idx) {
+    if (state.status !== 'playing') return;
+    if (state.mode !== 'reveal') return;
+    if (state.reveals <= 0) return;
+    if (type === 'row') {
+      if (HIDDEN_ROWS.includes(idx) && !state.revealedRows[idx]) {
+        state.revealedRows[idx] = true;
+        state.reveals--;
+      }
+    } else {
+      if (HIDDEN_COLS.includes(idx) && !state.revealedCols[idx]) {
+        state.revealedCols[idx] = true;
+        state.reveals--;
+      }
+    }
+    render();
+  }
+
+  function setMode(m) {
+    if (state.status !== 'playing') return;
+    state.mode = m;
+    render();
+  }
+
+  function restart() {
+    initState();
+    render();
+  }
+
+  // ---- rendering ----
+  const board = document.getElementById('board');
+
+  function buildBoard() {
+    board.style.gridTemplateColumns = '110px repeat(' + N + ', 46px)';
+    board.style.gridTemplateRows = '60px repeat(' + N + ', 46px)';
+    board.innerHTML = '';
+
+    const corner = document.createElement('div');
+    corner.className = 'corner';
+    board.appendChild(corner);
+
+    for (let c = 0; c < N; c++) {
+      const cl = document.createElement('div');
+      cl.className = 'clue colclue';
+      if (EDGE_COLS.includes(c)) cl.classList.add('edge');
+      cl.dataset.colHeader = c;
+      cl.addEventListener('click', () => clickClue('col', c));
+      board.appendChild(cl);
+    }
+
+    for (let r = 0; r < N; r++) {
+      const rl = document.createElement('div');
+      rl.className = 'clue rowclue';
+      if (EDGE_ROWS.includes(r)) rl.classList.add('edge');
+      rl.dataset.rowHeader = r;
+      rl.addEventListener('click', () => clickClue('row', r));
+      board.appendChild(rl);
+
+      for (let c = 0; c < N; c++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        cell.addEventListener('click', () => clickCell(r, c));
+        board.appendChild(cell);
+      }
+    }
+  }
+
+  function render() {
+    // status
+    const statusText = state.status === 'playing' ? 'Playing'
+      : state.status === 'solved' ? 'Solved' : 'Game Over';
+    document.getElementById('status').textContent = statusText;
+    document.getElementById('errors').textContent = 'Errors: ' + state.errors + ' / ' + state.maxErrors;
+    document.getElementById('reveals').textContent = 'Reveal: ' + state.reveals;
+
+    document.querySelectorAll('.btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.mode === state.mode);
+    });
+
+    // column clues
+    for (let c = 0; c < N; c++) {
+      const el = board.querySelector('[data-col-header="' + c + '"]');
+      const hidden = HIDDEN_COLS.includes(c) && !state.revealedCols[c];
+      el.classList.toggle('hidden', hidden);
+      if (hidden) {
+        el.innerHTML = '?';
+      } else {
+        el.innerHTML = state.colClues[c].map(n => '<span>' + n + '</span>').join('');
+      }
+    }
+    // row clues
+    for (let r = 0; r < N; r++) {
+      const el = board.querySelector('[data-row-header="' + r + '"]');
+      const hidden = HIDDEN_ROWS.includes(r) && !state.revealedRows[r];
+      el.classList.toggle('hidden', hidden);
+      if (hidden) {
+        el.innerHTML = '?';
+      } else {
+        el.innerHTML = state.rowClues[r].map(n => '<span>' + n + '</span>').join('');
+      }
+    }
+
+    // cells
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        const el = board.querySelector('.cell[data-row="' + r + '"][data-col="' + c + '"]');
+        const t = state.cells[r][c];
+        el.className = 'cell';
+        el.textContent = '';
+        if (t === 'filled') el.classList.add('filled');
+        else if (t === 'given-filled') el.classList.add('given-filled');
+        else if (t === 'given-empty') el.classList.add('given-empty');
+        else if (t === 'marked') { el.classList.add('marked'); el.textContent = 'X'; }
+        else if (t === 'error') { el.classList.add('error'); el.textContent = '!'; }
+      }
+    }
+
+    updateGlobalState();
+  }
+
+  function updateGlobalState() {
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: state.cols,
+      mode: state.mode,
+      errors: state.errors,
+      maxErrors: state.maxErrors,
+      reveals: state.reveals,
+      status: state.status,
+      won: state.status === 'solved',
+      gameOver: state.status === 'gameover',
+      rowClues: state.rowClues.map(a => a.slice()),
+      colClues: state.colClues.map(a => a.slice()),
+      hiddenRows: HIDDEN_ROWS.slice(),
+      hiddenCols: HIDDEN_COLS.slice(),
+      revealedRows: Object.assign({}, state.revealedRows),
+      revealedCols: Object.assign({}, state.revealedCols),
+      solution: state.solution.map(a => a.slice()),
+      cells: state.cells.map(a => a.slice())
+    };
+  }
+
+  document.querySelectorAll('.btn').forEach(b => {
+    b.addEventListener('click', () => setMode(b.dataset.mode));
+  });
+  document.getElementById('restart').addEventListener('click', restart);
+
+  initState();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

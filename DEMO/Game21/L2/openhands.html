@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game21-2</title>
+<style>
+  :root{
+    --page-bg:#eef2f6;
+    --cell-empty:#f4f7fb;
+    --cell-given:#d7e0ec;
+    --line:#334155;
+    --line-thin:#c9d4e0;
+    --ink:#1f2937;
+    --label:#94a3b8;
+    --sel:#2563eb;
+    --btn-bg:#d8e0ea;
+    --btn-bg-hover:#c7d2e0;
+    --restart-bg:#243b53;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  .wrap{
+    display:flex;
+    align-items:flex-start;
+    gap:360px;
+    padding:200px 0 0 205px;
+  }
+  .left{width:300px;}
+  .header{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    margin-bottom:18px;
+    width:832px;
+  }
+  h1{
+    font-size:30px;
+    font-weight:400;
+    margin:0;
+    color:var(--ink);
+  }
+  #restart{
+    background:var(--restart-bg);
+    color:#fff;
+    border:none;
+    border-radius:8px;
+    font-size:17px;
+    padding:12px 20px;
+    cursor:pointer;
+  }
+  .board{
+    display:grid;
+    grid-template-columns:repeat(4,74px);
+    grid-template-rows:repeat(4,74px);
+    border:3px solid var(--line);
+    width:calc(74px*4 + 6px);
+  }
+  .cell{
+    position:relative;
+    background:var(--cell-empty);
+    border-right:1px solid var(--line-thin);
+    border-bottom:1px solid var(--line-thin);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-size:26px;
+    color:var(--ink);
+    cursor:pointer;
+    user-select:none;
+  }
+  .cell.given{
+    background:var(--cell-given);
+    font-weight:700;
+    cursor:default;
+  }
+  .cell .val{line-height:1;}
+  .cell.selected{
+    outline:3px solid var(--sel);
+    outline-offset:-3px;
+    z-index:5;
+  }
+  /* thick cage borders */
+  .cell.cage-r{border-right:2px solid var(--line);}
+  .cell.cage-b{border-bottom:2px solid var(--line);}
+  .cage-label{
+    position:absolute;
+    top:3px;
+    left:5px;
+    font-size:12px;
+    color:var(--label);
+    font-weight:400;
+    line-height:1;
+  }
+  .side{width:260px;padding-left:22px;border-left:1px solid var(--line-thin);margin-top:62px;}
+  .side .kicker{
+    font-size:12px;
+    letter-spacing:.08em;
+    color:var(--label);
+    text-transform:uppercase;
+    margin-bottom:6px;
+  }
+  #status{
+    font-size:26px;
+    font-weight:400;
+    margin:0 0 26px 0;
+    color:var(--ink);
+  }
+  .keypad{
+    display:grid;
+    grid-template-columns:repeat(3,58px);
+    gap:14px;
+  }
+  .key{
+    background:var(--btn-bg);
+    border:none;
+    border-radius:10px;
+    height:48px;
+    font-size:20px;
+    color:var(--ink);
+    cursor:pointer;
+  }
+  .key:hover{background:var(--btn-bg-hover);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="left">
+    <div class="header">
+      <h1>Game21-2</h1>
+      <button id="restart">Restart</button>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+  <div class="side">
+    <div class="kicker">Status</div>
+    <div id="status">Playing</div>
+    <div class="kicker">Keypad</div>
+    <div class="keypad" id="keypad">
+      <button class="key" data-num="1">1</button>
+      <button class="key" data-num="2">2</button>
+      <button class="key" data-num="3">3</button>
+      <button class="key" data-num="4">4</button>
+      <button class="key" data-clear="1">&times;</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const N = 4;
+
+  // Cage definitions: cells (0-based [row,col]), operation, target.
+  // op: 'given' (single fixed value), 'add', 'sub'.
+  const CAGES = [
+    {cells:[[0,0]], op:'given', target:1, label:'1'},
+    {cells:[[1,2]], op:'given', target:4, label:'4'},
+    {cells:[[0,1],[0,2]], op:'add', target:5, label:'5+'},
+    {cells:[[0,3],[1,3]], op:'add', target:5, label:'5+'},
+    {cells:[[1,0],[1,1]], op:'sub', target:1, label:'1-'},
+    {cells:[[2,0],[2,1]], op:'sub', target:3, label:'3-'},
+    {cells:[[2,2],[2,3]], op:'add', target:5, label:'5+'},
+    {cells:[[3,0],[3,1]], op:'add', target:6, label:'6+'},
+    {cells:[[3,2],[3,3]], op:'sub', target:2, label:'2-'}
+  ];
+
+  // Given (locked) cells and values
+  const GIVEN = {'0,0':1, '1,2':4};
+
+  // Map cell -> {cageIndex, isLabelCell}
+  const cellCage = {};       // "r,c" -> cage index
+  const labelCell = {};      // "r,c" -> label text (top-left cell of cage)
+  CAGES.forEach((cage,ci)=>{
+    // find top-left cell of the cage (min row, then min col)
+    let best = cage.cells[0];
+    cage.cells.forEach(([r,c])=>{
+      if(r<best[0] || (r===best[0] && c<best[1])) best=[r,c];
+    });
+    labelCell[best[0]+','+best[1]] = cage.label;
+    cage.cells.forEach(([r,c])=>{ cellCage[r+','+c]=ci; });
+  });
+
+  // State
+  let grid;      // grid[r][c] = 0 (empty) or 1..4
+  let selected;  // {r,c} or null
+  let solved;    // boolean
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+
+  function key(r,c){return r+','+c;}
+  function isGiven(r,c){return GIVEN.hasOwnProperty(key(r,c));}
+
+  function initState(){
+    grid = [];
+    for(let r=0;r<N;r++){
+      grid.push([]);
+      for(let c=0;c<N;c++){
+        grid[r].push(isGiven(r,c)?GIVEN[key(r,c)]:0);
+      }
+    }
+    selected = null;
+    solved = false;
+  }
+
+  // Determine whether a thick cage border is needed on right/bottom of (r,c):
+  // thick if neighbor is in a different cage or off-grid.
+  function needThickRight(r,c){
+    if(c===N-1) return false; // outer handled by board border
+    return cellCage[key(r,c)] !== cellCage[key(r,c+1)];
+  }
+  function needThickBottom(r,c){
+    if(r===N-1) return false;
+    return cellCage[key(r,c)] !== cellCage[key(r+1,c)];
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.dataset.row=r;
+        cell.dataset.col=c;
+        if(isGiven(r,c)) cell.classList.add('given');
+        if(needThickRight(r,c)) cell.classList.add('cage-r');
+        if(needThickBottom(r,c)) cell.classList.add('cage-b');
+        const lbl=labelCell[key(r,c)];
+        if(lbl!==undefined){
+          const l=document.createElement('div');
+          l.className='cage-label';
+          l.textContent=lbl;
+          cell.appendChild(l);
+        }
+        const v=document.createElement('div');
+        v.className='val';
+        cell.appendChild(v);
+        cell.addEventListener('click',()=>onCellClick(r,c));
+        boardEl.appendChild(cell);
+      }
+    }
+  }
+
+  function cellEl(r,c){
+    return boardEl.querySelector('.cell[data-row="'+r+'"][data-col="'+c+'"]');
+  }
+
+  function render(){
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const el=cellEl(r,c);
+        const val=el.querySelector('.val');
+        val.textContent = grid[r][c]? String(grid[r][c]) : '';
+        el.classList.toggle('selected', !!selected && selected.r===r && selected.c===c);
+      }
+    }
+    statusEl.textContent = solved ? 'Solved' : 'Playing';
+    updateGameState();
+  }
+
+  function onCellClick(r,c){
+    if(solved) return;                 // board locked after solving
+    if(isGiven(r,c)) return;           // given cells not selectable
+    if(selected && selected.r===r && selected.c===c){
+      selected=null;                   // toggle off when clicking selected cell
+    }else{
+      selected={r,c};
+    }
+    render();
+  }
+
+  function inputNumber(n){
+    if(solved) return;
+    if(!selected) return;
+    grid[selected.r][selected.c]=n;
+    checkSolved();
+    render();
+  }
+
+  function clearCell(){
+    if(solved) return;
+    if(!selected) return;
+    grid[selected.r][selected.c]=0;
+    render();
+  }
+
+  // Win check: full grid, each row/col a permutation of 1..N, all cages satisfied.
+  function checkSolved(){
+    // must be full
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++) if(!grid[r][c]) return;
+    // rows & cols distinct 1..N
+    for(let i=0;i<N;i++){
+      const rowSet=new Set(), colSet=new Set();
+      for(let j=0;j<N;j++){ rowSet.add(grid[i][j]); colSet.add(grid[j][i]); }
+      if(rowSet.size!==N || colSet.size!==N) return;
+    }
+    // cages
+    for(const cage of CAGES){
+      const vals=cage.cells.map(([r,c])=>grid[r][c]);
+      if(cage.op==='given'){
+        if(vals[0]!==cage.target) return;
+      }else if(cage.op==='add'){
+        if(vals.reduce((a,b)=>a+b,0)!==cage.target) return;
+      }else if(cage.op==='sub'){
+        if(Math.abs(vals[0]-vals[1])!==cage.target) return;
+      }
+    }
+    solved=true;
+    selected=null;
+  }
+
+  function updateGameState(){
+    const cages = CAGES.map(cg=>({
+      cells: cg.cells.map(([r,c])=>({row:r,col:c})),
+      op: cg.op,
+      target: cg.target,
+      label: cg.label
+    }));
+    const given = [];
+    for(const k in GIVEN){
+      const [r,c]=k.split(',').map(Number);
+      given.push({row:r,col:c,value:GIVEN[k]});
+    }
+    window.__GAME_STATE__ = {
+      rows:N, cols:N,
+      grid: grid.map(row=>row.slice()),
+      given: given,
+      cages: cages,
+      selected: selected? {row:selected.r, col:selected.c} : null,
+      status: solved? 'Solved':'Playing',
+      solved: solved
+    };
+  }
+
+  // Keypad
+  document.getElementById('keypad').addEventListener('click',(e)=>{
+    const b=e.target.closest('button');
+    if(!b) return;
+    if(b.dataset.num){ inputNumber(parseInt(b.dataset.num,10)); }
+    else if(b.dataset.clear){ clearCell(); }
+  });
+
+  document.getElementById('restart').addEventListener('click',()=>{
+    initState();
+    render();
+  });
+
+  // init
+  initState();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

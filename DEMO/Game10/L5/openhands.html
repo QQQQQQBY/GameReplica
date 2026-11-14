@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_5</title>
+<style>
+  html,body{margin:0;padding:0;background:#f2f2f2;font-family:Arial,"Helvetica Neue",Helvetica,sans-serif;}
+  #title{text-align:center;font-size:24px;font-weight:bold;color:#111;margin:14px 0 8px;}
+  #card{background:#ffffff;border-radius:14px;width:468px;margin:0 auto;padding:44px 0 44px;box-shadow:0 1px 3px rgba(0,0,0,.06);}
+  #board{position:relative;margin:0 auto;}
+  .dot{position:absolute;width:5px;height:5px;background:#3a3a3a;border-radius:50%;transform:translate(-50%,-50%);}
+  .clue{position:absolute;transform:translate(-50%,-50%);font-size:18px;font-weight:bold;color:#1f1f1f;}
+  .cellfill{position:absolute;background:#fdf3d3;pointer-events:none;}
+  .edge{position:absolute;cursor:pointer;}
+  .seg{position:absolute;border-radius:3px;pointer-events:none;}
+  .segblue{background:#1a6fd0;}
+  .segblack{background:#1c1c1c;}
+  .xmark{position:absolute;transform:translate(-50%,-50%);pointer-events:none;font-weight:bold;}
+  .xgray{color:#9db0b0;}
+  .xred{color:#d40000;}
+  .star{position:absolute;transform:translate(-50%,-50%);pointer-events:none;color:#c99000;font-size:22px;line-height:1;}
+  .tri{position:absolute;transform:translate(-50%,-50%);pointer-events:none;width:0;height:0;}
+  #status{text-align:center;color:#555;font-size:16px;margin-top:18px;}
+  #counters{text-align:center;color:#555;font-size:15px;margin-top:10px;}
+  #counters span{margin:0 12px;}
+  #reset{display:block;margin:16px auto 0;background:#fff;border:1px solid #bdbdbd;border-radius:6px;padding:8px 20px;color:#444;font-size:15px;cursor:pointer;}
+</style>
+</head>
+<body>
+<div id="title">Game10_5</div>
+<div id="card">
+  <div id="board"></div>
+</div>
+<div id="status">Playing</div>
+<div id="counters">
+  <span>线段 <b id="c-seg">0</b> / 64</span>
+  <span>宝藏在环内 <b id="c-star">0</b>/4</span>
+  <span>禁区在环外 <b id="c-tri">0</b>/4</span>
+</div>
+<button id="reset">重置</button>
+
+<script>
+const N = 11;                // cells
+const D = N + 1;             // dots per row/col
+const STEP = 34;             // px between dots
+const OFF = 30;              // board padding inside
+const DOTR = 2.5;
+const SEGW = 5;              // segment thickness
+
+const CLUES = {"0,1":0,"0,3":3,"0,5":0,"0,9":0,"1,0":1,"1,2":2,"1,3":1,"1,6":0,"1,7":1,"1,10":0,"2,0":3,"2,2":1,"2,4":1,"2,6":2,"2,10":0,"3,2":1,"3,5":1,"3,7":0,"3,8":2,"4,1":2,"4,2":2,"4,5":0,"4,6":0,"4,7":1,"4,8":3,"4,9":0,"4,10":1,"5,1":2,"5,2":1,"5,3":1,"5,4":0,"5,8":0,"5,9":2,"6,1":1,"6,2":1,"6,4":0,"6,8":0,"6,10":0,"7,0":1,"7,1":1,"7,2":1,"7,6":0,"7,8":0,"8,2":0,"8,6":2,"8,8":0,"8,9":0,"8,10":2,"9,0":0,"9,2":0,"9,3":0,"9,4":1,"9,7":3,"9,9":0,"10,0":0,"10,1":0,"10,2":0,"10,3":0,"10,4":0,"10,5":0,"10,8":1};
+const STARS = [[2,7],[5,6],[6,7],[9,8]];
+const TRIS  = [[2,5],[5,0],[9,5],[0,6]];
+const BLUE  = [["V",0,4],["H",4,2],["V",4,4],["H",7,0],["V",8,11],["H",11,9]];
+const XEDGES= [["V",0,2],["H",1,6],["V",1,6],["H",4,6],["V",4,0],["V",6,4],["H",7,8],["V",8,8],["H",10,1]];
+
+// edge key helpers: "H,r,c" or "V,r,c"
+const key = (o,r,c)=>o+","+r+","+c;
+const blueSet = new Set(BLUE.map(e=>key(e[0],e[1],e[2])));
+const xSet    = new Set(XEDGES.map(e=>key(e[0],e[1],e[2])));
+
+// mutable player state
+let drawn = new Set();   // player black segments
+let redX  = new Set();   // player red-x annotations
+
+const board = document.getElementById('board');
+const dotPx = r => OFF + r*STEP;
+
+board.style.width  = (OFF*2 + N*STEP) + 'px';
+board.style.height = (OFF*2 + N*STEP) + 'px';
+
+// ---- static build: fills, dots, clues, symbols ----
+const fillEls = [];   // per-cell fill element
+for(let r=0;r<N;r++){
+  fillEls.push([]);
+  for(let c=0;c<N;c++){
+    const f=document.createElement('div');
+    f.className='cellfill';
+    f.style.left=dotPx(c)+'px'; f.style.top=dotPx(r)+'px';
+    f.style.width=STEP+'px'; f.style.height=STEP+'px';
+    f.style.display='none';
+    f.dataset.row=r; f.dataset.col=c;
+    board.appendChild(f);
+    fillEls[r].push(f);
+  }
+}
+// dots
+for(let r=0;r<D;r++) for(let c=0;c<D;c++){
+  const d=document.createElement('div'); d.className='dot';
+  d.style.left=dotPx(c)+'px'; d.style.top=dotPx(r)+'px';
+  board.appendChild(d);
+}
+// clues
+for(const k in CLUES){
+  const [r,c]=k.split(',').map(Number);
+  const el=document.createElement('div'); el.className='clue';
+  el.textContent=CLUES[k];
+  el.style.left=(dotPx(c)+STEP/2)+'px'; el.style.top=(dotPx(r)+STEP/2)+'px';
+  el.dataset.row=r; el.dataset.col=c; el.dataset.clue=CLUES[k];
+  board.appendChild(el);
+}
+// stars
+for(const [r,c] of STARS){
+  const el=document.createElement('div'); el.className='star';
+  el.textContent='\u2605';
+  el.style.left=(dotPx(c)+STEP/2)+'px'; el.style.top=(dotPx(r)+STEP/2)+'px';
+  el.dataset.row=r; el.dataset.col=c; el.dataset.type='treasure';
+  board.appendChild(el);
+}
+// triangles (forbidden)
+const triEls=[];
+for(const [r,c] of TRIS){
+  const el=document.createElement('div'); el.className='tri';
+  const s=8;
+  el.style.left=(dotPx(c)+STEP/2)+'px'; el.style.top=(dotPx(r)+STEP/2+3)+'px';
+  el.style.borderLeft=s+'px solid transparent';
+  el.style.borderRight=s+'px solid transparent';
+  el.style.borderBottom=(s*1.6)+'px solid #8a8a8a';
+  el.dataset.row=r; el.dataset.col=c; el.dataset.type='forbidden';
+  board.appendChild(el);
+  triEls.push({el,r,c});
+}
+// pre-placed gray X (forbidden edges)
+for(const [o,r,c] of XEDGES){
+  const el=document.createElement('div'); el.className='xmark xgray';
+  el.textContent='\u2715'; el.style.fontSize='16px';
+  let x,y;
+  if(o==='H'){ x=dotPx(c)+STEP/2; y=dotPx(r); }
+  else { x=dotPx(c); y=dotPx(r)+STEP/2; }
+  el.style.left=x+'px'; el.style.top=y+'px';
+  board.appendChild(el);
+}
+
+// ---- interactive edges ----
+// build clickable hit-areas + segment element per edge (H: r 0..11,c 0..10 ; V: r 0..10,c 0..11)
+const segEls={};   // key -> segment div
+function makeEdge(o,r,c){
+  const hit=document.createElement('div'); hit.className='edge';
+  const HIT=18;
+  let cx,cy,w,h;
+  if(o==='H'){ cx=dotPx(c)+STEP/2; cy=dotPx(r); }
+  else { cx=dotPx(c); cy=dotPx(r)+STEP/2; }
+  hit.style.left=(cx-HIT/2)+'px'; hit.style.top=(cy-HIT/2)+'px';
+  hit.style.width=HIT+'px'; hit.style.height=HIT+'px';
+  hit.dataset.o=o; hit.dataset.r=r; hit.dataset.c=c;
+  const k=key(o,r,c);
+  hit.addEventListener('click',()=>onLeft(o,r,c));
+  hit.addEventListener('contextmenu',(e)=>{e.preventDefault();onRight(o,r,c);});
+  board.appendChild(hit);
+  // segment visual
+  const seg=document.createElement('div'); seg.className='seg';
+  if(o==='H'){ seg.style.left=dotPx(c)+'px'; seg.style.top=(dotPx(r)-SEGW/2)+'px'; seg.style.width=STEP+'px'; seg.style.height=SEGW+'px'; }
+  else { seg.style.left=(dotPx(c)-SEGW/2)+'px'; seg.style.top=dotPx(r)+'px'; seg.style.width=SEGW+'px'; seg.style.height=STEP+'px'; }
+  seg.style.display='none';
+  board.appendChild(seg);
+  segEls[k]=seg;
+  // red x annotation element
+  const rx=document.createElement('div'); rx.className='xmark xred'; rx.textContent='\u2715';
+  rx.style.fontSize='18px';
+  if(o==='H'){ rx.style.left=(dotPx(c)+STEP/2)+'px'; rx.style.top=dotPx(r)+'px'; }
+  else { rx.style.left=dotPx(c)+'px'; rx.style.top=(dotPx(r)+STEP/2)+'px'; }
+  rx.style.display='none';
+  board.appendChild(rx);
+  redXEls[k]=rx;
+}
+const redXEls={};
+for(let r=0;r<D;r++) for(let c=0;c<N;c++) makeEdge('H',r,c);
+for(let r=0;r<N;r++) for(let c=0;c<D;c++) makeEdge('V',r,c);
+
+// blue fixed segments (draw on top)
+for(const [o,r,c] of BLUE){ segEls[key(o,r,c)].style.display='block'; segEls[key(o,r,c)].classList.add('segblue'); }
+
+function isFixed(o,r,c){ return blueSet.has(key(o,r,c)); }
+function isForbiddenEdge(o,r,c){ return xSet.has(key(o,r,c)); }
+
+function onLeft(o,r,c){
+  const k=key(o,r,c);
+  if(isFixed(o,r,c)) return;              // blue fixed, cannot change (E2)
+  if(isForbiddenEdge(o,r,c)) return;      // gray-x forbidden, cannot draw (E1)
+  if(drawn.has(k)){ drawn.delete(k); }    // erase (C2)
+  else { drawn.add(k); redX.delete(k); }  // draw, clear red x (C1/C3)
+  render();
+}
+function onRight(o,r,c){
+  const k=key(o,r,c);
+  if(isFixed(o,r,c)) return;
+  if(isForbiddenEdge(o,r,c)) return;
+  if(drawn.has(k)) return;                // don't annotate a drawn edge
+  if(redX.has(k)) redX.delete(k); else redX.add(k);   // toggle (C4/C5)
+  render();
+}
+
+// vertical-edge parity: cell (r,c) inside if number of drawn vertical edges to its left in row r is odd.
+function vDrawn(r,c){ // vertical edge V(r,c) present?
+  const k=key('V',r,c);
+  return blueSet.has(k) || drawn.has(k);
+}
+function computeInside(){
+  const inside=[];
+  for(let r=0;r<N;r++){ inside.push([]);
+    let parity=0;
+    for(let c=0;c<N;c++){
+      if(vDrawn(r,c)) parity^=1;           // crossing the left edge of cell c
+      inside[r].push(parity===1);
+    }
+  }
+  return inside;
+}
+
+function render(){
+  // segments
+  for(const k in segEls){
+    if(blueSet.has(k)) continue;
+    segEls[k].style.display = drawn.has(k) ? 'block':'none';
+    if(drawn.has(k)) segEls[k].classList.add('segblack'); else segEls[k].classList.remove('segblack');
+  }
+  // red x
+  for(const k in redXEls){ redXEls[k].style.display = redX.has(k) ? 'block':'none'; }
+  // inside fills
+  const inside=computeInside();
+  for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+    fillEls[r][c].style.display = inside[r][c] ? 'block':'none';
+  }
+  // triangle colors
+  for(const t of triEls){
+    const ins = inside[t.r][t.c];
+    t.el.style.borderBottomColor = ins ? '#cc0000' : '#8a8a8a';
+  }
+  // counters
+  let segCount=BLUE.length+drawn.size;
+  let starIn=0; for(const [r,c] of STARS) if(inside[r][c]) starIn++;
+  let triOut=0; for(const [r,c] of TRIS) if(!inside[r][c]) triOut++;
+  document.getElementById('c-seg').textContent=segCount;
+  document.getElementById('c-star').textContent=starIn;
+  document.getElementById('c-tri').textContent=triOut;
+
+  updateState(inside,segCount,starIn,triOut);
+}
+
+function cluesSatisfied(){
+  // number of drawn edges (blue+black) around each clue cell equals clue
+  for(const k in CLUES){
+    const [r,c]=k.split(',').map(Number);
+    const edges=[['H',r,c],['H',r+1,c],['V',r,c],['V',r,c+1]];
+    let n=0; for(const [o,rr,cc] of edges){ const kk=key(o,rr,cc); if(blueSet.has(kk)||drawn.has(kk)) n++; }
+    if(n!==CLUES[k]) return false;
+  }
+  return true;
+}
+
+function updateState(inside,segCount,starIn,triOut){
+  const drawnEdges=[];
+  for(const [o,r,c] of BLUE) drawnEdges.push({o,r,c});
+  for(const k of drawn){ const [o,r,c]=k.split(','); drawnEdges.push({o,r:+r,c:+c}); }
+  // inferred win check
+  const won = cluesSatisfied() && starIn===STARS.length && triOut===TRIS.length && segCount>0;
+  window.__GAME_STATE__={
+    rows:N, cols:N, dots:D,
+    segments:segCount, segmentsTarget:64,
+    treasuresInside:starIn, treasuresTotal:STARS.length,
+    forbiddenOutside:triOut, forbiddenTotal:TRIS.length,
+    stars:STARS.map(([r,c])=>({row:r,col:c,inside:inside[r][c]})),
+    forbidden:TRIS.map(([r,c])=>({row:r,col:c,inside:inside[r][c]})),
+    clues:Object.keys(CLUES).map(k=>{const [r,c]=k.split(',').map(Number);return{row:r,col:c,value:CLUES[k]};}),
+    blueSegments:BLUE.map(([o,r,c])=>({dir:o,row:r,col:c})),
+    forbiddenEdges:XEDGES.map(([o,r,c])=>({dir:o,row:r,col:c})),
+    drawnSegments:drawnEdges,
+    redMarks:[...redX].map(k=>{const [o,r,c]=k.split(',');return{dir:o,row:+r,col:+c};}),
+    insideCells:(()=>{const a=[];for(let r=0;r<N;r++)for(let c=0;c<N;c++)if(inside[r][c])a.push({row:r,col:c});return a;})(),
+    status:'Playing',
+    won: won
+  };
+}
+
+document.getElementById('reset').addEventListener('click',()=>{
+  drawn=new Set(); redX=new Set(); render();
+});
+// prevent context menu on board from bubbling default
+board.addEventListener('contextmenu',e=>e.preventDefault());
+
+render();
+</script>
+</body>
+</html>

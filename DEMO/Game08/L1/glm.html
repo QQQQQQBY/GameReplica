@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 8.1</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body {
+    width:100%; height:100%;
+    background:#0a0f18;
+    overflow:hidden;
+    font-family:-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  /* Stage fixed at the captured resolution (1280x720) and scaled to fit */
+  #stage {
+    position:relative;
+    width:1280px; height:720px;
+    margin:0 auto;
+    background:#0e1420;
+    transform-origin:top center;
+  }
+  /* Outer dark backdrop with subtle vignette is just the body bg.
+     Main rounded panel (lighter than bg) */
+  #panel {
+    position:absolute;
+    left:373px; top:29px;
+    width:534px; height:606px;
+    background:#161f2f;
+    border:1px solid #202c42;
+    border-radius:26px;
+    box-shadow:0 4px 18px rgba(0,0,0,0.35);
+  }
+  /* Title logo box centered above panel top */
+  #title-box {
+    position:absolute;
+    left:552px; top:33px;
+    width:119px; height:46px;
+    background:linear-gradient(135deg,#1f47a0 0%,#5a8fd6 45%,#9bb5e5 100%);
+    border-radius:14px;
+    display:flex; align-items:center; justify-content:center;
+    z-index:6;
+    box-shadow:0 2px 6px rgba(0,0,0,0.3);
+  }
+  #title-box .glyph {
+    color:#eef4ff;
+    font-size:20px;
+    font-weight:800;
+    letter-spacing:2px;
+    text-shadow:0 1px 2px rgba(0,0,0,0.4);
+  }
+  /* Header text band inside panel top */
+  #header {
+    position:absolute;
+    left:373px; top:78px;
+    width:534px; height:14px;
+    z-index:5;
+    display:flex; align-items:center; justify-content:center;
+    gap:16px;
+    pointer-events:none;
+  }
+  #header .hicon {
+    width:88px; height:12px;
+    position:relative;
+  }
+  #header .hicon i {
+    position:absolute; top:0; height:12px; background:#90a0b4; border-radius:2px;
+  }
+  #header .htext {
+    color:#9aa6b8;
+    font-size:9px; font-weight:700; letter-spacing:1.2px;
+  }
+
+  /* Board holds all segments */
+  #board {
+    position:absolute;
+    left:0; top:0;
+    width:1280px; height:720px;
+    z-index:4;
+  }
+  .seg {
+    position:absolute;
+    cursor:pointer;
+  }
+  .seg .hit {
+    position:absolute;
+    background:transparent;
+    z-index:5;
+  }
+  .seg .rot {
+    position:absolute;
+    transform-origin:center center;
+    transition:transform 0.20s cubic-bezier(.34,1.3,.5,1);
+    will-change:transform;
+  }
+  .seg .part {
+    position:absolute;
+    background:#38b9f0;
+  }
+  .seg .part.knob { border-radius:50%; }
+  .seg .part.bar  { border-radius:8.5px; }
+
+  /* Win overlay (unused by default; kept for spec compliance potential) */
+  #win-overlay {
+    position:absolute; inset:0;
+    display:none; align-items:center; justify-content:center;
+    z-index:10;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="panel"></div>
+  <div id="title-box"><span class="glyph">◆◆</span></div>
+  <div id="header">
+    <span class="hicon"></span>
+    <span class="htext">ROTATE</span>
+  </div>
+  <div id="board"></div>
+  <div id="win-overlay"><div></div></div>
+  <div id="debug" style="position:absolute;left:10px;top:690px;color:#fff;font-size:14px;z-index:99;font-family:monospace;"></div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  /* ============================================================
+     Segment model.
+     Each segment is defined by an ABSOLUTE center (cx,cy) and a list
+     of "parts" given in ABSOLUTE coordinates (px). We convert to
+     relative (subtract center) when rendering.
+     part kinds: 'bar' (rounded rectangle) or 'knob' (circle).
+       {kind:'bar',  x,y,w,h}
+       {kind:'knob',x,y,d}     (circle of diameter d, x,y = top-left)
+     Rotation: each click rotates the whole segment +90deg about its
+     center, period 4. (Observed behavior: segments rotate about a
+     pivot with position drift + adjacent merges. We implement in-place
+     rotation as a faithful-to-look approximation; the pivot/merge drift
+     is not fully reproducible from screenshots alone — see spec.)
+     ============================================================ */
+  var PIPE = '#38b9f0';
+
+  // absolute part coordinates from pixel analysis of the initial state
+  var SEGMENTS = [
+    { id:1,  cx:452, cy:266, rot:0, parts:[
+      {kind:'bar',  x:444, y:193, w:17, h:174},                 // stem down
+      {kind:'knob', x:437, y:165, d:30}                          // top cap
+    ]},
+    { id:2,  cx:577, cy:204, rot:0, parts:[
+      {kind:'bar',  x:569, y:193, w:17, h:49},
+      {kind:'knob', x:562, y:165, d:30}
+    ]},
+    { id:3,  cx:577, cy:368, rot:0, parts:[
+      {kind:'bar',  x:569, y:318, w:17, h:100},
+      {kind:'knob', x:562, y:290, d:30},                        // top cap
+      {kind:'knob', x:562, y:415, d:30}                         // bottom cap
+    ]},
+    { id:4,  cx:827, cy:469, rot:0, parts:[
+      {kind:'bar',  x:819, y:368, w:17, h:57},                 // top stem
+      {kind:'knob', x:812, y:415, d:30},                       // mid cap
+      {kind:'bar',  x:819, y:437, w:17, h:106},                // mid stem
+      {kind:'knob', x:812, y:540, d:30}                         // bottom cap
+    ]},
+    { id:5,  cx:578, cy:555, rot:0, parts:[
+      {kind:'bar',  x:569, y:493, w:17, h:62},                 // top stem
+      {kind:'knob', x:566, y:543, d:24},                       // mid cap (smaller)
+      {kind:'bar',  x:569, y:567, w:17, h:50}                  // bottom stem
+    ]},
+    { id:6,  cx:476, cy:430, rot:0, parts:[
+      {kind:'bar',  x:452, y:422, w:62, h:17},                 // stem to right
+      {kind:'knob', x:437, y:415, d:30}                          // left cap
+    ]},
+    { id:7,  cx:679, cy:430, rot:0, parts:[
+      {kind:'bar',  x:640, y:422, w:51, h:17},                 // stem to left
+      {kind:'knob', x:687, y:415, d:30}                          // right cap
+    ]},
+    { id:8,  cx:429, cy:555, rot:0, parts:[
+      {kind:'bar',  x:390, y:547, w:51, h:17},
+      {kind:'knob', x:437, y:540, d:30}
+    ]},
+    { id:9,  cx:728, cy:243, rot:0, parts:[
+      {kind:'bar',  x:694, y:189, w:17, h:124},                // left vertical stem
+      {kind:'bar',  x:691, y:172, w:73, h:17},                 // top horizontal knob
+      {kind:'bar',  x:691, y:297, w:73, h:17}                  // bottom horizontal knob
+    ]},
+    { id:10, cx:853, cy:280, rot:0, parts:[
+      {kind:'bar',  x:819, y:243, w:17, h:74},                 // left vertical stem
+      {kind:'bar',  x:819, y:297, w:70, h:17}                  // bottom horizontal knob
+    ]},
+    { id:11, cx:677, cy:581, rot:0, parts:[
+      {kind:'bar',  x:694, y:564, w:17, h:53},                 // right vertical stem
+      {kind:'bar',  x:640, y:547, w:73, h:17}                  // top horizontal knob
+    ]}
+  ];
+
+  // Compute each segment's bounding box (in absolute coords) from its parts,
+  // and the max half-extent (for a square hit area that covers all rotations).
+  SEGMENTS.forEach(function(s){
+    var minX=1e9,minY=1e9,maxX=-1e9,maxY=-1e9;
+    s.parts.forEach(function(p){
+      var x0,x1,y0,y1;
+      if(p.kind==='knob'){ x0=p.x; y0=p.y; x1=p.x+p.d; y1=p.y+p.d; }
+      else { x0=p.x; y0=p.y; x1=p.x+p.w; y1=p.y+p.h; }
+      if(x0<minX)minX=x0; if(x1>maxX)maxX=x1;
+      if(y0<minY)minY=y0; if(y1>maxY)maxY=y1;
+    });
+    s.bbox={minX:minX,minY:minY,maxX:maxX,maxY:maxY};
+    // half-extent: distance from center to farthest corner (use for hit circle radius)
+    var r=Math.ceil(Math.sqrt(Math.max(maxX-s.cx,(s.cx-minX))*Math.max(maxX-s.cx,(s.cx-minX)) + Math.max(maxY-s.cy,(s.cy-minY))*Math.max(maxY-s.cy,(s.cy-minY))));
+    s.hitR = r;
+  });
+
+  var INIT_ROTS = {}; SEGMENTS.forEach(function(s){ INIT_ROTS[s.id]=0; });
+
+  var board = document.getElementById('board');
+  var segEls = {};
+
+  function makeSeg(s){
+    var el = document.createElement('div');
+    el.className = 'seg';
+    el.style.left = s.cx + 'px';
+    el.style.top  = s.cy + 'px';
+    el.style.width = '0px';
+    el.style.height = '0px';
+    el.dataset.id = s.id;
+    el.style.pointerEvents='none';   // seg itself doesn't catch; board handles hit-testing
+    // rot layer: holds parts, rotates
+    var rot = document.createElement('div');
+    rot.className = 'rot';
+    rot.style.pointerEvents='none';
+    el.appendChild(rot);
+    board.appendChild(el);
+    return el;
+  }
+
+  function renderSeg(s){
+    var el = segEls[s.id];
+    var rot = el.querySelector('.rot');
+    rot.innerHTML = '';
+    for(var i=0;i<s.parts.length;i++){
+      var p = s.parts[i];
+      var d = document.createElement('div');
+      d.className = 'part ' + p.kind;
+      if(p.kind==='knob'){
+        d.style.width = p.d+'px'; d.style.height = p.d+'px';
+        d.style.left = (p.x - s.cx) + 'px';
+        d.style.top  = (p.y - s.cy) + 'px';
+      } else {
+        d.style.width = p.w+'px'; d.style.height = p.h+'px';
+        d.style.left = (p.x - s.cx) + 'px';
+        d.style.top  = (p.y - s.cy) + 'px';
+      }
+      rot.appendChild(d);
+    }
+    rot.style.transform = 'rotate(' + (s.rot*90) + 'deg)';
+  }
+
+  var moves = 0;
+  function rotateSeg(id){
+    var s = SEGMENTS.filter(function(x){return x.id===id;})[0];
+    if(!s) return;
+    s.rot = (s.rot+1)%4;
+    moves++;
+    renderSeg(s);
+    updateState();
+  }
+
+  function reset(){
+    SEGMENTS.forEach(function(s){ s.rot = INIT_ROTS[s.id]||0; renderSeg(s); });
+    moves = 0;
+    document.getElementById('win-overlay').style.display='none';
+    updateState();
+  }
+
+  function updateState(){
+    var state = {
+      canvasWidth:1280, canvasHeight:720,
+      panel:{x:373,y:29,w:534,h:606},
+      segments: SEGMENTS.map(function(s){
+        return {
+          id:s.id,
+          cx:s.cx, cy:s.cy,
+          rotation:s.rot,           // 0..3, *90deg
+          partCount:s.parts.length,
+          parts:s.parts.map(function(p){
+            return {kind:p.kind, x:p.x, y:p.y, w:p.w, h:p.h, d:p.d};
+          })
+        };
+      }),
+      moves:moves,
+      won:false                   // no observed victory condition
+    };
+    window.__GAME_STATE__ = state;
+  }
+
+  // init
+  SEGMENTS.forEach(function(s){ segEls[s.id]=makeSeg(s); renderSeg(s); });
+  window.__reset = reset;
+  updateState();
+
+  // Scale stage to fit viewport (the screenshot is 1280x720)
+  function fit(){
+    var sw = window.innerWidth, sh = window.innerHeight;
+    var scale = Math.min(sw/1280, sh/720);
+    var stage = document.getElementById('stage');
+    stage.style.transform = 'scale(' + scale + ')';
+    stage.style.transformOrigin = 'top center';
+    stage.style.position = 'absolute';
+    stage.style.left = ((sw - 1280*scale)/2) + 'px';
+    stage.style.top  = '0px';
+  }
+  window.addEventListener('resize', fit); fit();
+
+  // Board-level click: hit-test against each segment's INITIAL bounding box.
+  // Clicking inside a segment's home bbox rotates that segment (period 4).
+  // Clicks outside every segment's bbox do nothing (matches observed behavior).
+  board.addEventListener('click', function(ev){
+    var rect = board.getBoundingClientRect();
+    var scale = (rect.width / 1280) || 1;
+    var x = (ev.clientX - rect.left) / scale;
+    var y = (ev.clientY - rect.top)  / scale;
+    var hits = SEGMENTS.filter(function(s){
+      return x>=s.bbox.minX && x<=s.bbox.maxX && y>=s.bbox.minY && y<=s.bbox.maxY;
+    });
+    var dbg = document.getElementById('debug');
+    if(dbg) dbg.textContent = 'click ('+Math.round(x)+','+Math.round(y)+') scale='+scale.toFixed(2)+' hits='+hits.map(function(h){return h.id;}).join(',');
+    if(hits.length===0) return;
+    hits.sort(function(a,b){
+      var aA=(a.bbox.maxX-a.bbox.minX)*(a.bbox.maxY-a.bbox.minY);
+      var bA=(b.bbox.maxX-b.bbox.minX)*(b.bbox.maxY-b.bbox.minY);
+      return aA-bA;
+    });
+    rotateSeg(hits[0].id);
+  });
+})();
+</script>
+</body>
+</html>

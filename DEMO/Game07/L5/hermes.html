@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>Game7_5</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    background:#eef1f4;
+    font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",Arial,sans-serif;
+    width:1280px;height:720px;overflow:hidden;
+    display:flex;flex-direction:column;align-items:center;
+    -webkit-user-select:none;user-select:none;
+  }
+  #title{color:#316cb0;font-weight:800;font-size:30px;margin-top:12px;letter-spacing:.5px;}
+  #reset{
+    margin-top:8px;background:#ffffff;border:1px solid #c7ccd4;border-radius:8px;
+    padding:6px 18px;font-size:15px;color:#2b2f36;cursor:pointer;font-weight:600;
+  }
+  #reset:hover{background:#f3f5f8;}
+  #status{display:flex;gap:10px;margin-top:12px;flex-wrap:nowrap;}
+  .pill{
+    background:#ffffff;border:1px solid #dfe3e9;border-radius:16px;
+    padding:6px 14px;font-size:14px;color:#2b2f36;white-space:nowrap;
+  }
+  #board{
+    position:relative;margin-top:14px;
+    width:760px;height:520px;
+    background:#dfe4ea;border-radius:18px;
+  }
+  #edges{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;}
+  .node{
+    position:absolute;width:48px;height:48px;margin:-24px 0 0 -24px;
+    border-radius:50%;background:#ffffff;border:3px solid #2b2f36;
+    display:flex;align-items:center;justify-content:center;
+    font-size:22px;font-weight:800;color:#1d2127;cursor:pointer;box-sizing:border-box;
+    z-index:2;
+  }
+  .node.purple{border-color:#8b5cf6;}
+  .node.selected{box-shadow:0 0 0 5px rgba(56,132,232,.55);}
+  .node .key{
+    position:absolute;top:-12px;right:-12px;font-size:16px;
+    transform:rotate(20deg);
+  }
+  .gate{
+    position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;
+    border:2px dashed #f0913a;border-radius:6px;
+    display:flex;align-items:center;justify-content:center;font-size:18px;
+    z-index:2;box-sizing:border-box;
+  }
+  .qmark{
+    position:absolute;margin:-18px 0 0 -12px;font-size:34px;color:#c7ccd4;font-weight:700;
+    z-index:1;
+  }
+  line{stroke:#1d2127;stroke-width:4;}
+</style>
+</head>
+<body>
+  <div id="title">Game7_5</div>
+  <button id="reset">重置</button>
+  <div id="status">
+    <span class="pill" id="p-ops">操作：0</span>
+    <span class="pill" id="p-tol">容错：3</span>
+    <span class="pill" id="p-relay">继电器：0/2</span>
+    <span class="pill" id="p-key">钥匙：未取得</span>
+    <span class="pill" id="p-gate">闸门：锁定</span>
+    <span class="pill" id="p-island">隐藏岛：未揭示</span>
+  </div>
+  <div id="board">
+    <svg id="edges"></svg>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  // ---- Level layout (0-based grid). Observed from original. ----
+  // Board pixel mapping: grid origin + step. Board is 760x520.
+  var COLS=10, ROWS=9, STEP=56;
+  var OX=40, OY=40; // pixel of grid (0,0) inside board
+  function px(col){return OX+col*STEP;}
+  function py(row){return OY+row*STEP;}
+
+  // nodes: {row,col,value,purple,key}
+  var NODES=[
+    {row:0,col:0,value:3,purple:true,key:true},
+    {row:0,col:2,value:4,purple:true},
+    {row:0,col:5,value:6,purple:true},
+    {row:0,col:9,value:4,purple:true},
+    {row:1,col:7,value:2},
+    {row:2,col:1,value:2},
+    {row:2,col:3,value:6},
+    {row:2,col:5,value:6},
+    {row:4,col:0,value:3},
+    {row:4,col:3,value:7},
+    {row:4,col:5,value:7},
+    {row:4,col:7,value:7},
+    {row:4,col:9,value:6},
+    {row:6,col:5,value:4},
+    {row:7,col:7,value:2},
+    {row:8,col:1,value:4},
+    {row:8,col:3,value:5},
+    {row:8,col:5,value:6},
+    {row:8,col:9,value:4}
+  ];
+  var GATE={row:4,col:6};      // dashed lock box, blocks connections through it
+  var ISLAND={row:6,col:1};    // faint "?" marker
+
+  var TOL_START=3;
+
+  // ---- runtime state ----
+  var state, selectedIdx, locked;
+  var board=document.getElementById('board');
+  var edgesSvg=document.getElementById('edges');
+  var nodeEls=[];
+
+  function keyOf(a,b){return a<b?a+"_"+b:b+"_"+a;}
+
+  function nodeAt(row,col){
+    for(var i=0;i<NODES.length;i++){if(NODES[i].row===row&&NODES[i].col===col)return i;}
+    return -1;
+  }
+
+  // Determine if a & b are connectable: same row or col, adjacent along that
+  // line (no node strictly between), and no gate strictly between.
+  function connectable(ia,ib){
+    if(ia===ib)return false;
+    var a=NODES[ia], b=NODES[ib];
+    if(a.row!==b.row && a.col!==b.col) return false; // diagonal / not aligned
+    if(a.row===b.row){
+      var r=a.row, c1=Math.min(a.col,b.col), c2=Math.max(a.col,b.col);
+      for(var c=c1+1;c<c2;c++){
+        if(nodeAt(r,c)!==-1) return false;               // node between
+        if(GATE.row===r && GATE.col===c) return false;   // gate between
+      }
+      return true;
+    } else {
+      var col=a.col, r1=Math.min(a.row,b.row), r2=Math.max(a.row,b.row);
+      for(var rr=r1+1;rr<r2;rr++){
+        if(nodeAt(rr,col)!==-1) return false;
+        if(GATE.col===col && GATE.row===rr) return false;
+      }
+      return true;
+    }
+  }
+
+  function hasEdge(ia,ib){
+    return state.edges.indexOf(keyOf(ia,ib))!==-1;
+  }
+
+  function buildBoard(){
+    // clear
+    while(board.childNodes.length>1){ // keep svg (first child? svg is first)
+      // remove everything except the svg
+      var last=board.lastChild;
+      if(last===edgesSvg) break;
+      board.removeChild(last);
+    }
+    // remove any leftover non-svg children
+    Array.prototype.slice.call(board.children).forEach(function(ch){
+      if(ch!==edgesSvg) board.removeChild(ch);
+    });
+    edgesSvg.innerHTML="";
+    nodeEls=[];
+
+    // island "?"
+    var q=document.createElement('div');
+    q.className='qmark';
+    q.textContent='?';
+    q.style.left=px(ISLAND.col)+'px';
+    q.style.top=py(ISLAND.row)+'px';
+    q.setAttribute('data-role','island');
+    board.appendChild(q);
+
+    // gate
+    var g=document.createElement('div');
+    g.className='gate';
+    g.textContent='🔒';
+    g.style.left=px(GATE.col)+'px';
+    g.style.top=py(GATE.row)+'px';
+    g.setAttribute('data-role','gate');
+    g.setAttribute('data-row',GATE.row);
+    g.setAttribute('data-col',GATE.col);
+    board.appendChild(g);
+
+    // nodes
+    NODES.forEach(function(n,i){
+      var el=document.createElement('div');
+      el.className='node'+(n.purple?' purple':'');
+      el.style.left=px(n.col)+'px';
+      el.style.top=py(n.row)+'px';
+      el.setAttribute('data-index',i);
+      el.setAttribute('data-row',n.row);
+      el.setAttribute('data-col',n.col);
+      el.setAttribute('data-value',n.value);
+      var num=document.createElement('span');
+      num.textContent=n.value;
+      el.appendChild(num);
+      if(n.key){
+        var k=document.createElement('span');
+        k.className='key';
+        k.textContent='🔑';
+        el.appendChild(k);
+      }
+      el.addEventListener('click',function(ev){ onNodeClick(i); });
+      board.appendChild(el);
+      nodeEls[i]=el;
+    });
+  }
+
+  function drawEdges(){
+    edgesSvg.innerHTML="";
+    state.edges.forEach(function(k){
+      var parts=k.split('_');
+      var a=NODES[+parts[0]], b=NODES[+parts[1]];
+      var ln=document.createElementNS('http://www.w3.org/2000/svg','line');
+      ln.setAttribute('x1',px(a.col));ln.setAttribute('y1',py(a.row));
+      ln.setAttribute('x2',px(b.col));ln.setAttribute('y2',py(b.row));
+      edgesSvg.appendChild(ln);
+    });
+  }
+
+  function render(){
+    document.getElementById('p-ops').textContent='操作：'+state.ops;
+    document.getElementById('p-tol').textContent='容错：'+state.tolerance;
+    document.getElementById('p-relay').textContent='继电器：'+state.relays+'/2';
+    document.getElementById('p-key').textContent='钥匙：'+(state.keyObtained?'已取得':'未取得');
+    document.getElementById('p-gate').textContent='闸门：'+(state.gateOpen?'开启':'锁定');
+    document.getElementById('p-island').textContent='隐藏岛：'+(state.islandRevealed?'已揭示':'未揭示');
+    // selected highlight
+    nodeEls.forEach(function(el,i){
+      if(i===selectedIdx) el.classList.add('selected'); else el.classList.remove('selected');
+    });
+    drawEdges();
+    syncGameState();
+  }
+
+  function syncGameState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      nodes:NODES.map(function(n,i){
+        var deg=0;
+        state.edges.forEach(function(k){var p=k.split('_');if(+p[0]===i||+p[1]===i)deg++;});
+        return {index:i,row:n.row,col:n.col,value:n.value,
+                purple:!!n.purple,hasKey:!!n.key,selected:i===selectedIdx,degree:deg};
+      }),
+      edges:state.edges.map(function(k){
+        var p=k.split('_');var a=NODES[+p[0]],b=NODES[+p[1]];
+        return {a:+p[0],b:+p[1],from:{row:a.row,col:a.col},to:{row:b.row,col:b.col}};
+      }),
+      gate:{row:GATE.row,col:GATE.col,open:state.gateOpen},
+      island:{row:ISLAND.row,col:ISLAND.col,revealed:state.islandRevealed},
+      ops:state.ops,
+      tolerance:state.tolerance,
+      relays:state.relays, relaysTotal:2,
+      keyObtained:state.keyObtained,
+      gateOpen:state.gateOpen,
+      islandRevealed:state.islandRevealed,
+      selected:selectedIdx,
+      locked:state.tolerance<=0,
+      over:state.tolerance<=0
+    };
+  }
+
+  function onNodeClick(i){
+    if(state.tolerance<=0){ return; } // board locked when tolerance exhausted (E6/F1)
+    if(selectedIdx===-1){
+      selectedIdx=i;            // first click: select (C1)
+      render();
+      return;
+    }
+    if(selectedIdx===i){
+      // clicking the same selected node again: keep selected (no observed effect)
+      render();
+      return;
+    }
+    // second click: attempt connection
+    if(connectable(selectedIdx,i) && !hasEdge(selectedIdx,i)){
+      state.edges.push(keyOf(selectedIdx,i));  // valid connect (C2)
+      state.ops++;
+      selectedIdx=-1;
+    } else {
+      // invalid: diagonal / node-between / gate-blocked / duplicate (E1-E4)
+      state.tolerance=Math.max(0,state.tolerance-1);
+      selectedIdx=-1;
+    }
+    render();
+  }
+
+  function reset(){
+    state={
+      edges:[], ops:0, tolerance:TOL_START,
+      relays:0, keyObtained:false, gateOpen:false, islandRevealed:false
+    };
+    selectedIdx=-1;
+    buildBoard();
+    render();
+  }
+
+  document.getElementById('reset').addEventListener('click',reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

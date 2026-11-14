@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game14-1</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #eef1f7;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #22314f;
+  }
+  #app {
+    position: relative;
+    width: 1280px; height: 720px;
+    margin: 0 auto;
+  }
+  #title {
+    position: absolute; left: 250px; top: 250px;
+    font-size: 40px; font-weight: 800; color: #22314f; letter-spacing: 0.5px;
+  }
+  /* Jugs area */
+  #jugs {
+    position: absolute; left: 250px; top: 330px;
+    display: flex; align-items: flex-end; gap: 32px;
+  }
+  .jug-wrap { display: flex; flex-direction: column; align-items: center; }
+  .jug-label {
+    font-size: 13px; color: #7f8ba3; margin-bottom: 8px; font-weight: 600;
+    letter-spacing: 0.3px;
+  }
+  .jug {
+    position: relative;
+    width: 82px;
+    border: 4px solid #22314f;
+    border-top: none;
+    border-radius: 6px 6px 18px 18px;
+    background: #f7f9fc;
+    cursor: pointer;
+    overflow: hidden;
+    transition: box-shadow 0.12s, border-color 0.12s;
+  }
+  .jug.selected {
+    border-color: #f0a020;
+    box-shadow: 0 0 12px 2px rgba(240,160,32,0.75);
+  }
+  /* water fill grows from bottom */
+  .water {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    background: #4a90d9;
+    height: 0;
+    transition: height 0.05s linear;
+    z-index: 1;
+  }
+  /* internal gridlines */
+  .gridlines {
+    position: absolute; left: 0; right: 0; top: 0; bottom: 0; z-index: 2;
+    pointer-events: none;
+  }
+  .gridline {
+    position: absolute; left: 0; right: 0; height: 1px;
+    background: rgba(120,140,170,0.28);
+  }
+  .amount {
+    position: absolute; left: 0; right: 0; top: 8px; z-index: 3;
+    text-align: center; font-size: 24px; font-weight: 700; color: #22314f;
+    pointer-events: none;
+  }
+  /* target line (only on jug1) */
+  .target {
+    position: absolute; left: 0; right: 0; z-index: 3;
+    border-top: 2px dashed #f0a020; pointer-events: none;
+  }
+  .target-label {
+    position: absolute; right: -2px; z-index: 4;
+    font-size: 12px; font-weight: 700; color: #f0a020;
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+  /* Restart button */
+  #restart {
+    position: absolute; right: 250px; top: 255px;
+    background: #22314f; color: #fff; border: none;
+    padding: 11px 24px; border-radius: 8px;
+    font-size: 15px; font-weight: 600; cursor: pointer;
+    font-family: inherit;
+  }
+  #restart:hover { background: #2c3e63; }
+  /* Status panel */
+  #panel {
+    position: absolute; left: 858px; top: 320px;
+    padding-left: 22px; border-left: 1px solid #c8d0e0;
+    min-width: 150px;
+  }
+  .panel-label {
+    font-size: 12px; color: #8a94a8; letter-spacing: 1.5px; font-weight: 600;
+    margin-top: 12px;
+  }
+  .panel-value {
+    font-size: 28px; font-weight: 800; color: #22314f; margin-top: 4px;
+  }
+  #msg {
+    margin-top: 14px; font-size: 15px; font-weight: 700; color: #d0342c;
+    min-height: 20px; visibility: hidden;
+  }
+  #msg.show { visibility: visible; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game14-1</div>
+  <button id="restart">Restart</button>
+  <div id="jugs"></div>
+  <div id="panel">
+    <div class="panel-label">STATUS</div>
+    <div class="panel-value" id="status-val">Playing</div>
+    <div class="panel-label">MOVES</div>
+    <div class="panel-value" id="moves-val">0</div>
+    <div id="msg">Invalid move</div>
+  </div>
+</div>
+
+<script>
+(function () {
+  // Fixed level: Jug1 cap 5 (init 5), Jug2 cap 3 (init 0). Target: Jug1 == 2.
+  var JUGS = [
+    { id: 0, name: "Jug 1", cap: 5, init: 5, target: 2, height: 118 },
+    { id: 1, name: "Jug 2", cap: 3, init: 0, target: null, height: 72 }
+  ];
+
+  var state = {
+    jugs: [],        // amounts
+    caps: [5, 3],
+    target: { jug: 0, amount: 2 },
+    moves: 0,
+    selected: null,  // index of selected source jug, or null
+    won: false
+  };
+
+  var jugsEl = document.getElementById("jugs");
+  var statusVal = document.getElementById("status-val");
+  var movesVal = document.getElementById("moves-val");
+  var msgEl = document.getElementById("msg");
+  var restartBtn = document.getElementById("restart");
+
+  function buildJugs() {
+    jugsEl.innerHTML = "";
+    JUGS.forEach(function (j) {
+      var wrap = document.createElement("div");
+      wrap.className = "jug-wrap";
+
+      var label = document.createElement("div");
+      label.className = "jug-label";
+      label.textContent = j.name + " · " + j.cap + "L";
+      wrap.appendChild(label);
+
+      var jug = document.createElement("div");
+      jug.className = "jug";
+      jug.style.height = j.height + "px";
+      jug.setAttribute("data-jug", j.id);
+      jug.setAttribute("role", "button");
+
+      var water = document.createElement("div");
+      water.className = "water";
+      jug.appendChild(water);
+
+      // gridlines (one per liter)
+      var grid = document.createElement("div");
+      grid.className = "gridlines";
+      for (var k = 1; k < j.cap; k++) {
+        var g = document.createElement("div");
+        g.className = "gridline";
+        g.style.bottom = (j.height * (k / j.cap)) + "px";
+        grid.appendChild(g);
+      }
+      jug.appendChild(grid);
+
+      var amt = document.createElement("div");
+      amt.className = "amount";
+      jug.appendChild(amt);
+
+      if (j.target !== null) {
+        var tgt = document.createElement("div");
+        tgt.className = "target";
+        tgt.style.bottom = (j.height * (j.target / j.cap)) + "px";
+        jug.appendChild(tgt);
+        var tl = document.createElement("div");
+        tl.className = "target-label";
+        tl.style.bottom = (j.height * (j.target / j.cap)) + "px";
+        tl.textContent = j.target;
+        jug.appendChild(tl);
+      }
+
+      jug.addEventListener("click", function () { onJugClick(j.id); });
+      wrap.appendChild(jug);
+      jugsEl.appendChild(wrap);
+    });
+  }
+
+  function showMsg(text) {
+    msgEl.textContent = text;
+    msgEl.classList.add("show");
+  }
+  function clearMsg() {
+    msgEl.classList.remove("show");
+  }
+
+  function onJugClick(i) {
+    if (state.won) { return; } // locked after solved
+    clearMsg();
+
+    if (state.selected === null) {
+      // select as source
+      state.selected = i;
+    } else if (state.selected === i) {
+      // clicking selected jug again deselects
+      state.selected = null;
+    } else {
+      // pour from selected -> i
+      var src = state.selected;
+      var dst = i;
+      var avail = state.caps[dst] - state.jugs[dst]; // space in dst
+      var amt = Math.min(state.jugs[src], avail);
+      if (state.jugs[src] === 0 || amt <= 0) {
+        // invalid: nothing to pour or dst full
+        showMsg("Invalid move");
+        state.selected = null;
+      } else {
+        state.jugs[src] -= amt;
+        state.jugs[dst] += amt;
+        state.moves += 1;
+        state.selected = null;
+        checkWin();
+      }
+    }
+    render();
+  }
+
+  function checkWin() {
+    if (state.jugs[state.target.jug] === state.target.amount) {
+      state.won = true;
+    }
+  }
+
+  function render() {
+    var jugEls = jugsEl.querySelectorAll(".jug");
+    JUGS.forEach(function (j, idx) {
+      var el = jugEls[idx];
+      var amount = state.jugs[idx];
+      var ratio = amount / j.cap;
+      el.querySelector(".water").style.height = (j.height * ratio) + "px";
+      el.querySelector(".amount").textContent = amount;
+      el.setAttribute("data-amount", amount);
+      if (state.selected === idx) el.classList.add("selected");
+      else el.classList.remove("selected");
+    });
+    statusVal.textContent = state.won ? "Solved" : "Playing";
+    movesVal.textContent = state.moves;
+    updateGameState();
+  }
+
+  function updateGameState() {
+    window.__GAME_STATE__ = {
+      jugs: JUGS.map(function (j, idx) {
+        return {
+          id: idx,
+          name: j.name,
+          capacity: j.cap,
+          amount: state.jugs[idx],
+          selected: state.selected === idx,
+          isTarget: j.target !== null
+        };
+      }),
+      target: { jug: state.target.jug, amount: state.target.amount },
+      moves: state.moves,
+      selected: state.selected,
+      status: state.won ? "Solved" : "Playing",
+      won: state.won
+    };
+  }
+
+  function reset() {
+    state.jugs = JUGS.map(function (j) { return j.init; });
+    state.moves = 0;
+    state.selected = null;
+    state.won = false;
+    clearMsg();
+    render();
+  }
+
+  restartBtn.addEventListener("click", reset);
+
+  buildJugs();
+  reset();
+})();
+</script>
+</body>
+</html>

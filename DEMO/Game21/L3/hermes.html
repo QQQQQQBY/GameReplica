@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game21-3</title>
+<style>
+  :root{
+    --page-bg:#eef2f6;
+    --cell-bg:#f4f7fb;
+    --given-bg:#d7e0ec;
+    --border:#334155;
+    --thick:#334155;
+    --num:#1e293b;
+    --sel:#2563eb;
+    --navy:#243b53;
+    --keypad:#d8e0ea;
+    --muted:#8a97a6;
+    --cell:64px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--num);}
+  #app{display:flex;align-items:flex-start;gap:40px;padding:32px 40px;}
+  #left{display:flex;flex-direction:column;}
+  #title{font-size:34px;font-weight:800;color:#1e293b;margin:0 0 22px 4px;letter-spacing:.5px;}
+  #board{
+    display:grid;
+    grid-template-columns:repeat(5,var(--cell));
+    grid-template-rows:repeat(5,var(--cell));
+    border:3px solid var(--thick);
+    background:var(--border);
+  }
+  .cell{
+    position:relative;
+    background:var(--cell-bg);
+    display:flex;align-items:center;justify-content:center;
+    font-size:30px;font-weight:600;color:var(--num);
+    /* default thin inner grid lines via cell borders */
+    border:1px solid #c3ccd8;
+    cursor:pointer;
+    user-select:none;
+  }
+  .cell.given{background:var(--given-bg);cursor:default;}
+  .cell.selected{outline:3px solid var(--sel);outline-offset:-3px;z-index:5;}
+  /* thick cage edges */
+  .cell.tt{border-top:3px solid var(--thick);}
+  .cell.tb{border-bottom:3px solid var(--thick);}
+  .cell.tl{border-left:3px solid var(--thick);}
+  .cell.tr{border-right:3px solid var(--thick);}
+  .clue{
+    position:absolute;top:3px;left:5px;
+    font-size:12px;font-weight:600;color:#6b7684;line-height:1;
+    pointer-events:none;
+  }
+  #right{display:flex;flex-direction:column;padding-left:28px;
+    border-left:1px solid #cfd8e3;min-width:230px;}
+  #restart{align-self:flex-end;background:var(--navy);color:#fff;border:none;
+    border-radius:10px;padding:11px 26px;font-size:16px;font-weight:600;cursor:pointer;}
+  #restart:hover{filter:brightness(1.08);}
+  .lbl{font-size:12px;letter-spacing:2px;color:var(--muted);font-weight:600;margin-top:30px;}
+  #status{font-size:34px;font-weight:800;color:#1e293b;margin-top:6px;}
+  #keypad{display:grid;grid-template-columns:repeat(3,64px);gap:12px;margin-top:12px;}
+  .key{background:var(--keypad);border:none;border-radius:12px;height:56px;
+    font-size:24px;font-weight:700;color:#2d3a4b;cursor:pointer;}
+  .key:hover{filter:brightness(1.05);}
+  .key:active{filter:brightness(.95);}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="left">
+    <h1 id="title">Game21-3</h1>
+    <div id="board"></div>
+  </div>
+  <div id="right">
+    <button id="restart">Restart</button>
+    <div class="lbl">STATUS</div>
+    <div id="status">Playing</div>
+    <div class="lbl">KEYPAD</div>
+    <div id="keypad">
+      <button class="key" data-k="1">1</button>
+      <button class="key" data-k="2">2</button>
+      <button class="key" data-k="3">3</button>
+      <button class="key" data-k="4">4</button>
+      <button class="key" data-k="5">5</button>
+      <button class="key" data-k="x">✕</button>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  "use strict";
+  var ROWS=5, COLS=5;
+  // cage definitions: cells, target, op, and label text
+  var CAGES=[
+    {cells:[[0,0],[0,1],[0,2]], target:10, op:'x', label:'10\u00d7'},
+    {cells:[[0,3],[1,2],[1,3]], target:8,  op:'+', label:'8+'},
+    {cells:[[0,4],[1,4]],        target:2,  op:'-', label:'2\u2212'},
+    {cells:[[1,0],[2,0],[3,0]], target:9,  op:'+', label:'9+'},
+    {cells:[[1,1],[2,1]],        target:8,  op:'+', label:'8+'},
+    {cells:[[2,2],[2,3],[3,2]], target:30, op:'x', label:'30\u00d7'},
+    {cells:[[2,4],[3,4],[4,4]], target:15, op:'x', label:'15\u00d7'},
+    {cells:[[3,1],[4,1]],        target:8,  op:'x', label:'8\u00d7'},
+    {cells:[[3,3],[4,3]],        target:5,  op:'/', label:'5\u00f7'},
+    {cells:[[4,0]],              target:1,  op:'g', label:'1'},
+    {cells:[[4,2]],              target:4,  op:'g', label:'4'},
+  ];
+  // givens
+  var GIVENS={"4,0":1, "4,2":4};
+
+  // build cageId map and clue-anchor map
+  var cageOf={}, clueAt={};
+  CAGES.forEach(function(cg,i){
+    // top-left anchor = min row then min col
+    var anchor=cg.cells.slice().sort(function(a,b){return a[0]-b[0]||a[1]-b[1];})[0];
+    clueAt[anchor[0]+","+anchor[1]]=cg.label;
+    cg.cells.forEach(function(c){ cageOf[c[0]+","+c[1]]=i; });
+  });
+  function sameCage(r1,c1,r2,c2){
+    if(r2<0||r2>=ROWS||c2<0||c2>=COLS) return false;
+    return cageOf[r1+","+c1]===cageOf[r2+","+c2];
+  }
+
+  // state
+  var values={};    // "r,c" -> number
+  var selected=null; // "r,c" or null
+  var solved=false;
+
+  var boardEl=document.getElementById('board');
+  var statusEl=document.getElementById('status');
+  var cellEls={};
+
+  function isGiven(r,c){ return GIVENS.hasOwnProperty(r+","+c); }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var d=document.createElement('div');
+        d.className='cell';
+        d.setAttribute('data-row',r);
+        d.setAttribute('data-col',c);
+        // thick edges where neighbor is different cage (or border)
+        if(!sameCage(r,c,r-1,c)) d.classList.add('tt');
+        if(!sameCage(r,c,r+1,c)) d.classList.add('tb');
+        if(!sameCage(r,c,r,c-1)) d.classList.add('tl');
+        if(!sameCage(r,c,r,c+1)) d.classList.add('tr');
+        // clue
+        var lab=clueAt[r+","+c];
+        if(lab){
+          var s=document.createElement('span');
+          s.className='clue';
+          s.textContent=lab;
+          d.appendChild(s);
+        }
+        var num=document.createElement('span');
+        num.className='num';
+        d.appendChild(num);
+        if(isGiven(r,c)){
+          d.classList.add('given');
+          values[r+","+c]=GIVENS[r+","+c];
+        }
+        (function(rr,cc){
+          d.addEventListener('click',function(){ onCellClick(rr,cc); });
+        })(r,c);
+        cellEls[r+","+c]=d;
+        boardEl.appendChild(d);
+      }
+    }
+    render();
+  }
+
+  function onCellClick(r,c){
+    if(solved) return;
+    if(isGiven(r,c)) return; // given cells not selectable
+    selected=r+","+c;
+    render();
+  }
+
+  function enterNumber(n){
+    if(solved) return;
+    if(!selected) return;
+    if(isGiven.apply(null, selected.split(',').map(Number))) return;
+    values[selected]=n;
+    checkSolved();
+    render();
+  }
+  function clearCell(){
+    if(solved) return;
+    if(!selected) return;
+    var parts=selected.split(',').map(Number);
+    if(isGiven(parts[0],parts[1])) return;
+    delete values[selected];
+    render();
+  }
+
+  function checkSolved(){
+    // all 25 filled?
+    for(var r=0;r<ROWS;r++) for(var c=0;c<COLS;c++){
+      if(values[r+","+c]===undefined) return;
+    }
+    // latin rows
+    for(var r=0;r<ROWS;r++){
+      var seen={};
+      for(var c=0;c<COLS;c++){ var v=values[r+","+c]; if(seen[v])return; seen[v]=1; }
+    }
+    for(var c=0;c<COLS;c++){
+      var seen2={};
+      for(var r=0;r<ROWS;r++){ var v=values[r+","+c]; if(seen2[v])return; seen2[v]=1; }
+    }
+    // cages
+    for(var i=0;i<CAGES.length;i++){
+      var cg=CAGES[i];
+      var vals=cg.cells.map(function(cc){return values[cc[0]+","+cc[1]];});
+      if(!cageEval(vals,cg.target,cg.op)) return;
+    }
+    solved=true;
+    selected=null;
+  }
+  function cageEval(vals,target,op){
+    if(op==='g') return vals[0]===target;
+    if(op==='+'){ var s=0; vals.forEach(function(v){s+=v;}); return s===target; }
+    if(op==='x'){ var p=1; vals.forEach(function(v){p*=v;}); return p===target; }
+    if(op==='-'){ return Math.abs(vals[0]-vals[1])===target; }
+    if(op==='/'){ var a=vals[0],b=vals[1]; return a===b*target||b===a*target; }
+    return false;
+  }
+
+  function restart(){
+    values={};
+    Object.keys(GIVENS).forEach(function(k){ values[k]=GIVENS[k]; });
+    selected=null;
+    solved=false;
+    render();
+  }
+
+  function render(){
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var key=r+","+c;
+        var d=cellEls[key];
+        var num=d.querySelector('.num');
+        var v=values[key];
+        num.textContent=(v===undefined?'':v);
+        if(v===undefined) d.removeAttribute('data-value');
+        else d.setAttribute('data-value', v);
+        if(selected===key){ d.classList.add('selected'); d.setAttribute('data-selected','true'); }
+        else { d.classList.remove('selected'); d.removeAttribute('data-selected'); }
+      }
+    }
+    statusEl.textContent=solved?'Solved':'Playing';
+    document.getElementById('board').setAttribute('data-status', solved?'solved':'playing');
+    updateState();
+  }
+
+  function updateState(){
+    var cells=[];
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        var key=r+","+c;
+        cells.push({
+          row:r, col:c,
+          value:(values[key]===undefined?null:values[key]),
+          given:isGiven(r,c),
+          cage:cageOf[key],
+          selected:(selected===key)
+        });
+      }
+    }
+    var sel=null;
+    if(selected){ var p=selected.split(',').map(Number); sel={row:p[0],col:p[1]}; }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      cells:cells,
+      selected:sel,
+      status: solved?'Solved':'Playing',
+      solved:solved,
+      givens:[{row:4,col:0,value:1},{row:4,col:2,value:4}],
+      cages:CAGES.map(function(cg,i){
+        return {id:i, target:cg.target, op:cg.op, label:cg.label,
+                cells:cg.cells.map(function(x){return {row:x[0],col:x[1]};})};
+      })
+    };
+  }
+
+  // keypad wiring
+  document.getElementById('keypad').addEventListener('click',function(e){
+    var b=e.target.closest('.key'); if(!b) return;
+    var k=b.getAttribute('data-k');
+    if(k==='x') clearCell();
+    else enterNumber(parseInt(k,10));
+  });
+  document.getElementById('restart').addEventListener('click',restart);
+
+  buildBoard();
+})();
+</script>
+</body>
+</html>

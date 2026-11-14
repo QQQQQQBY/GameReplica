@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game13-4</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef2f6;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1e293b;
+  }
+  #app {
+    position: relative;
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 40px;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .layout {
+    display: flex;
+    align-items: flex-start;
+    gap: 60px;
+    margin-top: 40px;
+  }
+  h1 {
+    font-size: 32px;
+    font-weight: 400;
+    margin: 0;
+    color: #334155;
+  }
+  #restart {
+    background: #1e293b;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 12px 20px;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  #restart:hover { background: #0f172a; }
+
+  .board {
+    display: flex;
+    gap: 20px;
+  }
+  .peg-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .peg {
+    position: relative;
+    width: 158px;
+    height: 212px;
+    background: #f4f7fb;
+    border: 2px solid transparent;
+    border-radius: 12px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column-reverse;   /* stack disks from bottom */
+    align-items: center;
+    justify-content: flex-start;
+    padding-bottom: 22px;
+  }
+  .peg.sel-disk {           /* selected peg that holds a disk */
+    border-color: #b45309;
+    background: #fdf3e3;
+  }
+  .peg.sel-empty {          /* selected peg that is empty */
+    border-color: #cbd5e1;
+  }
+  .rod {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 6px;
+    height: 172px;
+    background: #94a3b8;
+    border-radius: 3px;
+    z-index: 0;
+  }
+  .base {
+    position: absolute;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 118px;
+    height: 8px;
+    background: #94a3b8;
+    border-radius: 4px;
+    z-index: 0;
+  }
+  .disk {
+    position: relative;
+    z-index: 1;
+    height: 24px;
+    margin-top: 4px;
+    border-radius: 6px;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.25);
+  }
+  .disk.red  { background: #b91c1c; }
+  .disk.blue { background: #1d4ed8; }
+
+  .peg-label {
+    margin-top: 10px;
+    font-size: 15px;
+    color: #64748b;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .flag { color: #16a34a; font-size: 16px; line-height: 1; }
+
+  .status-panel {
+    border-left: 1px solid #cbd5e1;
+    padding-left: 24px;
+    min-width: 160px;
+  }
+  .lbl {
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    color: #94a3b8;
+    margin-top: 18px;
+  }
+  .lbl:first-child { margin-top: 0; }
+  .val {
+    font-size: 26px;
+    margin-top: 4px;
+    color: #1e293b;
+  }
+  #moves { font-size: 22px; }
+  #invalid {
+    color: #dc2626;
+    font-size: 14px;
+    margin-top: 14px;
+    min-height: 18px;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="topbar">
+    <h1>Game13-4</h1>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="layout">
+    <div class="board" id="board"></div>
+    <div class="status-panel">
+      <div class="lbl">STATUS</div>
+      <div class="val" id="status">Playing</div>
+      <div class="lbl">MOVES</div>
+      <div class="val" id="moves">0</div>
+      <div id="invalid"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const PEGS = ['A', 'B', 'C'];
+  const N = 6;                 // number of disks
+  const GOAL = 2;              // index of peg C (target)
+  // disk width from small(1) to large(6)
+  const widthFor = (size) => 56 + (size - 1) * 12; // px
+
+  const state = {
+    rows: N,
+    cols: PEGS.length,
+    pegs: [[], [], []],   // each: bottom-to-top list of disk sizes
+    selected: null,       // peg index or null
+    moves: 0,
+    solved: false,
+    invalidMove: false
+  };
+
+  function reset() {
+    state.pegs = [[], [], []];
+    for (let s = N; s >= 1; s--) state.pegs[0].push(s); // 6..1 (bottom->top)
+    state.selected = null;
+    state.moves = 0;
+    state.solved = false;
+    state.invalidMove = false;
+    render();
+  }
+
+  function topDisk(pegIdx) {
+    const p = state.pegs[pegIdx];
+    return p.length ? p[p.length - 1] : null;
+  }
+
+  function onPegClick(pegIdx) {
+    if (state.solved) return; // board locked after win
+    state.invalidMove = false;
+
+    if (state.selected === null) {
+      // first click: select this peg as source
+      state.selected = pegIdx;
+      render();
+      return;
+    }
+
+    const src = state.selected;
+    if (src === pegIdx) {
+      // re-click same peg keeps it selected
+      render();
+      return;
+    }
+
+    const moving = topDisk(src);
+    if (moving === null) {
+      // empty source: nothing to move
+      state.selected = null;
+      render();
+      return;
+    }
+
+    const dest = topDisk(pegIdx);
+    if (dest === null || moving < dest) {
+      // valid move
+      state.pegs[src].pop();
+      state.pegs[pegIdx].push(moving);
+      state.moves += 1;
+      state.selected = null;
+      checkWin();
+    } else {
+      // invalid move
+      state.invalidMove = true;
+      state.selected = null;
+    }
+    render();
+  }
+
+  function checkWin() {
+    if (state.pegs[GOAL].length === N) {
+      state.solved = true;
+    }
+  }
+
+  const board = document.getElementById('board');
+
+  function render() {
+    board.innerHTML = '';
+    for (let i = 0; i < PEGS.length; i++) {
+      const wrap = document.createElement('div');
+      wrap.className = 'peg-wrap';
+
+      const peg = document.createElement('div');
+      peg.className = 'peg';
+      peg.dataset.peg = PEGS[i];
+      peg.dataset.index = i;
+      if (state.selected === i) {
+        peg.classList.add(state.pegs[i].length ? 'sel-disk' : 'sel-empty');
+      }
+
+      const rod = document.createElement('div');
+      rod.className = 'rod';
+      const base = document.createElement('div');
+      base.className = 'base';
+      peg.appendChild(rod);
+      peg.appendChild(base);
+
+      // disks bottom-to-top; container is column-reverse so append bottom first
+      for (let d = 0; d < state.pegs[i].length; d++) {
+        const size = state.pegs[i][d];
+        const disk = document.createElement('div');
+        disk.className = 'disk ' + (size % 2 === 1 ? 'red' : 'blue');
+        disk.style.width = widthFor(size) + 'px';
+        disk.dataset.size = size;
+        disk.textContent = size;
+        peg.appendChild(disk);
+      }
+
+      peg.addEventListener('click', () => onPegClick(i));
+      wrap.appendChild(peg);
+
+      const label = document.createElement('div');
+      label.className = 'peg-label';
+      const span = document.createElement('span');
+      span.textContent = PEGS[i];
+      label.appendChild(span);
+      if (i === GOAL) {
+        const flag = document.createElement('span');
+        flag.className = 'flag';
+        flag.textContent = '\u2691';
+        label.appendChild(flag);
+      }
+      wrap.appendChild(label);
+
+      board.appendChild(wrap);
+    }
+
+    document.getElementById('status').textContent = state.solved ? 'Solved' : 'Playing';
+    document.getElementById('moves').textContent = state.moves;
+    document.getElementById('invalid').textContent = state.invalidMove ? 'Invalid move' : '';
+
+    updateGlobalState();
+  }
+
+  function updateGlobalState() {
+    window.__GAME_STATE__ = {
+      rows: state.rows,
+      cols: state.cols,
+      pegs: {
+        A: state.pegs[0].slice(),
+        B: state.pegs[1].slice(),
+        C: state.pegs[2].slice()
+      },
+      selected: state.selected === null ? null : PEGS[state.selected],
+      moves: state.moves,
+      status: state.solved ? 'Solved' : 'Playing',
+      solved: state.solved,
+      invalidMove: state.invalidMove,
+      goal: 'C'
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click', reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

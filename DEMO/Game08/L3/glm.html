@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Loopy - Loop Puzzle</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #0e1420;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #e2e8f0;
+    overflow: hidden;
+  }
+  #app {
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+  #logo {
+    margin-bottom: 8px;
+    padding: 6px 22px;
+    background: #1c2030;
+    border-radius: 20px;
+    color: #93c5fd;
+    font-weight: 700;
+    font-size: 22px;
+    letter-spacing: 2px;
+    font-family: "Courier New", monospace;
+    box-shadow: 0 0 0 1px #2a3a52;
+  }
+  #boardWrap {
+    position: relative;
+    background: #16202f;
+    padding: 14px;
+    border-radius: 6px;
+  }
+  #board {
+    position: relative;
+    background: #0a0f18;
+    /* 7 cols * 83px inner cells; board is 500x500 interior */
+    /* Use the measured geometry: outer half-cells ~41px, inner ~83px */
+  }
+  /* The board is 500x500 (390..889 = 499, 118..617=499). We render at scale 1. */
+  #status {
+    margin-top: 10px;
+    color: #93c5fd;
+    font-size: 14px;
+    height: 20px;
+  }
+  /* dots and edges */
+  .dot {
+    position: absolute;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #38bdf8;
+    transform: translate(-50%, -50%);
+    z-index: 3;
+    pointer-events: none;
+  }
+  .edge {
+    position: absolute;
+    z-index: 2;
+    cursor: pointer;
+    background: transparent;
+    transition: background 0.08s;
+  }
+  .edge.h { height: 11px; transform: translateY(-50%); }
+  .edge.v { width: 11px; transform: translateX(-50%); }
+  .edge .seg {
+    position: absolute;
+    background: #38bdf8;
+    border-radius: 3px;
+    transition: opacity 0.08s;
+  }
+  .edge.h .seg { left: 0; right: 0; top: 0; bottom: 0; }
+  .edge.v .seg { top: 0; bottom: 0; left: 0; right: 0; }
+  /* edge states */
+  .edge.off .seg { opacity: 0; }
+  .edge.on .seg { opacity: 1; }
+  .edge.fixed .seg { background: #a78bfa; opacity: 1; }
+  .edge.fixed { cursor: default; }
+  .edge:hover:not(.fixed) { background: rgba(56,189,248,0.12); }
+  .edge.h:hover:not(.fixed) { background: rgba(56,189,248,0.12); }
+  #winMsg {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%,-50%);
+    background: rgba(14,20,32,0.92);
+    border: 2px solid #38bdf8;
+    border-radius: 8px;
+    padding: 20px 40px;
+    color: #38bdf8;
+    font-size: 28px;
+    font-weight: 700;
+    display: none;
+    z-index: 10;
+    text-align: center;
+  }
+  #winMsg.show { display: block; }
+  #winMsg button {
+    margin-top: 12px;
+    padding: 6px 16px;
+    background: #38bdf8;
+    color: #0a0f18;
+    border: none;
+    border-radius: 4px;
+    font-weight: 700;
+    cursor: pointer;
+    font-size: 14px;
+  }
+  #resetBtn {
+    position: absolute;
+    bottom: 20px;
+    right: 30px;
+    padding: 8px 18px;
+    background: #1c2030;
+    color: #93c5fd;
+    border: 1px solid #2a3a52;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 14px;
+  }
+  #resetBtn:hover { background: #243044; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="logo">LOOPY</div>
+  <div id="boardWrap">
+    <div id="board"></div>
+    <div id="winMsg">Solved!<br><button id="playAgain">Play Again</button></div>
+  </div>
+  <div id="status"></div>
+  <button id="resetBtn">Reset</button>
+</div>
+<script>
+(function(){
+  "use strict";
+  // Grid geometry (matches original observed positions, scaled to a 500px board)
+  // Original dotX=[390,431,515,598,681,765,848,889], dotY=[118,159,243,326,409,493,576,617]
+  // We render at the same pixel coordinates inside a 500x500 board (offset by board origin 390,118 => board is 500x500).
+  // For the replica we place the board with origin at (0,0) and use relative coords.
+  const ORIG_OX = 390, ORIG_OY = 118;
+  const dotX = [390,431,515,598,681,765,848,889].map(v=>v-ORIG_OX); // [0,41,125,208,291,375,458,499]
+  const dotY = [118,159,243,326,409,493,576,617].map(v=>v-ORIG_OY); // same
+  const N = 8; // 8 dots per axis => 7x7 cells
+
+  // Initial edge states from observation: 'C'=cyan(on), 'P'=purple(fixed), '.'=off
+  // hEdges[c][r]: horizontal edge between dot(c,r) and dot(c+1,r), c=0..6, r=0..7
+  const INIT_H = [
+    [".",".","C",".","C",".","C","."],
+    [".","C","C","C","C","C","C","."],
+    ["P","C","C","C","C","C","C","."],
+    ["P","C","C","C",".","C","C","."],
+    [".","C","C","C","C","C","C","."],
+    [".","C","C",".","C","C","C","P"],
+    [".","C","C","C",".","C",".","P"]
+  ];
+  // vEdges[c][r]: vertical edge between dot(c,r) and dot(c,r+1), c=0..7, r=0..6
+  const INIT_V = [
+    [".",".",".",".",".",".","."],
+    [".","C","C","C","C","C","."],
+    [".","C","C","C","C","C","."],
+    [".","C","C","C","C","C","C"],
+    ["C","C",".","C","C","C","."],
+    ["C","C","C","C","C","C","."],
+    ["C","C",".","C","C",".","."],
+    [".",".",".",".",".","P","P"]
+  ];
+
+  // Current state: edges as {state: 'on'|'off', fixed: bool}
+  // hState[c][r], vState[c][r]
+  let hState = []; // [{state, fixed}]
+  let vState = [];
+  let hEl = []; // DOM elements
+  let vEl = [];
+  let won = false;
+
+  const board = document.getElementById('board');
+  const status = document.getElementById('status');
+  const winMsg = document.getElementById('winMsg');
+  const BOARD_W = dotX[7]; // 499
+  const BOARD_H = dotY[7]; // 499
+  board.style.width = BOARD_W + 'px';
+  board.style.height = BOARD_H + 'px';
+
+  function initState(){
+    hState = []; vState = [];
+    for (let c=0;c<7;c++){
+      const col=[];
+      for (let r=0;r<8;r++){
+        const s = INIT_H[c][r];
+        col.push({state: s==='C'||s==='P'?'on':'off', fixed: s==='P'});
+      }
+      hState.push(col);
+    }
+    for (let c=0;c<8;c++){
+      const col=[];
+      for (let r=0;r<7;r++){
+        const s = INIT_V[c][r];
+        col.push({state: s==='C'||s==='P'?'on':'off', fixed: s==='P'});
+      }
+      vState.push(col);
+    }
+    won = false;
+    winMsg.classList.remove('show');
+    updateStatus();
+  }
+
+  function renderDots(){
+    // remove old
+    board.querySelectorAll('.dot').forEach(d=>d.remove());
+    for (let r=0;r<N;r++) for (let c=0;c<N;c++){
+      const d = document.createElement('div');
+      d.className = 'dot';
+      d.style.left = dotX[c]+'px';
+      d.style.top = dotY[r]+'px';
+      board.appendChild(d);
+    }
+  }
+
+  function buildEdges(){
+    // clear
+    board.querySelectorAll('.edge').forEach(d=>d.remove());
+    hEl = []; vEl = [];
+    // horizontal edges: c=0..6, r=0..7, between dot(c,r) and dot(c+1,r)
+    for (let c=0;c<7;c++){
+      const col=[];
+      for (let r=0;r<8;r++){
+        const e = document.createElement('div');
+        e.className = 'edge h';
+        const x1 = dotX[c], x2 = dotX[c+1], y = dotY[r];
+        e.style.left = x1+'px';
+        e.style.top = y+'px';
+        e.style.width = (x2-x1)+'px';
+        const seg = document.createElement('div');
+        seg.className='seg';
+        e.appendChild(seg);
+        e.dataset.c=c; e.dataset.r=r;
+        e.addEventListener('click', ()=>toggleEdge('h', c, r));
+        board.appendChild(e);
+        col.push(e);
+      }
+      hEl.push(col);
+    }
+    // vertical edges: c=0..7, r=0..6
+    for (let c=0;c<8;c++){
+      const col=[];
+      for (let r=0;r<7;r++){
+        const e = document.createElement('div');
+        e.className = 'edge v';
+        const x = dotX[c], y1 = dotY[r], y2 = dotY[r+1];
+        e.style.left = x+'px';
+        e.style.top = y1+'px';
+        e.style.height = (y2-y1)+'px';
+        const seg = document.createElement('div');
+        seg.className='seg';
+        e.appendChild(seg);
+        e.dataset.c=c; e.dataset.r=r;
+        e.addEventListener('click', ()=>toggleEdge('v', c, r));
+        board.appendChild(e);
+        col.push(e);
+      }
+      vEl.push(col);
+    }
+  }
+
+  function applyEdgeVisuals(){
+    for (let c=0;c<7;c++) for (let r=0;r<8;r++){
+      const e = hEl[c][r]; const s = hState[c][r];
+      e.classList.remove('on','off','fixed');
+      if (s.fixed) e.classList.add('fixed');
+      else e.classList.add(s.state);
+    }
+    for (let c=0;c<8;c++) for (let r=0;r<7;r++){
+      const e = vEl[c][r]; const s = vState[c][r];
+      e.classList.remove('on','off','fixed');
+      if (s.fixed) e.classList.add('fixed');
+      else e.classList.add(s.state);
+    }
+  }
+
+  function toggleEdge(type, c, r){
+    if (won) return;
+    if (type==='h'){
+      const s = hState[c][r];
+      if (s.fixed) return;
+      s.state = s.state==='on' ? 'off' : 'on';
+    } else {
+      const s = vState[c][r];
+      if (s.fixed) return;
+      s.state = s.state==='on' ? 'off' : 'on';
+    }
+    applyEdgeVisuals();
+    checkWin();
+    updateStatus();
+  }
+
+  // Build the global state object
+  function buildGameState(){
+    // edges: list of {type, c, r, state, fixed}
+    const edges = [];
+    for (let c=0;c<7;c++) for (let r=0;r<8;r++){
+      edges.push({type:'h', c, r, state: hState[c][r].state, fixed: hState[c][r].fixed});
+    }
+    for (let c=0;c<8;c++) for (let r=0;r<7;r++){
+      edges.push({type:'v', c, r, state: vState[c][r].state, fixed: vState[c][r].fixed});
+    }
+    // compute degree of each dot
+    const degree = [];
+    for (let i=0;i<N;i++){ const row=[]; for(let j=0;j<N;j++) row.push(0); degree.push(row); }
+    const addDeg=(c,r)=>{degree[r][c]++;};
+    for (let c=0;c<7;c++) for (let r=0;r<8;r++) if (hState[c][r].state==='on'){addDeg(c,r);addDeg(c+1,r);}
+    for (let c=0;c<8;c++) for (let r=0;r<7;r++) if (vState[c][r].state==='on'){addDeg(c,r);addDeg(c,r+1);}
+    return {
+      rows: N, cols: N,
+      dotX: dotX, dotY: dotY,
+      hEdges: hState.map(col=>col.map(s=>({state:s.state, fixed:s.fixed}))),
+      vEdges: vState.map(col=>col.map(s=>({state:s.state, fixed:s.fixed}))),
+      degree: degree,
+      won: won
+    };
+  }
+
+  function updateStatus(){
+    window.__GAME_STATE__ = buildGameState();
+    // count on edges
+    let onC=0, total=0;
+    for (let c=0;c<7;c++) for (let r=0;r<8;r++){ if(hState[c][r].state==='on') onC++; if(!hState[c][r].fixed) total++; }
+    for (let c=0;c<8;c++) for (let r=0;r<7;r++){ if(vState[c][r].state==='on') onC++; if(!vState[c][r].fixed) total++; }
+    status.textContent = 'Edges on: '+onC+'   |   Goal: form a single closed loop';
+  }
+
+  // Win check: all "on" edges form a single closed loop AND every dot has degree 0 or 2
+  // AND the loop is connected (single component).
+  function checkWin(){
+    // Build adjacency of dots via on edges
+    const adj = [];
+    for (let r=0;r<N;r++){ const row=[]; for(let c=0;c<N;c++) row.push([]); adj.push(row); }
+    const addAdj=(c1,r1,c2,r2)=>{adj[r1][c1].push([c2,r2]);adj[r2][c2].push([c1,r1]);};
+    for (let c=0;c<7;c++) for (let r=0;r<8;r++) if (hState[c][r].state==='on') addAdj(c,r,c+1,r);
+    for (let c=0;c<8;c++) for (let r=0;r<7;r++) if (vState[c][r].state==='on') addAdj(c,r,c,r+1);
+    // check degrees
+    let usedDots=[];
+    for (let r=0;r<N;r++) for (let c=0;c<N;c++) if (adj[r][c].length>0){
+      if (adj[r][c].length!==2) return false; // must be exactly 2 for a loop
+      usedDots.push([c,r]);
+    }
+    if (usedDots.length===0) return false;
+    // check single connected component
+    const visited = {};
+    const start = usedDots[0].join(',');
+    const stack=[start];
+    visited[start]=true;
+    let count=1;
+    while(stack.length){
+      const [c,r] = stack.pop().split(',').map(Number);
+      for (const [nc,nr] of adj[r][c]){
+        const k=nc+','+nr;
+        if(!visited[k]){visited[k]=true;count++;stack.push(k);}
+      }
+    }
+    if (count!==usedDots.length) return false;
+    won = true;
+    winMsg.classList.add('show');
+    return true;
+  }
+
+  function reset(){
+    initState();
+    applyEdgeVisuals();
+  }
+
+  // init
+  renderDots();
+  buildEdges();
+  initState();
+  applyEdgeVisuals();
+  window.__GAME_STATE__ = buildGameState();
+
+  document.getElementById('resetBtn').addEventListener('click', reset);
+  document.getElementById('playAgain').addEventListener('click', reset);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game22-5</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #eef1f6;
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: #1f2634;
+  }
+  #app {
+    position: relative;
+    padding: 90px 40px 40px 40px;
+  }
+  #title {
+    position: absolute;
+    left: 205px;
+    top: 100px;
+    font-size: 30px;
+    font-weight: 600;
+    color: #2c3a4f;
+    margin: 0;
+  }
+  #board {
+    position: absolute;
+    left: 205px;
+    top: 152px;
+    width: 470px;
+    height: 470px;
+    display: grid;
+    grid-template-columns: repeat(10, 47px);
+    grid-template-rows: repeat(10, 47px);
+    background: #6b7789;
+    border: 1px solid #6b7789;
+    box-sizing: content-box;
+    gap: 1px;
+  }
+  .cell {
+    position: relative;
+    background: #f5f8fc;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-sizing: border-box;
+    user-select: none;
+  }
+  .cell.given {
+    background: #dde5f0;
+    cursor: default;
+  }
+  .cell.locked {
+    cursor: default;
+  }
+  /* error red frame */
+  .cell.error {
+    box-shadow: inset 0 0 0 3px #dc2626;
+  }
+  .piece {
+    width: 33px;
+    height: 33px;
+    border-radius: 50%;
+    box-sizing: border-box;
+  }
+  .piece.black {
+    background: #1f2634;
+    border: 2px solid #1f2634;
+  }
+  .piece.white {
+    background: #ffffff;
+    border: 2px solid #3a4658;
+  }
+  /* right info panel */
+  #panel {
+    position: absolute;
+    left: 920px;
+    top: 152px;
+    padding-left: 20px;
+    border-left: 2px solid #d3dae4;
+    min-height: 120px;
+  }
+  #restart {
+    position: absolute;
+    left: 997px;
+    top: 98px;
+    background: #2c3a4f;
+    color: #ffffff;
+    border: none;
+    border-radius: 6px;
+    padding: 12px 22px;
+    font-size: 16px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  #restart:hover { background: #35455d; }
+  .label {
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    color: #8a94a3;
+    font-weight: 600;
+    margin: 0 0 6px 0;
+  }
+  #status {
+    font-size: 26px;
+    font-weight: 600;
+    color: #1f2634;
+    margin: 0 0 24px 0;
+  }
+  #errors {
+    font-size: 26px;
+    font-weight: 400;
+    color: #1f2634;
+    margin: 0;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <h1 id="title">Game22-5</h1>
+  <button id="restart">Restart</button>
+  <div id="board"></div>
+  <div id="panel">
+    <p class="label">STATUS</p>
+    <p id="status">Playing</p>
+    <p class="label">ERRORS</p>
+    <p id="errors">0 / 5</p>
+  </div>
+</div>
+<script>
+(function () {
+  const ROWS = 10, COLS = 10, MAX_ERRORS = 5;
+
+  // Unique solution (B=black, W=white), row-major, 0-based.
+  const SOLUTION = [
+    "BWBWWBBWWB",
+    "WWBBWBBWBW",
+    "BBWWBWWBWB",
+    "WBBWBBWWBW",
+    "BWWBWWBWBB",
+    "WBWBBWBBWW",
+    "WBBWBBWBWW",
+    "BWWBWBWWBB",
+    "WBWBWWBBWB",
+    "BWBWBWWBBW"
+  ];
+
+  // Given (pre-filled, locked) cells: "r,c" -> "B"/"W"
+  const GIVEN_LIST = [
+    [0,7,"W"],[0,9,"B"],
+    [1,0,"W"],[1,1,"W"],[1,4,"W"],[1,8,"B"],[1,9,"W"],
+    [2,3,"W"],[2,7,"B"],[2,8,"W"],
+    [3,4,"B"],[3,6,"W"],[3,8,"B"],
+    [4,1,"W"],[4,2,"W"],[4,4,"W"],[4,8,"B"],
+    [5,0,"W"],[5,3,"B"],[5,8,"W"],[5,9,"W"],
+    [6,1,"B"],[6,3,"W"],[6,5,"B"],[6,9,"W"],
+    [7,0,"B"],[7,2,"W"],[7,3,"B"],[7,5,"B"],[7,7,"W"],[7,8,"B"],
+    [8,3,"B"],
+    [9,0,"B"],[9,8,"B"]
+  ];
+  const givenMap = {}; // "r,c" -> value
+  GIVEN_LIST.forEach(([r,c,v]) => { givenMap[r + "," + c] = v; });
+
+  const boardEl = document.getElementById("board");
+  const statusEl = document.getElementById("status");
+  const errorsEl = document.getElementById("errors");
+  const restartEl = document.getElementById("restart");
+
+  // grid state: null | "black" | "white"
+  let grid;          // grid[r][c]
+  let cellEls;       // cellEls[r][c] DOM
+  let errorCount;    // cumulative errors
+  let status;        // "Playing" | "Solved" | "Game Over"
+  let counted;       // Set of "r,c" cells already counted as an error (at most once)
+  let pending;       // {r,c} or null : a cell filled wrong awaiting confirmation on next different-cell click
+
+  function valLetter(v) { return v === "black" ? "B" : v === "white" ? "W" : null; }
+
+  function isGiven(r, c) { return Object.prototype.hasOwnProperty.call(givenMap, r + "," + c); }
+
+  function isWrong(r, c) {
+    const v = grid[r][c];
+    if (v === null) return false;
+    return valLetter(v) !== SOLUTION[r][c];
+  }
+
+  function build() {
+    grid = [];
+    cellEls = [];
+    errorCount = 0;
+    status = "Playing";
+    counted = new Set();
+    pending = null;
+
+    boardEl.innerHTML = "";
+    for (let r = 0; r < ROWS; r++) {
+      grid.push(new Array(COLS).fill(null));
+      cellEls.push(new Array(COLS).fill(null));
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement("div");
+        cell.className = "cell";
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        if (isGiven(r, c)) {
+          cell.classList.add("given");
+          const g = givenMap[r + "," + c];
+          grid[r][c] = (g === "B") ? "black" : "white";
+        }
+        cell.addEventListener("click", onCellClick);
+        boardEl.appendChild(cell);
+        cellEls[r][c] = cell;
+      }
+    }
+    renderAll();
+    updateState();
+  }
+
+  function renderCell(r, c) {
+    const cell = cellEls[r][c];
+    const v = grid[r][c];
+    // remove existing piece
+    const old = cell.querySelector(".piece");
+    if (old) old.remove();
+    if (v !== null) {
+      const p = document.createElement("div");
+      p.className = "piece " + v;
+      cell.appendChild(p);
+    }
+    // error frame (never on given cells)
+    if (!isGiven(r, c) && isWrong(r, c)) {
+      cell.classList.add("error");
+      cell.dataset.error = "true";
+    } else {
+      cell.classList.remove("error");
+      delete cell.dataset.error;
+    }
+    // locked visual
+    if (status !== "Playing") {
+      cell.classList.add("locked");
+    } else {
+      cell.classList.remove("locked");
+    }
+  }
+
+  function renderAll() {
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        renderCell(r, c);
+  }
+
+  function boardFull() {
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (grid[r][c] === null) return false;
+    return true;
+  }
+
+  function allCorrect() {
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (valLetter(grid[r][c]) !== SOLUTION[r][c]) return false;
+    return true;
+  }
+
+  function commitPending() {
+    // Count a pending wrong cell (if still wrong and not already counted).
+    if (pending) {
+      const key = pending.r + "," + pending.c;
+      if (isWrong(pending.r, pending.c) && !counted.has(key)) {
+        counted.add(key);
+        errorCount++;
+      }
+      pending = null;
+    }
+  }
+
+  function onCellClick(e) {
+    const cell = e.currentTarget;
+    const r = parseInt(cell.dataset.row, 10);
+    const c = parseInt(cell.dataset.col, 10);
+
+    if (status !== "Playing") return;      // locked after terminal
+    if (isGiven(r, c)) return;             // given cells locked
+
+    const key = r + "," + c;
+
+    // Clicking a DIFFERENT cell first resolves any pending error from another cell.
+    if (pending && (pending.r !== r || pending.c !== c)) {
+      commitPending();
+      if (errorCount >= MAX_ERRORS) {
+        status = "Game Over";
+        // The click that reaches the 5th error does NOT place a piece.
+        renderAll();
+        updateState();
+        return;
+      }
+    }
+
+    // Cycle empty -> white -> black -> empty
+    const cur = grid[r][c];
+    let next;
+    if (cur === null) next = "white";
+    else if (cur === "white") next = "black";
+    else next = null;
+    grid[r][c] = next;
+
+    // Evaluate this cell now.
+    const wrongNow = isWrong(r, c);
+
+    if (wrongNow) {
+      if (counted.has(key)) {
+        // already counted before during this wrong episode: stays counted, no change
+        pending = null;
+      } else {
+        // Re-editing an already-filled cell to a wrong value counts IMMEDIATELY.
+        // A freshly-filled empty cell becomes pending (counts on next different-cell click).
+        // Distinguish: if this same cell was the pending one (cur was set by us just now)
+        // we treat first wrong fill of an empty cell as pending; changing a filled cell
+        // to wrong (cur !== null) counts immediately.
+        if (cur !== null) {
+          counted.add(key);
+          errorCount++;
+          pending = null;
+        } else {
+          pending = { r: r, c: c };
+        }
+      }
+    } else {
+      // Value now correct or empty: clear pending on this cell.
+      if (pending && pending.r === r && pending.c === c) pending = null;
+    }
+
+    // Terminal checks
+    if (errorCount >= MAX_ERRORS) {
+      status = "Game Over";
+    } else if (boardFull() && allCorrect()) {
+      status = "Solved";
+    }
+
+    renderAll();
+    updateState();
+  }
+
+  function onRestart() {
+    build();
+  }
+
+  function updateState() {
+    statusEl.textContent = status;
+    errorsEl.textContent = errorCount + " / " + MAX_ERRORS;
+
+    // Expose machine-readable state
+    const cells = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const v = grid[r][c]; // null | "black" | "white"
+        cells.push({
+          row: r,
+          col: c,
+          value: v,                       // null / "black" / "white"
+          given: isGiven(r, c),
+          error: (!isGiven(r, c) && isWrong(r, c))
+        });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      cells: cells,
+      errors: errorCount,
+      maxErrors: MAX_ERRORS,
+      status: status,                     // "Playing" | "Solved" | "Game Over"
+      solved: status === "Solved",
+      gameOver: status === "Game Over",
+      locked: status !== "Playing"
+    };
+  }
+
+  restartEl.addEventListener("click", onRestart);
+  build();
+})();
+</script>
+</body>
+</html>

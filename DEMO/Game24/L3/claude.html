@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 7-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: radial-gradient(120% 90% at 85% 0%, #16221c 0%, #0d1117 45%, #0b0e13 100%);
+    color: #e6e9ee;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 780px; margin: 0 auto; padding: 16px 20px 40px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; margin: 8px 0 18px; }
+  h1 { font-size: 54px; font-weight: 600; margin: 0; letter-spacing: 1px; color: #f2f4f7; }
+  #restart {
+    background: #1a2029; color: #e6e9ee; border: 1px solid #39424f;
+    border-radius: 10px; padding: 12px 22px; font-size: 17px; cursor: pointer;
+  }
+  #restart:hover { border-color: #5a6675; }
+  .cols { display: grid; grid-template-columns: repeat(7, 1fr); gap: 14px; margin-bottom: 18px; }
+  .colbtn {
+    background: #161d27; color: #cfd6df; border: 1px solid #333d4a;
+    border-radius: 10px; padding: 14px 0; font-size: 16px; cursor: pointer; text-align: center;
+  }
+  .colbtn:hover:not(:disabled) { border-color: #4fd1a5; }
+  .colbtn:disabled { color: #59616c; cursor: default; opacity: 0.75; }
+  .board {
+    background: #141a22; border: 1px solid #232c37; border-radius: 14px;
+    padding: 18px; display: grid; grid-template-columns: repeat(7, 1fr);
+    grid-template-rows: repeat(6, 1fr); gap: 13px;
+  }
+  .cell {
+    position: relative; aspect-ratio: 1 / 1; border-radius: 12px;
+    background: #161d27; border: 1px solid #232c37;
+    display: flex; align-items: center; justify-content: center;
+  }
+  /* empty ball */
+  .cell .ball {
+    width: 74%; height: 74%; border-radius: 50%;
+    background: radial-gradient(circle at 38% 32%, #3b4653 0%, #2b3542 45%, #232c38 100%);
+    box-shadow: inset 0 -3px 6px rgba(0,0,0,0.35);
+  }
+  .cell.red .ball {
+    background: radial-gradient(circle at 38% 32%, #ff8a80 0%, #e85d55 48%, #c23a34 100%);
+    box-shadow: 0 0 14px rgba(232,93,85,0.55), inset 0 -3px 6px rgba(0,0,0,0.25);
+  }
+  .cell.yellow .ball {
+    background: radial-gradient(circle at 38% 32%, #ffe08a 0%, #f2c14e 48%, #d29a25 100%);
+    box-shadow: 0 0 14px rgba(242,193,78,0.5), inset 0 -3px 6px rgba(0,0,0,0.25);
+  }
+  /* wall */
+  .cell.wall { border-color: #454f5c; }
+  .cell.wall .ball { display: none; }
+  .cell.wall::before {
+    content: ""; position: absolute; inset: 0; border-radius: 12px;
+    background: repeating-linear-gradient(45deg, #333c48 0 8px, #444e5b 8px 16px);
+    opacity: 0.9;
+  }
+  /* target */
+  .cell.target { border: 2px solid #5fd3a8; box-shadow: 0 0 10px rgba(95,211,168,0.35); }
+  .cell.target .dot {
+    position: absolute; top: 6px; right: 6px; width: 9px; height: 9px;
+    border-radius: 50%; background: #5fd3a8; box-shadow: 0 0 6px rgba(95,211,168,0.8);
+  }
+  .status {
+    margin-top: 22px; background: #141a22; border: 1px solid #232c37;
+    border-radius: 12px; padding: 20px 26px; display: flex; justify-content: space-between;
+    font-size: 17px;
+  }
+  .status .lbl { color: #8b95a1; }
+  .status .val { color: #f2f4f7; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <h1>Game 7-3</h1>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="cols" id="cols"></div>
+  <div class="board" id="board"></div>
+  <div class="status">
+    <div><span class="lbl">Current: </span><span class="val" id="current">Red</span></div>
+    <div><span class="lbl">Status: </span><span class="val" id="statusText">Playing</span></div>
+    <div><span class="lbl">Target: </span><span class="val">4</span></div>
+  </div>
+</div>
+<script>
+(function () {
+  const ROWS = 6, COLS = 7, TARGET_LEN = 4;
+  // 0-based [row, col]
+  const WALLS = [[3,3],[4,1],[4,5]];
+  const TARGETS = [[2,3],[3,4]];
+  const wallSet = new Set(WALLS.map(w => w[0] + ',' + w[1]));
+  const targetSet = new Set(TARGETS.map(t => t[0] + ',' + t[1]));
+
+  let grid;        // grid[r][c] = null | 'red' | 'yellow'
+  let current;     // 'red' | 'yellow'
+  let statusStr;   // 'playing' | 'red' | 'yellow' | 'draw'
+  let cellEls = [];
+
+  const boardEl = document.getElementById('board');
+  const colsEl = document.getElementById('cols');
+  const currentEl = document.getElementById('current');
+  const statusTextEl = document.getElementById('statusText');
+
+  function isWall(r, c) { return wallSet.has(r + ',' + c); }
+  function isTarget(r, c) { return targetSet.has(r + ',' + c); }
+
+  function buildDOM() {
+    // column buttons
+    colsEl.innerHTML = '';
+    for (let c = 0; c < COLS; c++) {
+      const b = document.createElement('button');
+      b.className = 'colbtn';
+      b.textContent = 'Col ' + (c + 1);
+      b.dataset.col = c;
+      b.addEventListener('click', () => dropIn(c));
+      colsEl.appendChild(b);
+    }
+    // board cells
+    boardEl.innerHTML = '';
+    cellEls = [];
+    for (let r = 0; r < ROWS; r++) {
+      const rowArr = [];
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        if (isWall(r, c)) cell.classList.add('wall');
+        if (isTarget(r, c)) {
+          cell.classList.add('target');
+          const dot = document.createElement('div');
+          dot.className = 'dot';
+          cell.appendChild(dot);
+        }
+        const ball = document.createElement('div');
+        ball.className = 'ball';
+        cell.appendChild(ball);
+        boardEl.appendChild(cell);
+        rowArr.push(cell);
+      }
+      cellEls.push(rowArr);
+    }
+  }
+
+  function reset() {
+    grid = [];
+    for (let r = 0; r < ROWS; r++) {
+      grid.push(new Array(COLS).fill(null));
+    }
+    current = 'red';
+    statusStr = 'playing';
+    render();
+  }
+
+  // lowest empty landing row in column c (gravity, blocked by walls/pieces)
+  function landingRow(c) {
+    for (let r = ROWS - 1; r >= 0; r--) {
+      if (isWall(r, c)) return -1;        // blocked from below by wall: no space above reachable slot
+      if (grid[r][c] === null) return r;
+    }
+    return -1;
+  }
+
+  function dropIn(c) {
+    if (statusStr !== 'playing') return;
+    const r = landingRow(c);
+    if (r < 0) return;                     // full / blocked column: invalid, no state change
+    grid[r][c] = current;
+    if (checkWinAt(r, c, current)) {
+      statusStr = current;                 // winner
+    } else if (isBoardFull()) {
+      statusStr = 'draw';
+    } else {
+      current = (current === 'red') ? 'yellow' : 'red';
+    }
+    render();
+  }
+
+  function isBoardFull() {
+    for (let c = 0; c < COLS; c++) {
+      if (landingRow(c) >= 0) return false;
+    }
+    return true;
+  }
+
+  // check whether last move at (r,c) forms a 4-in-a-row of `color`
+  // that passes through at least one target cell
+  const DIRS = [[0,1],[1,0],[1,1],[1,-1]];
+  function checkWinAt(r, c, color) {
+    for (const [dr, dc] of DIRS) {
+      // collect the maximal run of same color through (r,c)
+      const line = [[r, c]];
+      let rr = r + dr, cc = c + dc;
+      while (inBounds(rr, cc) && grid[rr][cc] === color) { line.push([rr, cc]); rr += dr; cc += dc; }
+      rr = r - dr; cc = c - dc;
+      while (inBounds(rr, cc) && grid[rr][cc] === color) { line.unshift([rr, cc]); rr -= dr; cc -= dc; }
+      // slide a window of 4 across the run; a window wins if it contains a target
+      if (line.length >= TARGET_LEN) {
+        for (let i = 0; i + TARGET_LEN <= line.length; i++) {
+          const win = line.slice(i, i + TARGET_LEN);
+          if (win.some(([wr, wc]) => isTarget(wr, wc))) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function inBounds(r, c) { return r >= 0 && r < ROWS && c >= 0 && c < COLS; }
+
+  function render() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = cellEls[r][c];
+        cell.classList.remove('red', 'yellow');
+        if (grid[r][c] === 'red') cell.classList.add('red');
+        else if (grid[r][c] === 'yellow') cell.classList.add('yellow');
+      }
+    }
+    // column buttons: grayed/disabled only when that column is full.
+    // On game-over the board is locked via the dropIn() guard, but buttons
+    // keep their normal look (graying-on-win was not observed in the original).
+    const btns = colsEl.querySelectorAll('.colbtn');
+    btns.forEach((b) => {
+      const c = parseInt(b.dataset.col, 10);
+      b.disabled = (landingRow(c) < 0);
+    });
+    // status bar
+    currentEl.textContent = current === 'red' ? 'Red' : 'Yellow';
+    if (statusStr === 'playing') statusTextEl.textContent = 'Playing';
+    else if (statusStr === 'red') statusTextEl.textContent = 'Red wins!';
+    else if (statusStr === 'yellow') statusTextEl.textContent = 'Yellow wins!';
+    else statusTextEl.textContent = 'Draw!';
+    updateGameState();
+  }
+
+  function updateGameState() {
+    const pieces = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (grid[r][c]) pieces.push({ row: r, col: c, color: grid[r][c] });
+      }
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      target: TARGET_LEN,
+      current: current,
+      status: statusStr,        // 'playing' | 'red' | 'yellow' | 'draw'
+      gameOver: statusStr !== 'playing',
+      walls: WALLS.map(w => ({ row: w[0], col: w[1] })),
+      targets: TARGETS.map(t => ({ row: t[0], col: t[1] })),
+      pieces: pieces,
+      grid: grid.map(row => row.slice())
+    };
+  }
+
+  document.getElementById('restart').addEventListener('click', reset);
+
+  buildDOM();
+  reset();
+})();
+</script>
+</body>
+</html>

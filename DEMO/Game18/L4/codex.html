@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game18-4</title>
+<style>
+  :root{
+    --page-bg:#eef2f6;
+    --wall:#0f172a;
+    --thin:#cbd5e1;
+    --given-bg:#d7e0ec;
+    --given-text:#3f495a;
+    --user-text:#dc6b6b;
+    --navy:#243b53;
+    --navy-hover:#1b2d42;
+    --red:#b02525;
+    --sel-border:#c2621b;
+    --sel-bg:#fbeede;
+    --conflict-border:#d9534f;
+    --conflict-bg:#fbe3e1;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    color:#1f2937;
+  }
+  .wrap{max-width:1100px;margin:0 auto;padding:150px 40px 40px;}
+  .layout{display:flex;gap:60px;align-items:flex-start;}
+  .header{display:flex;justify-content:space-between;align-items:center;margin-bottom:26px;}
+  h1{font-size:30px;font-weight:600;color:#334155;margin:0;}
+  .restart{
+    background:var(--navy);color:#fff;border:none;border-radius:8px;
+    padding:12px 20px;font-size:15px;cursor:pointer;font-weight:500;
+  }
+  .restart:hover{background:var(--navy-hover);}
+
+  .board{
+    border:3px solid var(--wall);
+    display:grid;grid-template-columns:repeat(7,52px);grid-template-rows:repeat(7,52px);
+    background:#fff;
+  }
+  .cell{
+    position:relative;
+    border:1px solid var(--thin);
+    display:flex;align-items:center;justify-content:center;
+    font-size:22px;font-weight:600;cursor:pointer;
+    color:var(--user-text);
+    user-select:none;
+  }
+  .cell.given{background:var(--given-bg);color:var(--given-text);cursor:default;}
+  .cell.selected{outline:3px solid var(--sel-border);outline-offset:-3px;background:var(--sel-bg);z-index:3;}
+  .cell.given.selected{background:var(--given-bg);outline:none;}
+  .cell.conflict{outline:3px solid var(--conflict-border);outline-offset:-3px;background:var(--conflict-bg);z-index:2;}
+  .cell.locked{cursor:default;color:#1f2937;}
+  /* thick region walls */
+  .cell.w-top{border-top:3px solid var(--wall);}
+  .cell.w-bottom{border-bottom:3px solid var(--wall);}
+  .cell.w-left{border-left:3px solid var(--wall);}
+  .cell.w-right{border-right:3px solid var(--wall);}
+  .neq{
+    position:absolute;top:2px;left:3px;font-size:11px;font-weight:600;
+    color:#c0392b;line-height:1;
+  }
+  .evendot{
+    position:absolute;right:6px;bottom:6px;width:8px;height:8px;border-radius:50%;
+    background:#0369a1;
+  }
+
+  .side{padding-left:30px;border-left:1px solid #d5dde6;min-width:220px;}
+  .label{font-size:12px;letter-spacing:.08em;color:#94a3b8;font-weight:600;margin-bottom:6px;}
+  #status{font-size:26px;font-weight:700;color:#1e293b;margin-bottom:28px;}
+  .keypad{display:grid;grid-template-columns:repeat(4,48px);gap:10px;}
+  .key{
+    background:var(--navy);color:#fff;border:none;border-radius:8px;
+    height:44px;font-size:18px;font-weight:600;cursor:pointer;
+  }
+  .key:hover{background:var(--navy-hover);}
+  .key.erase{background:var(--red);}
+  .key.erase:hover{background:#8f1d1d;}
+  #invalid{color:#dc2626;font-size:14px;font-weight:600;margin-top:16px;min-height:18px;visibility:hidden;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <h1>Game18-4</h1>
+    <button class="restart" id="restart">Restart</button>
+  </div>
+  <div class="layout">
+    <div class="board" id="board"></div>
+    <div class="side">
+      <div class="label">STATUS</div>
+      <div id="status">Playing</div>
+      <div class="label">KEYPAD</div>
+      <div class="keypad" id="keypad"></div>
+      <div id="invalid">Invalid move</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const N=7;
+  // region map
+  const regionMap=[
+    "AABBCCC",
+    "ADEEEFG",
+    "ADEEFFG",
+    "DDDHFFG",
+    "IIHHJJG",
+    "IIIHJJG",
+    "KKKLLLL"
+  ];
+  const givens={"0,0":1,"4,6":2,"6,1":1};
+  const neq={"1,0":2,"5,1":5};
+  const evenCells=new Set(["0,1","0,3","0,6","1,3","1,5"]);
+
+  // region sizes
+  const regionCells={};
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+    const k=regionMap[r][c];
+    (regionCells[k]=regionCells[k]||[]).push([r,c]);
+  }
+  const regionSize={};
+  for(const k in regionCells) regionSize[k]=regionCells[k].length;
+
+  // walls: a thick wall between two cells if they are in different regions
+  function region(r,c){return (r>=0&&r<N&&c>=0&&c<N)?regionMap[r][c]:null;}
+
+  // state
+  let values={};   // "r,c" -> number
+  let selected=null; // "r,c"
+  let solved=false;
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const invalidEl=document.getElementById('invalid');
+  const cellEls={};
+
+  function buildBoard(){
+    board.innerHTML='';
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const el=document.createElement('div');
+      el.className='cell';
+      el.dataset.row=r;el.dataset.col=c;
+      el.dataset.region=regionMap[r][c];
+      const key=r+","+c;
+      // thick walls where neighbor region differs
+      if(region(r-1,c)!==regionMap[r][c]) el.classList.add('w-top');
+      if(region(r+1,c)!==regionMap[r][c]) el.classList.add('w-bottom');
+      if(region(r,c-1)!==regionMap[r][c]) el.classList.add('w-left');
+      if(region(r,c+1)!==regionMap[r][c]) el.classList.add('w-right');
+      if(givens[key]!==undefined){
+        el.classList.add('given');
+      }
+      if(neq[key]!==undefined){
+        const n=document.createElement('span');
+        n.className='neq';n.textContent='\u2260'+neq[key];
+        el.appendChild(n);
+      }
+      if(evenCells.has(key)){
+        const d=document.createElement('span');
+        d.className='evendot';
+        el.appendChild(d);
+      }
+      const num=document.createElement('span');
+      num.className='num';
+      el.appendChild(num);
+      el.addEventListener('click',()=>onCellClick(r,c));
+      cellEls[key]=el;
+      board.appendChild(el);
+    }
+  }
+
+  function onCellClick(r,c){
+    if(solved) return;
+    const key=r+","+c;
+    selected=key;
+    hideInvalid();
+    render();
+  }
+
+  function hideInvalid(){invalidEl.style.visibility='hidden';}
+  function showInvalid(){invalidEl.style.visibility='visible';}
+
+  function pressKey(v){
+    if(solved) return;
+    if(selected===null) return;
+    if(givens[selected]!==undefined){ showInvalid(); return; }
+    hideInvalid();
+    if(v===0){ delete values[selected]; }
+    else { values[selected]=v; }
+    checkSolved();
+    render();
+  }
+
+  // conflict detection for a filled cell
+  function isConflict(r,c){
+    const key=r+","+c;
+    const v=cellValue(r,c);
+    if(v===0) return false;
+    // neq
+    if(neq[key]!==undefined && neq[key]===v) return true;
+    // even dot
+    if(evenCells.has(key) && v%2!==0) return true;
+    // region size bound
+    if(v>regionSize[regionMap[r][c]]) return true;
+    // region duplicate
+    for(const [rr,cc] of regionCells[regionMap[r][c]]){
+      if((rr!==r||cc!==c)&&cellValue(rr,cc)===v) return true;
+    }
+    // 8-adjacency
+    for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++){
+      if(dr===0&&dc===0)continue;
+      const nr=r+dr,nc=c+dc;
+      if(nr<0||nr>=N||nc<0||nc>=N)continue;
+      if(cellValue(nr,nc)===v) return true;
+    }
+    return false;
+  }
+  function cellValue(r,c){
+    const key=r+","+c;
+    if(givens[key]!==undefined) return givens[key];
+    return values[key]||0;
+  }
+
+  function checkSolved(){
+    // all cells filled
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      if(cellValue(r,c)===0) return;
+    }
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      if(isConflict(r,c)) return;
+    }
+    solved=true;
+    selected=null;
+  }
+
+  function render(){
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const key=r+","+c;
+      const el=cellEls[key];
+      const num=el.querySelector('.num');
+      const v=cellValue(r,c);
+      num.textContent=v?v:'';
+      el.classList.toggle('selected',selected===key);
+      el.classList.toggle('conflict',!solved&&values[key]!==undefined&&isConflict(r,c));
+      el.classList.toggle('locked',solved);
+    }
+    statusEl.textContent=solved?'Solved':'Playing';
+    updateGameState();
+  }
+
+  function updateGameState(){
+    const cells=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const key=r+","+c;
+      cells.push({
+        row:r,col:c,
+        region:regionMap[r][c],
+        value:cellValue(r,c)||null,
+        given:givens[key]!==undefined,
+        neq:neq[key]!==undefined?neq[key]:null,
+        even:evenCells.has(key),
+        conflict:(values[key]!==undefined&&isConflict(r,c))
+      });
+    }
+    window.__GAME_STATE__={
+      rows:N,cols:N,
+      status:solved?'Solved':'Playing',
+      solved:solved,
+      selected:selected?{row:parseInt(selected.split(',')[0]),col:parseInt(selected.split(',')[1])}:null,
+      cells:cells,
+      regionSizes:regionSize
+    };
+  }
+
+  function buildKeypad(){
+    const kp=document.getElementById('keypad');
+    kp.innerHTML='';
+    for(let v=1;v<=5;v++){
+      const b=document.createElement('button');
+      b.className='key';b.textContent=v;b.dataset.value=v;
+      b.addEventListener('click',()=>pressKey(v));
+      kp.appendChild(b);
+    }
+    const x=document.createElement('button');
+    x.className='key erase';x.textContent='\u2715';x.dataset.value='erase';
+    x.addEventListener('click',()=>pressKey(0));
+    kp.appendChild(x);
+  }
+
+  function restart(){
+    values={};selected=null;solved=false;hideInvalid();render();
+  }
+  document.getElementById('restart').addEventListener('click',restart);
+
+  buildBoard();buildKeypad();render();
+})();
+</script>
+</body>
+</html>

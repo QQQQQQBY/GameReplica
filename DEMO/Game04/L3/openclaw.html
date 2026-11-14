@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game 4-3</title>
+<style>
+  :root {
+    --bg: #0e1621;
+    --cell-off: #2a333d;
+    --cell-off-2: #232b34;
+    --cell-on: #e0a92a;
+    --cell-on-dot: #f4d97a;
+    --panel: #141c26;
+    --panel-border: #2a3542;
+    --btn: #232d38;
+    --btn-border: #384552;
+    --text: #d7dde3;
+    --text-dim: #6b7681;
+    --accent: #2fbf9f;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background:
+      radial-gradient(1200px 800px at 20% 10%, #16202c 0%, var(--bg) 55%),
+      var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    min-height: 100vh;
+  }
+  #app {
+    max-width: 620px;
+    margin: 0 auto;
+    padding: 8px 16px 40px;
+  }
+  #header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 0 14px;
+  }
+  #title {
+    font-size: 44px;
+    font-weight: 500;
+    letter-spacing: 0.5px;
+    color: #e7ecf1;
+    margin: 0;
+  }
+  #controls { display: flex; gap: 12px; }
+  .btn {
+    font-size: 17px;
+    color: var(--text);
+    background: var(--btn);
+    border: 1px solid var(--btn-border);
+    border-radius: 8px;
+    padding: 8px 16px;
+    cursor: pointer;
+    transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+    user-select: none;
+  }
+  .btn:hover:not([disabled]) { background: #2b3743; }
+  #restartBtn:hover:not([disabled]) { border-color: #4a5866; }
+  #undoBtn:hover:not([disabled]) {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  .btn[disabled] {
+    color: var(--text-dim);
+    border-color: #232d38;
+    background: #1a232d;
+    cursor: default;
+  }
+  #board-wrap {
+    background: linear-gradient(180deg, #131b25 0%, #0f1720 100%);
+    border: 1px solid var(--panel-border);
+    border-radius: 14px;
+    padding: 14px;
+  }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    grid-template-rows: repeat(6, 1fr);
+    gap: 12px;
+    aspect-ratio: 1 / 1;
+  }
+  .cell {
+    border-radius: 12px;
+    background: linear-gradient(180deg, var(--cell-off) 0%, var(--cell-off-2) 100%);
+    border: 1px solid #333d47;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.06s linear, box-shadow 0.06s linear;
+    position: relative;
+  }
+  .cell:hover { background: linear-gradient(180deg, #313b45 0%, #2a333d 100%); }
+  .cell.on {
+    background: linear-gradient(180deg, #e6b135 0%, #d69f22 100%);
+    border-color: #f0c34d;
+    box-shadow: 0 0 16px 2px rgba(224, 169, 42, 0.45);
+  }
+  .cell.on .dot {
+    display: block;
+    width: 34%;
+    height: 34%;
+    border-radius: 50%;
+    background: var(--cell-on-dot);
+    box-shadow: 0 0 6px rgba(244, 217, 122, 0.8);
+  }
+  .cell .dot { display: none; }
+  .cell.locked { cursor: default; }
+  #status-bar {
+    margin-top: 16px;
+    background: #121a23;
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    padding: 14px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 16px;
+    color: #aeb6bd;
+  }
+  #status-bar b { color: #eef2f5; font-weight: 600; }
+</style>
+</head>
+<body>
+  <div id="app">
+    <div id="header">
+      <h1 id="title">Game 4-3</h1>
+      <div id="controls">
+        <button class="btn" id="undoBtn">Undo</button>
+        <button class="btn" id="restartBtn">Restart</button>
+      </div>
+    </div>
+    <div id="board-wrap">
+      <div id="board"></div>
+    </div>
+    <div id="status-bar">
+      <span>Status: <b id="statusText">Playing</b></span>
+      <span>Moves: <b id="movesText">0</b> / <span id="limitText">24</span></span>
+    </div>
+  </div>
+
+  <script>
+  (function () {
+    const ROWS = 6, COLS = 6, MOVE_LIMIT = 24;
+
+    // Fixed initial lit cells [row, col] (observed, deterministic per level).
+    const INITIAL_ON = [
+      [0,1],[0,2],[0,4],[0,5],
+      [1,0],
+      [2,0],[2,1],[2,4],
+      [3,4],
+      [4,0],[4,3],[4,4],
+      [5,0],[5,2]
+    ];
+
+    const boardEl = document.getElementById('board');
+    const statusText = document.getElementById('statusText');
+    const movesText = document.getElementById('movesText');
+    const undoBtn = document.getElementById('undoBtn');
+    const restartBtn = document.getElementById('restartBtn');
+
+    let grid = [];        // grid[r][c] = 0/1
+    let moves = 0;
+    let status = 'playing'; // 'playing' | 'won' | 'failed'
+    let history = [];     // stack of {r,c} for undo
+    const cellEls = [];
+
+    function makeEmptyGrid() {
+      const g = [];
+      for (let r = 0; r < ROWS; r++) {
+        g.push(new Array(COLS).fill(0));
+      }
+      return g;
+    }
+
+    function buildBoard() {
+      boardEl.innerHTML = '';
+      cellEls.length = 0;
+      for (let r = 0; r < ROWS; r++) {
+        const rowEls = [];
+        for (let c = 0; c < COLS; c++) {
+          const cell = document.createElement('div');
+          cell.className = 'cell';
+          cell.dataset.row = r;
+          cell.dataset.col = c;
+          const dot = document.createElement('span');
+          dot.className = 'dot';
+          cell.appendChild(dot);
+          cell.addEventListener('click', function () { onCellClick(r, c); });
+          boardEl.appendChild(cell);
+          rowEls.push(cell);
+        }
+        cellEls.push(rowEls);
+      }
+    }
+
+    function initGrid() {
+      grid = makeEmptyGrid();
+      for (const [r, c] of INITIAL_ON) grid[r][c] = 1;
+      moves = 0;
+      status = 'playing';
+      history = [];
+    }
+
+    function toggleAround(r, c) {
+      // toggle the 3x3 block centered at (r,c), clamped to board
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          const nr = r + dr, nc = c + dc;
+          if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS) {
+            grid[nr][nc] ^= 1;
+          }
+        }
+      }
+    }
+
+    function allOff() {
+      for (let r = 0; r < ROWS; r++)
+        for (let c = 0; c < COLS; c++)
+          if (grid[r][c]) return false;
+      return true;
+    }
+
+    function onCellClick(r, c) {
+      if (status !== 'playing') return;            // terminal lock
+      if (moves >= MOVE_LIMIT) return;              // safety
+      toggleAround(r, c);
+      moves += 1;
+      history.push({ r: r, c: c });
+      // evaluate end conditions
+      if (allOff()) {
+        status = 'won';
+      } else if (moves >= MOVE_LIMIT) {
+        status = 'failed';
+      }
+      render();
+    }
+
+    function onUndo() {
+      if (status !== 'playing') return;
+      if (history.length === 0) return;
+      const last = history.pop();
+      toggleAround(last.r, last.c); // toggle again reverts
+      moves -= 1;
+      render();
+    }
+
+    function onRestart() {
+      initGrid();
+      render();
+    }
+
+    function render() {
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const el = cellEls[r][c];
+          const on = grid[r][c] === 1;
+          el.classList.toggle('on', on);
+          const locked = status !== 'playing';
+          el.classList.toggle('locked', locked);
+          el.dataset.on = on ? '1' : '0';
+        }
+      }
+      movesText.textContent = String(moves);
+      if (status === 'won') statusText.textContent = 'You win!';
+      else if (status === 'failed') statusText.textContent = 'Failed';
+      else statusText.textContent = 'Playing';
+
+      const canUndo = status === 'playing' && history.length > 0;
+      undoBtn.disabled = !canUndo;
+
+      updateState();
+    }
+
+    function updateState() {
+      const cells = [];
+      for (let r = 0; r < ROWS; r++)
+        for (let c = 0; c < COLS; c++)
+          cells.push({ row: r, col: c, on: grid[r][c] === 1 });
+      window.__GAME_STATE__ = {
+        rows: ROWS,
+        cols: COLS,
+        moves: moves,
+        moveLimit: MOVE_LIMIT,
+        status: status,          // 'playing' | 'won' | 'failed'
+        won: status === 'won',
+        failed: status === 'failed',
+        locked: status !== 'playing',
+        canUndo: status === 'playing' && history.length > 0,
+        grid: grid.map(row => row.slice()),
+        cells: cells,
+        litCells: cells.filter(c => c.on).map(c => ({ row: c.row, col: c.col }))
+      };
+    }
+
+    undoBtn.addEventListener('click', onUndo);
+    restartBtn.addEventListener('click', onRestart);
+
+    buildBoard();
+    initGrid();
+    render();
+  })();
+  </script>
+</body>
+</html>

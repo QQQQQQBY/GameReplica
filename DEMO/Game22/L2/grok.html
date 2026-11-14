@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Game22-2</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: #eef2f6;
+      color: #1f2937;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    .page {
+      width: 1280px;
+      height: 720px;
+      position: relative;
+      margin: 0 auto;
+      background: #eef2f6;
+    }
+    .title {
+      position: absolute;
+      left: 214px;
+      top: 156px;
+      font-size: 20px;
+      font-weight: 700;
+      color: #1f2937;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+    .board-card {
+      position: absolute;
+      left: 204px;
+      top: 196px;
+      width: 380px;
+      height: 380px;
+      background: #f4f7fb;
+      border: 1px solid #d8e0eb;
+      border-radius: 16px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .board {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 380px;
+      height: 380px;
+    }
+    .cell {
+      position: absolute;
+      width: 62px;
+      height: 62px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      background: transparent;
+      border: none;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    .cell[data-locked="1"] {
+      cursor: default;
+    }
+    .cell[data-kind="empty"] {
+      background: transparent;
+    }
+    .cell[data-kind="white"]:not([data-locked="1"]),
+    .cell[data-kind="black"]:not([data-locked="1"]) {
+      background: #f4f7fb;
+    }
+    /* Given clues sit on cooler grey tile pads matching original ~#d8e0eb */
+    .cell[data-locked="1"][data-kind="white"],
+    .cell[data-locked="1"][data-kind="black"] {
+      background: #d8e0eb;
+    }
+    .circle {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      pointer-events: none;
+    }
+    .circle.white {
+      background: #ffffff;
+      border: 3px solid #475569;
+      box-shadow: inset 0 0 0 1px rgba(100, 116, 139, 0.35);
+    }
+    .circle.black {
+      background: #111827;
+      border: 3px solid #111827;
+    }
+    .status-panel {
+      position: absolute;
+      left: 906px;
+      top: 196px;
+      width: 100px;
+      z-index: 2;
+    }
+    .status-label {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: #667085;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+      line-height: 1;
+    }
+    .status-value {
+      font-size: 20px;
+      font-weight: 700;
+      color: #1f2937;
+      line-height: 1.15;
+    }
+    .restart-btn {
+      position: absolute;
+      left: 997px;
+      top: 143px;
+      width: 78px;
+      height: 40px;
+      border: none;
+      border-radius: 10px;
+      background: #243b53;
+      color: #f8fafc;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.15);
+      z-index: 3;
+    }
+    .restart-btn:hover {
+      filter: brightness(1.08);
+    }
+    .restart-btn:active {
+      transform: translateY(1px);
+    }
+  </style>
+</head>
+<body>
+  <div class="page" id="page">
+    <div class="title" id="title">Game22-2</div>
+    <div class="board-card">
+      <div class="board" id="board" aria-label="board"></div>
+    </div>
+    <div class="status-panel">
+      <div class="status-label">STATUS</div>
+      <div class="status-value" id="statusValue">Playing</div>
+    </div>
+    <button class="restart-btn" id="restartBtn" type="button">Restart</button>
+  </div>
+  <script>
+    (function () {
+      const ROWS = 6;
+      const COLS = 6;
+      // Pixel centers from original screenshots (viewport 1280x720)
+      const ORIGIN_X = 236;
+      const ORIGIN_Y = 228;
+      const STEP = 63;
+      const BOARD_LEFT = 204;
+      const BOARD_TOP = 196;
+      const CELL = 62;
+
+      // Initial locked clues: 'W' white, 'B' black, null empty
+      const INITIAL = [
+        ['W', 'W', 'B', null, 'W', null],
+        [null, null, null, 'W', null, null],
+        [null, 'B', null, 'B', 'B', 'W'],
+        [null, null, null, null, null, 'B'],
+        [null, null, 'W', null, 'W', 'W'],
+        [null, null, null, null, null, 'W'],
+      ];
+
+      /** @type {{kind:'empty'|'white'|'black', locked:boolean}[][]} */
+      let grid = [];
+      const boardEl = document.getElementById('board');
+      const statusEl = document.getElementById('statusValue');
+      const restartBtn = document.getElementById('restartBtn');
+
+      function kindFromInitial(v) {
+        if (v === 'W') return 'white';
+        if (v === 'B') return 'black';
+        return 'empty';
+      }
+
+      function resetGrid() {
+        grid = [];
+        for (let r = 0; r < ROWS; r++) {
+          const row = [];
+          for (let c = 0; c < COLS; c++) {
+            const init = INITIAL[r][c];
+            row.push({
+              kind: kindFromInitial(init),
+              locked: init !== null,
+            });
+          }
+          grid.push(row);
+        }
+      }
+
+      function cycleKind(kind) {
+        if (kind === 'empty') return 'white';
+        if (kind === 'white') return 'black';
+        return 'empty';
+      }
+
+      function render() {
+        boardEl.innerHTML = '';
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            const cell = grid[r][c];
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'cell';
+            btn.dataset.row = String(r);
+            btn.dataset.col = String(c);
+            btn.dataset.kind = cell.kind;
+            btn.dataset.locked = cell.locked ? '1' : '0';
+            btn.setAttribute('aria-label', `cell ${r},${c} ${cell.kind}${cell.locked ? ' locked' : ''}`);
+
+            const cx = ORIGIN_X + STEP * c;
+            const cy = ORIGIN_Y + STEP * r;
+            btn.style.left = (cx - BOARD_LEFT - CELL / 2) + 'px';
+            btn.style.top = (cy - BOARD_TOP - CELL / 2) + 'px';
+
+            if (cell.kind === 'white' || cell.kind === 'black') {
+              const circle = document.createElement('div');
+              circle.className = 'circle ' + (cell.kind === 'white' ? 'white' : 'black');
+              btn.appendChild(circle);
+            }
+
+            btn.addEventListener('click', onCellClick);
+            // Prevent context menu side-effects; right-click is a no-op
+            btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+            boardEl.appendChild(btn);
+          }
+        }
+        statusEl.textContent = 'Playing';
+        syncState();
+      }
+
+      function onCellClick(e) {
+        const btn = e.currentTarget;
+        const r = +btn.dataset.row;
+        const c = +btn.dataset.col;
+        const cell = grid[r][c];
+        if (cell.locked) {
+          syncState();
+          return;
+        }
+        cell.kind = cycleKind(cell.kind);
+        render();
+      }
+
+      function onRestart() {
+        resetGrid();
+        render();
+      }
+
+      function syncState() {
+        const cells = [];
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            const cell = grid[r][c];
+            cells.push({
+              row: r,
+              col: c,
+              kind: cell.kind,
+              locked: cell.locked,
+            });
+          }
+        }
+        window.__GAME_STATE__ = {
+          rows: ROWS,
+          cols: COLS,
+          status: statusEl.textContent,
+          cells,
+          board: grid.map(function (row) {
+            return row.map(function (cell) {
+              return cell.kind === 'empty' ? null : (cell.kind === 'white' ? 'W' : 'B');
+            });
+          }),
+          locked: grid.map(function (row) {
+            return row.map(function (cell) { return cell.locked; });
+          }),
+        };
+      }
+
+      restartBtn.addEventListener('click', onRestart);
+      // Ignore keyboard for board (observed no effect)
+      document.addEventListener('contextmenu', function (e) {
+        if (e.target && e.target.closest && e.target.closest('.page')) {
+          e.preventDefault();
+        }
+      });
+
+      resetGrid();
+      render();
+    })();
+  </script>
+</body>
+</html>

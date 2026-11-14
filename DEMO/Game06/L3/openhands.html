@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game6_3</title>
+<style>
+  html, body {
+    margin: 0; padding: 0;
+    background: #12141c;
+    color: #cfd6df;
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+    height: 100%;
+  }
+  #app {
+    display: flex; align-items: flex-start; justify-content: center;
+    min-height: 100vh; padding-top: 48px; box-sizing: border-box;
+  }
+  #panel {
+    position: relative;
+    background: #1c1f2b;
+    border: 1px solid #2b3040;
+    border-radius: 14px;
+    padding: 22px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.4);
+  }
+  #title-tab {
+    position: absolute; top: -14px; left: 50%; transform: translateX(-50%);
+    background: #232838; border: 1px solid #313a52; color: #9db4e0;
+    font-size: 12px; font-weight: 700; letter-spacing: .5px;
+    padding: 4px 12px; border-radius: 8px; white-space: nowrap;
+  }
+  #toolbar {
+    display: flex; align-items: center; gap: 26px;
+    padding: 4px 4px 18px 4px;
+  }
+  #reset-btn {
+    background: #2a2f3d; color: #d7dde6; border: 1px solid #39415a;
+    border-radius: 8px; padding: 9px 18px; font-size: 15px; cursor: pointer;
+  }
+  #reset-btn:hover { background: #333a4c; }
+  #status { font-size: 15px; color: #828f92; min-width: 74px; text-align: center; }
+  #status.win { color: #34c759; font-weight: 700; }
+  #counts { font-size: 14px; color: #8b97a4; }
+  #counts b { color: #c6ced8; font-weight: 600; }
+
+  #board {
+    display: grid;
+    background: #0d0f16;
+    border: 1px solid #232838;
+    gap: 0;
+  }
+  .cell {
+    position: relative;
+    box-sizing: border-box;
+    border: 1px solid #242838;
+    background: transparent;
+    cursor: pointer;
+  }
+  /* path square drawn in cell (behind dots/diamonds) */
+  .path-fill {
+    position: absolute; inset: 22%;
+    border-radius: 6px;
+    z-index: 1;
+  }
+  /* connectors to neighbors to make continuous line */
+  .conn { position: absolute; z-index: 1; }
+  .dot {
+    position: absolute; inset: 16%;
+    border-radius: 50%;
+    z-index: 3;
+  }
+  .diamond {
+    position: absolute; inset: 28%;
+    transform: rotate(45deg);
+    box-sizing: border-box;
+    z-index: 4;
+  }
+  .diamond.unsat {
+    border: 3px solid #d6a220;
+    background: transparent;
+    border-radius: 2px;
+  }
+  .diamond.sat {
+    border: none;
+    background: #4ade80;
+    border-radius: 3px;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="panel">
+    <div id="title-tab">Game6_3</div>
+    <div id="toolbar">
+      <button id="reset-btn">重置</button>
+      <div id="status">Playing</div>
+      <div id="counts"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const ROWS = 7, COLS = 7, CELL = 74;
+  const COLORS = {
+    R: "#ef4444", P: "#a855f7", Y: "#eab308", G: "#22c55e", B: "#3b82f6"
+  };
+
+  // Endpoints: color -> [[r,c],[r,c]]
+  const ENDPOINTS = {
+    R: [[0,6],[1,4]],
+    P: [[1,2],[2,0]],
+    Y: [[2,2],[3,2]],
+    G: [[2,4],[5,6]],
+    B: [[3,1],[6,6]],
+  };
+
+  // Diamonds: "r,c" -> required color
+  const DIAMONDS = {
+    "0,1": "P",
+    "0,5": "R",
+    "2,3": "Y",
+    "4,2": "B",
+    "5,5": "G",
+  };
+
+  const boardEl = document.getElementById("board");
+  const statusEl = document.getElementById("status");
+  const countsEl = document.getElementById("counts");
+  const resetBtn = document.getElementById("reset-btn");
+
+  // grid model: null | {color, isEndpoint}
+  let paths = {};       // color -> array of [r,c] (ordered, endpoint..head)
+  let owner = [];       // owner[r][c] = color or null (occupied cells)
+  let active = null;    // color currently being drawn (head is last of paths[color])
+
+  const key = (r, c) => r + "," + c;
+  const endpointColorAt = (r, c) => {
+    for (const col in ENDPOINTS) {
+      for (const e of ENDPOINTS[col]) if (e[0] === r && e[1] === c) return col;
+    }
+    return null;
+  };
+
+  function initState() {
+    paths = {};
+    owner = [];
+    active = null;
+    for (let r = 0; r < ROWS; r++) {
+      owner.push(new Array(COLS).fill(null));
+    }
+    // mark endpoints as owned by their color (each color starts with just its dots, no path)
+    for (const col in ENDPOINTS) {
+      paths[col] = null; // no path yet
+      for (const e of ENDPOINTS[col]) owner[e[0]][e[1]] = col;
+    }
+  }
+
+  function cellOccupiedByOther(r, c, color) {
+    const o = owner[r][c];
+    return o !== null && o !== color;
+  }
+
+  function isAdjacent(a, b) {
+    return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) === 1;
+  }
+
+  function clearPath(color) {
+    const p = paths[color];
+    if (!p) return;
+    for (const [r, c] of p) {
+      if (endpointColorAt(r, c) === color) {
+        owner[r][c] = color; // keep endpoint owned by its own color
+      } else {
+        owner[r][c] = null;
+      }
+    }
+    paths[color] = null;
+  }
+
+  function handleCell(r, c) {
+    const cellColor = endpointColorAt(r, c);
+
+    // Case 1: no active path
+    if (active === null) {
+      if (cellColor) {
+        // clicking an endpoint: if that color already has a path, clear it; else start
+        if (paths[cellColor]) {
+          clearPath(cellColor);
+          render();
+          return;
+        }
+        // start new path at this endpoint
+        active = cellColor;
+        paths[active] = [[r, c]];
+        owner[r][c] = active;
+        render();
+        return;
+      }
+      // clicking empty cell with nothing active -> invalid, no-op
+      return;
+    }
+
+    // Case 2: there is an active path
+    const p = paths[active];
+    const head = p[p.length - 1];
+
+    // clicking the endpoint dot of active color that is NOT the head:
+    // if it's the matching other endpoint and adjacent -> connect; else if it's start -> clear
+    // First: clicking a cell already in current path -> truncate
+    let idx = -1;
+    for (let i = 0; i < p.length; i++) if (p[i][0] === r && p[i][1] === c) { idx = i; break; }
+    if (idx !== -1) {
+      // clicking the start endpoint again clears the path entirely
+      if (idx === 0) {
+        clearPath(active);
+        active = null;
+        render();
+        return;
+      }
+      // truncate to idx
+      for (let i = idx + 1; i < p.length; i++) {
+        const [rr, cc] = p[i];
+        if (endpointColorAt(rr, cc) === active) owner[rr][cc] = active;
+        else owner[rr][cc] = null;
+      }
+      paths[active] = p.slice(0, idx + 1);
+      render();
+      return;
+    }
+
+    // must be orthogonally adjacent to head
+    if (!isAdjacent(head, [r, c])) {
+      // invalid move -> cancel current path if it's just a lone start (not connected),
+      // matching observed behavior where an invalid click cancels the in-progress path
+      if (p.length === 1) {
+        clearPath(active);
+      }
+      active = null;
+      render();
+      return;
+    }
+
+    // adjacent. Target is other endpoint of same color?
+    if (cellColor === active) {
+      // connect
+      owner[r][c] = active;
+      p.push([r, c]);
+      active = null; // path complete
+      render();
+      return;
+    }
+
+    // target occupied by another color -> blocked
+    if (cellOccupiedByOther(r, c, active)) {
+      return; // no-op, keep active
+    }
+
+    // target is a dot of a different color -> blocked (occupied by other)
+    if (cellColor && cellColor !== active) {
+      return;
+    }
+
+    // empty cell -> extend
+    owner[r][c] = active;
+    p.push([r, c]);
+    render();
+  }
+
+  // ---- rendering ----
+  function buildBoard() {
+    boardEl.style.gridTemplateColumns = `repeat(${COLS}, ${CELL}px)`;
+    boardEl.style.gridTemplateRows = `repeat(${ROWS}, ${CELL}px)`;
+    boardEl.innerHTML = "";
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement("div");
+        cell.className = "cell";
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        cell.addEventListener("click", () => handleCell(r, c));
+        boardEl.appendChild(cell);
+      }
+    }
+  }
+
+  function cellEl(r, c) {
+    return boardEl.children[r * COLS + c];
+  }
+
+  function computeStats() {
+    let covered = 0;
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (owner[r][c] !== null) covered++;
+
+    let connected = 0;
+    for (const col in ENDPOINTS) {
+      const p = paths[col];
+      if (!p || p.length < 2) continue;
+      const a = p[0], b = p[p.length - 1];
+      const eps = ENDPOINTS[col];
+      const isEp = (x) => (x[0] === eps[0][0] && x[1] === eps[0][1]) ||
+                          (x[0] === eps[1][0] && x[1] === eps[1][1]);
+      if (isEp(a) && isEp(b) && (a[0] !== b[0] || a[1] !== b[1])) connected++;
+    }
+
+    // must-pass: diamond covered by its required color
+    let must = 0;
+    const satisfied = {};
+    for (const dk in DIAMONDS) {
+      const [r, c] = dk.split(",").map(Number);
+      if (owner[r][c] === DIAMONDS[dk]) { must++; satisfied[dk] = true; }
+    }
+    return { covered, connected, must, satisfied };
+  }
+
+  function render() {
+    // clear all cells' dynamic children
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = cellEl(r, c);
+        cell.innerHTML = "";
+        cell.removeAttribute("data-color");
+      }
+    }
+
+    // draw path fills + connectors
+    for (const col in paths) {
+      const p = paths[col];
+      if (!p) continue;
+      const color = COLORS[col];
+      for (let i = 0; i < p.length; i++) {
+        const [r, c] = p[i];
+        const cell = cellEl(r, c);
+        cell.setAttribute("data-color", col);
+        const fill = document.createElement("div");
+        fill.className = "path-fill";
+        fill.style.background = color;
+        cell.appendChild(fill);
+        // connector to next cell
+        if (i < p.length - 1) {
+          const [nr, nc] = p[i + 1];
+          const conn = document.createElement("div");
+          conn.className = "conn";
+          conn.style.background = color;
+          if (nr === r && nc === c + 1) { // right
+            conn.style.top = "38%"; conn.style.height = "24%";
+            conn.style.left = "60%"; conn.style.width = "40%";
+          } else if (nr === r && nc === c - 1) { // left
+            conn.style.top = "38%"; conn.style.height = "24%";
+            conn.style.left = "0%"; conn.style.width = "40%";
+          } else if (nr === r + 1 && nc === c) { // down
+            conn.style.left = "38%"; conn.style.width = "24%";
+            conn.style.top = "60%"; conn.style.height = "40%";
+          } else if (nr === r - 1 && nc === c) { // up
+            conn.style.left = "38%"; conn.style.width = "24%";
+            conn.style.top = "0%"; conn.style.height = "40%";
+          }
+          cell.appendChild(conn);
+        }
+      }
+    }
+
+    const stats = computeStats();
+
+    // draw dots (endpoints)
+    for (const col in ENDPOINTS) {
+      for (const [r, c] of ENDPOINTS[col]) {
+        const cell = cellEl(r, c);
+        const dot = document.createElement("div");
+        dot.className = "dot";
+        dot.style.background = COLORS[col];
+        cell.appendChild(dot);
+      }
+    }
+
+    // draw diamonds
+    for (const dk in DIAMONDS) {
+      const [r, c] = dk.split(",").map(Number);
+      const cell = cellEl(r, c);
+      const dia = document.createElement("div");
+      dia.className = "diamond " + (stats.satisfied[dk] ? "sat" : "unsat");
+      cell.appendChild(dia);
+    }
+
+    // status + counts
+    const won = stats.connected === 5 && stats.covered === 49 && stats.must === 5;
+    if (won) {
+      statusEl.textContent = "🎉 完成!";
+      statusEl.classList.add("win");
+    } else {
+      statusEl.textContent = "Playing";
+      statusEl.classList.remove("win");
+    }
+    countsEl.innerHTML =
+      `连通 <b>${stats.connected}/5</b> · 覆盖 <b>${stats.covered}/49</b>　必经点 <b>${stats.must}/5</b>`;
+
+    updateGameState(stats, won);
+  }
+
+  function updateGameState(stats, won) {
+    const dotsOut = [];
+    for (const col in ENDPOINTS) {
+      for (const e of ENDPOINTS[col]) dotsOut.push({ color: col, row: e[0], col: e[1] });
+    }
+    const diamondsOut = [];
+    for (const dk in DIAMONDS) {
+      const [r, c] = dk.split(",").map(Number);
+      diamondsOut.push({ row: r, col: c, requiredColor: DIAMONDS[dk], satisfied: !!stats.satisfied[dk] });
+    }
+    const pathsOut = {};
+    for (const col in paths) {
+      pathsOut[col] = paths[col] ? paths[col].map(([r, c]) => ({ row: r, col: c })) : [];
+    }
+    const grid = [];
+    for (let r = 0; r < ROWS; r++) grid.push(owner[r].slice());
+
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      dots: dotsOut,
+      diamonds: diamondsOut,
+      paths: pathsOut,
+      grid: grid,
+      activeColor: active,
+      connected: stats.connected,
+      covered: stats.covered,
+      mustPass: stats.must,
+      totalCells: ROWS * COLS,
+      won: won,
+      status: won ? "won" : "playing",
+    };
+  }
+
+  resetBtn.addEventListener("click", () => {
+    initState();
+    render();
+  });
+
+  // init
+  buildBoard();
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

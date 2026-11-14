@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mahjong Solitaire</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #e8e3d8;
+  font-family: serif;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  overflow: hidden;
+}
+#game-container {
+  position: relative;
+  width: 800px;
+  height: 600px;
+}
+#board {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+.tile {
+  position: absolute;
+  width: 44px;
+  height: 56px;
+  background: linear-gradient(145deg, #f5f0e1, #e8dfc8);
+  border: 1px solid #c4b896;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-size: 26px;
+  font-weight: bold;
+  box-shadow: 2px 2px 3px rgba(0,0,0,0.25), inset 1px 1px 0 rgba(255,255,255,0.5);
+  transition: transform 0.1s, box-shadow 0.1s;
+  user-select: none;
+  z-index: 1;
+}
+.tile:hover:not(.blocked):not(.selected) {
+  transform: translateY(-2px);
+  box-shadow: 3px 4px 5px rgba(0,0,0,0.3), inset 1px 1px 0 rgba(255,255,255,0.5);
+}
+.tile.selected {
+  border: 2px solid #4a89c7;
+  background: linear-gradient(145deg, #e8f0fc, #d0e0f5);
+  box-shadow: 0 0 8px rgba(74,137,199,0.6), 2px 2px 3px rgba(0,0,0,0.25);
+  z-index: 100;
+}
+.tile.blocked {
+  cursor: default;
+  opacity: 0.85;
+}
+.tile.hint {
+  animation: pulse 0.6s ease-in-out 2;
+}
+.tile.removing {
+  animation: fadeOut 0.25s ease-out forwards;
+}
+@keyframes pulse {
+  0%, 100% { box-shadow: 2px 2px 3px rgba(0,0,0,0.25); }
+  50% { box-shadow: 0 0 12px gold, 2px 2px 3px rgba(0,0,0,0.25); }
+}
+@keyframes fadeOut {
+  to { opacity: 0; transform: scale(0.8); }
+}
+#status {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 18px;
+  color: #5a4a30;
+  font-weight: bold;
+}
+#win-overlay {
+  position: absolute;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  background: rgba(0,0,0,0.5);
+  display: none;
+  justify-content: center;
+  align-items: center;
+  flex-direction: column;
+  z-index: 1000;
+}
+#win-overlay.show { display: flex; }
+#win-box {
+  background: #f5f0e1;
+  padding: 40px 60px;
+  border-radius: 12px;
+  border: 3px solid #c4b896;
+  text-align: center;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+}
+#win-box h1 {
+  color: #5a4a30;
+  margin-bottom: 20px;
+  font-size: 36px;
+}
+#win-box button {
+  padding: 12px 30px;
+  font-size: 18px;
+  background: #4a89c7;
+  color: white;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: bold;
+}
+#win-box button:hover { background: #3a70a8; }
+.tile.red { color: #c43535; }
+.tile.green { color: #2a7a3a; }
+.tile.blue { color: #2a4a9a; }
+</style>
+</head>
+<body>
+<div id="game-container">
+  <div id="status">Remaining: <span id="remaining">0</span></div>
+  <div id="board"></div>
+  <div id="win-overlay">
+    <div id="win-box">
+      <h1>You Win!</h1>
+      <button onclick="resetGame()">New Game</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// Tile types - simplified mahjong tile symbols
+const TILE_TYPES = [
+  { sym: '1', cls: '' },
+  { sym: '2', cls: '' },
+  { sym: '3', cls: '' },
+  { sym: '4', cls: '' },
+  { sym: '5', cls: '' },
+  { sym: '6', cls: '' },
+  { sym: '7', cls: '' },
+  { sym: '8', cls: '' },
+  { sym: '9', cls: '' },
+  { sym: '東', cls: '' },
+  { sym: '南', cls: '' },
+  { sym: '西', cls: '' },
+  { sym: '北', cls: '' },
+  { sym: '中', cls: 'red' },
+  { sym: '發', cls: 'green' },
+  { sym: '白', cls: '' },
+  { sym: '春', cls: 'green' },
+  { sym: '夏', cls: 'red' },
+];
+
+// Game state
+let tiles = [];
+let selectedTile = null;
+let gameWon = false;
+
+window.__GAME_STATE__ = {
+  tiles: [],
+  selected: null,
+  remaining: 0,
+  won: false,
+  boardWidth: 0,
+  boardHeight: 0
+};
+
+// Classic turtle layout: [layer, row, col] positions
+function buildTurtleLayout() {
+  const positions = [];
+  const tw = 44, th = 56;
+  const layerOffset = 5; // offset per layer for 3D effect
+
+  // Layer 0 (bottom) - 12x8 rectangle area with extensions (turtle shape)
+  // Main body: 8 rows x 12 cols
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 12; c++) {
+      if (r === 0 || r === 7) {
+        // top/bottom edges - fewer tiles
+        if (c >= 2 && c <= 9) positions.push({l:0, r:r, c:c});
+      } else if (r === 1 || r === 6) {
+        if (c >= 1 && c <= 10) positions.push({l:0, r:r, c:c});
+      } else {
+        positions.push({l:0, r:r, c:c});
+      }
+    }
+  }
+  // Head (top)
+  positions.push({l:0, r:-1, c:5}, {l:0, r:-1, c:6});
+  // Tail (bottom)
+  positions.push({l:0, r:8, c:5}, {l:0, r:8, c:6});
+
+  // Layer 1 - 6x4 area centered
+  for (let r = 1; r < 7; r++) {
+    for (let c = 2; c < 10; c++) {
+      if (r >= 2 && r <= 5 && c >= 3 && c <= 8) {
+        positions.push({l:1, r:r, c:c});
+      }
+    }
+  }
+  // Correction: proper inner rectangle
+  const l1 = [];
+  for (let r = 2; r <= 5; r++) {
+    for (let c = 3; c <= 8; c++) {
+      l1.push({l:1, r:r, c:c});
+    }
+  }
+  // Filter out existing l1 entries that don't match and add correct ones
+  const filtered = positions.filter(p => {
+    if (p.l !== 1) return true;
+    return l1.some(x => x.r === p.r && x.c === p.c);
+  });
+
+  // Layer 2 - 4x2 centered
+  for (let r = 3; r <= 4; r++) {
+    for (let c = 4; c <= 7; c++) {
+      filtered.push({l:2, r:r, c:c});
+    }
+  }
+
+  // Layer 3 - 2x2 centered
+  for (let r = 3; r <= 4; r++) {
+    for (let c = 5; c <= 6; c++) {
+      filtered.push({l:3, r:r, c:c});
+    }
+  }
+
+  // Layer 4 - single tile on top
+  filtered.push({l:4, r:3, c:5}); // actually center
+
+  return filtered;
+}
+
+function createTilePairs(positions) {
+  const n = positions.length;
+  // Ensure even count
+  const count = n % 2 === 0 ? n : n - 1;
+  const positions2 = positions.slice(0, count);
+
+  // Assign types in pairs
+  const typeIndices = [];
+  const numPairs = count / 2;
+  for (let i = 0; i < numPairs; i++) {
+    const t = i % TILE_TYPES.length;
+    typeIndices.push(t, t);
+  }
+  // Shuffle
+  for (let i = typeIndices.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [typeIndices[i], typeIndices[j]] = [typeIndices[j], typeIndices[i]];
+  }
+
+  return positions2.map((pos, i) => ({
+    id: i,
+    layer: pos.l,
+    row: pos.r,
+    col: pos.c,
+    type: typeIndices[i],
+    removed: false
+  }));
+}
+
+const TILE_W = 44;
+const TILE_H = 56;
+const LAYER_OFS = 4;
+
+function render() {
+  const board = document.getElementById('board');
+  board.innerHTML = '';
+
+  const minR = Math.min(...tiles.map(t => t.row));
+  const maxR = Math.max(...tiles.map(t => t.row));
+  const minC = Math.min(...tiles.map(t => t.col));
+  const maxC = Math.max(...tiles.map(t => t.col));
+  const maxL = Math.max(...tiles.map(t => t.layer));
+
+  const boardW = (maxC - minC + 1) * TILE_W + maxL * LAYER_OFS + 40;
+  const boardH = (maxR - minR + 1) * TILE_H + maxL * LAYER_OFS + 40;
+  board.style.width = boardW + 'px';
+  board.style.height = boardH + 'px';
+
+  window.__GAME_STATE__.boardWidth = boardW;
+  window.__GAME_STATE__.boardHeight = boardH;
+
+  const activeTiles = tiles.filter(t => !t.removed);
+  document.getElementById('remaining').textContent = activeTiles.length;
+  window.__GAME_STATE__.remaining = activeTiles.length;
+
+  activeTiles.forEach(tile => {
+    const div = document.createElement('div');
+    div.className = 'tile';
+    const x = (tile.col - minC) * TILE_W - tile.layer * LAYER_OFS + 20;
+    const y = (tile.row - minR) * TILE_H - tile.layer * LAYER_OFS + 20;
+    div.style.left = x + 'px';
+    div.style.top = y + 'px';
+    div.style.zIndex = tile.layer * 10 + (tile.row + 50) + tile.col;
+
+    const type = TILE_TYPES[tile.type];
+    div.textContent = type.sym;
+    if (type.cls) div.classList.add(type.cls);
+
+    if (selectedTile && selectedTile.id === tile.id) {
+      div.classList.add('selected');
+    }
+
+    if (!isTileFree(tile)) {
+      div.classList.add('blocked');
+    } else {
+      div.addEventListener('click', () => handleTileClick(tile, div));
+    }
+
+    tile._x = x;
+    tile._y = y;
+    board.appendChild(div);
+  });
+}
+
+function isTileFree(tile) {
+  // A tile is free if:
+  // 1. No tile on top (higher layer covering it)
+  // 2. Left side OR right side is not blocked
+  const active = tiles.filter(t => !t.removed && t.id !== tile.id);
+
+  // Check if covered from above (layer+1 tiles overlapping)
+  const isCovered = active.some(t => {
+    if (t.layer !== tile.layer + 1) return false;
+    // Check overlap - same position or adjacent
+    const dr = Math.abs(t.row - tile.row);
+    const dc = Math.abs(t.col - tile.col);
+    return dr <= 1 && dc <= 1;
+  });
+
+  if (isCovered) return false;
+
+  // Check left/right blockage on same layer
+  const sameLayer = active.filter(t => t.layer === tile.layer);
+  const leftBlocked = sameLayer.some(t => t.col === tile.col - 1 && Math.abs(t.row - tile.row) < 1);
+  const rightBlocked = sameLayer.some(t => t.col === tile.col + 1 && Math.abs(t.row - tile.row) < 1);
+
+  if (leftBlocked && rightBlocked) return false;
+
+  return true;
+}
+
+function handleTileClick(tile, div) {
+  if (gameWon) return;
+  if (tile.removed) return;
+  if (!isTileFree(tile)) return;
+
+  if (selectedTile === null) {
+    selectedTile = tile;
+    div.classList.add('selected');
+    window.__GAME_STATE__.selected = {id: tile.id, type: tile.type, row: tile.row, col: tile.col, layer: tile.layer};
+  } else if (selectedTile.id === tile.id) {
+    // Deselect
+    selectedTile = null;
+    div.classList.remove('selected');
+    window.__GAME_STATE__.selected = null;
+  } else {
+    // Check match
+    if (selectedTile.type === tile.type) {
+      // Match! Remove both
+      const s1 = selectedTile;
+      const s2 = tile;
+      s1.removed = true;
+      s2.removed = true;
+      selectedTile = null;
+      window.__GAME_STATE__.selected = null;
+
+      div.classList.add('removing');
+
+      // Check win
+      const remaining = tiles.filter(t => !t.removed);
+      if (remaining.length === 0) {
+        gameWon = true;
+        window.__GAME_STATE__.won = true;
+        setTimeout(() => {
+          render();
+          document.getElementById('win-overlay').classList.add('show');
+        }, 300);
+      } else {
+        setTimeout(render, 250);
+      }
+    } else {
+      // No match - select new tile
+      selectedTile = tile;
+      window.__GAME_STATE__.selected = {id: tile.id, type: tile.type, row: tile.row, col: tile.col, layer: tile.layer};
+      render();
+    }
+  }
+}
+
+function resetGame() {
+  gameWon = false;
+  selectedTile = null;
+  document.getElementById('win-overlay').classList.remove('show');
+
+  const positions = buildTurtleLayout();
+  tiles = createTilePairs(positions);
+
+  // Update __GAME_STATE__
+  window.__GAME_STATE__ = {
+    tiles: tiles.map(t => ({
+      id: t.id,
+      row: t.row,
+      col: t.col,
+      layer: t.layer,
+      type: t.type,
+      typeSymbol: TILE_TYPES[t.type].sym,
+      removed: false
+    })),
+    selected: null,
+    remaining: tiles.length,
+    won: false,
+    boardWidth: 0,
+    boardHeight: 0
+  };
+
+  render();
+}
+
+// Init
+resetGame();
+</script>
+</body>
+</html>

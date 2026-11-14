@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game13-5</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef2f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1f2937;
+  }
+  #app {
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 210px 0 0 0;
+  }
+  .top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px 30px 8px;
+  }
+  #title {
+    font-size: 30px;
+    font-weight: 400;
+    color: #1f2937;
+    margin: 0;
+  }
+  #restart {
+    background: #1e2b47;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    font-size: 16px;
+    padding: 12px 22px;
+    cursor: pointer;
+  }
+  #restart:hover { background: #26365a; }
+  .main {
+    display: flex;
+    align-items: flex-start;
+    gap: 0;
+  }
+  #board {
+    display: flex;
+    gap: 24px;
+    padding: 0 8px;
+  }
+  .peg {
+    position: relative;
+    width: 152px;
+    height: 214px;
+    background: #f4f7fb;
+    border-radius: 12px;
+    border: 2px solid transparent;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    cursor: pointer;
+    padding-bottom: 12px;
+    transition: none;
+  }
+  .peg:hover { border-color: #cbd5e1; }
+  .peg.selected {
+    background: #fdf3e3;
+    border-color: #b45309;
+  }
+  .peg.selected:hover { border-color: #b45309; }
+  /* vertical rod */
+  .rod {
+    position: absolute;
+    top: 22px;
+    bottom: 30px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 5px;
+    background: #94a3b8;
+    border-radius: 3px;
+    z-index: 0;
+  }
+  /* base bar */
+  .base {
+    position: absolute;
+    bottom: 22px;
+    left: 12px;
+    right: 12px;
+    height: 6px;
+    background: #94a3b8;
+    border-radius: 3px;
+    z-index: 0;
+  }
+  .stack {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+  .disk {
+    height: 22px;
+    line-height: 22px;
+    border-radius: 6px;
+    color: #fff;
+    font-size: 13px;
+    text-align: center;
+    margin: 3px 0;
+    font-weight: 500;
+  }
+  .peg-label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 12px;
+    color: #64748b;
+    font-size: 15px;
+  }
+  .flag { color: #0f766e; font-size: 16px; }
+  .peg-wrap { display: flex; flex-direction: column; align-items: center; }
+
+  #sidebar {
+    border-left: 1px solid #cbd5e1;
+    margin-left: 40px;
+    padding-left: 28px;
+    align-self: stretch;
+    min-height: 214px;
+  }
+  .label {
+    font-size: 12px;
+    letter-spacing: 0.05em;
+    color: #94a3b8;
+    text-transform: uppercase;
+    margin-top: 4px;
+  }
+  #status-value, #moves-value {
+    font-size: 26px;
+    font-weight: 500;
+    color: #1f2937;
+    margin: 4px 0 16px 0;
+  }
+  #message {
+    color: #dc2626;
+    font-size: 14px;
+    min-height: 18px;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="top-row">
+    <h1 id="title">Game13-5</h1>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="main">
+    <div id="board"></div>
+    <div id="sidebar">
+      <div class="label">STATUS</div>
+      <div id="status-value">Playing</div>
+      <div class="label">MOVES</div>
+      <div id="moves-value">0 / 20</div>
+      <div id="message"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var NUM_DISKS = 5;
+  var NUM_PEGS = 4;
+  var MOVE_LIMIT = 20;
+  var TARGET_PEG = 3; // D
+  var PEG_LABELS = ['A', 'B', 'C', 'D'];
+  // disk visual: index 0 => disk id 1 (smallest)
+  var DISK_COLORS = {1:'#2563eb', 2:'#0f766e', 3:'#b45309', 4:'#7c3aed', 5:'#0e7490'};
+  var DISK_MIN_W = 58;   // disk 1 width
+  var DISK_STEP = 24;    // width increase per disk id
+
+  var state; // {pegs:[[..]], selected, moves, status}
+
+  function initState() {
+    var pegs = [[], [], [], []];
+    // A holds 5..1 top to bottom -> largest at bottom; store bottom-first
+    for (var d = NUM_DISKS; d >= 1; d--) pegs[0].push(d);
+    state = { pegs: pegs, selected: null, moves: 0, status: 'playing' };
+  }
+
+  function topDisk(peg) {
+    return peg.length ? peg[peg.length - 1] : null;
+  }
+
+  function syncGlobal() {
+    var pegsOut = state.pegs.map(function (peg) {
+      // top-to-bottom order, row 0 = topmost
+      var arr = [];
+      for (var i = peg.length - 1; i >= 0; i--) arr.push(peg[i]);
+      return arr;
+    });
+    window.__GAME_STATE__ = {
+      numPegs: NUM_PEGS,
+      numDisks: NUM_DISKS,
+      moveLimit: MOVE_LIMIT,
+      moves: state.moves,
+      status: state.status, // 'playing' | 'solved' | 'gameover'
+      selected: state.selected, // peg col index or null
+      targetPeg: TARGET_PEG,
+      pegs: state.pegs.map(function (p) { return p.slice(); }), // bottom-first disk ids
+      pegsTopToBottom: pegsOut,
+      won: state.status === 'solved'
+    };
+  }
+
+  function render() {
+    var board = document.getElementById('board');
+    board.innerHTML = '';
+    for (var c = 0; c < NUM_PEGS; c++) {
+      var wrap = document.createElement('div');
+      wrap.className = 'peg-wrap';
+
+      var peg = document.createElement('div');
+      peg.className = 'peg' + (state.selected === c ? ' selected' : '');
+      peg.setAttribute('data-peg', c);
+
+      var rod = document.createElement('div'); rod.className = 'rod';
+      var base = document.createElement('div'); base.className = 'base';
+      peg.appendChild(rod); peg.appendChild(base);
+
+      var stack = document.createElement('div'); stack.className = 'stack';
+      var disks = state.pegs[c];
+      // render top disk last visually: column flex is top->bottom, so add from top disk down
+      for (var i = disks.length - 1; i >= 0; i--) {
+        var id = disks[i];
+        var disk = document.createElement('div');
+        disk.className = 'disk';
+        disk.setAttribute('data-disk', id);
+        disk.style.width = (DISK_MIN_W + (id - 1) * DISK_STEP) + 'px';
+        disk.style.background = DISK_COLORS[id];
+        disk.textContent = id;
+        stack.appendChild(disk);
+      }
+      peg.appendChild(stack);
+      wrap.appendChild(peg);
+
+      var label = document.createElement('div');
+      label.className = 'peg-label';
+      var span = document.createElement('span');
+      span.textContent = PEG_LABELS[c];
+      label.appendChild(span);
+      if (c === TARGET_PEG) {
+        var flag = document.createElement('span');
+        flag.className = 'flag';
+        flag.textContent = '⚑';
+        label.appendChild(flag);
+      }
+      wrap.appendChild(label);
+
+      (function (col) {
+        peg.addEventListener('click', function () { onPegClick(col); });
+      })(c);
+
+      board.appendChild(wrap);
+    }
+
+    var statusText = state.status === 'solved' ? 'Solved'
+                    : state.status === 'gameover' ? 'Game Over'
+                    : 'Playing';
+    document.getElementById('status-value').textContent = statusText;
+    document.getElementById('moves-value').textContent = state.moves + ' / ' + MOVE_LIMIT;
+    var msg = document.getElementById('message');
+    if (state.message) { msg.textContent = state.message; }
+    else { msg.textContent = ''; }
+
+    syncGlobal();
+  }
+
+  function checkSolved() {
+    var t = state.pegs[TARGET_PEG];
+    if (t.length !== NUM_DISKS) return false;
+    // must be 5,4,3,2,1 bottom-first
+    for (var i = 0; i < NUM_DISKS; i++) {
+      if (t[i] !== NUM_DISKS - i) return false;
+    }
+    return true;
+  }
+
+  function onPegClick(col) {
+    if (state.status !== 'playing') return; // locked
+    state.message = '';
+
+    if (state.selected === null) {
+      // select if peg has a disk
+      if (state.pegs[col].length > 0) {
+        state.selected = col;
+      }
+      render();
+      return;
+    }
+
+    if (state.selected === col) {
+      // deselect
+      state.selected = null;
+      render();
+      return;
+    }
+
+    // attempt move from selected -> col
+    var from = state.pegs[state.selected];
+    var to = state.pegs[col];
+    var moving = topDisk(from);
+    var target = topDisk(to);
+    if (target !== null && moving > target) {
+      // invalid: larger onto smaller
+      state.message = 'Invalid move';
+      state.selected = null;
+      render();
+      return;
+    }
+    // valid move
+    from.pop();
+    to.push(moving);
+    state.moves += 1;
+    state.selected = null;
+
+    if (checkSolved()) {
+      state.status = 'solved';
+    } else if (state.moves >= MOVE_LIMIT) {
+      state.status = 'gameover';
+      state.message = 'Game Over';
+    }
+    render();
+  }
+
+  document.getElementById('restart').addEventListener('click', function () {
+    initState();
+    render();
+  });
+
+  initState();
+  render();
+})();
+</script>
+</body>
+</html>

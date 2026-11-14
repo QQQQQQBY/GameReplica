@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game22-3</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    background:#eef2f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color:#334155;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{
+    position:relative;
+    max-width:1100px;
+    margin:0 auto;
+    padding:24px 40px;
+  }
+  .header{
+    display:flex;
+    align-items:flex-start;
+    justify-content:space-between;
+    margin-bottom:14px;
+  }
+  .title{
+    font-size:30px;
+    font-weight:600;
+    color:#1f2937;
+    letter-spacing:.3px;
+    margin:0;
+    padding-top:2px;
+  }
+  .right-col{
+    display:flex;
+    flex-direction:column;
+    align-items:flex-end;
+    gap:16px;
+  }
+  .restart-btn{
+    background:#334155;
+    color:#ffffff;
+    border:none;
+    border-radius:8px;
+    padding:9px 18px;
+    font-size:15px;
+    font-family:inherit;
+    cursor:pointer;
+  }
+  .restart-btn:hover{background:#3f4f63;}
+  .status-panel{
+    display:flex;
+    align-items:stretch;
+    gap:12px;
+  }
+  .status-bar{
+    width:3px;
+    background:#cbd5e1;
+    border-radius:2px;
+  }
+  .status-texts{display:flex;flex-direction:column;}
+  .status-label{
+    font-size:11px;
+    letter-spacing:1.5px;
+    color:#94a3b8;
+    text-transform:uppercase;
+    font-weight:600;
+  }
+  .status-value{
+    font-size:22px;
+    font-weight:700;
+    color:#1f2937;
+    margin-top:2px;
+  }
+  /* Board */
+  #board{
+    display:grid;
+    grid-template-columns:repeat(8,55px);
+    grid-template-rows:repeat(8,55px);
+    border-top:1px solid #64748b;
+    border-left:1px solid #64748b;
+    width:max-content;
+    margin-top:6px;
+  }
+  .cell{
+    width:55px;height:55px;
+    box-sizing:border-box;
+    border-right:1px solid #64748b;
+    border-bottom:1px solid #64748b;
+    background:#f4f7fb;
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;
+    position:relative;
+  }
+  .cell.fixed{background:#d8e0eb;cursor:default;}
+  .cell.violation{
+    /* orange border drawn as inset box so it sits inside the cell */
+    box-shadow: inset 0 0 0 3px #d97706;
+  }
+  .piece{
+    width:38px;height:38px;
+    border-radius:50%;
+    box-sizing:border-box;
+  }
+  .piece.black{
+    background:#111827;
+  }
+  .piece.white{
+    background:#ffffff;
+    border:4px solid #475569;
+  }
+  body.solved .cell{cursor:default;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <h1 class="title">Game22-3</h1>
+    <div class="right-col">
+      <button class="restart-btn" id="restart">Restart</button>
+      <div class="status-panel">
+        <div class="status-bar"></div>
+        <div class="status-texts">
+          <div class="status-label">STATUS</div>
+          <div class="status-value" id="statusValue">Playing</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="board"></div>
+</div>
+
+<script>
+(function(){
+  var N = 8;
+  // Fixed clue layout. 'W','B' fixed; '.' empty/playable.
+  var CLUES = [
+    "W.W.B..B",
+    "........",
+    ".WW...B.",
+    "....W...",
+    ".WW..WB.",
+    "B..BW.W.",
+    "W.B..W.B",
+    "BBW..W.."
+  ];
+  // state grid: each cell is 'empty' | 'white' | 'black'; fixed cells never change.
+  var fixed = [];   // boolean grid
+  var grid = [];    // value grid
+
+  function initState(){
+    fixed = [];
+    grid = [];
+    for(var r=0;r<N;r++){
+      fixed.push([]); grid.push([]);
+      for(var c=0;c<N;c++){
+        var ch = CLUES[r][c];
+        if(ch==='W'){ fixed[r].push(true); grid[r].push('white'); }
+        else if(ch==='B'){ fixed[r].push(true); grid[r].push('black'); }
+        else { fixed[r].push(false); grid[r].push('empty'); }
+      }
+    }
+  }
+
+  var boardEl = document.getElementById('board');
+  var statusEl = document.getElementById('statusValue');
+  var cellEls = [];
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cellEls = [];
+    for(var r=0;r<N;r++){
+      var rowEls=[];
+      for(var c=0;c<N;c++){
+        var cell=document.createElement('div');
+        cell.className='cell'+(fixed[r][c]?' fixed':'');
+        cell.setAttribute('data-row', r);
+        cell.setAttribute('data-col', c);
+        (function(rr,cc){
+          cell.addEventListener('click', function(){ onCellClick(rr,cc); });
+        })(r,c);
+        boardEl.appendChild(cell);
+        rowEls.push(cell);
+      }
+      cellEls.push(rowEls);
+    }
+  }
+
+  function cycle(v){
+    if(v==='empty') return 'white';
+    if(v==='white') return 'black';
+    return 'empty';
+  }
+
+  function isSolved(){
+    // every cell filled, each row/col exactly 4 white & 4 black, no 3 consecutive same
+    for(var r=0;r<N;r++) for(var c=0;c<N;c++) if(grid[r][c]==='empty') return false;
+    for(var r=0;r<N;r++){
+      var w=0,b=0;
+      for(var c=0;c<N;c++){ if(grid[r][c]==='white')w++; else b++; }
+      if(w!==4||b!==4) return false;
+    }
+    for(var c=0;c<N;c++){
+      var w=0,b=0;
+      for(var r=0;r<N;r++){ if(grid[r][c]==='white')w++; else b++; }
+      if(w!==4||b!==4) return false;
+    }
+    // no three consecutive
+    for(var r=0;r<N;r++) for(var c=0;c<N-2;c++){
+      if(grid[r][c]!=='empty'&&grid[r][c]===grid[r][c+1]&&grid[r][c]===grid[r][c+2]) return false;
+    }
+    for(var c=0;c<N;c++) for(var r=0;r<N-2;r++){
+      if(grid[r][c]!=='empty'&&grid[r][c]===grid[r+1][c]&&grid[r][c]===grid[r+2][c]) return false;
+    }
+    return true;
+  }
+
+  function computeViolations(){
+    // returns boolean grid of cells that participate in a violation
+    var vio=[];
+    for(var r=0;r<N;r++){ vio.push([]); for(var c=0;c<N;c++) vio[r].push(false); }
+    // count > 4 of a color in a row -> mark all that color in that row
+    for(var r=0;r<N;r++){
+      var w=[],b=[];
+      for(var c=0;c<N;c++){ if(grid[r][c]==='white')w.push(c); else if(grid[r][c]==='black')b.push(c); }
+      if(w.length>4){ for(var i=0;i<w.length;i++) vio[r][w[i]]=true; }
+      if(b.length>4){ for(var i=0;i<b.length;i++) vio[r][b[i]]=true; }
+    }
+    // count > 4 in a column
+    for(var c=0;c<N;c++){
+      var w=[],b=[];
+      for(var r=0;r<N;r++){ if(grid[r][c]==='white')w.push(r); else if(grid[r][c]==='black')b.push(r); }
+      if(w.length>4){ for(var i=0;i<w.length;i++) vio[w[i]][c]=true; }
+      if(b.length>4){ for(var i=0;i<b.length;i++) vio[b[i]][c]=true; }
+    }
+    // three consecutive same in row
+    for(var r=0;r<N;r++) for(var c=0;c<N-2;c++){
+      var v=grid[r][c];
+      if(v!=='empty'&&v===grid[r][c+1]&&v===grid[r][c+2]){ vio[r][c]=vio[r][c+1]=vio[r][c+2]=true; }
+    }
+    // three consecutive same in column
+    for(var c=0;c<N;c++) for(var r=0;r<N-2;r++){
+      var v=grid[r][c];
+      if(v!=='empty'&&v===grid[r+1][c]&&v===grid[r+2][c]){ vio[r][c]=vio[r+1][c]=vio[r+2][c]=true; }
+    }
+    return vio;
+  }
+
+  function render(){
+    var solved = isSolved();
+    document.body.classList.toggle('solved', solved);
+    var vio = solved ? null : computeViolations();
+    for(var r=0;r<N;r++) for(var c=0;c<N;c++){
+      var cell=cellEls[r][c];
+      // reset content
+      cell.innerHTML='';
+      var v=grid[r][c];
+      if(v!=='empty'){
+        var p=document.createElement('div');
+        p.className='piece '+(v==='white'?'white':'black');
+        cell.appendChild(p);
+      }
+      // violation border
+      if(!solved && vio[r][c]) cell.classList.add('violation');
+      else cell.classList.remove('violation');
+      cell.setAttribute('data-state', v);
+    }
+    statusEl.textContent = solved ? 'Solved' : 'Playing';
+    updateGameState(solved);
+  }
+
+  function onCellClick(r,c){
+    if(fixed[r][c]) return;      // fixed clue - locked
+    if(isSolved()) return;       // board locked after solved
+    grid[r][c]=cycle(grid[r][c]);
+    render();
+  }
+
+  function restart(){
+    initState();
+    buildBoard();
+    render();
+  }
+  document.getElementById('restart').addEventListener('click', restart);
+
+  function updateGameState(solved){
+    var cells=[];
+    var pieces=[];
+    for(var r=0;r<N;r++){
+      var row=[];
+      for(var c=0;c<N;c++){
+        row.push(grid[r][c]);
+        if(grid[r][c]!=='empty'){
+          pieces.push({row:r,col:c,color:grid[r][c],fixed:fixed[r][c]});
+        }
+      }
+      cells.push(row);
+    }
+    window.__GAME_STATE__ = {
+      rows:N, cols:N,
+      grid: cells,                 // 2D array of 'empty'|'white'|'black', 0-based [row][col]
+      fixed: fixed.map(function(rw){return rw.slice();}),
+      pieces: pieces,              // list of {row,col,color,fixed}
+      status: solved ? 'Solved' : 'Playing',
+      solved: solved
+    };
+  }
+
+  // init
+  restart();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game6_3</title>
+<style>
+  :root{
+    --page-bg:#12141c;
+    --cell-bg:#0d0f16;
+    --grid-line:#232633;
+    --btn-bg:#1c1f2b;
+    --text:#c7ccd6;
+    --muted:#8f8a8b;
+    --status:#9fb0c8;
+    --diamond:#f59e0b;
+    --sat:#22c55e;
+    --red:#ef4444;
+    --purple:#a855f7;
+    --yellow:#eab408;
+    --green:#22c55e;
+    --blue:#3b82f6;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    min-height:100vh;
+    display:flex;flex-direction:column;align-items:center;
+    -webkit-user-select:none;user-select:none;
+  }
+  #badge{
+    margin-top:14px;
+    background:#20222c;
+    color:var(--muted);
+    font-size:13px;
+    padding:3px 12px;
+    border-radius:999px;
+    letter-spacing:.5px;
+  }
+  #panel{
+    margin-top:12px;
+    width:560px;
+    background:var(--page-bg);
+    border-radius:14px;
+    padding:6px 12px 18px;
+  }
+  #topbar{
+    display:flex;align-items:center;justify-content:space-between;
+    height:44px;gap:12px;
+    font-size:15px;
+  }
+  #reset{
+    background:var(--btn-bg);
+    color:var(--text);
+    border:none;
+    border-radius:9px;
+    padding:7px 16px;
+    font-size:14px;
+    cursor:pointer;
+    font-family:inherit;
+  }
+  #reset:hover{background:#262a38;}
+  #status{color:var(--status);font-weight:600;font-size:15px;flex:0 0 auto;}
+  #counters{color:var(--status);font-size:14px;white-space:nowrap;}
+  #counters .sep{opacity:.5;margin:0 4px;}
+  #board{
+    margin:10px auto 0;
+    display:grid;
+    grid-template-columns:repeat(7,1fr);
+    grid-template-rows:repeat(7,1fr);
+    width:532px;height:532px;
+    background:var(--grid-line);
+    gap:1px;
+    border:1px solid var(--grid-line);
+  }
+  .cell{
+    position:relative;
+    background:var(--cell-bg);
+    width:100%;height:100%;
+    cursor:pointer;
+  }
+  /* path fill layer */
+  .cell .path{
+    position:absolute;inset:0;
+    pointer-events:none;
+  }
+  /* dot */
+  .cell .dot{
+    position:absolute;top:50%;left:50%;
+    width:52%;height:52%;
+    transform:translate(-50%,-50%);
+    border-radius:50%;
+    pointer-events:none;
+    z-index:3;
+  }
+  /* diamond */
+  .cell .diamond{
+    position:absolute;top:50%;left:50%;
+    width:40%;height:40%;
+    transform:translate(-50%,-50%) rotate(45deg);
+    border:3px solid var(--diamond);
+    background:transparent;
+    pointer-events:none;
+    z-index:4;
+  }
+  .cell .diamond.sat{
+    background:var(--sat);
+    border-color:var(--sat);
+  }
+</style>
+</head>
+<body>
+  <div id="badge">Game6_3</div>
+  <div id="panel">
+    <div id="topbar">
+      <button id="reset">重置</button>
+      <div id="status">Playing</div>
+      <div id="counters"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  const N=7;
+  const COLORS={
+    R:'#ef4444', P:'#a855f7', Y:'#eab408', G:'#22c55e', B:'#3b82f6'
+  };
+  // endpoints per color (row,col)
+  const ENDPOINTS={
+    R:[[0,6],[1,4]],
+    P:[[1,2],[2,0]],
+    Y:[[2,2],[3,2]],
+    G:[[2,4],[5,6]],
+    B:[[3,1],[6,6]]
+  };
+  // required diamonds -> designated color
+  const REQ={ '0,1':'P', '0,5':'R', '2,3':'Y', '4,2':'B', '5,5':'G' };
+
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const countersEl=document.getElementById('counters');
+
+  // state
+  let paths={};        // color -> array of [r,c] starting at ENDPOINTS[color][0]
+  let selected=null;   // color currently being drawn
+  let cells=[];        // DOM cells [r][c]
+  let owner=[];        // owner[r][c] = color or null (cells occupied by a path)
+
+  function key(r,c){return r+','+c;}
+  function isEndpoint(r,c){
+    for(const col in ENDPOINTS){
+      for(const [er,ec] of ENDPOINTS[col]) if(er===r&&ec===c) return col;
+    }
+    return null;
+  }
+  function endpointIndex(col,r,c){
+    const es=ENDPOINTS[col];
+    for(let i=0;i<es.length;i++) if(es[i][0]===r&&es[i][1]===c) return i;
+    return -1;
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cells=[];
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){
+        const cell=document.createElement('div');
+        cell.className='cell';
+        cell.dataset.row=r; cell.dataset.col=c;
+        const ep=isEndpoint(r,c);
+        if(ep){ cell.dataset.endpoint=ep; }
+        if(REQ[key(r,c)]){ cell.dataset.required=REQ[key(r,c)]; }
+        // path layer
+        const p=document.createElement('div'); p.className='path'; cell.appendChild(p);
+        // dot layer for endpoints
+        if(ep){
+          const d=document.createElement('div'); d.className='dot';
+          d.style.background=COLORS[ep]; cell.appendChild(d);
+        }
+        // diamond layer for required
+        if(REQ[key(r,c)]){
+          const dm=document.createElement('div'); dm.className='diamond'; cell.appendChild(dm);
+        }
+        cell.addEventListener('click',()=>onClick(r,c));
+        boardEl.appendChild(cell);
+        row.push(cell);
+      }
+      cells.push(row);
+    }
+  }
+
+  function resetState(){
+    paths={};
+    for(const col in ENDPOINTS){ paths[col]=[ ENDPOINTS[col][0].slice() ]; }
+    selected=null;
+    owner=[];
+    for(let r=0;r<N;r++){ owner.push(new Array(N).fill(null)); }
+    // endpoints occupy their cells but are not "path body"; owner marks color for occupancy
+    for(const col in ENDPOINTS){
+      for(const [er,ec] of ENDPOINTS[col]) owner[er][ec]=col;
+    }
+    render();
+  }
+
+  function adjacent(a,b){
+    return Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])===1;
+  }
+
+  function pathContains(col,r,c){
+    return paths[col].some(p=>p[0]===r&&p[1]===c);
+  }
+
+  // clear a color's drawn path back to just its first endpoint
+  function clearColor(col){
+    // free owner cells that belong to this color except the two endpoints
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      if(owner[r][c]===col && !ENDPOINTS[col].some(e=>e[0]===r&&e[1]===c)){
+        owner[r][c]=null;
+      }
+    }
+    paths[col]=[ ENDPOINTS[col][0].slice() ];
+  }
+
+  function destEndpoint(col){
+    // the endpoint that is NOT the start of the current path
+    const start=paths[col][0];
+    const es=ENDPOINTS[col];
+    if(es[0][0]===start[0]&&es[0][1]===start[1]) return es[1];
+    return es[0];
+  }
+
+  function onClick(r,c){
+    const ep=isEndpoint(r,c);
+
+    // If we are actively drawing a color, an adjacent click on that color's
+    // destination endpoint COMPLETES the path (takes priority over clear).
+    if(selected){
+      const col=selected;
+      const head=paths[col][paths[col].length-1];
+      const dest=destEndpoint(col);
+      if(ep===col && r===dest[0] && c===dest[1] && adjacent(head,[r,c])){
+        paths[col].push([r,c]);
+        owner[r][c]=col;
+        selected=null;
+        render();
+        return;
+      }
+    }
+
+    // Case: click an endpoint (select / clear)
+    if(ep){
+      // if this color already has a drawn path (length>1) OR is complete -> clear it (C6)
+      if(paths[ep].length>1 || isComplete(ep)){
+        clearColor(ep);
+        selected=ep;
+        paths[ep]=[[r,c]];
+        for(const [er,ec] of ENDPOINTS[ep]) owner[er][ec]=ep;
+        render();
+        return;
+      }
+      // select this color, start from clicked endpoint
+      selected=ep;
+      paths[ep]=[[r,c]];
+      for(const [er,ec] of ENDPOINTS[ep]) owner[er][ec]=ep;
+      render();
+      return;
+    }
+
+    // Case: no selection -> nothing (E1)
+    if(!selected){ return; }
+
+    const col=selected;
+    const head=paths[col][paths[col].length-1];
+    // must be orthogonally adjacent (E2)
+    if(!adjacent(head,[r,c])){ return; }
+    // target cell occupied by another color -> blocked (E3)
+    const occ=owner[r][c];
+    if(occ && occ!==col){ return; }
+    // extend into empty cell
+    if(occ===null){
+      paths[col].push([r,c]);
+      owner[r][c]=col;
+      render();
+      return;
+    }
+  }
+
+  function isComplete(col){
+    const p=paths[col];
+    if(p.length<2) return false;
+    const last=p[p.length-1];
+    const e0=ENDPOINTS[col][0], e1=ENDPOINTS[col][1];
+    const first=p[0];
+    const hitsA=(first[0]===e0[0]&&first[1]===e0[1])&&(last[0]===e1[0]&&last[1]===e1[1]);
+    const hitsB=(first[0]===e1[0]&&first[1]===e1[1])&&(last[0]===e0[0]&&last[1]===e0[1]);
+    return hitsA||hitsB;
+  }
+
+  function countCoverage(){
+    let n=0;
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++) if(owner[r][c]) n++;
+    return n;
+  }
+  function countConnected(){
+    let n=0; for(const col in ENDPOINTS) if(isComplete(col)) n++; return n;
+  }
+  function requiredSatisfied(rk){
+    const col=REQ[rk];
+    if(!isComplete(col)) return false;
+    const [r,c]=rk.split(',').map(Number);
+    return owner[r][c]===col && pathContains(col,r,c);
+  }
+  function countRequired(){
+    let n=0; for(const rk in REQ) if(requiredSatisfied(rk)) n++; return n;
+  }
+
+  // draw path fill for a cell: colored segments toward neighbors in same path
+  function paintCell(r,c){
+    const cell=cells[r][c];
+    const pathLayer=cell.querySelector('.path');
+    const col=owner[r][c];
+    if(!col){ pathLayer.style.background='transparent'; pathLayer.innerHTML=''; return; }
+    const color=COLORS[col];
+    // find neighbors in same path (prev/next in the ordered path list)
+    const p=paths[col];
+    let idx=-1;
+    for(let i=0;i<p.length;i++) if(p[i][0]===r&&p[i][1]===c){ idx=i; break; }
+    const neigh=[];
+    if(idx>=0){
+      if(idx>0) neigh.push(p[idx-1]);
+      if(idx<p.length-1) neigh.push(p[idx+1]);
+    }
+    // build a center stub + arms via box-shadow-like divs
+    pathLayer.innerHTML='';
+    // center square
+    const isEp=isEndpoint(r,c);
+    const w = isEp ? 0 : 36; // endpoints draw dot instead; still connect arms
+    // center block
+    const center=document.createElement('div');
+    center.style.position='absolute';
+    center.style.left='32%';center.style.top='32%';
+    center.style.width='36%';center.style.height='36%';
+    center.style.background=color;
+    pathLayer.appendChild(center);
+    // arms
+    for(const nb of neigh){
+      const dr=nb[0]-r, dc=nb[1]-c;
+      const arm=document.createElement('div');
+      arm.style.position='absolute';
+      arm.style.background=color;
+      if(dr===-1){arm.style.left='32%';arm.style.top='0';arm.style.width='36%';arm.style.height='50%';}
+      else if(dr===1){arm.style.left='32%';arm.style.top='50%';arm.style.width='36%';arm.style.height='50%';}
+      else if(dc===-1){arm.style.left='0';arm.style.top='32%';arm.style.width='50%';arm.style.height='36%';}
+      else if(dc===1){arm.style.left='50%';arm.style.top='32%';arm.style.width='50%';arm.style.height='36%';}
+      pathLayer.appendChild(arm);
+    }
+    pathLayer.style.background='transparent';
+  }
+
+  function render(){
+    // paint every cell
+    for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+      paintCell(r,c);
+      // diamonds
+      const rk=key(r,c);
+      if(REQ[rk]){
+        const dm=cells[r][c].querySelector('.diamond');
+        if(requiredSatisfied(rk)){ dm.classList.add('sat'); cells[r][c].dataset.satisfied='true'; }
+        else { dm.classList.remove('sat'); cells[r][c].dataset.satisfied='false'; }
+      }
+      // dot data
+      const ep=isEndpoint(r,c);
+      cells[r][c].dataset.owner = owner[r][c] || '';
+    }
+    const conn=countConnected(), cov=countCoverage(), req=countRequired();
+    const won = conn===5 && cov===49 && req===5;
+    statusEl.textContent = won ? '🎉 完成!' : 'Playing';
+    countersEl.innerHTML='连通 '+conn+'/5<span class="sep">·</span>覆盖 '+cov+'/49<span class="sep">·</span>必经点 '+req+'/5';
+    updateGameState(conn,cov,req,won);
+  }
+
+  function colorName(c){
+    return {R:'red',P:'purple',Y:'yellow',G:'green',B:'blue'}[c];
+  }
+
+  function updateGameState(conn,cov,req,won){
+    const st={
+      rows:N, cols:N,
+      status: won ? 'won':'playing',
+      won: won,
+      connected: conn, connectedTotal:5,
+      coverage: cov, coverageTotal:49,
+      required: req, requiredTotal:5,
+      selected: selected,
+      colors: {},
+      diamonds: [],
+      dots: []
+    };
+    for(const col in ENDPOINTS){
+      st.colors[colorName(col)]={
+        code:col,
+        endpoints: ENDPOINTS[col].map(e=>({row:e[0],col:e[1]})),
+        path: paths[col].map(p=>({row:p[0],col:p[1]})),
+        complete: isComplete(col)
+      };
+      for(const e of ENDPOINTS[col]) st.dots.push({row:e[0],col:e[1],color:colorName(col)});
+    }
+    for(const rk in REQ){
+      const [r,c]=rk.split(',').map(Number);
+      st.diamonds.push({row:r,col:c,requiredColor:colorName(REQ[rk]),satisfied:requiredSatisfied(rk)});
+    }
+    window.__GAME_STATE__=st;
+  }
+
+  document.getElementById('reset').addEventListener('click',resetState);
+
+  buildBoard();
+  resetState();
+})();
+</script>
+</body>
+</html>

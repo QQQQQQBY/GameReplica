@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game15-1</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    background: #eef2f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1f2937;
+  }
+  #app {
+    position: relative;
+    width: 1280px; height: 720px;
+    margin: 0 auto;
+  }
+  #title {
+    position: absolute;
+    left: 60px; top: 70px;
+    font-size: 40px; font-weight: 700;
+    color: #1f2937;
+  }
+  #board {
+    position: absolute;
+    left: 443px; top: 320px;
+    display: flex;
+    gap: 18px;
+  }
+  .tube-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .tube {
+    width: 54px; height: 108px;
+    border: 3px solid #94a3b8;
+    border-top: none;
+    border-radius: 0 0 27px 27px;
+    background: rgba(255,255,255,0.35);
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: center;
+    justify-content: flex-start;
+    padding-bottom: 4px;
+    cursor: pointer;
+    transition: none;
+  }
+  .tube.selected {
+    border-color: #b45309;
+  }
+  .tube.touched {
+    border-color: #243b53;
+  }
+  .ball {
+    width: 44px; height: 44px;
+    border-radius: 50%;
+    margin-top: 3px;
+  }
+  .ball.blue {
+    background: radial-gradient(circle at 32% 30%, #7ab0e6 0%, #3f7fc4 45%, #2f6db3 70%, #22548c 100%);
+  }
+  .ball.red {
+    background: radial-gradient(circle at 32% 30%, #e88478 0%, #cf5142 45%, #c0392b 70%, #92291d 100%);
+  }
+  .tube-label {
+    margin-top: 8px;
+    font-size: 14px;
+    color: #7b869a;
+  }
+  #divider {
+    position: absolute;
+    left: 896px; top: 235px;
+    width: 1px; height: 245px;
+    background: #cbd5e1;
+  }
+  #panel {
+    position: absolute;
+    left: 987px; top: 235px;
+    width: 260px;
+  }
+  #restart {
+    background: #2c3e50;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 11px 22px;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  .stat-label {
+    margin-top: 26px;
+    font-size: 13px;
+    letter-spacing: 1px;
+    color: #7b869a;
+    text-transform: uppercase;
+  }
+  .stat-value {
+    margin-top: 4px;
+    font-size: 30px;
+    font-weight: 600;
+    color: #1f2937;
+  }
+  #message {
+    margin-top: 14px;
+    font-size: 16px;
+    color: #d0392b;
+    min-height: 20px;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game15-1</div>
+  <div id="board"></div>
+  <div id="divider"></div>
+  <div id="panel">
+    <button id="restart">Restart</button>
+    <div class="stat-label">STATUS</div>
+    <div class="stat-value" id="status">Playing</div>
+    <div class="stat-label">MOVES</div>
+    <div class="stat-value" id="moves">0</div>
+    <div id="message"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  // Colors: 'blue' | 'red'. Each tube is an array bottom->top. Capacity 2.
+  var CAPACITY = 2;
+  var NUM_TUBES = 3;
+
+  function initialTubes() {
+    // 0-based: index 0 = bottom, index 1 = top
+    // T1: bottom red, top blue ; T2: bottom blue, top red ; T3: empty
+    return [
+      ['red', 'blue'],
+      ['blue', 'red'],
+      []
+    ];
+  }
+
+  var state = {
+    tubes: initialTubes(),
+    selected: null,   // index of selected tube or null
+    touched: null,    // index of last-clicked tube (transient navy border), null when a selection is active
+    moves: 0,
+    status: 'Playing',
+    message: ''
+  };
+
+  var boardEl = document.getElementById('board');
+  var movesEl = document.getElementById('moves');
+  var statusEl = document.getElementById('status');
+  var messageEl = document.getElementById('message');
+
+  function isSolved(tubes) {
+    for (var i = 0; i < tubes.length; i++) {
+      var t = tubes[i];
+      if (t.length === 0) continue;
+      var c = t[0];
+      for (var j = 1; j < t.length; j++) {
+        if (t[j] !== c) return false;
+      }
+    }
+    // require at least one tube non-empty and all non-empty tubes single-colored,
+    // plus each color fully consolidated into one tube
+    var colorTubes = {};
+    for (var k = 0; k < tubes.length; k++) {
+      if (tubes[k].length > 0) {
+        var col = tubes[k][0];
+        if (colorTubes[col] === undefined) colorTubes[col] = 0;
+        colorTubes[col]++;
+      }
+    }
+    for (var key in colorTubes) {
+      if (colorTubes[key] > 1) return false; // color split across tubes
+    }
+    return true;
+  }
+
+  function render() {
+    // board
+    boardEl.innerHTML = '';
+    for (var i = 0; i < state.tubes.length; i++) {
+      var wrap = document.createElement('div');
+      wrap.className = 'tube-wrap';
+
+      var tube = document.createElement('div');
+      tube.className = 'tube';
+      tube.setAttribute('data-tube', String(i));
+      tube.setAttribute('data-index', String(i));
+      if (state.selected === i) tube.classList.add('selected');
+      else if (state.touched === i && state.selected === null) tube.classList.add('touched');
+
+      var balls = state.tubes[i];
+      // column-reverse: append bottom first so bottom sits at bottom
+      for (var j = 0; j < balls.length; j++) {
+        var ball = document.createElement('div');
+        ball.className = 'ball ' + balls[j];
+        ball.setAttribute('data-color', balls[j]);
+        ball.setAttribute('data-pos', String(j));
+        tube.appendChild(ball);
+      }
+
+      var label = document.createElement('div');
+      label.className = 'tube-label';
+      label.textContent = 'T' + (i + 1);
+
+      wrap.appendChild(tube);
+      wrap.appendChild(label);
+      boardEl.appendChild(wrap);
+    }
+
+    movesEl.textContent = String(state.moves);
+    statusEl.textContent = state.status;
+    messageEl.textContent = state.message;
+
+    updateGameState();
+  }
+
+  function updateGameState() {
+    window.__GAME_STATE__ = {
+      numTubes: NUM_TUBES,
+      capacity: CAPACITY,
+      // tubes: array of arrays, index 0 = bottom, last = top, values 'red'/'blue'
+      tubes: state.tubes.map(function (t) { return t.slice(); }),
+      selected: state.selected,
+      moves: state.moves,
+      status: state.status,
+      solved: state.status === 'Solved',
+      message: state.message
+    };
+  }
+
+  function handleTubeClick(idx) {
+    // Locked once solved
+    if (state.status === 'Solved') {
+      state.touched = idx;
+      render();
+      return;
+    }
+
+    if (state.selected === null) {
+      // First click: select a source tube
+      if (state.tubes[idx].length === 0) {
+        // invalid: cannot pour from empty tube
+        state.message = 'Invalid move';
+        state.touched = idx;
+        render();
+        return;
+      }
+      state.selected = idx;
+      state.touched = null;
+      state.message = ''; // making a valid selection clears prior invalid message
+      render();
+      return;
+    }
+
+    // Second click: destination
+    var src = state.selected;
+    if (idx === src) {
+      // clicking same tube: deselect, no message
+      state.selected = null;
+      state.touched = idx;
+      render();
+      return;
+    }
+
+    var srcTube = state.tubes[src];
+    var dstTube = state.tubes[idx];
+    var movingColor = srcTube[srcTube.length - 1];
+
+    var canMove = false;
+    if (dstTube.length < CAPACITY) {
+      if (dstTube.length === 0 || dstTube[dstTube.length - 1] === movingColor) {
+        canMove = true;
+      }
+    }
+
+    if (canMove) {
+      srcTube.pop();
+      dstTube.push(movingColor);
+      state.moves += 1;
+      state.selected = null;
+      state.touched = null;
+      state.message = '';
+      if (isSolved(state.tubes)) {
+        state.status = 'Solved';
+      }
+      render();
+    } else {
+      // invalid move
+      state.message = 'Invalid move';
+      state.selected = null;
+      state.touched = idx;
+      render();
+    }
+  }
+
+  boardEl.addEventListener('click', function (e) {
+    var el = e.target;
+    while (el && el !== boardEl && !el.classList.contains('tube')) {
+      el = el.parentNode;
+    }
+    if (el && el.classList && el.classList.contains('tube')) {
+      var idx = parseInt(el.getAttribute('data-index'), 10);
+      handleTubeClick(idx);
+    }
+  });
+
+  document.getElementById('restart').addEventListener('click', function () {
+    state.tubes = initialTubes();
+    state.selected = null;
+    state.touched = null;
+    state.moves = 0;
+    state.status = 'Playing';
+    state.message = '';
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

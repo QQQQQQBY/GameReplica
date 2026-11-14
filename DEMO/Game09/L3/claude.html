@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game9_3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #0d1117;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+    overflow: hidden;
+  }
+  #stage { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; }
+
+  #titlePill {
+    position: absolute; left: 640px; top: 30px; transform: translateX(-50%);
+    background: rgba(59,130,246,0.18);
+    color: #76aadf; font-weight: 700; font-size: 13px;
+    padding: 4px 12px; border-radius: 8px; letter-spacing: .5px;
+  }
+
+  #panel {
+    position: absolute; left: 363px; top: 52px; width: 553px; height: 600px;
+    background: #161b26; border: 1px solid #232a38; border-radius: 14px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.4);
+  }
+
+  #header {
+    position: absolute; left: 0; top: 0; width: 100%; height: 68px;
+    display: flex; align-items: center; justify-content: center; gap: 16px;
+  }
+  #resetBtn {
+    background: #1d2536; color: #d6dde8; border: 1px solid #33405a;
+    border-radius: 8px; padding: 9px 18px; font-size: 15px; cursor: pointer;
+  }
+  #resetBtn:hover { background: #24304a; }
+  #status { font-size: 15px; color: #9aa6b6; white-space: nowrap; }
+  #status.won { color: #34d399; font-weight: 600; }
+  #status.failed { color: #f05252; font-weight: 600; }
+
+  #board {
+    position: absolute; left: 19px; top: 68px; width: 518px; height: 518px;
+    background: #080b11; border-radius: 10px;
+    transition: opacity .15s;
+  }
+  #board.dim { opacity: 0.38; }
+
+  .cell { position: absolute; width: 74px; height: 74px; }
+  .cell .hl {
+    position: absolute; left: 4px; top: 4px; width: 66px; height: 66px;
+    border-radius: 8px; background: rgba(148,163,184,0.10);
+    opacity: 0; pointer-events: none;
+  }
+  .cell:hover .hl { opacity: 1; }
+
+  .arm {
+    position: absolute; background: #64748b; border-radius: 5px;
+  }
+  .arm.on { background: #22d3ee; }
+  .node {
+    position: absolute; left: 31px; top: 31px; width: 12px; height: 12px;
+    border-radius: 50%; background: #64748b;
+  }
+  .node.on { background: #22d3ee; }
+  .cell.source .node {
+    left: 26px; top: 26px; width: 22px; height: 22px;
+    border-radius: 6px; background: #3b82f6;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="titlePill">Game9_3</div>
+  <div id="panel">
+    <div id="header">
+      <button id="resetBtn">重置</button>
+      <div id="status"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const N = 7, TOTAL = 49, MAX_MOVES = 90;
+  const CELL = 74, HALF = 37, ARM_W = 9, ARM_LEN = 37;
+  const SRC = {row:3, col:3};
+
+  // initial opening sets (validated by black-box observation), row-major
+  const INIT = [
+    ["DR","U","UR","LR","UR","D","UL"],
+    ["UDR","DR","UR","DL","DL","UD","ULR"],
+    ["D","DR","DL","UD","UL","L","UD"],
+    ["UL","UD","UR","L","UDR","UD","UR"],
+    ["LR","DR","DLR","D","UL","UL","L"],
+    ["LR","UD","LR","UL","DL","LR","LR"],
+    ["UL","UL","DL","DL","UL","ULR","UR"]
+  ];
+
+  const DELTA = { U:[-1,0], D:[1,0], L:[0,-1], R:[0,1] };
+  const OPP = { U:"D", D:"U", L:"R", R:"L" };
+  const CW  = { U:"R", R:"D", D:"L", L:"U" };
+  const ORDER = "UDLR";
+
+  function norm(s){ return ORDER.split("").filter(d=>s.indexOf(d)>=0).join(""); }
+  function pipeType(open){
+    const n = open.length;
+    if (n===1) return "end";
+    if (n===2) return (open==="UD"||open==="LR") ? "straight" : "elbow";
+    if (n===3) return "tee";
+    return "cross";
+  }
+
+  const board = document.getElementById("board");
+  const statusEl = document.getElementById("status");
+
+  let cells = [];      // cells[r][c] = { open: "UD..", el, arms:{}, node, type }
+  let remaining = MAX_MOVES;
+  let status = "playing"; // playing | won | failed
+
+  function buildCell(r,c){
+    const el = document.createElement("div");
+    el.className = "cell";
+    el.style.left = (c*CELL) + "px";
+    el.style.top  = (r*CELL) + "px";
+    el.dataset.row = r; el.dataset.col = c;
+    const hl = document.createElement("div"); hl.className = "hl"; el.appendChild(hl);
+
+    const arms = {};
+    ["U","D","L","R"].forEach(d=>{
+      const a = document.createElement("div");
+      a.className = "arm";
+      if (d==="U"){ a.style.left=(HALF-ARM_W/2)+"px"; a.style.top="0px"; a.style.width=ARM_W+"px"; a.style.height=ARM_LEN+"px"; }
+      if (d==="D"){ a.style.left=(HALF-ARM_W/2)+"px"; a.style.top=HALF+"px"; a.style.width=ARM_W+"px"; a.style.height=ARM_LEN+"px"; }
+      if (d==="L"){ a.style.top=(HALF-ARM_W/2)+"px"; a.style.left="0px"; a.style.height=ARM_W+"px"; a.style.width=ARM_LEN+"px"; }
+      if (d==="R"){ a.style.top=(HALF-ARM_W/2)+"px"; a.style.left=HALF+"px"; a.style.height=ARM_W+"px"; a.style.width=ARM_LEN+"px"; }
+      a.style.display = "none";
+      el.appendChild(a);
+      arms[d]=a;
+    });
+    const node = document.createElement("div"); node.className="node"; el.appendChild(node);
+
+    const isSrc = (r===SRC.row && c===SRC.col);
+    if (isSrc) el.classList.add("source");
+
+    el.addEventListener("click", ()=> onCellClick(r,c));
+    board.appendChild(el);
+    return { open: norm(INIT[r][c]), el, arms, node, isSrc, type: pipeType(norm(INIT[r][c])) };
+  }
+
+  function initCells(){
+    board.innerHTML = "";
+    cells = [];
+    for (let r=0;r<N;r++){
+      const row=[];
+      for (let c=0;c<N;c++) row.push(buildCell(r,c));
+      cells.push(row);
+    }
+  }
+
+  function computeConnected(){
+    const conn = Array.from({length:N},()=>Array(N).fill(false));
+    const stack = [[SRC.row,SRC.col]];
+    conn[SRC.row][SRC.col] = true;
+    while(stack.length){
+      const [r,c] = stack.pop();
+      const open = cells[r][c].open;
+      for (const d of open){
+        const [dr,dc] = DELTA[d];
+        const nr=r+dr, nc=c+dc;
+        if (nr<0||nr>=N||nc<0||nc>=N) continue;
+        if (conn[nr][nc]) continue;
+        if (cells[nr][nc].open.indexOf(OPP[d])>=0){
+          conn[nr][nc]=true; stack.push([nr,nc]);
+        }
+      }
+    }
+    return conn;
+  }
+
+  function render(){
+    const conn = computeConnected();
+    let count=0;
+    for (let r=0;r<N;r++) for (let c=0;c<N;c++){
+      const cell = cells[r][c];
+      const on = conn[r][c] || cell.isSrc; // source arm always lit
+      const lit = conn[r][c];
+      if (lit) count++;
+      // arms
+      ["U","D","L","R"].forEach(d=>{
+        const a = cell.arms[d];
+        if (cell.open.indexOf(d)>=0){ a.style.display="block"; a.classList.toggle("on", on); }
+        else { a.style.display="none"; a.classList.remove("on"); }
+      });
+      cell.node.classList.toggle("on", lit && !cell.isSrc);
+      // dom state
+      cell.el.dataset.open = cell.open;
+      cell.el.dataset.connected = lit ? "true" : "false";
+      cell.el.dataset.type = cell.type;
+      if (cell.isSrc) cell.el.dataset.source = "true";
+    }
+
+    // status logic
+    if (count >= TOTAL) status = "won";
+    else if (remaining <= 0) status = "failed";
+    else status = "playing";
+
+    statusEl.classList.remove("won","failed");
+    board.classList.remove("dim");
+    if (status==="won"){
+      statusEl.classList.add("won");
+      statusEl.textContent = "🎉 完成!";
+    } else if (status==="failed"){
+      statusEl.classList.add("failed");
+      statusEl.textContent = "❌ 失败! 剩余步数不足";
+      board.classList.add("dim");
+    } else {
+      statusEl.textContent = count + "/" + TOTAL + " · 剩余: " + remaining + " · Playing";
+    }
+
+    updateGameState(conn, count);
+  }
+
+  function updateGameState(conn, count){
+    const list=[];
+    for (let r=0;r<N;r++) for (let c=0;c<N;c++){
+      const cell=cells[r][c];
+      list.push({
+        row:r, col:c, type:cell.type,
+        openings: cell.open.split(""),
+        connected: !!conn[r][c],
+        isSource: cell.isSrc
+      });
+    }
+    window.__GAME_STATE__ = {
+      rows:N, cols:N, total:TOTAL,
+      remaining: remaining,
+      connectedCount: count,
+      status: status,
+      source: {row:SRC.row, col:SRC.col},
+      cells: list
+    };
+  }
+
+  function onCellClick(r,c){
+    if (status==="failed") return;   // failed board is locked
+    const cell = cells[r][c];
+    cell.open = norm(cell.open.split("").map(d=>CW[d]).join(""));
+    remaining -= 1;
+    render();
+  }
+
+  function reset(){
+    remaining = MAX_MOVES;
+    status = "playing";
+    for (let r=0;r<N;r++) for (let c=0;c<N;c++){
+      cells[r][c].open = norm(INIT[r][c]);
+    }
+    render();
+  }
+
+  document.getElementById("resetBtn").addEventListener("click", reset);
+
+  initCells();
+  render();
+})();
+</script>
+</body>
+</html>

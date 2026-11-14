@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Toads and Frogs</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #eef2f6;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    .stage {
+      width: 1280px;
+      height: 720px;
+      position: relative;
+      margin: 0 auto;
+      background: #eef2f6;
+    }
+    /* Content card roughly matching observed bbox */
+    .card {
+      position: absolute;
+      left: 154px;
+      top: 259px;
+      width: 972px;
+      height: 203px;
+      background: #eef2f6;
+    }
+    .title {
+      position: absolute;
+      left: 2px;
+      top: 12px;
+      color: #1f2937;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      line-height: 22px;
+      height: 22px;
+    }
+    .reset-btn {
+      position: absolute;
+      left: 893px; /* 1047 - 154 */
+      top: 0;
+      width: 79px;
+      height: 41px;
+      border: none;
+      border-radius: 8px;
+      background: #243b53;
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+      padding: 0;
+    }
+    .reset-btn:active {
+      filter: brightness(0.95);
+    }
+    .track {
+      position: absolute;
+      left: 0;
+      top: 59px; /* 318 - 259 */
+      width: 538px;
+      height: 75px;
+      background: #e7f0e7;
+      border-radius: 37.5px;
+    }
+    .slot {
+      position: absolute;
+      width: 52px;
+      height: 52px;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      border: none;
+      background: transparent;
+      padding: 0;
+      cursor: default;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .slot.has-piece { cursor: pointer; }
+    .piece {
+      display: block;
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      box-sizing: border-box;
+      /* ring: outer ~r23, hole ~r7 → border ~16 */
+      border-style: solid;
+      border-width: 16px;
+      background: #ffffff;
+      pointer-events: none;
+    }
+    .piece.green {
+      border-color: #2f9e63;
+    }
+    .piece.brown {
+      border-color: #a3622a;
+    }
+    .slot.empty .piece { display: none; }
+    .status {
+      position: absolute;
+      left: 802px; /* 956 - 154 */
+      top: 90px;   /* 349 - 259 */
+      width: 180px;
+      color: #1f2937;
+      font-weight: 700;
+      font-size: 20px;
+      line-height: 1.15;
+      text-align: left;
+    }
+    .status .moves-label {
+      display: block;
+      white-space: nowrap;
+    }
+    .status .moves-num {
+      display: block;
+      margin-top: 34px;
+      font-size: 22px;
+      line-height: 1;
+    }
+    .status .win-line {
+      display: block;
+      font-size: 22px;
+    }
+    .status .win-sub {
+      display: block;
+      margin-top: 12px;
+      font-size: 18px;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <div class="card">
+      <div class="title" id="title">Toads and Frogs</div>
+      <button type="button" class="reset-btn" id="resetBtn">Reset</button>
+      <div class="track" id="track" aria-label="board"></div>
+      <div class="status" id="status">
+        <span class="moves-label">Moves:</span>
+        <span class="moves-num" id="movesNum">0</span>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const SLOTS = 8;
+      const SLOT_XS = [184, 252, 320, 388, 456, 524, 592, 660];
+      const TRACK_LEFT = 154;
+      const TRACK_TOP = 318;
+      const SLOT_Y = 355;
+
+      /** @type {Array<'G'|'B'|null>} */
+      let board = [];
+      let moves = 0;
+      let won = false;
+
+      const track = document.getElementById('track');
+      const statusEl = document.getElementById('status');
+      const movesNum = document.getElementById('movesNum');
+      const resetBtn = document.getElementById('resetBtn');
+
+      /** @type {HTMLButtonElement[]} */
+      const slotEls = [];
+
+      function initialBoard() {
+        return ['G', 'G', 'G', null, null, 'B', 'B', 'B'];
+      }
+
+      function isWin(b) {
+        return (
+          b[0] === 'B' && b[1] === 'B' && b[2] === 'B' &&
+          b[3] === null && b[4] === null &&
+          b[5] === 'G' && b[6] === 'G' && b[7] === 'G'
+        );
+      }
+
+      /**
+       * Apply a legal move for the piece at i.
+       * Green: shift contiguous green block one step right into an immediate trailing empty,
+       *        or jump right over one brown into empty.
+       * Brown: shift contiguous brown block one step left into an immediate leading empty,
+       *        or jump left over one green into empty.
+       * Returns true if a move occurred.
+       */
+      function applyMove(i) {
+        const c = board[i];
+        if (!c) return false;
+
+        if (c === 'G') {
+          // Contiguous greens i..j-1 followed by empty at j → move i to j (block shifts right 1)
+          let j = i + 1;
+          while (j < SLOTS && board[j] === 'G') j += 1;
+          if (j < SLOTS && board[j] === null) {
+            board[j] = 'G';
+            board[i] = null;
+            return true;
+          }
+          // Jump over one brown
+          if (i + 2 < SLOTS && board[i + 1] === 'B' && board[i + 2] === null) {
+            board[i + 2] = 'G';
+            board[i] = null;
+            return true;
+          }
+          return false;
+        }
+
+        if (c === 'B') {
+          // Contiguous browns j+1..i preceded by empty at j → move i to j (block shifts left 1)
+          let j = i - 1;
+          while (j >= 0 && board[j] === 'B') j -= 1;
+          if (j >= 0 && board[j] === null) {
+            board[j] = 'B';
+            board[i] = null;
+            return true;
+          }
+          // Jump over one green
+          if (i - 2 >= 0 && board[i - 1] === 'G' && board[i - 2] === null) {
+            board[i - 2] = 'B';
+            board[i] = null;
+            return true;
+          }
+          return false;
+        }
+        return false;
+      }
+
+      function syncDOM() {
+        for (let i = 0; i < SLOTS; i++) {
+          const el = slotEls[i];
+          const v = board[i];
+          el.dataset.index = String(i);
+          el.dataset.piece = v === null ? 'empty' : v === 'G' ? 'green' : 'brown';
+          el.classList.toggle('empty', v === null);
+          el.classList.toggle('has-piece', v !== null);
+          const piece = el.querySelector('.piece');
+          if (v === null) {
+            piece.className = 'piece';
+            piece.style.display = 'none';
+          } else {
+            piece.style.display = 'block';
+            piece.className = 'piece ' + (v === 'G' ? 'green' : 'brown');
+          }
+        }
+
+        if (won) {
+          statusEl.innerHTML =
+            '<span class="win-line">You win!</span>' +
+            '<span class="win-sub">in ' + moves + ' moves</span>';
+        } else {
+          statusEl.innerHTML =
+            '<span class="moves-label">Moves:</span>' +
+            '<span class="moves-num" id="movesNum">' + moves + '</span>';
+        }
+
+        updateGameState();
+      }
+
+      function updateGameState() {
+        const pieces = [];
+        for (let i = 0; i < SLOTS; i++) {
+          const v = board[i];
+          if (v !== null) {
+            pieces.push({
+              index: i,
+              color: v === 'G' ? 'green' : 'brown',
+              row: 0,
+              col: i
+            });
+          }
+        }
+        window.__GAME_STATE__ = {
+          rows: 1,
+          cols: SLOTS,
+          slots: board.map((v) => (v === null ? null : v === 'G' ? 'green' : 'brown')),
+          pieces: pieces,
+          greens: board.map((v, i) => (v === 'G' ? i : -1)).filter((i) => i >= 0),
+          browns: board.map((v, i) => (v === 'B' ? i : -1)).filter((i) => i >= 0),
+          empties: board.map((v, i) => (v === null ? i : -1)).filter((i) => i >= 0),
+          moves: moves,
+          won: won,
+          locked: won
+        };
+      }
+
+      function tryMove(i) {
+        if (won) return;
+        if (!applyMove(i)) return;
+        moves += 1;
+        if (isWin(board)) won = true;
+        syncDOM();
+      }
+
+      function resetGame() {
+        board = initialBoard();
+        moves = 0;
+        won = false;
+        syncDOM();
+      }
+
+      function build() {
+        track.innerHTML = '';
+        slotEls.length = 0;
+        for (let i = 0; i < SLOTS; i++) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'slot empty';
+          btn.setAttribute('aria-label', 'slot ' + i);
+          // Position relative to track: center at SLOT_XS[i] - TRACK_LEFT
+          const cx = SLOT_XS[i] - TRACK_LEFT;
+          const cy = SLOT_Y - TRACK_TOP;
+          btn.style.left = cx + 'px';
+          btn.style.top = cy + 'px';
+          const piece = document.createElement('span');
+          piece.className = 'piece';
+          piece.style.display = 'none';
+          btn.appendChild(piece);
+          btn.addEventListener('click', function (e) {
+            e.preventDefault();
+            tryMove(i);
+          });
+          track.appendChild(btn);
+          slotEls.push(btn);
+        }
+        resetBtn.addEventListener('click', function (e) {
+          e.preventDefault();
+          resetGame();
+        });
+        resetGame();
+      }
+
+      build();
+    })();
+  </script>
+</body>
+</html>

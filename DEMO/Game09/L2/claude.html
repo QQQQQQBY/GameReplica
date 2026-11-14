@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game9_2</title>
+<style>
+  :root{
+    --page-bg:#0d1117;
+    --card-bg:#161b26;
+    --card-border:#252b3a;
+    --board-bg:#080b11;
+    --pipe:#64748b;
+    --energ:#22d3ee;
+    --source:#3b82f6;
+    --text:#cbd5e1;
+    --muted:#94a3b8;
+    --btn-bg:#1d2536;
+    --btn-border:#2c3547;
+    --hover:#111823;
+    --cell:86px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);}
+  body{
+    min-height:100vh;display:flex;flex-direction:column;align-items:center;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    color:var(--text);padding-top:26px;
+  }
+  #title-badge{
+    background:#1e2a44;color:#7aa2d6;font-size:13px;font-weight:600;
+    padding:3px 12px;border-radius:8px;letter-spacing:.5px;margin-bottom:14px;
+  }
+  #card{
+    background:var(--card-bg);border:1px solid var(--card-border);
+    border-radius:16px;padding:24px;box-shadow:0 10px 40px rgba(0,0,0,.4);
+  }
+  #header{
+    display:flex;align-items:center;gap:20px;justify-content:center;
+    height:40px;margin-bottom:16px;
+  }
+  #reset-btn{
+    background:var(--btn-bg);border:1px solid var(--btn-border);color:var(--text);
+    font-size:15px;padding:9px 22px;border-radius:9px;cursor:pointer;
+    font-family:inherit;transition:background .12s;
+  }
+  #reset-btn:hover{background:#26314a;}
+  #status{font-size:15px;color:var(--muted);white-space:nowrap;}
+  #status .sep{color:#475569;margin:0 4px;}
+  #status.won{color:var(--energ);font-weight:600;}
+  #board{
+    position:relative;background:var(--board-bg);border-radius:12px;
+    width:calc(var(--cell)*6 + 8px);height:calc(var(--cell)*6 + 8px);
+    padding:4px;
+  }
+  #grid{position:relative;width:calc(var(--cell)*6);height:calc(var(--cell)*6);}
+  .tile{
+    position:absolute;width:var(--cell);height:var(--cell);cursor:pointer;
+    border-radius:10px;
+  }
+  .tile:hover{background:var(--hover);}
+  .pipe{
+    position:absolute;inset:0;transition:transform .15s ease;
+  }
+  .arm{position:absolute;background:var(--pipe);border-radius:9px;}
+  .arm.U{left:34px;width:18px;top:-3px;height:49px;}
+  .arm.D{left:34px;width:18px;top:40px;height:49px;}
+  .arm.L{top:34px;height:18px;left:-3px;width:49px;}
+  .arm.R{top:34px;height:18px;left:40px;width:49px;}
+  .node{
+    position:absolute;left:34px;top:34px;width:18px;height:18px;
+    border-radius:50%;background:var(--pipe);
+  }
+  .tile.energized .arm{background:var(--energ);}
+  .tile.energized .node{background:var(--energ);}
+  .tile.source .node{
+    left:27px;top:27px;width:32px;height:32px;border-radius:8px;
+    background:var(--source);
+  }
+  .tile.source .arm{background:var(--energ);}
+</style>
+</head>
+<body>
+  <div id="title-badge">Game9_2</div>
+  <div id="card">
+    <div id="header">
+      <button id="reset-btn">重置</button>
+      <div id="status"></div>
+    </div>
+    <div id="board"><div id="grid"></div></div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=6, COLS=6, TOTAL=ROWS*COLS;
+  // Initial scrambled layout (observed from original level). Arms use U/D/L/R.
+  const INITIAL=[
+    ["DL","UL","R","UD","DLR","DL"],
+    ["LR","UL","LR","DR","R","UD"],
+    ["UDR","DR","D","UDR","UL","UD"],
+    ["UD","LR","DL","D","DR","DR"],
+    ["UD","UD","UL","LR","LR","DR"],
+    ["D","DR","LR","LR","UD","DL"]
+  ];
+  const SOURCE={row:3,col:3};
+
+  // clockwise rotation of a single direction
+  const CW={U:"R",R:"D",D:"L",L:"U"};
+  function rotateArms(arms,times){
+    let a=arms.slice();
+    for(let t=0;t<times;t++) a=a.map(d=>CW[d]);
+    return a;
+  }
+  const DELTA={U:[-1,0],D:[1,0],L:[0,-1],R:[0,1]};
+  const OPP={U:"D",D:"U",L:"R",R:"L"};
+
+  // state
+  let tiles;           // tiles[r][c] = {row,col,base:[...],rot:0-3,isSource,el,pipeEl}
+  let steps=0;
+
+  const grid=document.getElementById("grid");
+  const statusEl=document.getElementById("status");
+
+  function baseArms(r,c){ return INITIAL[r][c].split(""); }
+  function curArms(t){ return rotateArms(t.base, t.rot); }
+
+  function buildTile(r,c){
+    const base=baseArms(r,c);
+    const el=document.createElement("div");
+    el.className="tile";
+    el.style.left=(c*86)+"px";
+    el.style.top=(r*86)+"px";
+    el.dataset.row=r; el.dataset.col=c;
+    const pipe=document.createElement("div");
+    pipe.className="pipe";
+    // draw base arms
+    base.forEach(d=>{
+      const arm=document.createElement("div");
+      arm.className="arm "+d;
+      pipe.appendChild(arm);
+    });
+    const node=document.createElement("div");
+    node.className="node";
+    pipe.appendChild(node);
+    el.appendChild(pipe);
+    const isSource=(r===SOURCE.row&&c===SOURCE.col);
+    if(isSource) el.classList.add("source");
+    const t={row:r,col:c,base:base,rot:0,isSource:isSource,el:el,pipeEl:pipe};
+    el.addEventListener("click",()=>rotate(t));
+    return t;
+  }
+
+  function rotate(t){
+    t.rot=(t.rot+1)%4;
+    t.pipeEl.style.transform="rotate("+(t.rot*90)+"deg)";
+    steps++;
+    update();
+  }
+
+  // compute energized set via flood from source through mutual connections
+  function computeEnergized(){
+    const en=Array.from({length:ROWS},()=>Array(COLS).fill(false));
+    const armMap=Array.from({length:ROWS},()=>Array(COLS).fill(null));
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++) armMap[r][c]=curArms(tiles[r][c]);
+    const stack=[[SOURCE.row,SOURCE.col]];
+    en[SOURCE.row][SOURCE.col]=true;
+    while(stack.length){
+      const [r,c]=stack.pop();
+      const arms=armMap[r][c];
+      for(const d of arms){
+        const [dr,dc]=DELTA[d];
+        const nr=r+dr, nc=c+dc;
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS) continue;
+        if(en[nr][nc]) continue;
+        if(armMap[nr][nc].includes(OPP[d])){ // mutual connection
+          en[nr][nc]=true;
+          stack.push([nr,nc]);
+        }
+      }
+    }
+    return en;
+  }
+
+  function update(){
+    const en=computeEnergized();
+    let count=0;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const t=tiles[r][c];
+      if(en[r][c]){ t.el.classList.add("energized"); count++; }
+      else t.el.classList.remove("energized");
+      t.el.dataset.arms=curArms(t).slice().sort().join("");
+      t.el.dataset.energized=en[r][c]?"1":"0";
+    }
+    const won=(count===TOTAL);
+    if(won){
+      statusEl.classList.add("won");
+      statusEl.innerHTML="🎉 完成!";
+    }else{
+      statusEl.classList.remove("won");
+      statusEl.innerHTML=count+"/"+TOTAL+
+        '<span class="sep">·</span>步数: '+steps+
+        '<span class="sep">·</span>Playing';
+    }
+    exposeState(en,count,won);
+  }
+
+  function exposeState(en,count,won){
+    const list=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const t=tiles[r][c];
+      list.push({row:r,col:c,arms:curArms(t),rotation:t.rot,
+                 energized:en[r][c],isSource:t.isSource});
+    }
+    window.__GAME_STATE__={
+      rows:ROWS,cols:COLS,total:TOTAL,
+      source:{row:SOURCE.row,col:SOURCE.col},
+      steps:steps,connected:count,won:won,
+      status: won?"完成":"Playing",
+      tiles:list
+    };
+  }
+
+  function init(){
+    grid.innerHTML="";
+    tiles=Array.from({length:ROWS},()=>Array(COLS).fill(null));
+    steps=0;
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const t=buildTile(r,c);
+      tiles[r][c]=t;
+      grid.appendChild(t.el);
+    }
+    update();
+  }
+
+  document.getElementById("reset-btn").addEventListener("click",init);
+  init();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280, initial-scale=1">
+<title>Game 18-4</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1280px;
+    height: 720px;
+    background: #eef2f6;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+  .app { position: relative; width: 1280px; height: 720px; }
+
+  /* ---------- Left board ---------- */
+  .board {
+    position: absolute;
+    left: 190px;
+    top: 209px;
+    width: 363px;   /* 553-190 */
+    height: 362px;  /* 571-209 */
+    background: #0f172a;            /* dark slate frame */
+    border: 2px solid #0f172a;
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    grid-template-rows: repeat(7, 1fr);
+    gap: 0;
+  }
+  .cell {
+    position: relative;
+    background: #ffffff;
+    border-right: 1px solid #c0d0e0;
+    border-bottom: 1px solid #c0d0e0;
+  }
+  .cell:nth-child(7n) { border-right: none; }
+  .cell:nth-child(n+43) { border-bottom: none; }
+
+  /* pieces inside cells */
+  .blue-dot {
+    position: absolute;
+    right: 4px; bottom: 4px;
+    width: 9px; height: 9px;
+    border-radius: 50%;
+    background: #0369a1;
+    box-shadow: 0 0 0 1px rgba(0,0,0,0.05);
+  }
+  .brown-mark {
+    position: absolute;
+    left: 8px; top: 8px;
+    width: 7px; height: 7px;
+    border-radius: 2px;
+    background: #80341a;
+  }
+  .white-piece {
+    position: absolute;
+    left: 0; top: 0; right: 0; bottom: 0;
+    background: #ffffff;
+    box-shadow: inset 0 0 0 2px rgba(15,23,42,0.18);
+    z-index: 2;
+  }
+  .white-piece.small {
+    left: 50%; top: 50%;
+    width: 7px; height: 9px;
+    margin: -4px 0 0 -3px;
+    right: auto; bottom: auto;
+    border-radius: 2px;
+  }
+  .slate-node {
+    position: absolute;
+    background: #0f172a;
+    z-index: 1;
+  }
+
+  /* ---------- Right panel ---------- */
+  .right-panel {
+    position: absolute;
+    left: 880px;
+    top: 130px;
+    width: 230px;
+  }
+  .mini-board {
+    position: relative;
+    width: 78px;
+    height: 40px;
+    margin-left: 137px;   /* 1017-880 */
+    border: 3px solid #0f172a;
+    background: #ffffff;
+    display: grid;
+    grid-template-columns: repeat(11, 1fr);
+    grid-template-rows: repeat(5, 1fr);
+  }
+  .mini-cell { border: 1px solid #c0d0e0; background: #fff; position: relative; }
+  .mini-cell.wall { background: #0f172a; }
+  .mini-cell .mdot { position:absolute; left:50%; top:50%; width:3px; height:3px; margin:-1px 0 0 -1px; border-radius:50%; background:#0369a1; }
+
+  .preview {
+    position: relative;
+    margin-top: 18px;     /* y200 */
+    width: 230px;
+    height: 90px;
+  }
+  .preview .pvbox {
+    position: absolute;
+    border: 1px solid #0f172a;
+    background: #fff;
+  }
+  .preview .pvdot {
+    position: absolute;
+    width: 4px; height: 4px;
+    border-radius: 50%;
+    background: #0369a1;
+  }
+
+  .reserve {
+    position: relative;
+    margin-top: 8px;
+    width: 230px;
+    height: 96px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    grid-template-rows: 1fr 1fr;
+    gap: 6px;
+  }
+  .res-cell {
+    border: 3px solid #0f172a;
+    background: #ffffff;
+    border-radius: 4px;
+    position: relative;
+  }
+  .res-cell.red { border-color: #dc2626; }
+  .res-cell .rdot {
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 10px; height: 10px;
+    margin: -5px 0 0 -5px;
+    border-radius: 50%;
+    background: #0369a1;
+  }
+  .res-cell.red .rdot { background: #dc2626; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Left board 7x7 -->
+  <div class="board" id="board"></div>
+
+  <!-- Right panel -->
+  <div class="right-panel">
+    <div class="mini-board" id="miniBoard"></div>
+    <div class="preview" id="preview"></div>
+    <div class="reserve" id="reserve"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var ROWS = 7, COLS = 7;
+
+  // Initial layout: map of "row,col" -> piece descriptor
+  // blue-dot, brown-mark, white(big), white-small, slate-node
+  var INITIAL = {
+    "0,1": {type:"blue-dot"}, "0,3": {type:"blue-dot"}, "0,6": {type:"blue-dot"},
+    "1,3": {type:"blue-dot"}, "1,5": {type:"blue-dot"},
+    "1,0": {type:"brown-mark"},
+    "3,1": {type:"white", big:true},
+    "4,3": {type:"white", big:true},
+    "5,1": {type:"white", big:false},
+    "5,1b": {type:"brown-mark"} // brown marker shares cell (5,1) with small white
+  };
+
+  // internal state: pieces is a list of {id,row,col,type,big}
+  var pieces = [];
+  var pieceId = 0;
+
+  function key(r, c) { return r + "," + c; }
+
+  function pieceAt(r, c) {
+    for (var i = 0; i < pieces.length; i++) {
+      if (pieces[i].row === r && pieces[i].col === c) return pieces[i];
+    }
+    return null;
+  }
+
+  function resetState() {
+    pieces = [];
+    pieceId = 0;
+    var init = [
+      {row:0,col:1,type:"blue-dot"},
+      {row:0,col:3,type:"blue-dot"},
+      {row:0,col:6,type:"blue-dot"},
+      {row:1,col:3,type:"blue-dot"},
+      {row:1,col:5,type:"blue-dot"},
+      {row:1,col:0,type:"brown-mark"},
+      {row:3,col:1,type:"white", big:true},
+      {row:4,col:3,type:"white", big:true},
+      {row:5,col:1,type:"white", big:false},
+      {row:5,col:1,type:"brown-mark"}
+    ];
+    for (var i = 0; i < init.length; i++) {
+      var o = init[i];
+      o.id = pieceId++;
+      pieces.push(o);
+    }
+  }
+
+  function render() {
+    var board = document.getElementById("board");
+    board.innerHTML = "";
+    var byCoord = {};
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var cell = document.createElement("div");
+        cell.className = "cell";
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        cell.addEventListener("click", onCellClick);
+        board.appendChild(cell);
+        byCoord[r + "_" + c] = cell;
+      }
+    }
+    // place pieces directly into their cells
+    for (var i = 0; i < pieces.length; i++) {
+      var p = pieces[i];
+      var cell = byCoord[p.row + "_" + p.col];
+      if (!cell) continue;
+      var el = document.createElement("div");
+      el.dataset.pieceId = p.id;
+      if (p.type === "blue-dot") {
+        el.className = "blue-dot";
+      } else if (p.type === "brown-mark") {
+        el.className = "brown-mark";
+      } else if (p.type === "white") {
+        el.className = "white-piece" + (p.big ? "" : " small");
+      } else {
+        el.className = "piece";
+      }
+      cell.appendChild(el);
+    }
+    updateState();
+  }
+
+  function cellEl(r, c) {
+    return document.querySelector('.cell[data-row="' + r + '"][data-col="' + c + '"]');
+  }
+
+  function makePieceEl(p) {
+    var el = document.createElement("div");
+    el.dataset.pieceId = p.id;
+    if (p.type === "blue-dot") {
+      el.className = "blue-dot";
+    } else if (p.type === "brown-mark") {
+      el.className = "brown-mark";
+    } else if (p.type === "white") {
+      el.className = "white-piece" + (p.big ? "" : " small");
+    } else {
+      el.className = "piece";
+    }
+    return el;
+  }
+
+  function placePieceDom(p) {
+    var cell = cellEl(p.row, p.col);
+    if (!cell) return;
+    cell.appendChild(makePieceEl(p));
+  }
+
+  function removePieceDom(p) {
+    var cell = cellEl(p.row, p.col);
+    if (cell) {
+      var el = cell.querySelector('[data-piece-id="' + p.id + '"]');
+      if (el) el.remove();
+    }
+  }
+
+  // Interaction: click a cell.
+  // Confirmed: clicking adjacent empty cell to a big white piece extends it there.
+  // Clicking on a white piece cell itself removes it.
+  function onCellClick(e) {
+    var cell = e.currentTarget;
+    var r = parseInt(cell.dataset.row, 10);
+    var c = parseInt(cell.dataset.col, 10);
+
+    var existing = pieceAt(r, c);
+    if (existing && existing.type === "white") {
+      // clicking the piece removes it
+      removePieceDom(existing);
+      pieces = pieces.filter(function (p) { return p.id !== existing.id; });
+      updateState();
+      return;
+    }
+    if (existing) {
+      // blue-dot/brown-mark cells: no confirmed effect
+      return;
+    }
+    // empty cell: find an adjacent big white piece and extend it here
+    var dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+    var target = null;
+    for (var d = 0; d < dirs.length; d++) {
+      var nr = r + dirs[d][0], nc = c + dirs[d][1];
+      var pp = pieceAt(nr, nc);
+      if (pp && pp.type === "white" && pp.big) {
+        target = pp;
+        break;
+      }
+    }
+    if (target) {
+      // move the piece to this cell (confirmed lateral move/extend behavior)
+      removePieceDom(target);
+      target.row = r;
+      target.col = c;
+      placePieceDom(target);
+      updateState();
+    }
+    // otherwise: no-op (empty far from pieces)
+  }
+
+  // keyboard: arrow keys move the most recently moved piece (confirmed arrows affect pieces)
+  function onKey(e) {
+    var dirs = {
+      ArrowUp: [-1, 0], ArrowDown: [1, 0],
+      ArrowLeft: [0, -1], ArrowRight: [0, 1]
+    };
+    if (!dirs[e.key]) return;
+    e.preventDefault();
+    // operate on the first big white piece (state model)
+    var target = null;
+    for (var i = 0; i < pieces.length; i++) {
+      if (pieces[i].type === "white" && pieces[i].big) { target = pieces[i]; break; }
+    }
+    if (!target) return;
+    var d = dirs[e.key];
+    var nr = target.row + d[0], nc = target.col + d[1];
+    if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) return;
+    var occ = pieceAt(nr, nc);
+    if (occ && occ.id !== target.id) return; // blocked
+    removePieceDom(target);
+    target.row = nr;
+    target.col = nc;
+    placePieceDom(target);
+    updateState();
+  }
+
+  function updateState() {
+    var state = {
+      rows: ROWS, cols: COLS,
+      pieces: pieces.map(function (p) {
+        return {
+          id: p.id, row: p.row, col: p.col,
+          type: p.type, big: !!p.big
+        };
+      })
+    };
+    window.__GAME_STATE__ = state;
+  }
+
+  // build mini board (static maze-ish pattern)
+  function buildMini() {
+    var mb = document.getElementById("miniBoard");
+    mb.innerHTML = "";
+    // simple pattern: 5x11
+    var pat = [
+      "00000000000",
+      "0b0000b000b",
+      "00000000000",
+      "000b0000b000",
+      "00000000000"
+    ];
+    for (var r = 0; r < 5; r++) {
+      for (var c = 0; c < 11; c++) {
+        var cell = document.createElement("div");
+        cell.className = "mini-cell";
+        if (pat[r][c] === "0") cell.classList.add("wall");
+        if (pat[r][c] === "b") {
+          var dot = document.createElement("div");
+          dot.className = "mdot";
+          cell.appendChild(dot);
+        }
+        mb.appendChild(cell);
+      }
+    }
+  }
+
+  function buildReserve() {
+    var res = document.getElementById("reserve");
+    res.innerHTML = "";
+    // 8 cells: 4 blue, 4 blue, last row has 1 blue + 1 red
+    for (var i = 0; i < 8; i++) {
+      var d = document.createElement("div");
+      d.className = "res-cell";
+      if (i === 7) d.classList.add("red");
+      var dot = document.createElement("div");
+      dot.className = "rdot";
+      d.appendChild(dot);
+      res.appendChild(d);
+    }
+  }
+
+  function buildPreview() {
+    var pv = document.getElementById("preview");
+    pv.innerHTML = "";
+    // a couple small boxes with dots, static
+    var b1 = document.createElement("div");
+    b1.className = "pvbox";
+    b1.style.left = "40px"; b1.style.top = "20px";
+    b1.style.width = "60px"; b1.style.height = "40px";
+    pv.appendChild(b1);
+    var d1 = document.createElement("div");
+    d1.className = "pvdot";
+    d1.style.left = "65px"; d1.style.top = "37px";
+    pv.appendChild(d1);
+    var d2 = document.createElement("div");
+    d2.className = "pvdot";
+    d2.style.left = "75px"; d2.style.top = "37px";
+    pv.appendChild(d2);
+  }
+
+  // init
+  resetState();
+  buildMini();
+  buildPreview();
+  buildReserve();
+  render();
+  window.addEventListener("keydown", onKey);
+  // focus for keyboard
+  document.body.tabIndex = 0;
+  try { document.body.focus(); window.focus(); } catch (e) {}
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Hashi</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #eef1f4;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+  #game-root {
+    width: 1280px;
+    height: 720px;
+    position: relative;
+    margin: 0 auto;
+    background: #eef1f4;
+  }
+  #card {
+    position: absolute;
+    left: 346px;
+    top: 46px;
+    width: 588px;
+    height: 671px;
+    background: #ffffff;
+    border-radius: 28px;
+    box-shadow: 0 8px 28px rgba(40, 50, 70, 0.12);
+    overflow: hidden;
+  }
+  #board-bg {
+    position: absolute;
+    left: 14px;
+    top: 120px;
+    width: 560px;
+    height: 530px;
+    background: #dfe4ea;
+    border-radius: 18px;
+  }
+  #brand {
+    position: absolute;
+    left: 596px;
+    top: 20px;
+    width: 90px;
+    height: 100px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    cursor: pointer;
+    z-index: 10;
+  }
+  #brand-title {
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: 0.4px;
+    color: #2b6cb0;
+    line-height: 1.05;
+  }
+  #brand-sub {
+    margin-top: 2px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #6b7280;
+  }
+  #stage {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 588px;
+    height: 671px;
+    z-index: 2;
+  }
+  .bridge {
+    position: absolute;
+    background: #33383f;
+    border-radius: 1px;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .bridge.h {
+    height: 2px;
+  }
+  .bridge.v {
+    width: 2px;
+  }
+  .island {
+    position: absolute;
+    width: 94px;
+    height: 94px;
+    margin-left: -47px;
+    margin-top: -47px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 3px solid #2b2f36;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 3;
+    color: #1a1d22;
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .island.selected {
+    border-color: #2b6cb0;
+    box-shadow: 0 0 0 1px #2b6cb0;
+  }
+  .island.satisfied {
+    border-color: #239e58;
+    box-shadow: 0 0 0 1px #239e58;
+  }
+  .island.selected.satisfied {
+    border-color: #2b6cb0;
+    box-shadow: 0 0 0 1px #2b6cb0;
+  }
+  #win-banner { display: none; }
+</style>
+</head>
+<body>
+<div id="game-root">
+  <div id="brand" title="Restart">
+    <div id="brand-title">hashi</div>
+    <div id="brand-sub">bridges</div>
+  </div>
+  <div id="card">
+    <div id="board-bg"></div>
+    <div id="win-banner">Complete</div>
+    <div id="stage"></div>
+  </div>
+</div>
+<script>
+(function () {
+  // Logical 4x4 grid. Cell size matches observed ~112px spacing.
+  const CELL = 112;
+  // Island centers relative to card (card left=346, top=46 in page coords)
+  // Page centers: x=416+112*c, y=311+112*r
+  // Card-relative: x=416-346=70 + 112*c, y=311-46=265 + 112*r
+  const ORIGIN_X = 70;
+  const ORIGIN_Y = 265;
+  const RADIUS = 47;
+
+  // (col, row, value)
+  const ISLAND_DEFS = [
+    { col: 0, row: 0, value: 2 },
+    { col: 3, row: 0, value: 2 },
+    { col: 1, row: 1, value: 1 },
+    { col: 0, row: 2, value: 1 },
+    { col: 1, row: 3, value: 2 },
+    { col: 3, row: 3, value: 2 },
+  ];
+
+  const stage = document.getElementById('stage');
+  const brand = document.getElementById('brand');
+  const winBanner = document.getElementById('win-banner');
+
+  /** @type {{col:number,row:number,value:number,id:number,x:number,y:number,el:HTMLElement}[]} */
+  let islands = [];
+  /** bridge key "i-j" (i<j) -> true */
+  let bridges = new Map();
+  let selectedId = null;
+  let won = false;
+
+  function keyOf(a, b) {
+    return a < b ? a + '-' + b : b + '-' + a;
+  }
+
+  function islandAt(col, row) {
+    return islands.find((is) => is.col === col && is.row === row) || null;
+  }
+
+  function degree(id) {
+    let d = 0;
+    for (const k of bridges.keys()) {
+      const [a, b] = k.split('-').map(Number);
+      if (a === id || b === id) d += 1;
+    }
+    return d;
+  }
+
+  function alignedNeighbors(id) {
+    const src = islands[id];
+    const result = [];
+    // horizontal: same row, no island between
+    const sameRow = islands
+      .filter((is) => is.row === src.row && is.id !== id)
+      .sort((a, b) => a.col - b.col);
+    // nearest left
+    let left = null;
+    for (const is of sameRow) {
+      if (is.col < src.col) left = is;
+    }
+    if (left) result.push(left.id);
+    // nearest right
+    let right = null;
+    for (const is of sameRow) {
+      if (is.col > src.col) {
+        right = is;
+        break;
+      }
+    }
+    if (right) result.push(right.id);
+
+    // vertical: same col
+    const sameCol = islands
+      .filter((is) => is.col === src.col && is.id !== id)
+      .sort((a, b) => a.row - b.row);
+    let up = null;
+    for (const is of sameCol) {
+      if (is.row < src.row) up = is;
+    }
+    if (up) result.push(up.id);
+    let down = null;
+    for (const is of sameCol) {
+      if (is.row > src.row) {
+        down = is;
+        break;
+      }
+    }
+    if (down) result.push(down.id);
+    return result;
+  }
+
+  function bridgesCross(a, b) {
+    // Check if new segment a-b would cross any existing bridge (not sharing endpoint)
+    const A = islands[a];
+    const B = islands[b];
+    const h1 = A.row === B.row;
+    for (const k of bridges.keys()) {
+      const [c, d] = k.split('-').map(Number);
+      if (c === a || c === b || d === a || d === b) continue;
+      const C = islands[c];
+      const D = islands[d];
+      const h2 = C.row === D.row;
+      if (h1 === h2) continue; // parallel, no cross (no overlap by construction of neighbors)
+      // one horizontal, one vertical
+      let H1, H2, V1, V2;
+      if (h1) {
+        H1 = Math.min(A.col, B.col);
+        H2 = Math.max(A.col, B.col);
+        const hy = A.row;
+        V1 = Math.min(C.row, D.row);
+        V2 = Math.max(C.row, D.row);
+        const vx = C.col;
+        if (vx > H1 && vx < H2 && hy > V1 && hy < V2) return true;
+      } else {
+        H1 = Math.min(C.col, D.col);
+        H2 = Math.max(C.col, D.col);
+        const hy = C.row;
+        V1 = Math.min(A.row, B.row);
+        V2 = Math.max(A.row, B.row);
+        const vx = A.col;
+        if (vx > H1 && vx < H2 && hy > V1 && hy < V2) return true;
+      }
+    }
+    return false;
+  }
+
+  function toggleBridge(a, b) {
+    const k = keyOf(a, b);
+    if (bridges.has(k)) {
+      bridges.delete(k);
+    } else {
+      if (bridgesCross(a, b)) return;
+      bridges.set(k, 1);
+    }
+  }
+
+  function updateIslandClasses() {
+    for (const is of islands) {
+      const deg = degree(is.id);
+      const sat = deg === is.value;
+      is.el.classList.toggle('satisfied', sat && selectedId !== is.id);
+      is.el.classList.toggle('selected', selectedId === is.id);
+      // if selected, selected style takes precedence (CSS)
+      if (selectedId === is.id) {
+        is.el.classList.add('selected');
+        is.el.classList.remove('satisfied');
+      } else if (sat) {
+        is.el.classList.add('satisfied');
+      }
+    }
+  }
+
+  function checkWin() {
+    const all = islands.every((is) => degree(is.id) === is.value);
+    won = all;
+    winBanner.classList.toggle('show', won);
+    if (won) selectedId = null;
+  }
+
+  function renderBridges() {
+    stage.querySelectorAll('.bridge').forEach((el) => el.remove());
+    for (const k of bridges.keys()) {
+      const [a, b] = k.split('-').map(Number);
+      const A = islands[a];
+      const B = islands[b];
+      const el = document.createElement('div');
+      el.className = 'bridge';
+      el.dataset.a = String(a);
+      el.dataset.b = String(b);
+      if (A.row === B.row) {
+        // horizontal
+        el.classList.add('h');
+        const x1 = Math.min(A.x, B.x) + RADIUS;
+        const x2 = Math.max(A.x, B.x) - RADIUS;
+        el.style.left = x1 + 'px';
+        el.style.width = Math.max(0, x2 - x1) + 'px';
+        el.style.top = A.y - 1 + 'px';
+      } else {
+        el.classList.add('v');
+        const y1 = Math.min(A.y, B.y) + RADIUS;
+        const y2 = Math.max(A.y, B.y) - RADIUS;
+        el.style.top = y1 + 'px';
+        el.style.height = Math.max(0, y2 - y1) + 'px';
+        el.style.left = A.x - 1 + 'px';
+      }
+      stage.appendChild(el);
+    }
+  }
+
+  function syncState() {
+    const islandStates = islands.map((is) => ({
+      id: is.id,
+      col: is.col,
+      row: is.row,
+      value: is.value,
+      degree: degree(is.id),
+      satisfied: degree(is.id) === is.value,
+      selected: selectedId === is.id,
+      x: is.col,
+      y: is.row,
+    }));
+    const bridgeList = [];
+    for (const k of bridges.keys()) {
+      const [a, b] = k.split('-').map(Number);
+      bridgeList.push({
+        a,
+        b,
+        count: 1,
+        from: { col: islands[a].col, row: islands[a].row },
+        to: { col: islands[b].col, row: islands[b].row },
+      });
+    }
+    window.__GAME_STATE__ = {
+      rows: 4,
+      cols: 4,
+      cellSize: CELL,
+      islands: islandStates,
+      bridges: bridgeList,
+      selected: selectedId,
+      won,
+      moves: bridgeList.length,
+    };
+  }
+
+  function render() {
+    renderBridges();
+    updateIslandClasses();
+    checkWin();
+    updateIslandClasses();
+    syncState();
+  }
+
+  function onIslandClick(id) {
+    if (won) return;
+    if (selectedId === null) {
+      selectedId = id;
+      render();
+      return;
+    }
+    if (selectedId === id) {
+      selectedId = null;
+      render();
+      return;
+    }
+    const neigh = alignedNeighbors(selectedId);
+    if (neigh.includes(id)) {
+      toggleBridge(selectedId, id);
+      selectedId = null;
+      render();
+      return;
+    }
+    // not aligned: clear selection (observed)
+    selectedId = null;
+    render();
+  }
+
+  function resetGame() {
+    bridges = new Map();
+    selectedId = null;
+    won = false;
+    winBanner.classList.remove('show');
+    render();
+  }
+
+  function build() {
+    stage.innerHTML = '';
+    islands = ISLAND_DEFS.map((def, id) => {
+      const x = ORIGIN_X + def.col * CELL;
+      const y = ORIGIN_Y + def.row * CELL;
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'island';
+      el.textContent = String(def.value);
+      el.style.left = x + 'px';
+      el.style.top = y + 'px';
+      el.dataset.id = String(id);
+      el.dataset.col = String(def.col);
+      el.dataset.row = String(def.row);
+      el.dataset.value = String(def.value);
+      el.setAttribute('aria-label', 'island ' + def.value);
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onIslandClick(id);
+      });
+      stage.appendChild(el);
+      return {
+        id,
+        col: def.col,
+        row: def.row,
+        value: def.value,
+        x,
+        y,
+        el,
+      };
+    });
+    bridges = new Map();
+    selectedId = null;
+    won = false;
+    syncState();
+  }
+
+  brand.addEventListener('click', (e) => {
+    e.stopPropagation();
+    resetGame();
+  });
+
+  // clicking empty stage / card does not deselect (observed)
+  stage.addEventListener('click', (e) => {
+    if (e.target === stage) {
+      // keep selection
+    }
+  });
+
+  build();
+  render();
+})();
+</script>
+</body>
+</html>

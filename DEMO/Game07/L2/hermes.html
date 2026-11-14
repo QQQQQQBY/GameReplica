@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game7_2</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    background:#eef1f4;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Arial,sans-serif;
+    color:#2b2f36;
+    -webkit-font-smoothing:antialiased;
+  }
+  #title{
+    text-align:center;
+    color:#74cbed;
+    font-weight:800;
+    font-size:34px;
+    margin:14px 0 10px 0;
+    letter-spacing:1px;
+  }
+  #resetWrap{text-align:center;margin-bottom:10px;}
+  #resetBtn{
+    background:#ffffff;
+    border:1px solid #d3d8de;
+    border-radius:8px;
+    color:#2b2f36;
+    font-size:15px;
+    padding:6px 16px;
+    cursor:pointer;
+  }
+  #resetBtn:hover{background:#f4f6f8;}
+  #status{
+    display:flex;justify-content:center;gap:12px;margin-bottom:14px;
+  }
+  .pill{
+    background:#ffffff;
+    border:1px solid #d3d8de;
+    border-radius:16px;
+    padding:5px 16px;
+    font-size:15px;
+    color:#2b2f36;
+  }
+  #boardWrap{display:flex;justify-content:center;}
+  #board{
+    position:relative;
+    background:#dfe4ea;
+    border:1px solid #cfd5dc;
+    border-radius:18px;
+    box-shadow:0 2px 8px rgba(0,0,0,0.06);
+  }
+  .bridge{
+    position:absolute;
+    background:#33383f;
+    z-index:1;
+  }
+  .node{
+    position:absolute;
+    width:76px;height:76px;
+    border-radius:50%;
+    background:#ffffff;
+    border:3px solid #2b2f36;
+    box-sizing:border-box;
+    display:flex;align-items:center;justify-content:center;
+    font-weight:800;font-size:30px;color:#2b2f36;
+    cursor:pointer;
+    z-index:2;
+  }
+  /* satisfied */
+  .node.sat{border-color:#1f9d55;color:#1f9d55;}
+  /* over */
+  .node.over{border-color:#e24d3b;color:#e24d3b;}
+  /* golden ring node */
+  .node.gold{box-shadow:0 0 0 5px #f5b942;}
+  /* selected */
+  .node.sel{outline:4px solid #2f7fe0;outline-offset:2px;}
+</style>
+</head>
+<body>
+  <div id="title">Game7_2</div>
+  <div id="resetWrap"><button id="resetBtn">重置</button></div>
+  <div id="status">
+    <span class="pill" id="pillOps">操作：0</span>
+    <span class="pill" id="pillIllegal">非法：0</span>
+    <span class="pill" id="pillGold">金桥：未完成</span>
+  </div>
+  <div id="boardWrap">
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  // ---- Level definition (row,col)->value; gold flag ----
+  // grid: cols 0..4 at x, rows spaced by CELL
+  var NODES = [
+    {row:0,col:1,val:1,gold:true},
+    {row:0,col:3,val:2,gold:true},
+    {row:1,col:0,val:2},
+    {row:1,col:2,val:1},
+    {row:1,col:4,val:1},
+    {row:3,col:0,val:3},
+    {row:3,col:3,val:2},
+    {row:5,col:0,val:2},
+    {row:5,col:4,val:2}
+  ];
+
+  // geometry
+  var CELL = 93;          // spacing between grid lines
+  var R = 38;             // node radius
+  var PAD = 46;           // padding inside board from grid extent
+  var maxCol = 4, maxRow = 5;
+
+  var board = document.getElementById('board');
+  var boardW = maxCol*CELL + 2*PAD;
+  var boardH = maxRow*CELL + 2*PAD;
+  board.style.width = boardW + 'px';
+  board.style.height = boardH + 'px';
+
+  function cx(col){ return PAD + col*CELL; }   // center x
+  function cy(row){ return PAD + row*CELL; }   // center y
+
+  // state
+  var bridges = [];   // list of {a:index,b:index} unordered pairs
+  var selected = null; // node index or null
+  var ops = 0, illegal = 0;
+
+  // build node elements
+  var nodeEls = [];
+  NODES.forEach(function(n, i){
+    var el = document.createElement('div');
+    el.className = 'node' + (n.gold ? ' gold' : '');
+    el.style.left = (cx(n.col) - R) + 'px';
+    el.style.top  = (cy(n.row) - R) + 'px';
+    el.textContent = n.val;
+    el.dataset.index = i;
+    el.dataset.row = n.row;
+    el.dataset.col = n.col;
+    el.dataset.val = n.val;
+    el.addEventListener('click', function(ev){ ev.stopPropagation(); onNodeClick(i); });
+    board.appendChild(el);
+    nodeEls.push(el);
+  });
+
+  // clicking empty board area does nothing (keeps selection)
+  board.addEventListener('click', function(){ /* no-op */ });
+
+  function degree(i){
+    var d=0;
+    bridges.forEach(function(b){ if(b.a===i||b.b===i) d++; });
+    return d;
+  }
+
+  function findBridge(i,j){
+    for(var k=0;k<bridges.length;k++){
+      var b=bridges[k];
+      if((b.a===i&&b.b===j)||(b.a===j&&b.b===i)) return k;
+    }
+    return -1;
+  }
+
+  // whether i,j can be legally connected: same row or col, no node strictly between
+  function legalPair(i,j){
+    var a=NODES[i], b=NODES[j];
+    if(i===j) return false;
+    if(a.row===b.row){
+      var lo=Math.min(a.col,b.col), hi=Math.max(a.col,b.col);
+      for(var k=0;k<NODES.length;k++){
+        if(NODES[k].row===a.row && NODES[k].col>lo && NODES[k].col<hi) return false;
+      }
+      return true;
+    }
+    if(a.col===b.col){
+      var lo2=Math.min(a.row,b.row), hi2=Math.max(a.row,b.row);
+      for(var k2=0;k2<NODES.length;k2++){
+        if(NODES[k2].col===a.col && NODES[k2].row>lo2 && NODES[k2].row<hi2) return false;
+      }
+      return true;
+    }
+    return false; // diagonal / not aligned
+  }
+
+  function onNodeClick(i){
+    if(selected===null){
+      selected = i;
+      render();
+      return;
+    }
+    if(selected===i){
+      selected = null; // deselect
+      render();
+      return;
+    }
+    // attempt connection selected <-> i
+    if(legalPair(selected,i)){
+      var idx=findBridge(selected,i);
+      if(idx>=0){ bridges.splice(idx,1); } // remove existing
+      else { bridges.push({a:selected,b:i}); } // add
+      ops++;
+    } else {
+      illegal++;
+    }
+    selected = null;
+    render();
+  }
+
+  function resetGame(){
+    bridges = [];
+    selected = null;
+    ops = 0;
+    illegal = 0;
+    render();
+  }
+  document.getElementById('resetBtn').addEventListener('click', function(ev){ ev.stopPropagation(); resetGame(); });
+
+  function render(){
+    // remove old bridge els
+    var old = board.querySelectorAll('.bridge');
+    old.forEach(function(e){ e.remove(); });
+    // draw bridges
+    bridges.forEach(function(b){
+      var a=NODES[b.a], c=NODES[b.b];
+      var el=document.createElement('div');
+      el.className='bridge';
+      if(a.row===c.row){
+        var x1=cx(Math.min(a.col,c.col)), x2=cx(Math.max(a.col,c.col));
+        el.style.left=x1+'px';
+        el.style.top=(cy(a.row)-2)+'px';
+        el.style.width=(x2-x1)+'px';
+        el.style.height='4px';
+      } else {
+        var y1=cy(Math.min(a.row,c.row)), y2=cy(Math.max(a.row,c.row));
+        el.style.left=(cx(a.col)-2)+'px';
+        el.style.top=y1+'px';
+        el.style.width='4px';
+        el.style.height=(y2-y1)+'px';
+      }
+      board.appendChild(el);
+    });
+    // node states
+    var allSat=true;
+    NODES.forEach(function(n,i){
+      var d=degree(i);
+      var el=nodeEls[i];
+      el.classList.remove('sat','over','sel');
+      if(d===n.val) el.classList.add('sat');
+      else if(d>n.val) el.classList.add('over');
+      if(d!==n.val) allSat=false;
+      if(selected===i) el.classList.add('sel');
+    });
+    var done = allSat;
+    document.getElementById('pillOps').textContent='操作：'+ops;
+    document.getElementById('pillIllegal').textContent='非法：'+illegal;
+    document.getElementById('pillGold').textContent='金桥：'+(done?'已完成':'未完成');
+    updateState(done);
+  }
+
+  function updateState(done){
+    window.__GAME_STATE__ = {
+      rows: maxRow+1,
+      cols: maxCol+1,
+      cell: CELL,
+      ops: ops,
+      illegal: illegal,
+      goldenBridge: done,       // true = 已完成
+      selected: selected,       // node index or null
+      nodes: NODES.map(function(n,i){
+        var d=degree(i);
+        return {
+          index:i, row:n.row, col:n.col, value:n.val,
+          gold: !!n.gold,
+          degree: d,
+          status: d===n.val ? 'satisfied' : (d>n.val ? 'over' : 'unsatisfied'),
+          selected: selected===i
+        };
+      }),
+      bridges: bridges.map(function(b){
+        return {
+          a:b.a, b:b.b,
+          aRow:NODES[b.a].row, aCol:NODES[b.a].col,
+          bRow:NODES[b.b].row, bCol:NODES[b.b].col,
+          orientation: NODES[b.a].row===NODES[b.b].row ? 'horizontal':'vertical'
+        };
+      })
+    };
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

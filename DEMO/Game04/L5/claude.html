@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game 4-5</title>
+<style>
+  :root{
+    --bg0:#0c1322; --bg1:#0a0f1c;
+    --panel:#121a2b; --panel-border:#26314a;
+    --txt:#e2e8f0; --txt-dim:#94a3b8;
+    --btn:#1e293b; --btn-border:#37425c; --btn-txt:#cbd5e1;
+    --btn-off:#141b2b; --btn-off-txt:#4b5670;
+
+    --green:#3fa35b; --green-dot:#bff6cf;
+    --red:#d25a5a;   --red-dot:#f9c6c6;
+    --blue:#3d8ee2;  --blue-dot:#d1e8fc;
+
+    --wall-bg:#161e2f; --wall-stroke:#5a6b87;
+
+    --cell:86px; --gap:14px; --pad:16px; --radius:12px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    min-height:100vh;
+    background:radial-gradient(circle at 32% 18%, var(--bg0), var(--bg1) 70%);
+    color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex; justify-content:center;
+    padding:8px 0 20px;
+  }
+  .wrap{ width:calc(6*var(--cell) + 5*var(--gap) + 2*var(--pad)); }
+
+  header{
+    display:flex; align-items:center; justify-content:space-between;
+    margin-bottom:10px; padding:0 2px;
+  }
+  h1{ font-size:32px; font-weight:700; margin:0; letter-spacing:.5px; }
+  .btns{ display:flex; gap:10px; }
+  button{
+    font-size:15px; padding:9px 18px; border-radius:9px;
+    background:var(--btn); color:var(--btn-txt);
+    border:1px solid var(--btn-border); cursor:pointer;
+    transition:background .12s,border-color .12s;
+  }
+  button:hover:not(:disabled){ background:#26324a; }
+  button:disabled{ background:var(--btn-off); color:var(--btn-off-txt);
+    border-color:#212a3d; cursor:default; }
+
+  .board{
+    background:var(--panel); border:1px solid var(--panel-border);
+    border-radius:16px; padding:var(--pad);
+    display:grid; grid-template-columns:repeat(6,var(--cell));
+    grid-auto-rows:var(--cell); gap:var(--gap);
+  }
+
+  .cell{
+    width:var(--cell); height:var(--cell); border-radius:var(--radius);
+    display:flex; align-items:center; justify-content:center;
+    position:relative; cursor:pointer; user-select:none;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.10), inset 0 -2px 4px rgba(0,0,0,.18);
+  }
+  .cell.green{ background:var(--green); }
+  .cell.red{ background:var(--red); }
+  .cell.blue{ background:var(--blue); }
+
+  .dot{ width:38px; height:38px; border-radius:50%;
+    box-shadow:0 1px 2px rgba(0,0,0,.22); }
+  .green .dot{ background:var(--green-dot); }
+  .red   .dot{ background:var(--red-dot); }
+  .blue  .dot{ background:var(--blue-dot); }
+
+  /* wall / diamond */
+  .cell.wall{
+    background:var(--wall-bg); cursor:default;
+    background-image:repeating-linear-gradient(45deg,
+      rgba(255,255,255,.035) 0 8px, rgba(255,255,255,0) 8px 16px);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.03);
+  }
+  .diamond{ width:30px; height:30px; transform:rotate(45deg);
+    border:2px solid var(--wall-stroke); border-radius:4px; }
+
+  /* goal / faded square cell */
+  .cell.goal{
+    cursor:default; opacity:.42; filter:saturate(.7);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  .square{ width:30px; height:30px; border-radius:6px;
+    border:2px solid rgba(226,240,230,.7); }
+
+  .status{
+    margin-top:14px;
+    background:var(--panel); border:1px solid var(--panel-border);
+    border-radius:12px; padding:14px 20px;
+    display:flex; align-items:center; justify-content:space-between;
+    font-size:16px; color:var(--txt-dim);
+  }
+  .status b{ color:var(--txt); font-weight:600; margin-left:6px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Game 4-5</h1>
+      <div class="btns">
+        <button id="undo" disabled>Undo</button>
+        <button id="restart">Restart</button>
+      </div>
+    </header>
+    <div class="board" id="board"></div>
+    <div class="status">
+      <div>Status:<b id="statusText" class="playing">Playing</b></div>
+      <div>Moves:<b id="movesText">0 / 24</b></div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  const ROWS=6, COLS=6, MAX_MOVES=24;
+  const COLORS=["green","red","blue"];           // cycle: green -> red -> blue -> green
+  const WALL="wall", GOAL="goal", NORMAL="normal";
+
+  // Fixed initial board (0-based [row][col]), observed from the original.
+  // Letters: g/r/b = normal colored cell, W = wall(diamond), G? = goal(faded) with a color.
+  // Goal cells are toggled by neighbours but cannot be clicked directly.
+  const INIT = [
+    ["g","g","g","r","b","g"],
+    ["g","W","g","b","g","r"],
+    ["b","g","b","W","b","g"],
+    ["g","b","b","g","g","W"],
+    ["W","b","g","b","b","Gg"],
+    ["g","g","b","g","Gg","b"]
+  ];
+  // Portal: clicking this cell ALSO applies a plus at the linked cell, and costs 3 moves.
+  const PORTAL = { from:[5,5], to:[0,0] };
+
+  function parseInit(){
+    const g=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        const t=INIT[r][c];
+        if(t==="W"){ row.push({type:WALL, color:null}); }
+        else if(t[0]==="G"){ row.push({type:GOAL, color:colorFromLetter(t[1])}); }
+        else { row.push({type:NORMAL, color:colorFromLetter(t)}); }
+      }
+      g.push(row);
+    }
+    return g;
+  }
+  function colorFromLetter(ch){ return ch==="g"?"green":ch==="r"?"red":"blue"; }
+
+  let grid, moves, status, history;
+
+  function reset(){
+    grid=parseInit();
+    moves=0; status="playing"; history=[];
+    render();
+  }
+
+  function clone(g){ return g.map(row=>row.map(c=>({type:c.type,color:c.color}))); }
+
+  // apply a plus (+1 color) centred on (r,c); walls are immune & skipped, goals toggle.
+  function applyPlus(r,c){
+    const cells=[[r,c],[r-1,c],[r+1,c],[r,c-1],[r,c+1]];
+    for(const [rr,cc] of cells){
+      if(rr<0||rr>=ROWS||cc<0||cc>=COLS) continue;
+      const cell=grid[rr][cc];
+      if(cell.type===WALL) continue;              // walls never change
+      cell.color=COLORS[(COLORS.indexOf(cell.color)+1)%3];
+    }
+  }
+
+  function isUniform(){
+    let ref=null;
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      const cell=grid[r][c];
+      if(cell.type===WALL) continue;              // walls excluded
+      if(ref===null) ref=cell.color;
+      else if(cell.color!==ref) return false;
+    }
+    return true;
+  }
+
+  function clickCell(r,c){
+    if(status!=="playing") return;
+    const cell=grid[r][c];
+    if(cell.type!==NORMAL) return;                // walls & goals are not clickable sources
+
+    history.push({grid:clone(grid), moves:moves});
+
+    applyPlus(r,c);
+    let cost=1;
+    if(r===PORTAL.from[0] && c===PORTAL.from[1]){ // portal cell fires a linked plus
+      applyPlus(PORTAL.to[0], PORTAL.to[1]);
+      cost=3;
+    }
+    moves+=cost;
+
+    if(isUniform()) status="won";
+    else if(moves>=MAX_MOVES) status="failed";
+    render();
+  }
+
+  function undo(){
+    if(!history.length) return;
+    const prev=history.pop();
+    grid=prev.grid; moves=prev.moves; status="playing";
+    render();
+  }
+
+  // ---- rendering ----
+  const boardEl=document.getElementById("board");
+  const undoEl=document.getElementById("undo");
+  const restartEl=document.getElementById("restart");
+  const statusText=document.getElementById("statusText");
+  const movesText=document.getElementById("movesText");
+  const cellEls=[];
+
+  function buildDom(){
+    boardEl.innerHTML="";
+    for(let r=0;r<ROWS;r++){
+      cellEls[r]=[];
+      for(let c=0;c<COLS;c++){
+        const el=document.createElement("div");
+        el.className="cell";
+        el.dataset.row=r; el.dataset.col=c;
+        el.addEventListener("click",()=>clickCell(r,c));
+        boardEl.appendChild(el);
+        cellEls[r][c]=el;
+      }
+    }
+  }
+
+  function render(){
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+      const cell=grid[r][c], el=cellEls[r][c];
+      if(cell.type===WALL){
+        el.className="cell wall";
+        el.innerHTML='<span class="diamond"></span>';
+      } else if(cell.type===GOAL){
+        el.className="cell goal "+cell.color;
+        el.innerHTML='<span class="square"></span>';
+      } else {
+        el.className="cell "+cell.color;
+        el.innerHTML='<span class="dot"></span>';
+      }
+    }
+    undoEl.disabled = history.length===0;
+    const label = status==="won"?"Won":status==="failed"?"Failed":"Playing";
+    statusText.textContent=label;
+    statusText.className = status; // playing/won/failed
+    movesText.textContent = moves+" / "+MAX_MOVES;
+    syncState();
+  }
+
+  // ---- required global state (0-based, matches visible board) ----
+  function syncState(){
+    const cells=[];
+    const g2=[];
+    for(let r=0;r<ROWS;r++){
+      const row=[];
+      for(let c=0;c<COLS;c++){
+        const cell=grid[r][c];
+        const o={row:r, col:c, type:cell.type, color:cell.color};
+        row.push({type:cell.type, color:cell.color});
+        cells.push(o);
+      }
+      g2.push(row);
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      moves:moves, maxMoves:MAX_MOVES,
+      status:status,          // "playing" | "won" | "failed"
+      grid:g2,                // grid[row][col] = {type,color}
+      cells:cells             // flat list with explicit row/col
+    };
+  }
+
+  undoEl.addEventListener("click",undo);
+  restartEl.addEventListener("click",reset);
+
+  buildDom();
+  reset();
+})();
+</script>
+</body>
+</html>

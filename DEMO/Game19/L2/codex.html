@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Game19-2</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: #eceff4;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1f2933;
+  }
+  #app { position: relative; width: 1280px; height: 720px; }
+  #title {
+    position: absolute; left: 214px; top: 178px;
+    font-size: 30px; font-weight: 600; color: #2b3440;
+  }
+  #restart {
+    position: absolute; left: 985px; top: 174px;
+    background: #243447; color: #fff; border: none; border-radius: 8px;
+    padding: 10px 20px; font-size: 15px; cursor: pointer;
+  }
+  #board {
+    position: absolute; left: 215px; top: 235px;
+    display: grid; grid-template-columns: repeat(4, 64px);
+    grid-template-rows: repeat(4, 64px);
+    column-gap: 18px; row-gap: 18px;
+  }
+  .cell {
+    position: relative; width: 64px; height: 64px;
+    background: #ffffff; border: 1px solid #d7dee8; border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 26px; font-weight: 500; color: #1f2933; cursor: pointer;
+    user-select: none;
+  }
+  .cell.given {
+    background: #d6dced; border: 2px solid #b9c2d6; cursor: default; font-weight: 600;
+  }
+  .cell.selected {
+    background: #fdf6ec; border: 2px solid #c0562a;
+  }
+  .ineq {
+    position: absolute; color: #c0562a; font-weight: 700; font-size: 20px;
+    line-height: 1; pointer-events: none;
+  }
+  .ineq.right { right: -15px; top: 50%; transform: translateY(-50%); }
+  .ineq.down { bottom: -16px; left: 50%; transform: translateX(-50%); }
+  #panel {
+    position: absolute; left: 845px; top: 232px; width: 300px; height: 240px;
+    border-left: 1px solid #d4dae2; padding-left: 22px;
+  }
+  .label { color: #7b8794; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; }
+  #status { font-size: 26px; font-weight: 600; margin: 6px 0 22px; color: #1f2933; }
+  #keypad { display: flex; gap: 12px; margin-top: 8px; }
+  .kp {
+    width: 42px; height: 42px; border: none; border-radius: 8px;
+    background: #243447; color: #fff; font-size: 18px; font-weight: 600; cursor: pointer;
+  }
+  #erase {
+    margin-top: 12px; width: 42px; height: 42px; border: none; border-radius: 8px;
+    background: #a52a2a; color: #fff; font-size: 20px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Game19-2</div>
+  <button id="restart">Restart</button>
+  <div id="board"></div>
+  <div id="panel">
+    <div class="label">STATUS</div>
+    <div id="status">Playing</div>
+    <div class="label">KEYPAD</div>
+    <div id="keypad">
+      <button class="kp" data-val="1">1</button>
+      <button class="kp" data-val="2">2</button>
+      <button class="kp" data-val="3">3</button>
+      <button class="kp" data-val="4">4</button>
+    </div>
+    <button id="erase">&times;</button>
+  </div>
+</div>
+<script>
+(function () {
+  var SIZE = 4;
+  // Given clues: [row, col, value]
+  var GIVENS = [[1,0,3],[2,0,2],[2,3,4],[3,0,1]];
+  // Vertical inequalities: top > bottom. stored on top cell.
+  var DOWN_GT = [[0,0],[0,1],[1,1]];
+  // Horizontal inequalities: left < right. stored on left cell.
+  var RIGHT_LT = [[1,1],[3,2]];
+
+  var givenMap = {};
+  GIVENS.forEach(function (g) { givenMap[g[0] + "," + g[1]] = g[2]; });
+  var downSet = {}; DOWN_GT.forEach(function (p) { downSet[p[0] + "," + p[1]] = true; });
+  var rightSet = {}; RIGHT_LT.forEach(function (p) { rightSet[p[0] + "," + p[1]] = true; });
+
+  var grid = [];      // current values, 0 = empty
+  var selected = null; // {row, col}
+  var solved = false;
+
+  function isGiven(r, c) { return givenMap.hasOwnProperty(r + "," + c); }
+
+  function initGrid() {
+    grid = [];
+    for (var r = 0; r < SIZE; r++) {
+      var row = [];
+      for (var c = 0; c < SIZE; c++) {
+        row.push(isGiven(r, c) ? givenMap[r + "," + c] : 0);
+      }
+      grid.push(row);
+    }
+    selected = null;
+    solved = false;
+  }
+
+  var boardEl = document.getElementById("board");
+  var statusEl = document.getElementById("status");
+  var cellEls = {};
+
+  function buildBoard() {
+    boardEl.innerHTML = "";
+    cellEls = {};
+    for (var r = 0; r < SIZE; r++) {
+      for (var c = 0; c < SIZE; c++) {
+        var cell = document.createElement("div");
+        cell.className = "cell";
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        if (isGiven(r, c)) cell.classList.add("given");
+        if (rightSet[r + "," + c]) {
+          var ir = document.createElement("span");
+          ir.className = "ineq right"; ir.textContent = "<";
+          cell.appendChild(ir);
+        }
+        if (downSet[r + "," + c]) {
+          var id = document.createElement("span");
+          id.className = "ineq down"; id.textContent = "\u2228";
+          cell.appendChild(id);
+        }
+        (function (rr, cc, el) {
+          el.addEventListener("click", function () { onCellClick(rr, cc); });
+        })(r, c, cell);
+        boardEl.appendChild(cell);
+        cellEls[r + "," + c] = cell;
+      }
+    }
+  }
+
+  function onCellClick(r, c) {
+    if (solved) return;
+    if (isGiven(r, c)) return;
+    selected = { row: r, col: c };
+    render();
+  }
+
+  function placeValue(v) {
+    if (solved || !selected) return;
+    grid[selected.row][selected.col] = v;
+    checkSolved();
+    render();
+  }
+
+  function eraseValue() {
+    if (solved || !selected) return;
+    grid[selected.row][selected.col] = 0;
+    checkSolved();
+    render();
+  }
+
+  function checkSolved() {
+    // all filled
+    for (var r = 0; r < SIZE; r++)
+      for (var c = 0; c < SIZE; c++)
+        if (!grid[r][c]) { solved = false; return; }
+    // rows unique
+    for (var r2 = 0; r2 < SIZE; r2++) {
+      var seen = {};
+      for (var c2 = 0; c2 < SIZE; c2++) {
+        var v = grid[r2][c2];
+        if (seen[v]) { solved = false; return; }
+        seen[v] = true;
+      }
+    }
+    // cols unique
+    for (var c3 = 0; c3 < SIZE; c3++) {
+      var seenc = {};
+      for (var r3 = 0; r3 < SIZE; r3++) {
+        var vv = grid[r3][c3];
+        if (seenc[vv]) { solved = false; return; }
+        seenc[vv] = true;
+      }
+    }
+    // vertical: top > bottom
+    for (var i = 0; i < DOWN_GT.length; i++) {
+      var p = DOWN_GT[i];
+      if (!(grid[p[0]][p[1]] > grid[p[0] + 1][p[1]])) { solved = false; return; }
+    }
+    // horizontal: left < right
+    for (var j = 0; j < RIGHT_LT.length; j++) {
+      var q = RIGHT_LT[j];
+      if (!(grid[q[0]][q[1]] < grid[q[0]][q[1] + 1])) { solved = false; return; }
+    }
+    solved = true;
+  }
+
+  function render() {
+    for (var r = 0; r < SIZE; r++) {
+      for (var c = 0; c < SIZE; c++) {
+        var el = cellEls[r + "," + c];
+        var v = grid[r][c];
+        // set text (keep ineq spans)
+        var txt = v ? String(v) : "";
+        // update only the text node (first child text)
+        setCellText(el, txt);
+        el.classList.toggle("selected",
+          !!selected && selected.row === r && selected.col === c && !solved);
+        el.dataset.value = v || "";
+      }
+    }
+    statusEl.textContent = solved ? "Solved" : "Playing";
+    updateState();
+  }
+
+  function setCellText(el, txt) {
+    // find or create a leading text span
+    var tspan = el.querySelector(".num");
+    if (!tspan) {
+      tspan = document.createElement("span");
+      tspan.className = "num";
+      el.insertBefore(tspan, el.firstChild);
+    }
+    tspan.textContent = txt;
+  }
+
+  function updateState() {
+    var cells = [];
+    for (var r = 0; r < SIZE; r++)
+      for (var c = 0; c < SIZE; c++)
+        cells.push({ row: r, col: c, value: grid[r][c], given: isGiven(r, c) });
+    window.__GAME_STATE__ = {
+      rows: SIZE, cols: SIZE,
+      grid: grid.map(function (row) { return row.slice(); }),
+      cells: cells,
+      givens: GIVENS.map(function (g) { return { row: g[0], col: g[1], value: g[2] }; }),
+      inequalities: {
+        vertical_top_gt_bottom: DOWN_GT.map(function (p) { return { row: p[0], col: p[1] }; }),
+        horizontal_left_lt_right: RIGHT_LT.map(function (p) { return { row: p[0], col: p[1] }; })
+      },
+      selected: selected ? { row: selected.row, col: selected.col } : null,
+      status: solved ? "Solved" : "Playing",
+      solved: solved
+    };
+  }
+
+  // wire up keypad
+  var kps = document.querySelectorAll(".kp");
+  kps.forEach(function (b) {
+    b.addEventListener("click", function () { placeValue(parseInt(b.dataset.val, 10)); });
+  });
+  document.getElementById("erase").addEventListener("click", eraseValue);
+  document.getElementById("restart").addEventListener("click", function () {
+    initGrid(); render();
+  });
+
+  initGrid();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

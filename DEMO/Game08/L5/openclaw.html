@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_5</title>
+<style>
+  :root{
+    --bg:#0b1020; --panel:#141a2b; --panel-border:#232c44;
+    --pipe:#3aa0e6; --dot:#3aa0e6;
+    --orange:#e0982e; --purple:#a06ee0; --red:#e0506a; --green:#3fbf6a;
+    --scan-bg:#2f2f18; --lock-bg:#301616; --special-text:#c9a94a;
+    --txt:#c8d2e6; --txt-dim:#8592ad;
+    --cell:71px; --arm:16px; /* arm thickness */
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;}
+  #wrap{min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:34px 0;}
+  #panel{background:var(--panel);border:1px solid var(--panel-border);border-radius:16px;
+    padding:18px 20px 24px;position:relative;box-shadow:0 8px 40px rgba(0,0,0,.4);}
+  #titleTag{position:absolute;top:-13px;left:50%;transform:translateX(-50%);
+    background:#1b2440;color:#8fb6e6;font-size:12px;font-weight:600;
+    padding:3px 12px;border-radius:8px;border:1px solid #2a3a5c;}
+  #topbar{display:flex;align-items:center;gap:14px;margin-bottom:14px;padding:2px 4px;}
+  #resetBtn{background:#1c2438;color:var(--txt);border:1px solid #2c3a5a;
+    border-radius:8px;padding:9px 16px;font-size:14px;cursor:pointer;}
+  #resetBtn:hover{background:#232d47;}
+  #status{font-size:14px;color:var(--txt-dim);white-space:nowrap;}
+  #status .sep{opacity:.5;margin:0 5px;}
+  #status.failed{color:var(--red);font-weight:600;}
+  #board{position:relative;display:grid;
+    grid-template-columns:repeat(7,var(--cell));
+    grid-template-rows:repeat(7,var(--cell));
+    background:#0a0f1c;border-radius:8px;}
+  .cell{position:relative;width:var(--cell);height:var(--cell);cursor:pointer;}
+  .cell.locked, .cell.special-static{cursor:not-allowed;}
+  .cell .hl{position:absolute;inset:6px;border-radius:8px;background:transparent;}
+  .cell.highlight .hl{background:rgba(120,150,200,.12);}
+  /* box outlines */
+  .cell.box-orange .box{position:absolute;inset:4px;border:2.5px solid var(--orange);border-radius:12px;pointer-events:none;}
+  .cell.box-purple .box{position:absolute;inset:4px;border:2.5px solid var(--purple);border-radius:12px;pointer-events:none;}
+  .cell.box-red .box{position:absolute;inset:4px;border:2.5px solid var(--red);border-radius:12px;pointer-events:none;}
+  .cell.box-green .box{position:absolute;inset:4px;border:2.5px solid var(--green);border-radius:12px;pointer-events:none;}
+  .cell.fill-scan{background:var(--scan-bg);}
+  .cell.fill-lock{background:var(--lock-bg);}
+  /* diamond marker */
+  .cell .diamond{position:absolute;top:5px;right:7px;width:8px;height:8px;
+    border:1.5px solid var(--purple);transform:rotate(45deg);pointer-events:none;}
+  /* special label */
+  .cell .label{position:absolute;top:4px;left:6px;font-size:11px;color:var(--special-text);pointer-events:none;white-space:nowrap;}
+  .cell.box-red .label,.cell.box-green .label{left:auto;right:8px;}
+  .cell .bolt{position:absolute;top:3px;right:6px;font-size:13px;color:#ffcc33;pointer-events:none;}
+  /* pipe rendering: center hub + 4 possible arms */
+  .pipe{position:absolute;inset:0;}
+  .hub{position:absolute;left:50%;top:50%;width:var(--arm);height:var(--arm);
+    transform:translate(-50%,-50%);background:var(--pipe);border-radius:3px;}
+  .arm{position:absolute;background:var(--pipe);display:none;}
+  .arm.on{display:block;}
+  .arm-u{left:50%;top:0;width:var(--arm);height:50%;transform:translateX(-50%);}
+  .arm-d{left:50%;bottom:0;width:var(--arm);height:50%;transform:translateX(-50%);}
+  .arm-l{top:50%;left:0;height:var(--arm);width:50%;transform:translateY(-50%);}
+  .arm-r{top:50%;right:0;height:var(--arm);width:50%;transform:translateY(-50%);}
+  /* terminal dot: shown when pipe has exactly one arm */
+  .dot{position:absolute;left:50%;top:50%;width:22px;height:22px;transform:translate(-50%,-50%);
+    background:var(--dot);border-radius:50%;display:none;}
+  .pipe.terminal .dot{display:block;}
+  .pipe.terminal .hub{display:none;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="panel">
+    <div id="titleTag">Game8_5</div>
+    <div id="topbar">
+      <button id="resetBtn">重置</button>
+      <div id="status"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+</div>
+<script>
+(function(){
+  const DIRS=['U','R','D','L'];
+  // Initial board (rendered orientations from original pixels).
+  // arms: string of directions the pipe currently points to.
+  // flags: locked(orange), checkpoint(purple diamond), gate valve(red/green),
+  //        scan, bolt(gate toggle), doorlock, key.
+  const RAW=[
+    // r0
+    [{a:'RD',lock:1},{a:'U',cp:1},{a:'L'},{a:'D'},{a:'D'},{a:'RD'},{a:'L',lock:1}],
+    // r1
+    [{a:'URD',lock:1},{a:'RDL'},{a:'UL',lock:1},{a:'RL',scan:1},{a:'UD'},{a:'URL'},{a:'L',lock:1}],
+    // r2
+    [{a:'UD',lock:1,key:1},{a:'UDL',cp:1},{a:'UL'},{a:'URL'},{a:'URDL'},{a:'URDL'},{a:'D'}],
+    // r3
+    [{a:'RL'},{a:'L'},{a:'RL'},{a:'R'},{a:'URD'},{a:'URDL',lock:1},{a:'R'}],
+    // r4
+    [{a:'L',bolt:1},{a:'R'},{a:'URDL'},{a:'URL',gate:1},{a:'URL'},{a:'URDL'},{a:'DL'}],
+    // r5
+    [{a:'U'},{a:'RD'},{a:'UDL',gate:1},{a:'RDL'},{a:'D',lock:1},{a:'U'},{a:'L'}],
+    // r6
+    [{a:'R',lock:1},{a:'URL',lock:1},{a:'URD',doorlock:1},{a:'UL'},{a:'URL',cp:1},{a:'RL'},{a:'R'}]
+  ];
+
+  const ROTMAP={U:'R',R:'D',D:'L',L:'U'};
+  function rotate(a){return a.split('').map(d=>ROTMAP[d]).sort().join('');}
+
+  const state={
+    rows:7, cols:7,
+    matched:60, total:102,
+    checkpoints:0, checkpointTotal:3,
+    gateOpen:false,
+    keyRevealed:false,
+    scanned:false,
+    mistakes:0, mistakeLimit:3,
+    status:'Playing', // Playing | Failed | Won
+    cells:[]
+  };
+
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  let message='';
+
+  function buildState(){
+    state.cells=[];
+    for(let r=0;r<7;r++){
+      const row=[];
+      for(let c=0;c<7;c++){
+        const raw=RAW[r][c];
+        row.push({
+          row:r,col:c,
+          arms:raw.a,                 // current orientation
+          locked:!!raw.lock,
+          checkpoint:!!raw.cp,
+          gateValve:!!raw.gate,
+          scan:!!raw.scan,
+          bolt:!!raw.bolt,
+          doorlock:!!raw.doorlock,
+          key:!!raw.key
+        });
+      }
+      state.cells.push(row);
+    }
+    state.matched=60;state.checkpoints=0;state.gateOpen=false;
+    state.keyRevealed=false;state.scanned=false;state.mistakes=0;
+    state.status='Playing';message='';
+  }
+
+  function cellType(arms){
+    const n=arms.length;
+    if(n===1)return 'terminal';
+    if(n===2)return (arms==='UD'||arms==='RL'||arms==='LR'||arms==='DU')?'straight':'elbow';
+    if(n===3)return 'tee';
+    if(n===4)return 'cross';
+    return 'empty';
+  }
+
+  function render(){
+    boardEl.innerHTML='';
+    for(let r=0;r<7;r++)for(let c=0;c<7;c++){
+      const cs=state.cells[r][c];
+      const el=document.createElement('div');
+      el.className='cell';
+      el.dataset.row=r;el.dataset.col=c;
+      el.dataset.arms=cs.arms;
+      el.dataset.type=cellType(cs.arms);
+
+      if(cs.locked){el.classList.add('locked','box-orange');el.dataset.locked='1';}
+      if(cs.checkpoint){el.classList.add('box-purple');el.dataset.checkpoint='1';}
+      if(cs.gateValve){
+        el.classList.add(state.gateOpen?'box-green':'box-red');
+        el.dataset.gate=state.gateOpen?'open':'closed';
+      }
+      if(cs.scan){el.classList.add('special-static','fill-scan');el.dataset.scan='1';}
+      if(cs.bolt){el.classList.add('special-static','fill-scan');el.dataset.bolt='1';}
+      if(cs.doorlock){el.classList.add('fill-lock');el.dataset.doorlock='1';
+        if(!state.gateOpen){el.classList.add('special-static');}}
+
+      // highlight overlay
+      const hl=document.createElement('div');hl.className='hl';el.appendChild(hl);
+
+      // box outline element
+      if(cs.locked||cs.checkpoint||cs.gateValve){
+        const box=document.createElement('div');box.className='box';el.appendChild(box);
+      }
+      // diamond for checkpoint
+      if(cs.checkpoint){const d=document.createElement('div');d.className='diamond';el.appendChild(d);}
+      // labels
+      if(cs.scan){const l=document.createElement('div');l.className='label';l.textContent=state.scanned?'扫描 ✓':'扫描';el.appendChild(l);}
+      if(cs.doorlock){const l=document.createElement('div');l.className='label';l.textContent='门锁';el.appendChild(l);}
+      if(cs.gateValve){const l=document.createElement('div');l.className='label';l.textContent=state.gateOpen?'开':'关';el.appendChild(l);}
+      if(cs.key&&state.keyRevealed){const l=document.createElement('div');l.className='label';l.style.top='auto';l.style.bottom='2px';l.textContent='钥匙';el.appendChild(l);}
+      if(cs.bolt){const b=document.createElement('div');b.className='bolt';b.textContent='⚡';el.appendChild(b);}
+
+      // pipe
+      const pipe=document.createElement('div');pipe.className='pipe';
+      const type=cellType(cs.arms);
+      if(type==='terminal')pipe.classList.add('terminal');
+      const hub=document.createElement('div');hub.className='hub';pipe.appendChild(hub);
+      const dot=document.createElement('div');dot.className='dot';pipe.appendChild(dot);
+      [['U','arm-u'],['D','arm-d'],['L','arm-l'],['R','arm-r']].forEach(([d,cl])=>{
+        const arm=document.createElement('div');arm.className='arm '+cl;
+        if(cs.arms.indexOf(d)>=0)arm.classList.add('on');
+        pipe.appendChild(arm);
+      });
+      el.appendChild(pipe);
+
+      el.addEventListener('click',()=>onClick(r,c));
+      boardEl.appendChild(el);
+    }
+    // restore highlight
+    if(state._hl){const [hr,hc]=state._hl;const q=boardEl.querySelector(`.cell[data-row="${hr}"][data-col="${hc}"]`);if(q)q.classList.add('highlight');}
+    updateStatus();
+    exposeState();
+  }
+
+  function updateStatus(){
+    statusEl.classList.toggle('failed',state.status==='Failed');
+    if(state.status==='Failed'){
+      statusEl.innerHTML='失败 <span class="sep">·</span> 失误 '+state.mistakes+'/'+state.mistakeLimit+' <span class="sep">·</span> 请重置';
+      return;
+    }
+    const parts=[];
+    if(message)parts.push(message);
+    parts.push(state.matched+'/'+state.total);
+    parts.push('检查点 '+state.checkpoints+'/'+state.checkpointTotal);
+    parts.push(state.gateOpen?'闸门开':'闸门关');
+    parts.push(state.keyRevealed?'钥匙已揭示':'钥匙隐藏');
+    parts.push('失误 '+state.mistakes+'/'+state.mistakeLimit);
+    parts.push(state.status);
+    statusEl.innerHTML=parts.map(p=>p===message&&message?('<span style="color:#e0982e">'+p+'</span>'):p).join(' <span class="sep">·</span> ');
+  }
+
+  function addMistake(msg){
+    message=msg;
+    state.mistakes++;
+    if(state.mistakes>=state.mistakeLimit){state.status='Failed';}
+    render();
+  }
+
+  function onClick(r,c){
+    if(state.status==='Failed'||state.status==='Won')return;
+    const cs=state.cells[r][c];
+    state._hl=[r,c];
+    // bolt: toggle gate
+    if(cs.bolt){
+      state.gateOpen=!state.gateOpen;message='';render();return;
+    }
+    // scan: reveal key (one-time)
+    if(cs.scan){
+      if(!state.scanned){state.scanned=true;state.keyRevealed=true;state.matched+=4;}
+      message='';render();return;
+    }
+    // door lock: locked until gate open
+    if(cs.doorlock){
+      if(!state.gateOpen){addMistake('闸门关闭');return;}
+      cs.arms=rotate(cs.arms);message='';render();return;
+    }
+    // orange locked cell
+    if(cs.locked){addMistake('锁定格不可旋转');return;}
+    // normal (incl gate valve) rotatable pipe
+    cs.arms=rotate(cs.arms);
+    message='';
+    render();
+  }
+
+  function exposeState(){
+    const cells=[];
+    for(let r=0;r<7;r++)for(let c=0;c<7;c++){
+      const cs=state.cells[r][c];
+      cells.push({
+        row:r,col:c,
+        arms:cs.arms.split(''),
+        type:cellType(cs.arms),
+        locked:cs.locked,
+        checkpoint:cs.checkpoint,
+        gateValve:cs.gateValve,
+        scan:cs.scan,
+        bolt:cs.bolt,
+        doorlock:cs.doorlock,
+        key:cs.key
+      });
+    }
+    window.__GAME_STATE__={
+      rows:state.rows,cols:state.cols,
+      matched:state.matched,total:state.total,
+      checkpoints:state.checkpoints,checkpointTotal:state.checkpointTotal,
+      gateOpen:state.gateOpen,
+      keyRevealed:state.keyRevealed,
+      scanned:state.scanned,
+      mistakes:state.mistakes,mistakeLimit:state.mistakeLimit,
+      status:state.status,
+      message:message||null,
+      cells:cells
+    };
+  }
+
+  document.getElementById('resetBtn').addEventListener('click',()=>{
+    state._hl=null;buildState();render();
+  });
+
+  buildState();render();
+})();
+</script>
+</body>
+</html>

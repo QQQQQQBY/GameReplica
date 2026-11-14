@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game 25-5</title>
+<style>
+  :root{
+    --board:#dfb35e;
+    --line:#6b4f2a;
+    --cell:50px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:linear-gradient(#f3eee3,#ece5d7);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,serif;
+    color:#2b2b2b;
+    min-height:100vh;
+  }
+  .wrap{width:788px;margin:0 auto;padding-top:18px;}
+  .topbar{display:flex;align-items:center;justify-content:space-between;}
+  h1{font-size:46px;font-weight:700;margin:0;letter-spacing:.5px;color:#2b2620;
+     font-family:Georgia,"Times New Roman",serif;}
+  #restart{
+    background:#fdfcf8;border:1px solid #b7b0a2;border-radius:9px;
+    padding:11px 20px;font-size:16px;color:#2b2620;cursor:pointer;
+    font-family:inherit;
+  }
+  #restart:hover{background:#f3efe6;}
+  .status{
+    margin-top:22px;background:#fbf8f0;border:1px solid #e6ddc9;border-radius:10px;
+    display:flex;align-items:center;padding:18px 26px;gap:0;font-size:16px;
+  }
+  .status .seg{flex:1;}
+  .status .seg.msg{text-align:right;color:#7a746a;}
+  .status .lbl{color:#7a746a;}
+  .status .val{color:#2b2620;font-weight:600;}
+  .status.win .seg.msg{color:#2e7d32;font-weight:600;}
+  .status.err .seg.msg{color:#b23131;font-weight:500;}
+
+  #board{
+    position:relative;margin-top:22px;width:788px;height:788px;
+    background:linear-gradient(135deg,#e4ba68,#d7a94c);
+    border-radius:14px;
+  }
+  #grid{
+    position:absolute;left:44px;top:44px;width:701px;height:701px;
+    background-image:
+      repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px var(--cell)),
+      repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px var(--cell));
+  }
+  .star{position:absolute;width:8px;height:8px;border-radius:50%;background:#5b4322;
+        transform:translate(-50%,-50%);pointer-events:none;}
+  /* blue 5x5 zone overlay (moves 1-3) */
+  #zone{
+    position:absolute;left:294px;top:294px;width:201px;height:201px;pointer-events:none;
+    background-image:
+      repeating-linear-gradient(to right, rgba(70,130,200,.55) 0 1.5px, transparent 1.5px 100px),
+      repeating-linear-gradient(to bottom, rgba(70,130,200,.55) 0 1.5px, transparent 1.5px 100px);
+  }
+  #centerdot{position:absolute;width:12px;height:12px;border-radius:50%;
+    background:#2f6fd0;transform:translate(-50%,-50%);pointer-events:none;}
+  .pt{
+    position:absolute;width:46px;height:46px;transform:translate(-50%,-50%);
+    display:flex;align-items:center;justify-content:center;
+    background:transparent;border:none;padding:0;cursor:pointer;
+  }
+  .pt .mark{width:40px;height:40px;border-radius:50%;pointer-events:none;}
+  .pt.stone-black .mark{
+    background:radial-gradient(circle at 35% 30%,#5a5a5a,#141414 70%);
+    box-shadow:0 2px 4px rgba(0,0,0,.4);
+  }
+  .pt.stone-white .mark{
+    background:radial-gradient(circle at 35% 30%,#ffffff,#dcdcdc 75%);
+    box-shadow:0 2px 4px rgba(0,0,0,.3);border:1px solid #cfcfcf;
+  }
+  .pt.blocked .mark{
+    width:36px;height:36px;border-radius:7px;
+    background:
+      repeating-linear-gradient(45deg,#5a4224 0 4px,#3d2c16 4px 8px);
+    box-shadow:inset 0 0 0 1px #2c2010, 0 1px 2px rgba(0,0,0,.35);
+  }
+  .pt.locked .mark{
+    width:28px;height:28px;border-radius:6px;background:transparent;
+    border:2px solid rgba(120,120,120,.55);
+  }
+  .pt.stone-black, .pt.stone-white, .pt.blocked, .pt.locked{cursor:default;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <h1>Game 25-5</h1>
+    <button id="restart">Restart</button>
+  </div>
+  <div class="status" id="statusbar">
+    <div class="seg"><span class="lbl">Current: </span><span class="val" id="cur">Black</span></div>
+    <div class="seg"><span class="lbl">Status: </span><span class="val" id="stat">Playing</span></div>
+    <div class="seg"><span class="lbl">Target: </span><span class="val">5</span></div>
+    <div class="seg msg" id="msg">Black to move</div>
+  </div>
+  <div id="board">
+    <div id="grid"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const SIZE=15, CENTER=7, TARGET=5, CELL=50;
+  const BLOCKED=[[4,7],[7,4],[7,10],[10,7]];
+  const LOCKED=[[3,7],[7,3],[7,11],[11,7]];
+  const STARS=[[3,3],[3,11],[11,3],[11,11]];
+  const grid=document.getElementById('grid');
+  const board=document.getElementById('board');
+
+  const isBlocked=(r,c)=>BLOCKED.some(p=>p[0]===r&&p[1]===c);
+  const isLocked=(r,c)=>LOCKED.some(p=>p[0]===r&&p[1]===c);
+
+  // internal state
+  let state;
+  function fresh(){
+    state={
+      rows:SIZE, cols:SIZE, target:TARGET,
+      current:'black',
+      status:'playing',
+      nextMoveNumber:1,
+      stones:[],                 // {row,col,color}
+      blocked:BLOCKED.map(p=>({row:p[0],col:p[1]})),
+      locked:LOCKED.map(p=>({row:p[0],col:p[1]})),
+      message:'Black to move',
+      messageType:'turn',        // turn | error | win
+      won:false, winner:null, winningLine:null
+    };
+  }
+
+  // build decorative layers + points once
+  function buildBoard(){
+    // stars
+    STARS.forEach(([r,c])=>{
+      const s=document.createElement('div');
+      s.className='star';
+      s.style.left=(c*CELL)+'px'; s.style.top=(r*CELL)+'px';
+      grid.appendChild(s);
+    });
+    // zone overlay
+    const zone=document.createElement('div'); zone.id='zone'; board.appendChild(zone);
+    // center dot lives inside grid coordinate space
+    const cd=document.createElement('div'); cd.id='centerdot';
+    cd.style.left=(CENTER*CELL)+'px'; cd.style.top=(CENTER*CELL)+'px';
+    grid.appendChild(cd);
+    // intersection points
+    for(let r=0;r<SIZE;r++){
+      for(let c=0;c<SIZE;c++){
+        const b=document.createElement('button');
+        b.className='pt';
+        b.style.left=(c*CELL)+'px'; b.style.top=(r*CELL)+'px';
+        b.dataset.row=r; b.dataset.col=c;
+        const m=document.createElement('span'); m.className='mark'; b.appendChild(m);
+        b.addEventListener('click',()=>onClick(r,c));
+        grid.appendChild(b);
+        pts[r*SIZE+c]=b;
+      }
+    }
+  }
+  const pts=new Array(SIZE*SIZE);
+
+  function stoneAt(r,c){
+    return state.stones.find(s=>s.row===r&&s.col===c) || null;
+  }
+
+  function withinZone(r,c){ // 5x5 zone chebyshev<=2
+    return Math.abs(r-CENTER)<=2 && Math.abs(c-CENTER)<=2;
+  }
+
+  function checkWin(r,c,color){
+    const dirs=[[0,1],[1,0],[1,1],[1,-1]];
+    for(const [dr,dc] of dirs){
+      let line=[{row:r,col:c}];
+      for(const sign of [1,-1]){
+        let rr=r+dr*sign, cc=c+dc*sign;
+        while(rr>=0&&rr<SIZE&&cc>=0&&cc<SIZE){
+          const s=stoneAt(rr,cc);
+          if(s&&s.color===color){
+            if(sign===1) line.push({row:rr,col:cc}); else line.unshift({row:rr,col:cc});
+            rr+=dr*sign; cc+=dc*sign;
+          } else break;
+        }
+      }
+      if(line.length>=TARGET) return line;
+    }
+    return null;
+  }
+
+  function onClick(r,c){
+    if(state.won) return; // board locked
+    // occupied?
+    if(stoneAt(r,c)){ setError('Illegal move: choose an empty intersection.'); return; }
+    if(isBlocked(r,c)){ setError('Illegal move: that intersection is blocked.'); return; }
+    if(isLocked(r,c)){ setError('Illegal move: that intersection is locked.'); return; }
+    const mv=state.nextMoveNumber;
+    if(mv===1){
+      if(!(r===CENTER&&c===CENTER)){ setError('Illegal move: first move must be center (7,7).'); return; }
+    } else if(mv===2||mv===3){
+      if(!withinZone(r,c)){ setError('Illegal move: moves 2-3 must stay inside the center 5x5 zone.'); return; }
+    }
+    // legal: place
+    const color=state.current;
+    state.stones.push({row:r,col:c,color});
+    const win=checkWin(r,c,color);
+    if(win){
+      state.won=true; state.winner=color; state.winningLine=win;
+      state.status = color==='black' ? 'black_win' : 'white_win';
+      state.message = color==='black' ? 'Black wins!' : 'White wins!';
+      state.messageType='win';
+      // current stays as winner; turn does not advance
+    } else {
+      state.nextMoveNumber=mv+1;
+      state.current = color==='black' ? 'white' : 'black';
+      state.message = state.current==='black' ? 'Black to move' : 'White to move';
+      state.messageType='turn';
+    }
+    render();
+  }
+
+  function setError(msg){
+    state.message=msg; state.messageType='error';
+    render();
+  }
+
+  function render(){
+    // status bar
+    document.getElementById('cur').textContent = state.current==='black'?'Black':'White';
+    document.getElementById('stat').textContent =
+      state.status==='playing'?'Playing':(state.status==='black_win'?'Black wins!':'White wins!');
+    const msg=document.getElementById('msg'); msg.textContent=state.message;
+    const sb=document.getElementById('statusbar');
+    sb.classList.toggle('win', state.messageType==='win');
+    sb.classList.toggle('err', state.messageType==='error');
+    // zone visible during moves 1-3 and while playing
+    const zone=document.getElementById('zone');
+    const cd=document.getElementById('centerdot');
+    const showZone = !state.won && state.nextMoveNumber<=3;
+    zone.style.display = showZone?'block':'none';
+    cd.style.display = (showZone && !stoneAt(CENTER,CENTER))?'block':'none';
+    // points
+    for(let r=0;r<SIZE;r++) for(let c=0;c<SIZE;c++){
+      const b=pts[r*SIZE+c];
+      b.className='pt';
+      if(isBlocked(r,c)) b.classList.add('blocked');
+      else if(isLocked(r,c)) b.classList.add('locked');
+      const s=stoneAt(r,c);
+      if(s) b.classList.add(s.color==='black'?'stone-black':'stone-white');
+    }
+    window.__GAME_STATE__=JSON.parse(JSON.stringify(state));
+  }
+
+  document.getElementById('restart').addEventListener('click',()=>{ fresh(); render(); });
+
+  fresh(); buildBoard(); render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game7_5</title>
+<style>
+  html,body{margin:0;padding:0;background:#eef1f5;font-family:-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;}
+  #app{width:1280px;margin:0 auto;padding-top:14px;box-sizing:border-box;}
+  h1#title{text-align:center;color:#3b5bdb;font-size:26px;font-weight:800;margin:0 0 8px;}
+  .center{text-align:center;}
+  #resetBtn{background:#ffffff;border:1px solid #ccd0d6;color:#333;border-radius:8px;
+    padding:5px 16px;font-size:15px;cursor:pointer;margin-bottom:10px;}
+  #resetBtn:hover{background:#f5f6f8;}
+  #status{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:14px;}
+  .badge{background:#ffffff;border:1px solid #d3d7dd;border-radius:9px;
+    padding:5px 12px;font-size:13px;color:#444;white-space:nowrap;}
+  #boardCard{width:560px;margin:0 auto;background:#ffffff;border-radius:16px;padding:16px;box-sizing:border-box;
+    box-shadow:0 1px 3px rgba(0,0,0,.06);}
+  #board{position:relative;width:528px;height:520px;background:#d9dde3;border-radius:12px;}
+  svg#edges{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;}
+  .node{position:absolute;width:44px;height:44px;border-radius:50%;background:#ffffff;
+    border:2px solid #222;display:flex;align-items:center;justify-content:center;
+    font-size:18px;font-weight:800;color:#111;cursor:pointer;transform:translate(-50%,-50%);
+    box-sizing:border-box;z-index:3;user-select:none;}
+  .node.special{border:4px solid #5b3fd6;width:40px;height:40px;font-size:17px;}
+  .node.selected{border-color:#3b82f6 !important;box-shadow:0 0 0 2px rgba(59,130,246,.35);}
+  .node .key{position:absolute;top:-10px;right:-12px;font-size:15px;}
+  .gate{position:absolute;width:40px;height:40px;transform:translate(-50%,-50%);
+    border:2px dashed #e08a1e;border-radius:6px;display:flex;align-items:center;justify-content:center;
+    font-size:16px;z-index:2;}
+  .island{position:absolute;transform:translate(-50%,-50%);color:#c9ced5;font-size:20px;font-weight:700;z-index:2;}
+  .island.revealed{color:#333;}
+</style>
+</head>
+<body>
+<div id="app">
+  <h1 id="title">Game7_5</h1>
+  <div class="center"><button id="resetBtn">重置</button></div>
+  <div id="status">
+    <span class="badge" id="b-ops">操作 : 0</span>
+    <span class="badge" id="b-tol">容错 : 3</span>
+    <span class="badge" id="b-relay">继电器 : 0/2</span>
+    <span class="badge" id="b-key">钥匙 : 未取得</span>
+    <span class="badge" id="b-gate">闸门 : 锁定</span>
+    <span class="badge" id="b-island">隐藏岛 : 未揭示</span>
+  </div>
+  <div id="boardCard">
+    <div id="board">
+      <svg id="edges"></svg>
+      <!-- nodes injected by JS -->
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ----- Layout constants (board-local coordinates) -----
+  // Sparse grid: base column spacing and row spacing derived from observation.
+  var ORIGIN_X = 40, ORIGIN_Y = 34;
+  var COL_STEP = 52;   // per grid-column unit
+  var ROW_STEP = 57;   // per grid-row unit (rows come in gaps of ~2)
+
+  function gx(c){ return ORIGIN_X + c*COL_STEP; }
+  function gy(r){ return ORIGIN_Y + r*ROW_STEP; }
+
+  // Node definitions: [row, col, value, special?, hasKey?]
+  var NODE_DEFS = [
+    {r:0,c:0,v:3,special:true,key:true},
+    {r:0,c:2,v:4,special:true},
+    {r:0,c:5,v:6,special:true},
+    {r:0,c:9,v:4,special:true},
+    {r:1,c:7,v:2},
+    {r:2,c:1,v:2},
+    {r:2,c:3,v:6},
+    {r:2,c:5,v:6},
+    {r:4,c:0,v:3},
+    {r:4,c:3,v:7},
+    {r:4,c:5,v:7},
+    {r:4,c:7,v:7},
+    {r:4,c:9,v:6},
+    {r:6,c:5,v:4},
+    {r:7,c:7,v:2},
+    {r:8,c:1,v:4},
+    {r:8,c:3,v:5},
+    {r:8,c:5,v:6},
+    {r:8,c:9,v:4}
+  ];
+  // Gate (locked cell) between the two 7s in row4
+  var GATE = {r:4,c:6};
+  // Hidden island cell between (r2,c1) and (r8,c1)
+  var ISLAND = {r:6,c:1};
+
+  var board = document.getElementById('board');
+  var svg = document.getElementById('edges');
+
+  // ----- Global machine-readable state -----
+  var STATE = {
+    rows: 9, cols: 10,
+    cellStep: {x: COL_STEP, y: ROW_STEP},
+    origin: {x: ORIGIN_X, y: ORIGIN_Y},
+    nodes: [],          // {id,row,col,value,special,hasKey,selected,bridges}
+    gate: {row: GATE.r, col: GATE.c, locked: true},
+    island: {row: ISLAND.r, col: ISLAND.c, revealed: false},
+    edges: [],          // {a:id, b:id}
+    ops: 0,             // 操作
+    tolerance: 3,       // 容错
+    relays: 0,          // 继电器 x/2
+    relaysTotal: 2,
+    keyObtained: false, // 钥匙
+    selectedId: null,
+    over: false
+  };
+  window.__GAME_STATE__ = STATE;
+
+  var nodeEls = {}; // id -> element
+
+  function nodeId(r,c){ return 'n_'+r+'_'+c; }
+
+  function buildNode(def){
+    var id = nodeId(def.r, def.c);
+    var el = document.createElement('div');
+    el.className = 'node' + (def.special ? ' special' : '');
+    el.id = id;
+    el.style.left = gx(def.c) + 'px';
+    el.style.top  = gy(def.r) + 'px';
+    el.setAttribute('data-row', def.r);
+    el.setAttribute('data-col', def.c);
+    el.setAttribute('data-value', def.v);
+    el.setAttribute('data-special', def.special ? '1':'0');
+    el.setAttribute('data-selected', '0');
+    el.textContent = def.v;
+    if(def.key){
+      var k = document.createElement('span');
+      k.className = 'key';
+      k.textContent = '🔑';
+      el.appendChild(k);
+    }
+    el.addEventListener('click', function(){ onNodeClick(def.r, def.c); });
+    board.appendChild(el);
+    nodeEls[id] = el;
+
+    STATE.nodes.push({
+      id:id, row:def.r, col:def.c, value:def.v,
+      special:!!def.special, hasKey:!!def.key,
+      selected:false, bridges:0
+    });
+  }
+
+  function buildGate(){
+    var g = document.createElement('div');
+    g.className = 'gate';
+    g.id = 'gate';
+    g.style.left = gx(GATE.c) + 'px';
+    g.style.top  = gy(GATE.r) + 'px';
+    g.setAttribute('data-locked','1');
+    g.textContent = '🔒';
+    board.appendChild(g);
+  }
+
+  function buildIsland(){
+    var s = document.createElement('div');
+    s.className = 'island';
+    s.id = 'island';
+    s.style.left = gx(ISLAND.c) + 'px';
+    s.style.top  = gy(ISLAND.r) + 'px';
+    s.setAttribute('data-revealed','0');
+    s.textContent = '?';
+    board.appendChild(s);
+  }
+
+  NODE_DEFS.forEach(buildNode);
+  buildGate();
+  buildIsland();
+
+  // ----- Adjacency: nearest node along same row / same col, no node between,
+  //       not blocked by gate or island -----
+  function getNode(r,c){
+    return STATE.nodes.find(function(n){ return n.row===r && n.col===c; }) || null;
+  }
+
+  // Occupied cells that block a straight line: nodes, gate, island.
+  function isBlockerCell(r,c){
+    if(getNode(r,c)) return 'node';
+    if(GATE.r===r && GATE.c===c) return 'gate';
+    if(ISLAND.r===r && ISLAND.c===c) return 'island';
+    return null;
+  }
+
+  // Return the nearest neighbor node in the four directions from (r,c),
+  // and whether the path to a target (tr,tc) is a clear straight adjacency.
+  // Determines if (r,c) and (tr,tc) are "adjacent connectable".
+  function connectionCheck(a, b){
+    // must share row or column
+    if(a.row!==b.row && a.col!==b.col) return {ok:false, reason:'diagonal'};
+    var stepR = a.row===b.row ? 0 : (b.row>a.row?1:-1);
+    var stepC = a.col===b.col ? 0 : (b.col>a.col?1:-1);
+    var r=a.row+stepR, c=a.col+stepC;
+    while(!(r===b.row && c===b.col)){
+      var blk = isBlockerCell(r,c);
+      if(blk==='node') return {ok:false, reason:'nodeBetween'};
+      if(blk==='gate') return {ok:false, reason:'gate'};
+      if(blk==='island') return {ok:false, reason:'island'};
+      r+=stepR; c+=stepC;
+    }
+    return {ok:true};
+  }
+
+  function edgeExists(aid, bid){
+    return STATE.edges.some(function(e){
+      return (e.a===aid&&e.b===bid)||(e.a===bid&&e.b===aid);
+    });
+  }
+
+  function penalize(){
+    STATE.tolerance = Math.max(0, STATE.tolerance-1);
+    clearSelection();
+    render();
+  }
+
+  function clearSelection(){
+    if(STATE.selectedId){
+      var prev = STATE.nodes.find(function(n){return n.id===STATE.selectedId;});
+      if(prev){ prev.selected=false; }
+    }
+    STATE.selectedId = null;
+  }
+
+  function onNodeClick(r,c){
+    if(STATE.over) return;
+    var node = getNode(r,c);
+    if(!node) return;
+
+    if(STATE.selectedId===null){
+      // select
+      node.selected = true;
+      STATE.selectedId = node.id;
+      render();
+      return;
+    }
+
+    if(STATE.selectedId===node.id){
+      // clicking the same node: keep selected (no-op)
+      render();
+      return;
+    }
+
+    var a = STATE.nodes.find(function(n){return n.id===STATE.selectedId;});
+    var chk = connectionCheck(a, node);
+
+    if(!chk.ok){
+      if(chk.reason==='diagonal' || chk.reason==='nodeBetween'){
+        // non-adjacent -> just move selection (no penalty)
+        a.selected=false;
+        node.selected=true;
+        STATE.selectedId=node.id;
+        render();
+      } else {
+        // blocked by gate or island -> illegal move, penalty
+        penalize();
+      }
+      return;
+    }
+
+    // adjacent & connectable
+    if(edgeExists(a.id, node.id)){
+      // duplicate -> illegal, penalty
+      penalize();
+      return;
+    }
+
+    // create bridge
+    STATE.edges.push({a:a.id, b:node.id});
+    a.bridges++; node.bridges++;
+    STATE.ops++;
+    clearSelection();
+    render();
+  }
+
+  document.getElementById('resetBtn').addEventListener('click', doReset);
+
+  function doReset(){
+    STATE.edges = [];
+    STATE.ops = 0;
+    STATE.tolerance = 3;
+    STATE.relays = 0;
+    STATE.keyObtained = false;
+    STATE.gate.locked = true;
+    STATE.island.revealed = false;
+    STATE.over = false;
+    STATE.selectedId = null;
+    STATE.nodes.forEach(function(n){ n.selected=false; n.bridges=0; });
+    render();
+  }
+
+  // ----- Rendering -----
+  function render(){
+    // badges
+    document.getElementById('b-ops').textContent = '操作 : ' + STATE.ops;
+    document.getElementById('b-tol').textContent = '容错 : ' + STATE.tolerance;
+    document.getElementById('b-relay').textContent = '继电器 : ' + STATE.relays + '/' + STATE.relaysTotal;
+    document.getElementById('b-key').textContent = '钥匙 : ' + (STATE.keyObtained ? '已取得' : '未取得');
+    document.getElementById('b-gate').textContent = '闸门 : ' + (STATE.gate.locked ? '锁定' : '开启');
+    document.getElementById('b-island').textContent = '隐藏岛 : ' + (STATE.island.revealed ? '已揭示' : '未揭示');
+
+    // nodes
+    STATE.nodes.forEach(function(n){
+      var el = nodeEls[n.id];
+      if(n.selected){ el.classList.add('selected'); el.setAttribute('data-selected','1'); }
+      else { el.classList.remove('selected'); el.setAttribute('data-selected','0'); }
+      el.setAttribute('data-bridges', n.bridges);
+    });
+
+    // island reveal state
+    var isl = document.getElementById('island');
+    if(STATE.island.revealed){ isl.classList.add('revealed'); isl.setAttribute('data-revealed','1'); }
+    else { isl.classList.remove('revealed'); isl.setAttribute('data-revealed','0'); }
+    document.getElementById('gate').setAttribute('data-locked', STATE.gate.locked ? '1':'0');
+
+    // edges (decorative connector lines; state is in STATE.edges/DOM data)
+    while(svg.firstChild) svg.removeChild(svg.firstChild);
+    STATE.edges.forEach(function(e){
+      var a = STATE.nodes.find(function(n){return n.id===e.a;});
+      var b = STATE.nodes.find(function(n){return n.id===e.b;});
+      var line = document.createElementNS('http://www.w3.org/2000/svg','line');
+      line.setAttribute('x1', gx(a.col));
+      line.setAttribute('y1', gy(a.row));
+      line.setAttribute('x2', gx(b.col));
+      line.setAttribute('y2', gy(b.row));
+      line.setAttribute('stroke', '#3d4148');
+      line.setAttribute('stroke-width', '2.5');
+      svg.appendChild(line);
+    });
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=1280, initial-scale=1" />
+<title>Game 7_5 Replica</title>
+<style>
+  html,body{margin:0;padding:0;}
+  #stage{
+    position:relative;width:1280px;height:720px;overflow:hidden;
+    background:#eef1f4;
+    font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    user-select:none;
+  }
+  /* title */
+  #title{position:absolute;left:0;top:20px;width:1280px;text-align:center;
+    font-size:20px;font-weight:700;color:#2b2f36;letter-spacing:1px;}
+  #subtitle{position:absolute;left:0;top:48px;width:1280px;text-align:center;
+    font-size:13px;font-weight:600;color:#3b4048;}
+  /* stat chips row */
+  .chip{position:absolute;top:89px;height:27px;background:#ffffff;
+    border:1px solid #d6dbe1;border-radius:14px;
+    display:flex;align-items:center;justify-content:center;gap:5px;
+    font-size:13px;font-weight:600;color:#4a4f57;padding:0 8px;box-sizing:border-box;}
+  .chip .ico{width:12px;height:12px;border-radius:50%;background:#c8ccd2;display:inline-block;}
+  .chip .val{color:#2b2f36;font-weight:700;}
+  /* main panel */
+  #panel{position:absolute;left:360px;top:128px;width:560px;height:592px;
+    background:#dfe4ea;border-radius:16px 16px 0 0;}
+  /* tiles */
+  .tile{position:absolute;width:47px;height:47px;border-radius:50%;
+    background:#ffffff;border:3px solid #cdced0;box-sizing:border-box;
+    display:flex;align-items:center;justify-content:center;
+    font-size:22px;font-weight:700;color:#7c828b;cursor:pointer;}
+  .tile.purple{border-color:#7c5bcb;color:#6a6f88;}
+  .tile.lpurple{border-color:#a99bc8;color:#5b606b;}
+  .tile.selected{border-color:#7fb0e0;background:#eef6fd;}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="title">Number Link</div>
+  <div id="subtitle">connect the tiles</div>
+
+  <div class="chip" id="chip1" style="left:392px;width:46px;"><span class="ico"></span><span class="val" id="stat-connect">0</span></div>
+  <div class="chip" id="chip2" style="left:460px;width:46px;"><span class="ico"></span><span class="val" id="stat-miss">0</span></div>
+  <div class="chip" id="chip3" style="left:528px;width:68px;"><span class="ico"></span><span>00:00</span></div>
+  <div class="chip" id="chip4" style="left:618px;width:75px;"><span class="ico"></span><span>0</span></div>
+  <div class="chip" id="chip5" style="left:715px;width:63px;"><span class="ico"></span><span>0</span></div>
+  <div class="chip" id="chip6" style="left:800px;width:87px;"><span class="ico"></span><span>0%</span></div>
+
+  <div id="panel"></div>
+</div>
+
+<script>
+(function(){
+  // Fixed level layout: [col,row,digit,highlight]  highlight: 'g'|'purple'|'lpurple'
+  var LEVEL = [
+    [0,0,8,'lpurple'],[2,0,4,'purple'],[5,0,6,'purple'],[9,0,4,'purple'],
+    [7,1,7,'g'],
+    [1,2,7,'g'],[3,2,6,'g'],[5,2,6,'g'],
+    [0,4,8,'g'],[3,4,7,'g'],[5,4,7,'g'],[7,4,7,'g'],[9,4,6,'g'],
+    [5,6,4,'g'],
+    [7,7,7,'g'],
+    [1,8,4,'g'],[3,8,5,'g'],[5,8,6,'g'],[9,8,4,'g']
+  ];
+  // grid -> screen pixel top-left of tile (relative to stage)
+  var ORIGIN_X = 364, ORIGIN_Y = 196, CELL = 56;
+
+  var stage = document.getElementById('stage');
+  var tiles = [];          // {col,row,digit,highlight,el}
+  var selectedIndex = null;
+  var connectCount = 0, missCount = 0;
+
+  function px(v){return v+'px';}
+
+  function buildBoard(){
+    // remove existing tiles
+    tiles.forEach(function(t){ if(t.el&&t.el.parentNode) t.el.parentNode.removeChild(t.el); });
+    tiles = [];
+    selectedIndex = null;
+    connectCount = 0; missCount = 0;
+    document.getElementById('stat-connect').textContent = '0';
+    document.getElementById('stat-miss').textContent = '0';
+
+    LEVEL.forEach(function(spec, idx){
+      var col=spec[0], row=spec[1], digit=spec[2], hl=spec[3];
+      var el=document.createElement('div');
+      el.className='tile'+(hl==='purple'?' purple':(hl==='lpurple'?' lpurple':''));
+      el.style.left=px(ORIGIN_X+col*CELL);
+      el.style.top=px(ORIGIN_Y+row*CELL);
+      el.textContent=String(digit);
+      el.setAttribute('data-col',col);
+      el.setAttribute('data-row',row);
+      el.setAttribute('data-digit',digit);
+      el.setAttribute('data-highlight',hl);
+      el.setAttribute('data-index',idx);
+      el.setAttribute('data-selected','false');
+      el.addEventListener('click', function(ev){ ev.stopPropagation(); onTileClick(idx); });
+      stage.appendChild(el);
+      tiles.push({col:col,row:row,digit:digit,highlight:hl,el:el});
+    });
+    syncState();
+  }
+
+  function setSelected(idx, on){
+    var t=tiles[idx];
+    if(on){ t.el.classList.add('selected'); t.el.setAttribute('data-selected','true'); }
+    else  { t.el.classList.remove('selected'); t.el.setAttribute('data-selected','false'); }
+  }
+
+  // valid connection: same row or same column, no other tile strictly between them
+  function isStraightClear(a,b){
+    if(a.col===b.col){
+      var lo=Math.min(a.row,b.row), hi=Math.max(a.row,b.row);
+      for(var i=0;i<tiles.length;i++){
+        var t=tiles[i];
+        if(t===a||t===b) continue;
+        if(t.col===a.col && t.row>lo && t.row<hi) return false;
+      }
+      return true;
+    }
+    if(a.row===b.row){
+      var lo2=Math.min(a.col,b.col), hi2=Math.max(a.col,b.col);
+      for(var j=0;j<tiles.length;j++){
+        var t2=tiles[j];
+        if(t2===a||t2===b) continue;
+        if(t2.row===a.row && t2.col>lo2 && t2.col<hi2) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function onTileClick(idx){
+    if(selectedIndex===null){
+      selectedIndex=idx; setSelected(idx,true); syncState(); return;
+    }
+    if(selectedIndex===idx){
+      setSelected(idx,false); selectedIndex=null; syncState(); return;
+    }
+    // second, different tile -> connection attempt
+    var a=tiles[selectedIndex], b=tiles[idx];
+    if(isStraightClear(a,b)){
+      connectCount++; document.getElementById('stat-connect').textContent=String(connectCount);
+    } else {
+      missCount++; document.getElementById('stat-miss').textContent=String(missCount);
+    }
+    setSelected(selectedIndex,false);
+    selectedIndex=null;
+    syncState();
+  }
+
+  stage.addEventListener('click', function(){
+    // clicking blank area: no state change, no count (matches E3)
+  });
+
+  function syncState(){
+    window.__GAME_STATE__ = {
+      cols:10, rows:9,
+      cellSize:CELL,
+      tiles: tiles.map(function(t){
+        return {col:t.col,row:t.row,digit:t.digit,highlight:t.highlight,
+                selected: t.el.getAttribute('data-selected')==='true'};
+      }),
+      selectedTile: selectedIndex===null?null:{col:tiles[selectedIndex].col,row:tiles[selectedIndex].row},
+      connectCount: connectCount,
+      missCount: missCount,
+      tileCount: tiles.length,
+      finished: false
+    };
+  }
+
+  buildBoard();
+  // expose a reset hook (not required, but harmless)
+  window.__resetGame__ = buildBoard;
+})();
+</script>
+</body>
+</html>

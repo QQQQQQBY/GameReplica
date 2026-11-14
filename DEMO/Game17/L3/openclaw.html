@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game17-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #eef0f5;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1a202c;
+  }
+  #root { position: relative; width: 1280px; height: 720px; }
+
+  #title {
+    position: absolute; left: 190px; top: 158px;
+    font-size: 34px; font-weight: 600; color: #2d3748;
+  }
+
+  #restart {
+    position: absolute; left: 936px; top: 158px;
+    width: 72px; height: 34px;
+    background: #2d3748; color: #fff;
+    border: none; border-radius: 8px;
+    font-size: 15px; cursor: pointer;
+  }
+  #restart:hover { background: #3b475c; }
+
+  #panel {
+    position: absolute; left: 190px; top: 208px;
+    width: 626px; height: 336px;
+    border: 1px solid #4a5568; border-radius: 12px;
+    display: flex; overflow: hidden;
+  }
+  .col {
+    position: relative; height: 100%;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  #leftBank  { width: 208px; background: #edf2e9; }
+  #river     { width: 210px; background: #dde8f5; }
+  #rightBank { width: 208px; background: #edf2e9; }
+  .col-title {
+    margin-top: 14px; font-size: 12px; letter-spacing: 1px;
+    color: #718096; font-weight: 600;
+  }
+
+  .bank-grid {
+    margin-top: 18px;
+    display: grid; grid-template-columns: repeat(2, 66px);
+    gap: 10px; justify-content: center;
+  }
+
+  .card {
+    width: 66px; height: 66px;
+    background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    cursor: pointer; user-select: none;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+  }
+  .card .icon { font-size: 22px; line-height: 1; }
+  .card .lbl  { margin-top: 3px; font-size: 11px; color: #2d3748; }
+  .card.selected { border: 2px solid #2d55c8; }
+  .locked .card { cursor: default; }
+
+  /* boat area inside river */
+  #boatCards {
+    position: absolute; left: 0; right: 0; top: 160px;
+    display: flex; justify-content: center; gap: 8px; min-height: 66px;
+  }
+  #boatBar {
+    position: absolute; left: 16px; right: 16px; top: 256px;
+    height: 26px; background: #7b4a12; color: #fff;
+    border-radius: 13px; font-size: 12px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #crossBtn {
+    position: absolute; left: 16px; right: 16px; top: 298px;
+    height: 32px; background: #2d55c8; color: #fff;
+    border: none; border-radius: 8px;
+    font-size: 15px; font-weight: 600; cursor: pointer;
+  }
+  #crossBtn:hover { background: #2848ad; }
+  .locked #crossBtn { cursor: default; }
+
+  /* status area */
+  #status {
+    position: absolute; left: 856px; top: 208px; width: 220px;
+  }
+  .stat-label { font-size: 12px; letter-spacing: 1px; color: #718096; font-weight: 600; margin-top: 18px; }
+  .stat-value { font-size: 26px; font-weight: 700; color: #1a202c; margin-top: 4px; }
+  #statusValue { font-size: 26px; }
+  #outcome { margin-top: 4px; font-size: 13px; }
+  #outcome.win  { color: #2f855a; }
+  #outcome.lose { color: #c53030; }
+  #status .divider { display:none; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div id="title">Game17-3</div>
+  <button id="restart">Restart</button>
+
+  <div id="panel">
+    <div class="col" id="leftBank">
+      <div class="col-title">LEFT BANK</div>
+      <div class="bank-grid" id="leftGrid"></div>
+    </div>
+    <div class="col" id="river">
+      <div class="col-title">RIVER</div>
+      <div id="boatCards"></div>
+      <div id="boatBar">Boat · docked left</div>
+      <button id="crossBtn">Cross River</button>
+    </div>
+    <div class="col" id="rightBank">
+      <div class="col-title">RIGHT BANK</div>
+      <div class="bank-grid" id="rightGrid"></div>
+    </div>
+  </div>
+
+  <div id="status">
+    <div class="stat-label">STATUS</div>
+    <div class="stat-value" id="statusValue">Playing</div>
+    <div class="stat-label">MOVES</div>
+    <div class="stat-value" id="movesValue">0</div>
+    <div class="stat-label">CROSSINGS</div>
+    <div class="stat-value" id="crossValue">0</div>
+    <div id="outcome"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var ITEMS = {
+    farmer:  { label: "Farmer",  icon: "\uD83D\uDC68\u200D\uD83C\uDF3E" },
+    wolf:    { label: "Wolf",    icon: "\uD83D\uDC3A" },
+    goat:    { label: "Goat",    icon: "\uD83D\uDC10" },
+    cabbage: { label: "Cabbage", icon: "\uD83E\uDD6C" }
+  };
+  // unsafe pairs (unattended by farmer): wolf-goat, goat-cabbage
+  var UNSAFE = [ ["wolf","goat"], ["goat","cabbage"] ];
+
+  var state;
+
+  function initialState() {
+    return {
+      // location of each item: "left" | "right" | "boat"
+      farmer: "left", wolf: "left", goat: "left", cabbage: "left",
+      boatSide: "left",           // which bank the boat is docked at
+      moves: 0,
+      crossings: 0,
+      status: "playing"           // "playing" | "gameover" | "solved"
+    };
+  }
+
+  function itemsAt(side) {
+    return ["farmer","wolf","goat","cabbage"].filter(function (k) { return state[k] === side; });
+  }
+  function itemsInBoat() {
+    // ordered: farmer first, then others
+    var order = ["farmer","wolf","goat","cabbage"];
+    return order.filter(function (k) { return state[k] === "boat"; });
+  }
+
+  function locked() { return state.status === "gameover" || state.status === "solved"; }
+
+  // check danger on a given bank when farmer not present there.
+  // The farmer guards a bank if physically on it OR aboard a boat docked at that bank.
+  function farmerGuards(side) {
+    if (state.farmer === side) return true;
+    if (state.farmer === "boat" && state.boatSide === side) return true;
+    return false;
+  }
+  function bankUnsafe(side) {
+    if (farmerGuards(side)) return false;
+    var present = itemsAt(side);
+    for (var i = 0; i < UNSAFE.length; i++) {
+      var a = UNSAFE[i][0], b = UNSAFE[i][1];
+      if (present.indexOf(a) !== -1 && present.indexOf(b) !== -1) return true;
+    }
+    return false;
+  }
+
+  function checkOutcome() {
+    // win: all four on right (right bank or boat docked right)
+    var allRight = ["farmer","wolf","goat","cabbage"].every(function (k) {
+      return state[k] === "right" || (state[k] === "boat" && state.boatSide === "right");
+    });
+    if (allRight) { state.status = "solved"; return; }
+    // loss: an unattended bank has an unsafe pair
+    if (bankUnsafe("left") || bankUnsafe("right")) { state.status = "gameover"; return; }
+  }
+
+  // ----- actions -----
+  function clickBankItem(key, side) {
+    if (locked()) return;
+    if (state[key] !== side) return;         // not on that bank
+    if (side !== state.boatSide) return;      // can only load from docked side
+    if (key === "farmer") {
+      state.farmer = "boat"; state.moves++;
+    } else {
+      // need farmer in boat, and boat has room (max 1 passenger)
+      if (state.farmer !== "boat") return;
+      var passengers = itemsInBoat().filter(function (k) { return k !== "farmer"; });
+      if (passengers.length >= 1) return;
+      state[key] = "boat"; state.moves++;
+    }
+    afterAction();
+  }
+
+  function clickBoatItem(key) {
+    if (locked()) return;
+    if (state[key] !== "boat") return;
+    // unload onto the docked side
+    state[key] = state.boatSide;
+    state.moves++;
+    afterAction();
+  }
+
+  function crossRiver() {
+    if (locked()) return;
+    // farmer must be aboard to move the boat
+    if (state.farmer !== "boat") return;
+    state.boatSide = (state.boatSide === "left") ? "right" : "left";
+    state.moves++;
+    state.crossings++;
+    afterAction();
+  }
+
+  function restart() {
+    state = initialState();
+    render();
+  }
+
+  function afterAction() {
+    checkOutcome();
+    render();
+  }
+
+  // ----- render -----
+  function makeCard(key, onClick) {
+    var meta = ITEMS[key];
+    var el = document.createElement("div");
+    el.className = "card";
+    el.setAttribute("data-item", key);
+    var ic = document.createElement("div"); ic.className = "icon"; ic.textContent = meta.icon;
+    var lb = document.createElement("div"); lb.className = "lbl"; lb.textContent = meta.label;
+    el.appendChild(ic); el.appendChild(lb);
+    if (onClick) el.addEventListener("click", onClick);
+    return el;
+  }
+
+  function render() {
+    var root = document.getElementById("root");
+    if (locked()) root.classList.add("locked"); else root.classList.remove("locked");
+
+    // banks
+    var order = ["farmer","wolf","goat","cabbage"];
+    var lg = document.getElementById("leftGrid");
+    var rg = document.getElementById("rightGrid");
+    lg.innerHTML = ""; rg.innerHTML = "";
+    order.forEach(function (k) {
+      if (state[k] === "left")  lg.appendChild(makeCard(k, function () { clickBankItem(k, "left"); }));
+      if (state[k] === "right") rg.appendChild(makeCard(k, function () { clickBankItem(k, "right"); }));
+    });
+
+    // boat
+    var bc = document.getElementById("boatCards");
+    bc.innerHTML = "";
+    itemsInBoat().forEach(function (k) {
+      bc.appendChild(makeCard(k, function () { clickBoatItem(k); }));
+    });
+
+    document.getElementById("boatBar").textContent = "Boat \u00B7 docked " + state.boatSide;
+
+    // status
+    var sv = document.getElementById("statusValue");
+    sv.textContent = state.status === "playing" ? "Playing"
+                    : state.status === "solved" ? "Solved" : "Game Over";
+    document.getElementById("movesValue").textContent = state.moves;
+    document.getElementById("crossValue").textContent = state.crossings;
+
+    var out = document.getElementById("outcome");
+    out.className = "";
+    if (state.status === "solved") { out.textContent = "Well done!"; out.classList.add("win"); }
+    else if (state.status === "gameover") { out.textContent = "Game Over"; out.classList.add("lose"); }
+    else { out.textContent = ""; }
+
+    syncGameState();
+  }
+
+  // ----- window.__GAME_STATE__ (0-based grid coords per bank) -----
+  function bankGrid(side) {
+    // items on this bank in fill order, laid out 2 columns row-major
+    var order = ["farmer","wolf","goat","cabbage"];
+    var here = order.filter(function (k) { return state[k] === side; });
+    return here.map(function (k, i) {
+      return { item: k, row: Math.floor(i / 2), col: i % 2 };
+    });
+  }
+
+  function syncGameState() {
+    window.__GAME_STATE__ = {
+      cols: 2,
+      leftBank: bankGrid("left"),
+      rightBank: bankGrid("right"),
+      boat: {
+        side: state.boatSide,
+        occupants: itemsInBoat()
+      },
+      locations: {
+        farmer: state.farmer, wolf: state.wolf, goat: state.goat, cabbage: state.cabbage
+      },
+      moves: state.moves,
+      crossings: state.crossings,
+      status: state.status,           // playing | gameover | solved
+      won: state.status === "solved",
+      gameOver: state.status === "gameover",
+      locked: locked()
+    };
+  }
+
+  document.getElementById("restart").addEventListener("click", restart);
+  document.getElementById("crossBtn").addEventListener("click", crossRiver);
+
+  state = initialState();
+  render();
+})();
+</script>
+</body>
+</html>

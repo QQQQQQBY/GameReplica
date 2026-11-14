@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game8_5</title>
+<style>
+  :root{
+    --pipe:#38bdf8;
+    --page:#0e1420;
+    --panel:#16202f;
+    --panel-border:#233247;
+    --cellbg:#0a0f18;
+    --locked:#f59e0b;
+    --cp:#a78bfa;
+    --cp-on:#22c55e;
+    --gate:#ef4444;
+    --olive:#232317;
+    --maroon:#25151d;
+    --muted:#94a3b8;
+    --fail:#f87171;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--page);
+    color:#cbd5e1;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Helvetica,Arial,sans-serif;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    min-height:100vh;gap:10px;
+  }
+  #title{
+    font-size:13px;font-weight:600;letter-spacing:.5px;color:#8fb7e6;
+    background:#1a2740;border:1px solid #2b3d5c;border-radius:8px;
+    padding:3px 12px;
+  }
+  #panel{
+    width:534px;
+    background:var(--panel);border:1px solid var(--panel-border);
+    border-radius:16px;padding:18px 20px 22px;
+    box-shadow:0 10px 40px rgba(0,0,0,.35);
+  }
+  #header{display:flex;align-items:center;gap:14px;margin:6px 4px 16px;overflow:hidden;}
+  #reset{
+    background:#1f2c3f;border:1px solid #33465e;
+    color:#dbe4ef;font-size:15px;font-weight:600;padding:9px 18px;border-radius:10px;cursor:pointer;flex:0 0 auto;
+  }
+  #reset:hover{background:#26364d;}
+  #status{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:clip;}
+  #status .msg{color:#e2b155;}
+  #status.fail{color:var(--fail);font-weight:600;}
+  #status.win{color:#4ade80;font-weight:600;}
+  #board{
+    position:relative;background:var(--cellbg);border-radius:10px;
+    display:grid;
+  }
+  .cell{
+    position:relative;background:transparent;cursor:pointer;
+  }
+  .cell.fixed{cursor:not-allowed;}
+  /* pipe arms */
+  .arm{position:absolute;background:var(--pipe);}
+  .hub{position:absolute;background:var(--pipe);border-radius:50%;}
+  .ball{position:absolute;background:var(--pipe);border-radius:50%;}
+  /* special backgrounds */
+  .cell.olive{background:var(--olive);border-radius:12px;}
+  .cell.maroon{background:var(--maroon);border-radius:12px;}
+  /* special borders (rounded frame drawn as inner box) */
+  .frame{position:absolute;inset:5px;border-radius:12px;border:3px solid transparent;pointer-events:none;}
+  .cell.locked .frame{border-color:var(--locked);}
+  .cell.gate .frame{border-color:var(--gate);}
+  .cell.cp .frame{border-color:var(--cp);}
+  .cell.cp.on .frame{border-color:var(--cp-on);}
+  .cell.gate.open .frame{border-color:#38bdf8;}
+  /* labels & icons */
+  .lbl{position:absolute;font-size:12px;font-weight:600;pointer-events:none;}
+  .lbl.tr{top:6px;right:8px;}
+  .lbl.bl{bottom:4px;left:8px;}
+  .lbl.gold{color:#e0a02a;}
+  .lbl.red{color:#ef6b6b;}
+  .lbl.gate{top:6px;right:9px;color:#e0a02a;}
+  .diamond{position:absolute;top:9px;right:9px;width:11px;height:11px;border:2px solid var(--locked);transform:rotate(45deg);pointer-events:none;}
+  .cell.cp.on .diamond{display:none;}
+  .check{position:absolute;top:6px;right:8px;color:var(--cp-on);font-size:13px;font-weight:700;display:none;pointer-events:none;}
+  .cell.cp.on .check{display:block;}
+  .keytag{position:absolute;bottom:2px;left:6px;color:#e0a02a;font-size:12px;font-weight:600;display:none;pointer-events:none;}
+  .cell.keyrevealed .keytag{display:block;}
+</style>
+</head>
+<body>
+  <div id="title">Game8_5</div>
+  <div id="panel">
+    <div id="header">
+      <button id="reset">重置</button>
+      <div id="status"></div>
+    </div>
+    <div id="board"></div>
+  </div>
+
+<script>
+(function(){
+  const N = 7;                 // grid size
+  const CELL = 68;             // px per cell
+  const TH = 12;               // pipe thickness
+  const HALF = CELL/2;
+  const board = document.getElementById('board');
+  board.style.width = (N*CELL)+'px';
+  board.style.height = (N*CELL)+'px';
+  board.style.gridTemplateColumns = `repeat(${N}, ${CELL}px)`;
+  board.style.gridTemplateRows = `repeat(${N}, ${CELL}px)`;
+
+  // direction encoding: 0=Up,1=Right,2=Down,3=Left
+  const DX=[0,1,0,-1], DY=[-1,0,1,0];
+
+  // ---- special tile positions (0-based row,col) ----
+  const LOCKED = [[0,0],[0,6],[1,2],[2,0],[3,5],[5,4],[6,0],[6,1]];
+  const CPS    = [[0,1],[2,1],[6,4]];
+  const GATES  = [[4,3],[5,2]];
+  const SCAN   = [1,3];
+  const SOURCE = [4,0];
+  const LOCK   = [6,2];
+  const KEY    = [3,0];   // key location, revealed by scan
+
+  const key = (r,c)=>r+'_'+c;
+  const setHas = (list,r,c)=>list.some(p=>p[0]===r&&p[1]===c);
+
+  // ---- build a solved pipe network (edges) ----
+  // boustrophedon snake path over all cells => 48 edges (spanning path)
+  const edges = new Set();
+  const eKey=(a,b)=>{ // canonical undirected edge between cell indices
+    const [r1,c1]=a,[r2,c2]=b; const k1=r1*N+c1,k2=r2*N+c2;
+    return k1<k2?k1+'-'+k2:k2+'-'+k1;
+  };
+  const order=[];
+  for(let r=0;r<N;r++){
+    const cols=[...Array(N).keys()];
+    if(r%2===1) cols.reverse();
+    for(const c of cols) order.push([r,c]);
+  }
+  for(let i=0;i<order.length-1;i++) edges.add(eKey(order[i],order[i+1]));
+  // 3 extra edges to create tees/crosses (loops) -> total 51 edges -> 102 arms
+  [[[0,2],[1,2]],[[2,4],[3,4]],[[4,1],[5,1]]].forEach(([a,b])=>edges.add(eKey(a,b)));
+
+  // solution arms per cell (set of directions)
+  const solArms = {};
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++) solArms[key(r,c)]=[];
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+    for(let d=0;d<4;d++){
+      const nr=r+DY[d],nc=c+DX[d];
+      if(nr<0||nc<0||nr>=N||nc>=N) continue;
+      if(edges.has(eKey([r,c],[nr,nc]))) solArms[key(r,c)].push(d);
+    }
+  }
+
+  // ---- cell model ----
+  function cellType(r,c){
+    if(r===SOURCE[0]&&c===SOURCE[1]) return 'source';
+    if(r===SCAN[0]&&c===SCAN[1]) return 'scan';
+    if(r===LOCK[0]&&c===LOCK[1]) return 'lock';
+    if(setHas(LOCKED,r,c)) return 'locked';
+    if(setHas(CPS,r,c)) return 'cp';
+    if(setHas(GATES,r,c)) return 'gate';
+    return 'pipe';
+  }
+
+  // scramble offset for rotatable cells (deterministic, fixed puzzle)
+  function scrambleOffset(r,c){
+    const t=cellType(r,c);
+    if(t==='locked'||t==='gate'||t==='lock') return 0; // fixed cells stay solved
+    if(t==='cp'||t==='scan') return 2;                 // ensure not auto-activated at start
+    if((r+c)%2===0) return 0;                          // ~half start correct
+    return 1 + ((r*3 + c) % 3);                         // others scrambled 1..3
+  }
+
+  const state = {}; // full game state
+  let cells = {};   // DOM refs
+
+  function rotArms(arms,k){ return arms.map(d=>(d+k)%4); }
+
+  function initState(){
+    state.rows=N; state.cols=N;
+    state.cells=[];
+    state.mistakes=0;
+    state.checkpoints=0;
+    state.gateOpen=false;
+    state.keyState='hidden';   // hidden -> revealed -> acquired
+    state.scanDone=false;
+    state.status='playing';    // playing | failed | won
+    state.message='';
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){
+        const t=cellType(r,c);
+        const off=scrambleOffset(r,c);
+        row.push({
+          row:r,col:c,type:t,
+          baseArms:solArms[key(r,c)].slice(),
+          rot:off,
+          arms:rotArms(solArms[key(r,c)],off),
+          fixed:(t==='locked'||t==='gate'||t==='lock'),
+          cpOn:false, scanOn:false, keyRevealed:false
+        });
+      }
+      state.cells.push(row);
+    }
+  }
+
+  function cellAt(r,c){ if(r<0||c<0||r>=N||c>=N) return null; return state.cells[r][c]; }
+
+  function armMatched(cell,d){
+    const nr=cell.row+DY[d], nc=cell.col+DX[d];
+    const nb=cellAt(nr,nc); if(!nb) return false;
+    return nb.arms.includes((d+2)%4);
+  }
+
+  function computeCounts(){
+    let matched=0, total=0;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=state.cells[r][c];
+      total+=cell.arms.length;
+      for(const d of cell.arms) if(armMatched(cell,d)) matched++;
+    }
+    return {matched,total};
+  }
+
+  function cellFullyMatched(cell){
+    if(cell.arms.length===0) return false;
+    return cell.arms.every(d=>armMatched(cell,d));
+  }
+
+  // ---- rendering helpers ----
+  function drawPipe(cellEl, cell){
+    // clear previous pipe children
+    cellEl.querySelectorAll('.arm,.hub,.ball').forEach(e=>e.remove());
+    const arms=cell.arms;
+    if(arms.length===0) return;
+    const c0=HALF-TH/2;
+    // arms
+    arms.forEach(d=>{
+      const a=document.createElement('div'); a.className='arm';
+      if(d===0){a.style.left=c0+'px';a.style.top='0px';a.style.width=TH+'px';a.style.height=(HALF+TH/2)+'px';}
+      if(d===2){a.style.left=c0+'px';a.style.top=(HALF-TH/2)+'px';a.style.width=TH+'px';a.style.height=(HALF+TH/2)+'px';}
+      if(d===3){a.style.left='0px';a.style.top=c0+'px';a.style.height=TH+'px';a.style.width=(HALF+TH/2)+'px';}
+      if(d===1){a.style.left=(HALF-TH/2)+'px';a.style.top=c0+'px';a.style.height=TH+'px';a.style.width=(HALF+TH/2)+'px';}
+      cellEl.appendChild(a);
+    });
+    // center hub
+    const hub=document.createElement('div'); hub.className='hub';
+    const hs=TH+2;
+    hub.style.left=(HALF-hs/2)+'px';hub.style.top=(HALF-hs/2)+'px';hub.style.width=hs+'px';hub.style.height=hs+'px';
+    cellEl.appendChild(hub);
+    // balls at unmatched (loose) ends
+    arms.forEach(d=>{
+      if(armMatched(cell,d)) return;
+      const b=document.createElement('div'); b.className='ball';
+      const R=11; const off=13; // distance from edge
+      let cx=HALF, cy=HALF;
+      if(d===0){cx=HALF;cy=off;}
+      if(d===2){cx=HALF;cy=CELL-off;}
+      if(d===3){cx=off;cy=HALF;}
+      if(d===1){cx=CELL-off;cy=HALF;}
+      b.style.left=(cx-R)+'px';b.style.top=(cy-R)+'px';b.style.width=(2*R)+'px';b.style.height=(2*R)+'px';
+      cellEl.appendChild(b);
+    });
+    // source core (bigger ball at center)
+    if(cell.type==='source'){
+      const core=document.createElement('div'); core.className='ball';
+      const R=15; core.style.left=(HALF-R)+'px';core.style.top=(HALF-R)+'px';core.style.width=(2*R)+'px';core.style.height=(2*R)+'px';
+      cellEl.appendChild(core);
+    }
+  }
+
+  function buildDOM(){
+    board.innerHTML='';
+    cells={};
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=state.cells[r][c];
+      const el=document.createElement('div');
+      el.className='cell';
+      el.dataset.row=r; el.dataset.col=c; el.dataset.type=cell.type;
+      if(cell.type==='source'||cell.type==='scan') el.classList.add('olive');
+      if(cell.type==='lock') el.classList.add('maroon');
+      if(cell.type==='locked') el.classList.add('locked','fixed');
+      if(cell.type==='gate') el.classList.add('gate','fixed');
+      if(cell.type==='cp') el.classList.add('cp');
+      if(cell.type==='lock') el.classList.add('fixed');
+      // frame for bordered specials
+      if(cell.type==='locked'||cell.type==='gate'||cell.type==='cp'){
+        const f=document.createElement('div'); f.className='frame'; el.appendChild(f);
+      }
+      // labels/icons
+      if(cell.type==='scan'){ const l=document.createElement('div'); l.className='lbl tr gold scan-lbl'; l.textContent='扫描'; el.appendChild(l); }
+      if(cell.type==='source'){ const l=document.createElement('div'); l.className='lbl tr gold'; l.textContent='⚡'; el.appendChild(l); }
+      if(cell.type==='lock'){ const l=document.createElement('div'); l.className='lbl bl'; l.style.color='#d98a94'; l.textContent='门锁'; el.appendChild(l); }
+      if(cell.type==='gate'){ const l=document.createElement('div'); l.className='lbl gate gate-lbl'; l.textContent='关'; el.appendChild(l); }
+      if(cell.type==='cp'){
+        const d=document.createElement('div'); d.className='diamond'; el.appendChild(d);
+        const ck=document.createElement('div'); ck.className='check'; ck.textContent='✓'; el.appendChild(ck);
+      }
+      if(r===KEY[0]&&c===KEY[1]){ const kt=document.createElement('div'); kt.className='keytag'; kt.textContent='钥匙'; el.appendChild(kt); }
+      el.addEventListener('click',()=>onClick(r,c));
+      board.appendChild(el);
+      cells[key(r,c)]=el;
+      drawPipe(el,cell);
+    }
+  }
+
+  function refresh(){
+    // redraw pipes & special states
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=state.cells[r][c];
+      const el=cells[key(r,c)];
+      drawPipe(el,cell);
+      if(cell.type==='cp') el.classList.toggle('on',cell.cpOn);
+      if(cell.type==='scan'){
+        const l=el.querySelector('.scan-lbl'); if(l) l.textContent=cell.scanOn?'扫描 ✓':'扫描';
+      }
+      if(cell.type==='gate'){
+        el.classList.toggle('open',state.gateOpen);
+        el.classList.toggle('fixed',!state.gateOpen);
+        const l=el.querySelector('.gate-lbl'); if(l) l.textContent=state.gateOpen?'开':'关';
+      }
+      if(cell.type==='lock'){
+        el.classList.toggle('fixed',state.keyState!=='acquired');
+      }
+      if(r===KEY[0]&&c===KEY[1]) el.classList.toggle('keyrevealed',cell.keyRevealed);
+    }
+    updateStatus();
+    updateGlobalState();
+  }
+
+  function keyStateText(){
+    if(state.keyState==='hidden') return '钥匙隐藏';
+    if(state.keyState==='revealed') return '钥匙已揭示';
+    return '钥匙已获得';
+  }
+
+  function updateStatus(){
+    const st=document.getElementById('status');
+    st.className='';
+    const {matched,total}=computeCounts();
+    if(state.status==='failed'){
+      st.classList.add('fail');
+      st.textContent='失败 · 失误 3/3 · 请重置';
+      return;
+    }
+    if(state.status==='won'){
+      st.classList.add('win');
+      st.textContent='完成 · 检查点 '+state.checkpoints+'/3 · Solved';
+      return;
+    }
+    const parts=[];
+    if(state.message) parts.push('<span class="msg">'+state.message+'</span>');
+    parts.push(matched+'/102');
+    parts.push('检查点 '+state.checkpoints+'/3');
+    parts.push(state.gateOpen?'闸门开':'闸门关');
+    parts.push(keyStateText());
+    parts.push('失误 '+state.mistakes+'/3');
+    parts.push('Playing');
+    st.innerHTML=parts.join(' · ');
+  }
+
+  function updateGlobalState(){
+    const {matched,total}=computeCounts();
+    const objs=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=state.cells[r][c];
+      objs.push({row:r,col:c,type:cell.type,arms:cell.arms.slice().sort(),
+                 fixed:cell.fixed && !(cell.type==='gate'&&state.gateOpen) && !(cell.type==='lock'&&state.keyState==='acquired'),
+                 cpOn:!!cell.cpOn, scanOn:!!cell.scanOn, keyRevealed:!!cell.keyRevealed});
+    }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      connected:matched, total:total, target:102,
+      checkpoints:state.checkpoints, checkpointsTotal:3,
+      mistakes:state.mistakes, mistakesLimit:3,
+      gateOpen:state.gateOpen,
+      keyState:state.keyState,
+      scanDone:state.scanDone,
+      status:state.status,
+      message:state.message,
+      source:{row:SOURCE[0],col:SOURCE[1]},
+      scan:{row:SCAN[0],col:SCAN[1]},
+      lock:{row:LOCK[0],col:LOCK[1]},
+      key:{row:KEY[0],col:KEY[1]},
+      checkpointsPos:CPS.map(p=>({row:p[0],col:p[1]})),
+      gatesPos:GATES.map(p=>({row:p[0],col:p[1]})),
+      lockedPos:LOCKED.map(p=>({row:p[0],col:p[1]})),
+      cells:objs
+    };
+  }
+
+  function recomputeLatches(){
+    // checkpoints & scan latch when their cell is fully matched
+    let cp=0;
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const cell=state.cells[r][c];
+      if(cell.type==='cp'){
+        if(cellFullyMatched(cell)) cell.cpOn=true; // latch
+        if(cell.cpOn) cp++;
+      }
+      if(cell.type==='scan'){
+        if(cellFullyMatched(cell)){ cell.scanOn=true; }
+        if(cell.scanOn && !state.scanDone){
+          state.scanDone=true;
+          state.keyState='revealed';
+          state.cells[KEY[0]][KEY[1]].keyRevealed=true;
+        }
+      }
+    }
+    state.checkpoints=cp;
+    // key acquisition: after revealed, when key cell fully matched
+    if(state.keyState==='revealed'){
+      const kc=state.cells[KEY[0]][KEY[1]];
+      if(cellFullyMatched(kc)){
+        state.keyState='acquired';
+        state.gateOpen=true; // gates open once key acquired (inferred)
+        // opened gates become rotatable
+        for(const g of GATES) state.cells[g[0]][g[1]].fixed=false;
+        state.cells[LOCK[0]][LOCK[1]].fixed=false;
+      }
+    }
+    // win: all arms matched
+    const {matched,total}=computeCounts();
+    if(matched===total && total>0 && state.status==='playing'){
+      state.status='won';
+    }
+  }
+
+  function onClick(r,c){
+    if(state.status!=='playing') return;
+    const cell=state.cells[r][c];
+    // non-rotatable handling
+    if(cell.type==='locked'){
+      registerMistake('锁定格不可旋转'); return;
+    }
+    if(cell.type==='gate' && !state.gateOpen){
+      registerMistake('闸门关闭'); return;
+    }
+    if(cell.type==='lock' && state.keyState!=='acquired'){
+      registerMistake('门需要钥匙'); return;
+    }
+    // rotate clockwise
+    cell.rot=(cell.rot+1)%4;
+    cell.arms=rotArms(cell.baseArms,cell.rot);
+    state.message='';
+    recomputeLatches();
+    refresh();
+  }
+
+  function registerMistake(msg){
+    state.mistakes++;
+    state.message=msg;
+    if(state.mistakes>=3){ state.status='failed'; }
+    refresh();
+  }
+
+  function reset(){
+    initState();
+    buildDOM();
+    // guarantee checkpoints / scan / key start NOT fully matched (so counters start at 0 / hidden)
+    const ensureLoose=(rr,cc)=>{
+      const cell=state.cells[rr][cc];
+      let guard=0;
+      while(cellFullyMatched(cell) && guard<4){
+        cell.rot=(cell.rot+1)%4; cell.arms=rotArms(cell.baseArms,cell.rot); guard++;
+      }
+      // still fully matched (symmetric piece): break by rotating a rotatable neighbour
+      if(cellFullyMatched(cell)){
+        for(const d of cell.arms){
+          const nr=rr+DY[d], nc=cc+DX[d];
+          const nb=cellAt(nr,nc);
+          if(nb && !nb.fixed && nb.type!=='cp' && nb.type!=='scan'){
+            nb.rot=(nb.rot+1)%4; nb.arms=rotArms(nb.baseArms,nb.rot);
+            break;
+          }
+        }
+      }
+    };
+    CPS.forEach(p=>ensureLoose(p[0],p[1]));
+    ensureLoose(SCAN[0],SCAN[1]);
+    ensureLoose(KEY[0],KEY[1]);
+    buildDOM();
+    recomputeLatches();
+    refresh();
+  }
+
+  document.getElementById('reset').addEventListener('click',reset);
+
+  // init
+  reset();
+})();
+</script>
+</body>
+</html>

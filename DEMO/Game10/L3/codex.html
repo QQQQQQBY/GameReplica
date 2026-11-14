@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game10_3</title>
+<style>
+  html,body{margin:0;padding:0;}
+  body{
+    background:#f4f5f6;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#222;
+    display:flex;flex-direction:column;align-items:center;
+    padding-top:18px;
+  }
+  h1{font-size:22px;font-weight:700;margin:6px 0 14px;text-align:center;}
+  .card{
+    background:#fff;border-radius:14px;
+    box-shadow:0 6px 22px rgba(0,0,0,0.08);
+    padding:24px;
+  }
+  #board{position:relative;}
+  .dot{position:absolute;width:5px;height:5px;border-radius:50%;background:#9aa0a6;transform:translate(-50%,-50%);}
+  .clue{position:absolute;transform:translate(-50%,-50%);font-weight:700;font-size:17px;color:#222;user-select:none;pointer-events:none;}
+  .edge{position:absolute;cursor:pointer;}
+  .edge.h{transform:translate(0,-50%);}
+  .edge.v{transform:translate(-50%,0);}
+  /* line visual */
+  .edge .line{position:absolute;background:transparent;}
+  .edge.h .line{left:0;top:50%;width:100%;height:3px;transform:translateY(-50%);}
+  .edge.v .line{top:0;left:50%;width:3px;height:100%;transform:translateX(-50%);}
+  .edge[data-state="line"] .line{background:#111;}
+  .edge[data-given="line"] .line{background:#2b6fd6;}
+  /* X marks */
+  .edge .xmark{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:16px;font-weight:700;line-height:1;display:none;}
+  .edge[data-state="cross"] .xmark{display:block;color:#d33;}
+  .edge[data-given="cross"] .xmark{display:block;color:#9aa0a6;}
+  #status{margin-top:20px;font-size:16px;color:#5f6368;text-align:center;}
+  #status.won{color:#188038;font-weight:600;}
+  #reset{
+    margin-top:14px;
+    padding:8px 20px;background:#fff;border:1px solid #bbb;border-radius:6px;
+    font-size:14px;cursor:pointer;color:#222;
+  }
+  #reset:hover{background:#f1f3f4;}
+</style>
+</head>
+<body>
+  <h1>Game10_3</h1>
+  <div class="card">
+    <div id="board"></div>
+  </div>
+  <div id="status">Playing</div>
+  <button id="reset">重置</button>
+
+<script>
+(function(){
+  const N=7;                 // cells per side
+  const DOTS=N+1;            // dots per side
+  const STEP=46;             // px between dots
+  const PAD=24;              // inner padding for first dot
+  const boardPx=STEP*(DOTS-1)+PAD*2;
+
+  const clues={};
+  [
+    [0,1,0],[0,2,1],[0,6,1],
+    [1,1,1],[1,2,2],[1,4,0],
+    [2,0,1],[2,1,1],[2,2,1],[2,5,2],[2,6,0],
+    [3,1,3],[3,2,1],[3,3,0],[3,5,2],[3,6,0],
+    [4,0,2],[4,2,0],[4,4,0],[4,5,3],
+    [5,0,2],[5,2,1],[5,3,1],[5,4,1],[5,5,2],
+    [6,1,1],[6,2,1],[6,3,2],[6,4,3],[6,6,0]
+  ].forEach(([r,c,v])=>{clues[r+'_'+c]=v;});
+
+  // given hints
+  const givenLines=[['H',1,3],['V',2,2],['V',5,1],['H',6,2]];
+  const givenCross=[['H',1,5],['V',2,4],['H',4,3],['V',5,4],['H',7,6]];
+
+  const board=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const resetBtn=document.getElementById('reset');
+  board.style.width=boardPx+'px';
+  board.style.height=boardPx+'px';
+
+  const dotX=i=>PAD+i*STEP;
+  const dotY=i=>PAD+i*STEP;
+
+  // state maps: key -> 'empty'|'line'|'cross', given key set
+  // H edges: r in 0..N (dotRow), c in 0..N-1 (cellCol)
+  // V edges: r in 0..N-1 (cellRow), c in 0..N (dotCol)
+  const edgeEls={}; // key -> element
+  const givenMap={}; // key -> 'line'|'cross'
+  function key(kind,r,c){return kind+'_'+r+'_'+c;}
+  givenLines.forEach(([k,r,c])=>{givenMap[key(k,r,c)]='line';});
+  givenCross.forEach(([k,r,c])=>{givenMap[key(k,r,c)]='cross';});
+
+  // dots
+  for(let r=0;r<DOTS;r++)for(let c=0;c<DOTS;c++){
+    const d=document.createElement('div');
+    d.className='dot';d.style.left=dotX(c)+'px';d.style.top=dotY(r)+'px';
+    board.appendChild(d);
+  }
+  // clues
+  for(const kk in clues){
+    const [r,c]=kk.split('_').map(Number);
+    const el=document.createElement('div');
+    el.className='clue';el.textContent=clues[kk];
+    el.style.left=(dotX(c)+STEP/2)+'px';
+    el.style.top=(dotY(r)+STEP/2)+'px';
+    board.appendChild(el);
+  }
+
+  const HIT=18; // clickable thickness
+  function makeEdge(kind,r,c){
+    const el=document.createElement('div');
+    el.className='edge '+(kind==='H'?'h':'v');
+    if(kind==='H'){
+      el.style.left=dotX(c)+'px';
+      el.style.top=dotY(r)+'px';
+      el.style.width=STEP+'px';
+      el.style.height=HIT+'px';
+    }else{
+      el.style.left=dotX(c)+'px';
+      el.style.top=dotY(r)+'px';
+      el.style.width=HIT+'px';
+      el.style.height=STEP+'px';
+    }
+    const line=document.createElement('div');line.className='line';el.appendChild(line);
+    const x=document.createElement('div');x.className='xmark';x.textContent='×';el.appendChild(x);
+    el.dataset.kind=kind;el.dataset.r=r;el.dataset.c=c;
+    const gk=givenMap[key(kind,r,c)];
+    if(gk){el.dataset.given=gk;}
+    else{el.dataset.state='empty';}
+    el.addEventListener('click',(ev)=>{ev.preventDefault();toggleLine(kind,r,c);});
+    el.addEventListener('contextmenu',(ev)=>{ev.preventDefault();toggleCross(kind,r,c);});
+    edgeEls[key(kind,r,c)]=el;
+    board.appendChild(el);
+  }
+  // H edges
+  for(let r=0;r<DOTS;r++)for(let c=0;c<N;c++)makeEdge('H',r,c);
+  // V edges
+  for(let r=0;r<N;r++)for(let c=0;c<DOTS;c++)makeEdge('V',r,c);
+
+  function isGiven(kind,r,c){return !!givenMap[key(kind,r,c)];}
+  function toggleLine(kind,r,c){
+    if(isGiven(kind,r,c))return;
+    const el=edgeEls[key(kind,r,c)];
+    el.dataset.state = (el.dataset.state==='line')?'empty':'line';
+    updateState();
+  }
+  function toggleCross(kind,r,c){
+    if(isGiven(kind,r,c))return;
+    const el=edgeEls[key(kind,r,c)];
+    el.dataset.state = (el.dataset.state==='cross')?'empty':'cross';
+    updateState();
+  }
+
+  function edgeOn(kind,r,c){
+    if(givenMap[key(kind,r,c)]==='line')return true;
+    const el=edgeEls[key(kind,r,c)];
+    return el && el.dataset.state==='line';
+  }
+
+  function checkWin(){
+    // all clues satisfied
+    for(const kk in clues){
+      const [r,c]=kk.split('_').map(Number);
+      let cnt=0;
+      if(edgeOn('H',r,c))cnt++;
+      if(edgeOn('H',r+1,c))cnt++;
+      if(edgeOn('V',r,c))cnt++;
+      if(edgeOn('V',r,c+1))cnt++;
+      if(cnt!==clues[kk])return false;
+    }
+    // collect on edges + dot degrees
+    const onEdges=[];
+    const deg={};
+    function addDeg(r,c){const k=r+'_'+c;deg[k]=(deg[k]||0)+1;}
+    for(let r=0;r<DOTS;r++)for(let c=0;c<N;c++){
+      if(edgeOn('H',r,c)){onEdges.push([[r,c],[r,c+1]]);addDeg(r,c);addDeg(r,c+1);}
+    }
+    for(let r=0;r<N;r++)for(let c=0;c<DOTS;c++){
+      if(edgeOn('V',r,c)){onEdges.push([[r,c],[r+1,c]]);addDeg(r,c);addDeg(r+1,c);}
+    }
+    if(onEdges.length===0)return false;
+    // every used dot must have degree exactly 2
+    for(const k in deg){if(deg[k]!==2)return false;}
+    // single connected loop: traverse
+    const adj={};
+    function ak(r,c){return r+'_'+c;}
+    onEdges.forEach(([a,b])=>{
+      const ka=ak(a[0],a[1]),kb=ak(b[0],b[1]);
+      (adj[ka]=adj[ka]||[]).push(kb);
+      (adj[kb]=adj[kb]||[]).push(ka);
+    });
+    const nodes=Object.keys(adj);
+    const seen=new Set();const stack=[nodes[0]];
+    while(stack.length){const n=stack.pop();if(seen.has(n))continue;seen.add(n);(adj[n]||[]).forEach(m=>stack.push(m));}
+    return seen.size===nodes.length;
+  }
+
+  function buildState(){
+    const lines=[],crosses=[];
+    for(let r=0;r<DOTS;r++)for(let c=0;c<N;c++){
+      const st=edgeState('H',r,c);
+      if(st==='line')lines.push({kind:'H',row:r,col:c,given:isGiven('H',r,c)});
+      else if(st==='cross')crosses.push({kind:'H',row:r,col:c,given:isGiven('H',r,c)});
+    }
+    for(let r=0;r<N;r++)for(let c=0;c<DOTS;c++){
+      const st=edgeState('V',r,c);
+      if(st==='line')lines.push({kind:'V',row:r,col:c,given:isGiven('V',r,c)});
+      else if(st==='cross')crosses.push({kind:'V',row:r,col:c,given:isGiven('V',r,c)});
+    }
+    const cluesArr=[];
+    for(const kk in clues){const [r,c]=kk.split('_').map(Number);cluesArr.push({row:r,col:c,value:clues[kk]});}
+    return {rows:N,cols:N,dots:DOTS,clues:cluesArr,lines:lines,crosses:crosses,won:checkWin()};
+  }
+  function edgeState(kind,r,c){
+    const g=givenMap[key(kind,r,c)];
+    if(g)return g;
+    const el=edgeEls[key(kind,r,c)];
+    return el?el.dataset.state:'empty';
+  }
+
+  function updateState(){
+    const won=checkWin();
+    if(won){statusEl.textContent='完成! 🎉';statusEl.classList.add('won');}
+    else{statusEl.textContent='Playing';statusEl.classList.remove('won');}
+    window.__GAME_STATE__=buildState();
+  }
+
+  resetBtn.addEventListener('click',()=>{
+    for(const k in edgeEls){
+      if(!givenMap[k]) edgeEls[k].dataset.state='empty';
+    }
+    updateState();
+  });
+
+  updateState();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Game 40</title>
+<style>
+  :root{
+    --bg:#131e1e;
+    --hole:#303740;
+    --green:#55c77a;   --green-disc:#d7ffe2;
+    --red:#e95d5d;     --red-disc:#ffd0d0;
+    --blue:#4aa3ff;    --blue-disc:#d5ecff;
+    --lockgreen:#517861; --lockgreen-disc:#8e9d96;
+    --hud:#eef2f4;
+    --hud-dim:#9aa4ac;
+  }
+  html,body{margin:0;padding:0;background:var(--bg);}
+  body{
+    width:100vw;min-height:100vh;
+    font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+    color:var(--hud);
+    -webkit-font-smoothing:antialiased;
+    overflow:hidden;
+  }
+  #stage{
+    position:absolute; left:50%; top:0; transform:translateX(-50%);
+    width:1280px; height:720px;
+  }
+  #hud{
+    position:absolute; top:8px; left:0; width:100%;
+    display:flex; justify-content:center; align-items:baseline; gap:300px;
+    pointer-events:none;
+  }
+  #hud .group{ display:flex; align-items:baseline; gap:10px; }
+  #hud .label{ font-size:26px; font-weight:700; letter-spacing:.5px; }
+  #hud .goal-num{ font-size:26px; font-weight:700; }
+  #hud .moves-num{ font-size:16px; font-weight:700; }
+  #hud .moves-word{ font-size:16px; font-weight:700; }
+  #hud .right{ font-size:16px; }
+
+  #board{
+    position:absolute;
+    left:340px; top:69px;
+    width:604px; height:604px;
+    display:grid;
+    grid-template-columns:repeat(6, 92px);
+    grid-template-rows:repeat(6, 92px);
+    gap:9.8px;
+  }
+  .cell{ width:92px; height:92px; position:relative; }
+  .tile{
+    width:100%; height:100%;
+    border-radius:16px;
+    position:relative;
+    cursor:pointer;
+    box-sizing:border-box;
+  }
+  .tile .disc{
+    position:absolute; left:50%; top:50%;
+    width:27%; height:27%;
+    transform:translate(-50%,-50%);
+    border-radius:50%;
+  }
+  .tile.G{ background:var(--green); }
+  .tile.G .disc{ background:var(--green-disc); }
+  .tile.R{ background:var(--red); }
+  .tile.R .disc{ background:var(--red-disc); }
+  .tile.B{ background:var(--blue); }
+  .tile.B .disc{ background:var(--blue-disc); }
+
+  /* locked tiles: same color families but desaturated/dim, not clickable */
+  .tile.locked{ cursor:default; filter:saturate(.45) brightness(.7); }
+
+  .cell.hole .slot{
+    width:100%; height:100%;
+    border-radius:16px;
+    background:var(--hole);
+  }
+  #board.locked .tile{ cursor:default; }
+</style>
+</head>
+<body>
+  <div id="stage">
+    <div id="hud">
+      <div class="group">
+        <span class="label" id="goalLabel">Goal</span>
+        <span class="goal-num" id="goalNum">40</span>
+      </div>
+      <div class="group right">
+        <span class="moves-num" id="movesNum">24</span>
+        <span class="moves-word">Remaining</span>
+      </div>
+    </div>
+    <div id="board" aria-label="game board"></div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ---- Level definition (0-based rows/cols) ----
+  // 'G','R','B' = colored tiles; 'x' = hole; 'g' = locked green (locked+base color G)
+  var LAYOUT = [
+    ['G','G','G','R','B','G'],
+    ['G','x','G','B','G','R'],
+    ['B','G','B','x','B','G'],
+    ['G','B','B','G','G','x'],
+    ['x','B','G','B','B','g'],
+    ['G','G','B','G','g','B']
+  ];
+  var ROWS = 6, COLS = 6;
+  var CYCLE = ['G','R','B'];          // Green -> Red -> Blue -> Green
+  var MOVE_LIMIT = 24;                // board locks after this many valid moves (observed)
+
+  var boardEl = document.getElementById('board');
+  var movesNumEl = document.getElementById('movesNum');
+
+  var cells = [];   // cells[r][c] = {color, hole, locked, tileEl}
+
+  function parse(v){
+    if (v === 'x') return {hole:true, locked:false, color:null};
+    if (v === 'g') return {hole:false, locked:true, color:'G'};
+    return {hole:false, locked:false, color:v};
+  }
+
+  function build(){
+    boardEl.innerHTML = '';
+    cells = [];
+    for (var r=0;r<ROWS;r++){
+      var row=[];
+      for (var c=0;c<COLS;c++){
+        var def = parse(LAYOUT[r][c]);
+        var cellEl = document.createElement('div');
+        cellEl.className = 'cell';
+        cellEl.dataset.row = r; cellEl.dataset.col = c;
+        if (def.hole){
+          cellEl.classList.add('hole');
+          var slot = document.createElement('div');
+          slot.className = 'slot';
+          cellEl.appendChild(slot);
+          row.push({hole:true, locked:false, color:null, tileEl:null, cellEl:cellEl});
+        } else {
+          var tile = document.createElement('div');
+          tile.className = 'tile ' + def.color + (def.locked?' locked':'');
+          tile.dataset.row = r; tile.dataset.col = c;
+          var disc = document.createElement('div');
+          disc.className = 'disc';
+          tile.appendChild(disc);
+          cellEl.appendChild(tile);
+          (function(rr,cc){
+            tile.addEventListener('click', function(){ onClick(rr,cc); });
+          })(r,c);
+          row.push({hole:false, locked:def.locked, color:def.color, tileEl:tile, cellEl:cellEl});
+        }
+        boardEl.appendChild(cellEl);
+      }
+      cells.push(row);
+    }
+  }
+
+  function nextColor(col){
+    var i = CYCLE.indexOf(col);
+    return CYCLE[(i+1) % CYCLE.length];
+  }
+
+  function applyTile(cell){
+    if (cell.hole) return;
+    var t = cell.tileEl;
+    t.classList.remove('G','R','B');
+    t.classList.add(cell.color);
+    t.classList.toggle('locked', cell.locked);
+  }
+
+  var state = { moves:0, locked:false, won:false };
+
+  function onClick(r,c){
+    if (state.locked) return;
+    var cell = cells[r][c];
+    // Clicking a hole or a locked tile is a no-op and does not consume a move.
+    if (cell.hole || cell.locked) return;
+
+    // Plus-shape: this tile + 4 orthogonal neighbors cycle one step.
+    var targets = [[r,c],[r-1,c],[r+1,c],[r,c-1],[r,c+1]];
+    for (var k=0;k<targets.length;k++){
+      var rr=targets[k][0], cc=targets[k][1];
+      if (rr<0||rr>=ROWS||cc<0||cc>=COLS) continue;
+      var tc = cells[rr][cc];
+      if (tc.hole) continue;          // holes are skipped
+      tc.color = nextColor(tc.color); // locked tiles still cycle color
+      applyTile(tc);
+    }
+
+    state.moves += 1;
+    if (state.moves >= MOVE_LIMIT){
+      state.locked = true;
+      boardEl.classList.add('locked');
+    }
+    syncHUD();
+    updateGlobalState();
+  }
+
+  function syncHUD(){
+    var remaining = Math.max(0, MOVE_LIMIT - state.moves);
+    movesNumEl.textContent = remaining;
+  }
+
+  // ---- machine-readable state ----
+  function updateGlobalState(){
+    var grid = [];
+    var holes = [];
+    var locked = [];
+    for (var r=0;r<ROWS;r++){
+      var row=[];
+      for (var c=0;c<COLS;c++){
+        var cell = cells[r][c];
+        if (cell.hole){ row.push(null); holes.push([r,c]); }
+        else {
+          row.push(cell.color);
+          if (cell.locked) locked.push([r,c]);
+        }
+      }
+      grid.push(row);
+    }
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      grid: grid,                 // grid[row][col] = 'G'|'R'|'B'|null(hole)
+      holes: holes,               // [ [row,col], ... ]
+      lockedTiles: locked,        // locked tiles that still cycle color
+      cycleOrder: CYCLE.slice(),
+      moves: state.moves,
+      moveLimit: MOVE_LIMIT,
+      movesRemaining: Math.max(0, MOVE_LIMIT - state.moves),
+      goal: 40,
+      locked: state.locked,
+      won: state.won
+    };
+  }
+
+  function reset(){
+    state = { moves:0, locked:false, won:false };
+    boardEl.classList.remove('locked');
+    build();
+    syncHUD();
+    updateGlobalState();
+  }
+
+  // expose for convenience / testing
+  window.__resetGame = reset;
+
+  reset();
+})();
+</script>
+</body>
+</html>

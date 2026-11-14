@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Game 7.1 Replica</title>
+<style>
+  :root{
+    --page:#eef1f4;
+    --panel:#dfe4ea;
+    --dark:#2c2f38;
+    --blue:#2b78bd;
+    --green:#1f9854;
+    --bridge:#8b8d93;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;
+    min-height:100vh;
+    background:var(--page);
+    font-family: Arial, Helvetica, sans-serif;
+    color:var(--dark);
+    overflow:hidden;
+  }
+  .stage{
+    position:relative;
+    width:560px;
+    height:720px;
+    margin:0 auto;
+    background:var(--panel);
+  }
+  .title{
+    position:absolute;
+    top:19px;
+    left:0;
+    width:100%;
+    text-align:center;
+    color:var(--blue);
+    font-weight:800;
+    font-size:34px;
+    letter-spacing:.2px;
+    line-height:1;
+  }
+  .top-note{
+    position:absolute;
+    top:54px;
+    left:0;
+    width:100%;
+    text-align:center;
+    font-weight:800;
+    font-size:15px;
+    line-height:16px;
+    color:var(--dark);
+    opacity:.92;
+  }
+  .status{
+    position:absolute;
+    top:97px;
+    left:0;
+    width:100%;
+    text-align:center;
+    font-size:15px;
+    font-weight:700;
+    color:var(--dark);
+    line-height:17px;
+  }
+  .board{
+    position:absolute;
+    inset:0;
+  }
+  .bridge{
+    position:absolute;
+    background:transparent;
+    transform-origin:left center;
+    z-index:1;
+    display:none;
+  }
+  .bridge.visible{display:block}
+  .bridge::before,
+  .bridge::after{
+    content:"";
+    position:absolute;
+    display:block;
+    background:var(--bridge);
+    border-radius:4px;
+  }
+  .bridge.complete::before,
+  .bridge.complete::after{background:var(--green)}
+  .bridge.horizontal{height:12px; margin-top:-6px;}
+  .bridge.horizontal::before,
+  .bridge.horizontal::after{left:0; width:100%; height:4px;}
+  .bridge.horizontal::before{top:2px;}
+  .bridge.horizontal::after{bottom:2px;}
+  .bridge.vertical{width:12px; margin-left:-6px;}
+  .bridge.vertical::before,
+  .bridge.vertical::after{top:0; height:100%; width:4px;}
+  .bridge.vertical::before{left:2px;}
+  .bridge.vertical::after{right:2px;}
+  .island{
+    position:absolute;
+    width:94px;
+    height:94px;
+    border:8px solid var(--dark);
+    border-radius:50%;
+    background:#f9fbfc;
+    color:var(--dark);
+    z-index:2;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-weight:900;
+    font-size:46px;
+    line-height:1;
+    cursor:pointer;
+    user-select:none;
+    padding-bottom:2px;
+    box-shadow:0 0 0 1px rgba(255,255,255,.15) inset;
+  }
+  .island.selected{
+    border-color:var(--blue);
+    color:var(--blue);
+  }
+  .island.satisfied{
+    border-color:var(--green);
+    color:var(--green);
+  }
+  .island.selected.satisfied{
+    border-color:var(--blue);
+    color:var(--blue);
+  }
+</style>
+</head>
+<body>
+  <main class="stage" id="game" aria-label="Game 7.1 bridge puzzle">
+    <div class="title">Game 7.1</div>
+    <div class="top-note">1</div>
+    <div class="status" id="status">Bridges: 0</div>
+    <div class="board" id="board"></div>
+  </main>
+<script>
+(function(){
+  const board = document.getElementById('board');
+  const status = document.getElementById('status');
+  const islands = [
+    {id:'A', row:0, col:0, x:56,  y:264, value:2},
+    {id:'B', row:0, col:3, x:392, y:264, value:2},
+    {id:'C', row:1, col:1, x:168, y:376, value:1},
+    {id:'D', row:2, col:0, x:56,  y:488, value:1},
+    {id:'E', row:3, col:1, x:168, y:600, value:2},
+    {id:'F', row:3, col:3, x:392, y:600, value:2}
+  ];
+  const allowed = [
+    {id:'A-B', a:'A', b:'B', orientation:'horizontal'},
+    {id:'A-D', a:'A', b:'D', orientation:'vertical'},
+    {id:'C-E', a:'C', b:'E', orientation:'vertical'},
+    {id:'B-F', a:'B', b:'F', orientation:'vertical'},
+    {id:'E-F', a:'E', b:'F', orientation:'horizontal'}
+  ];
+  const state = {
+    rows:4,
+    cols:4,
+    selected:null,
+    bridgeCount:0,
+    complete:false,
+    islands:islands.map(i=>({id:i.id,row:i.row,col:i.col,value:i.value,connected:0,satisfied:false,selected:false})),
+    bridges:allowed.map(e=>({id:e.id,from:e.a,to:e.b,orientation:e.orientation,exists:false}))
+  };
+  window.__GAME_STATE__ = state;
+
+  const byId = Object.fromEntries(islands.map(i=>[i.id,i]));
+  const islandEls = new Map();
+  const bridgeEls = new Map();
+
+  function center(i){ return {x:i.x+47, y:i.y+47}; }
+  function bridgeKey(a,b){ return [a,b].sort().join('-'); }
+  function makeBridge(edge){
+    const a = byId[edge.a], b = byId[edge.b];
+    const ca = center(a), cb = center(b);
+    const el = document.createElement('div');
+    el.className = 'bridge ' + edge.orientation;
+    el.dataset.bridgeId = edge.id;
+    el.dataset.from = edge.a;
+    el.dataset.to = edge.b;
+    el.dataset.exists = 'false';
+    if(edge.orientation === 'horizontal'){
+      const x = Math.min(ca.x, cb.x);
+      const width = Math.abs(cb.x - ca.x);
+      el.style.left = x + 'px';
+      el.style.top = ca.y + 'px';
+      el.style.width = width + 'px';
+    }else{
+      const y = Math.min(ca.y, cb.y);
+      const height = Math.abs(cb.y - ca.y);
+      el.style.left = ca.x + 'px';
+      el.style.top = y + 'px';
+      el.style.height = height + 'px';
+    }
+    board.appendChild(el);
+    bridgeEls.set(edge.id, el);
+  }
+  function makeIsland(i){
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'island';
+    el.textContent = i.value;
+    el.style.left = i.x + 'px';
+    el.style.top = i.y + 'px';
+    el.dataset.islandId = i.id;
+    el.dataset.row = i.row;
+    el.dataset.col = i.col;
+    el.dataset.value = i.value;
+    el.dataset.connected = '0';
+    el.dataset.satisfied = 'false';
+    el.dataset.selected = 'false';
+    el.addEventListener('click', evt=>{
+      evt.stopPropagation();
+      clickIsland(i.id);
+    });
+    board.appendChild(el);
+    islandEls.set(i.id, el);
+  }
+  allowed.forEach(makeBridge);
+  islands.forEach(makeIsland);
+
+  board.addEventListener('click', () => {
+    if(state.selected !== null){ state.selected = null; render(); }
+  });
+  window.addEventListener('keydown', () => {}, true);
+
+  function countConnections(id){
+    return state.bridges.filter(e => e.exists && (e.from===id || e.to===id)).length;
+  }
+  function recompute(){
+    state.bridgeCount = state.bridges.filter(e=>e.exists).length;
+    state.islands.forEach(si=>{
+      si.connected = countConnections(si.id);
+      si.satisfied = si.connected === si.value;
+      si.selected = state.selected === si.id;
+    });
+    state.complete = state.islands.every(i=>i.satisfied) && state.bridgeCount === 5;
+    window.__GAME_STATE__ = state;
+  }
+  function render(){
+    recompute();
+    status.textContent = 'Bridges: ' + state.bridgeCount;
+    for(const si of state.islands){
+      const el = islandEls.get(si.id);
+      el.classList.toggle('selected', si.selected);
+      el.classList.toggle('satisfied', si.satisfied);
+      el.dataset.connected = String(si.connected);
+      el.dataset.satisfied = String(si.satisfied);
+      el.dataset.selected = String(si.selected);
+    }
+    for(const br of state.bridges){
+      const el = bridgeEls.get(br.id);
+      el.classList.toggle('visible', br.exists);
+      el.classList.toggle('complete', state.complete);
+      el.dataset.exists = String(br.exists);
+    }
+  }
+  function clickIsland(id){
+    if(state.selected === null){
+      state.selected = id;
+      render();
+      return;
+    }
+    if(state.selected === id){
+      state.selected = null;
+      render();
+      return;
+    }
+    const key = bridgeKey(state.selected, id);
+    const bridge = state.bridges.find(e=>e.id===key);
+    if(bridge){
+      bridge.exists = !bridge.exists;
+      state.selected = null;
+      render();
+      return;
+    }
+    state.selected = null;
+    render();
+  }
+  window.resetReplicaGame = function(){
+    state.selected = null;
+    state.bridges.forEach(b=>b.exists=false);
+    render();
+  };
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game20-3</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    background: #eef2f6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1f2937;
+  }
+  #app {
+    display: flex;
+    width: 100%;
+    min-height: 100vh;
+  }
+  #left {
+    flex: 1 1 60%;
+    display: flex;
+    flex-direction: column;
+    padding: 40px 30px 30px 40px;
+  }
+  #title {
+    font-size: 34px;
+    font-weight: 700;
+    color: #334155;
+    margin: 0 0 30px 2px;
+  }
+  #boardWrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  /* board is a grid with clue gutters: 7x7 (clue rows/cols on the outside) */
+  #board {
+    display: grid;
+    grid-template-columns: 34px repeat(5, 62px) 34px;
+    grid-template-rows: 34px repeat(5, 62px) 34px;
+  }
+  .clue {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    font-weight: 500;
+    color: #64748b;
+    user-select: none;
+  }
+  .cell {
+    width: 62px;
+    height: 62px;
+    border: 1px solid #64748b;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    background: #f4f7fb;
+    font-size: 30px;
+    font-weight: 700;
+    color: #1e293b;
+    cursor: pointer;
+    user-select: none;
+  }
+  .cell.given {
+    background: #d7dfe9;
+    cursor: default;
+  }
+  .cell.conflict {
+    background: #fbe2b8;
+  }
+  .cell.selected {
+    box-shadow: inset 0 0 0 3px #2563eb;
+    z-index: 2;
+  }
+  .cell.locked {
+    cursor: default;
+  }
+  .notes {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 13px;
+    font-weight: 400;
+    color: #94a3b8;
+    pointer-events: none;
+  }
+  #right {
+    flex: 1 1 40%;
+    border-left: 1px solid #cbd5e1;
+    padding: 40px 40px 30px 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 26px;
+  }
+  #restartRow {
+    display: flex;
+    justify-content: flex-end;
+  }
+  #restart {
+    background: #334e68;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 20px;
+    font-size: 16px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .section-label {
+    font-size: 12px;
+    letter-spacing: 1px;
+    color: #64748b;
+    font-weight: 600;
+    margin-bottom: 8px;
+  }
+  #statusValue {
+    font-size: 30px;
+    font-weight: 700;
+    color: #1e293b;
+  }
+  #statusSub {
+    font-size: 14px;
+    color: #64748b;
+    margin-top: 2px;
+    min-height: 18px;
+  }
+  #notesBtn {
+    background: #334e68;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 22px;
+    font-size: 16px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  #notesBtn.active {
+    background: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37,99,235,0.35);
+  }
+  #keypad {
+    display: grid;
+    grid-template-columns: repeat(3, 56px);
+    grid-template-rows: repeat(2, 56px);
+    gap: 10px;
+  }
+  .key {
+    background: #334e68;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    font-size: 20px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="left">
+    <h1 id="title">Game20-3</h1>
+    <div id="boardWrap">
+      <div id="board"></div>
+    </div>
+  </div>
+  <div id="right">
+    <div id="restartRow">
+      <button id="restart">Restart</button>
+    </div>
+    <div>
+      <div class="section-label">STATUS</div>
+      <div id="statusValue">Playing</div>
+      <div id="statusSub"></div>
+    </div>
+    <div>
+      <div class="section-label">MODE</div>
+      <button id="notesBtn">Notes</button>
+    </div>
+    <div>
+      <div class="section-label">KEYBOARD</div>
+      <div id="keypad"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ---- Puzzle definition (observed from original) ----
+  var SIZE = 5;
+  var clues = {
+    top:    [5, 2, 1, 3, 2],
+    bottom: [1, 2, 2, 2, 4],
+    left:   [3, 4, 2, 2, 1],
+    right:  [3, 1, 2, 2, 4]
+  };
+  // givens: keyed "row,col" (0-based) -> value (row 0-4 top->bottom, col 0-4 left->right)
+  var givens = {
+    "2,3": 1,
+    "3,1": 2,
+    "4,1": 3,
+    "4,2": 4
+  };
+
+  function keyRC(r, c) { return r + "," + c; }
+  function isGiven(r, c) { return Object.prototype.hasOwnProperty.call(givens, keyRC(r, c)); }
+  function givenVal(r, c) { return givens[keyRC(r, c)]; }
+
+  // ---- State ----
+  var state; // window.__GAME_STATE__
+  function initState() {
+    var values = [];
+    var notes = [];
+    for (var r = 0; r < SIZE; r++) {
+      var vrow = [], nrow = [];
+      for (var c = 0; c < SIZE; c++) {
+        if (isGiven(r, c)) { vrow.push(givenVal(r, c)); }
+        else { vrow.push(0); }
+        nrow.push([]);
+      }
+      values.push(vrow);
+      notes.push(nrow);
+    }
+    state = {
+      rows: SIZE,
+      cols: SIZE,
+      clues: clues,
+      givens: (function () {
+        var g = [];
+        for (var k in givens) {
+          var parts = k.split(",");
+          g.push({ row: +parts[0], col: +parts[1], value: givens[k] });
+        }
+        return g;
+      })(),
+      values: values,        // 0 = empty
+      notes: notes,          // array of candidate numbers per cell
+      selected: null,        // {row, col} or null
+      notesMode: false,
+      status: "Playing",     // "Playing" | "Solved"
+      won: false,
+      conflicts: []          // list of {row, col}
+    };
+    window.__GAME_STATE__ = state;
+  }
+
+  // ---- Visibility helper for skyscrapers ----
+  function visibleCount(seq) {
+    var m = 0, cnt = 0;
+    for (var i = 0; i < seq.length; i++) {
+      if (seq[i] > m) { m = seq[i]; cnt++; }
+    }
+    return cnt;
+  }
+
+  // ---- Conflict detection: duplicate value in a row or column ----
+  function computeConflicts() {
+    var conf = {};
+    var r, c, v;
+    // rows
+    for (r = 0; r < SIZE; r++) {
+      var seen = {};
+      for (c = 0; c < SIZE; c++) {
+        v = state.values[r][c];
+        if (v) {
+          if (!seen[v]) seen[v] = [];
+          seen[v].push(c);
+        }
+      }
+      for (v in seen) {
+        if (seen[v].length > 1) {
+          for (var i = 0; i < seen[v].length; i++) conf[keyRC(r, seen[v][i])] = true;
+        }
+      }
+    }
+    // columns
+    for (c = 0; c < SIZE; c++) {
+      var seenc = {};
+      for (r = 0; r < SIZE; r++) {
+        v = state.values[r][c];
+        if (v) {
+          if (!seenc[v]) seenc[v] = [];
+          seenc[v].push(r);
+        }
+      }
+      for (v in seenc) {
+        if (seenc[v].length > 1) {
+          for (var j = 0; j < seenc[v].length; j++) conf[keyRC(seenc[v][j], c)] = true;
+        }
+      }
+    }
+    var list = [];
+    for (var k in conf) {
+      var p = k.split(",");
+      list.push({ row: +p[0], col: +p[1] });
+    }
+    return { map: conf, list: list };
+  }
+
+  // ---- Win check ----
+  function checkSolved() {
+    // all filled
+    for (var r = 0; r < SIZE; r++)
+      for (var c = 0; c < SIZE; c++)
+        if (!state.values[r][c]) return false;
+    // rows/cols are permutations of 1..5
+    for (var i = 0; i < SIZE; i++) {
+      var rs = {}, cs = {};
+      for (var k = 0; k < SIZE; k++) {
+        rs[state.values[i][k]] = true;
+        cs[state.values[k][i]] = true;
+      }
+      if (Object.keys(rs).length !== SIZE) return false;
+      if (Object.keys(cs).length !== SIZE) return false;
+    }
+    // clue visibility
+    for (var c2 = 0; c2 < SIZE; c2++) {
+      var col = [];
+      for (var r2 = 0; r2 < SIZE; r2++) col.push(state.values[r2][c2]);
+      if (visibleCount(col) !== clues.top[c2]) return false;
+      if (visibleCount(col.slice().reverse()) !== clues.bottom[c2]) return false;
+    }
+    for (var r3 = 0; r3 < SIZE; r3++) {
+      var row = state.values[r3].slice();
+      if (visibleCount(row) !== clues.left[r3]) return false;
+      if (visibleCount(row.slice().reverse()) !== clues.right[r3]) return false;
+    }
+    return true;
+  }
+
+  // ---- DOM building ----
+  var boardEl = document.getElementById("board");
+  var cellEls = []; // [r][c]
+
+  function buildBoard() {
+    boardEl.innerHTML = "";
+    cellEls = [];
+    // helper to add a clue element
+    function addClue(text, cls) {
+      var d = document.createElement("div");
+      d.className = "clue " + cls;
+      d.textContent = text;
+      boardEl.appendChild(d);
+      return d;
+    }
+    // Row 0: corner, top clues, corner
+    addClue("", "corner");
+    for (var c = 0; c < SIZE; c++) addClue(clues.top[c], "clue-top");
+    addClue("", "corner");
+
+    for (var r = 0; r < SIZE; r++) {
+      cellEls.push([]);
+      // left clue
+      addClue(clues.left[r], "clue-left");
+      for (var c2 = 0; c2 < SIZE; c2++) {
+        var cell = document.createElement("div");
+        cell.className = "cell";
+        cell.setAttribute("data-row", r);
+        cell.setAttribute("data-col", c2);
+        (function (rr, cc, el) {
+          el.addEventListener("click", function () { onCellClick(rr, cc); });
+        })(r, c2, cell);
+        boardEl.appendChild(cell);
+        cellEls[r].push(cell);
+      }
+      // right clue
+      addClue(clues.right[r], "clue-right");
+    }
+    // bottom row
+    addClue("", "corner");
+    for (var c3 = 0; c3 < SIZE; c3++) addClue(clues.bottom[c3], "clue-bottom");
+    addClue("", "corner");
+  }
+
+  // ---- Keypad ----
+  var keypad = document.getElementById("keypad");
+  function buildKeypad() {
+    keypad.innerHTML = "";
+    var labels = ["1", "2", "3", "4", "5", "✕"];
+    labels.forEach(function (lab) {
+      var b = document.createElement("button");
+      b.className = "key";
+      b.textContent = lab;
+      b.setAttribute("data-key", lab);
+      b.addEventListener("click", function () {
+        if (lab === "✕") onErase();
+        else onNumber(parseInt(lab, 10));
+      });
+      keypad.appendChild(b);
+    });
+  }
+
+  // ---- Interaction handlers ----
+  function onCellClick(r, c) {
+    if (state.won) return;            // locked after solve
+    if (isGiven(r, c)) return;        // givens not selectable
+    state.selected = { row: r, col: c };
+    render();
+  }
+
+  function onNumber(n) {
+    if (state.won) return;
+    if (!state.selected) return;
+    var r = state.selected.row, c = state.selected.col;
+    if (isGiven(r, c)) return;
+    if (state.notesMode) {
+      // toggle note (only if no committed value)
+      var arr = state.notes[r][c];
+      var idx = arr.indexOf(n);
+      if (idx >= 0) arr.splice(idx, 1);
+      else { arr.push(n); arr.sort(function (a, b) { return a - b; }); }
+    } else {
+      state.values[r][c] = n;
+      state.notes[r][c] = []; // committing a value clears notes for that cell
+    }
+    afterChange();
+  }
+
+  function onErase() {
+    if (state.won) return;
+    if (!state.selected) return;
+    var r = state.selected.row, c = state.selected.col;
+    if (isGiven(r, c)) return;
+    // Erase only clears a committed value (observed: X does not clear notes)
+    if (state.values[r][c]) {
+      state.values[r][c] = 0;
+    }
+    afterChange();
+  }
+
+  function onNotesToggle() {
+    if (state.won) return;
+    state.notesMode = !state.notesMode;
+    render();
+  }
+
+  function onRestart() {
+    var sel = null;
+    initState();
+    render();
+  }
+
+  function afterChange() {
+    var solved = checkSolved();
+    if (solved) {
+      state.won = true;
+      state.status = "Solved";
+      state.selected = null;
+    }
+    render();
+  }
+
+  // ---- Render ----
+  var statusValueEl = document.getElementById("statusValue");
+  var statusSubEl = document.getElementById("statusSub");
+  var notesBtn = document.getElementById("notesBtn");
+
+  function render() {
+    var conf = computeConflicts();
+    state.conflicts = conf.list;
+
+    for (var r = 0; r < SIZE; r++) {
+      for (var c = 0; c < SIZE; c++) {
+        var el = cellEls[r][c];
+        var v = state.values[r][c];
+        var cls = "cell";
+        if (isGiven(r, c)) cls += " given";
+        if (conf.map[keyRC(r, c)]) cls += " conflict";
+        if (state.selected && state.selected.row === r && state.selected.col === c) cls += " selected";
+        if (state.won) cls += " locked";
+        el.className = cls;
+
+        // content
+        el.innerHTML = "";
+        if (v) {
+          el.appendChild(document.createTextNode(String(v)));
+          el.setAttribute("data-value", v);
+        } else {
+          el.removeAttribute("data-value");
+          var notes = state.notes[r][c];
+          if (notes && notes.length) {
+            var nd = document.createElement("div");
+            nd.className = "notes";
+            nd.textContent = notes.join(" ");
+            el.appendChild(nd);
+            el.setAttribute("data-notes", notes.join(""));
+          } else {
+            el.removeAttribute("data-notes");
+          }
+        }
+      }
+    }
+
+    statusValueEl.textContent = state.status;
+    statusSubEl.textContent = state.won ? "Well done!" : "";
+    if (state.notesMode) notesBtn.classList.add("active");
+    else notesBtn.classList.remove("active");
+
+    window.__GAME_STATE__ = state;
+  }
+
+  // ---- Wire up controls ----
+  document.getElementById("restart").addEventListener("click", onRestart);
+  notesBtn.addEventListener("click", onNotesToggle);
+
+  // ---- Boot ----
+  initState();
+  buildBoard();
+  buildKeypad();
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280">
+<title>Game22-5</title>
+<style>
+  :root{
+    --page-bg:#eef2f6;
+    --cell-empty:#f4f7fb;
+    --cell-clue:#d8e0eb;
+    --grid-line:#64748b;
+    --piece-black:#111827;
+    --text-dark:#111827;
+    --label-gray:#64748b;
+    --btn-bg:#1f2937;
+    --conflict:#e11d48;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--text-dark);
+  }
+  #layout{position:relative;width:1280px;height:720px;}
+  #left{position:absolute;left:204px;top:110px;}
+  #panel{position:absolute;left:770px;top:97px;
+    display:flex;flex-direction:column;align-items:flex-start;width:300px;}
+  #title{
+    font-size:30px;font-weight:600;color:var(--text-dark);
+    margin:0 0 18px 2px;letter-spacing:.5px;
+  }
+  #board{
+    display:grid;
+    grid-template-columns:repeat(10,47px);
+    grid-template-rows:repeat(10,47px);
+    border-top:1px solid var(--grid-line);
+    border-left:1px solid var(--grid-line);
+    width:471px;height:471px;
+  }
+  .cell{
+    width:47px;height:47px;
+    border-right:1px solid var(--grid-line);
+    border-bottom:1px solid var(--grid-line);
+    background:var(--cell-empty);
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;position:relative;
+    padding:0;
+  }
+  .cell.clue{background:var(--cell-clue);cursor:not-allowed;}
+  .cell.conflict{
+    box-shadow:inset 0 0 0 3px var(--conflict);
+  }
+  .piece{
+    width:32px;height:32px;border-radius:50%;
+    box-sizing:border-box;
+  }
+  .piece.black{background:var(--piece-black);}
+  .piece.white{background:#ffffff;border:3px solid var(--piece-black);}
+  #panel .info-block-spacer{display:none;}
+  #restart{
+    background:var(--btn-bg);color:#fff;border:none;
+    border-radius:9px;padding:11px 26px;font-size:16px;font-weight:600;
+    cursor:pointer;margin-bottom:34px;
+    align-self:flex-start;
+  }
+  #restart:hover{opacity:.92;}
+  .info-block{
+    border-left:1px solid #cbd5e1;padding-left:18px;
+  }
+  .label{
+    font-size:12px;letter-spacing:2px;color:var(--label-gray);
+    text-transform:uppercase;margin-bottom:4px;
+  }
+  .value{
+    font-size:28px;font-weight:700;color:var(--text-dark);
+    margin-bottom:24px;
+  }
+</style>
+</head>
+<body>
+<div id="layout">
+  <div id="left">
+    <h1 id="title">Game22-5</h1>
+    <div id="board" aria-label="puzzle board"></div>
+  </div>
+  <div id="panel">
+    <button id="restart">Restart</button>
+    <div class="info-block">
+      <div class="label">STATUS</div>
+      <div class="value" id="status-val">Playing</div>
+      <div class="label">ERRORS</div>
+      <div class="value" id="errors-val">0 / 5</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const N = 10;
+  const MAX_ERRORS = 5;
+  // 0 = white, 1 = black, null = empty
+  // Given clue cells (0-based). Derived from observation of original puzzle.
+  const CLUES = {
+    // "r,c": value  (0=white, 1=black)
+    "0,7":0,"1,0":0,"1,1":0,"1,4":0,"1,9":0,"2,3":0,"2,8":0,"3,6":0,
+    "4,1":0,"4,2":0,"4,4":0,"5,0":0,"5,8":0,"5,9":0,"6,3":0,"6,9":0,"7,2":0,"7,7":0,
+    "0,9":1,"1,8":1,"2,7":1,"3,4":1,"3,8":1,"4,8":1,"5,3":1,"6,1":1,"6,5":1,
+    "7,0":1,"7,3":1,"7,5":1,"7,8":1,"8,3":1,"9,0":1,"9,8":1
+  };
+
+  // ---- Solver: derive the unique solution from clues using standard rules ----
+  // Rules: each row/col has exactly 5 of each; no 3 consecutive same;
+  // all rows distinct; all cols distinct.
+  function validLines(){
+    const res=[];
+    const half=N/2;
+    function rec(bits,ones){
+      if(bits.length===N){ if(ones===half) res.push(bits.slice()); return; }
+      if(ones>half) return;
+      if(N-bits.length + ones < half) return; // can't reach half
+      for(const b of [0,1]){
+        const L=bits.length;
+        if(L>=2 && bits[L-1]===b && bits[L-2]===b) continue; // no 3 consec
+        bits.push(b); rec(bits, ones+b); bits.pop();
+      }
+    }
+    rec([],0);
+    return res;
+  }
+  function solve(){
+    const lines=validLines();
+    // row candidates matching clues
+    const rowCands=[];
+    for(let r=0;r<N;r++){
+      const cands=lines.filter(l=>{
+        for(let c=0;c<N;c++){
+          const v=CLUES[r+","+c];
+          if(v!==undefined && v!==l[c]) return false;
+        }
+        return true;
+      });
+      rowCands.push(cands);
+    }
+    const result=[];
+    const usedRows=new Set();
+    function colOk(upto){
+      for(let c=0;c<N;c++){
+        let ones=0,zeros=0,run=1;
+        for(let r=0;r<upto;r++){
+          const v=result[r][c];
+          if(v===1)ones++;else zeros++;
+          if(r>0 && result[r][c]===result[r-1][c]){ run++; if(run>=3) return false; } else run=1;
+        }
+        if(ones>N/2||zeros>N/2) return false;
+      }
+      return true;
+    }
+    function rec(r){
+      if(r===N){
+        // distinct cols + col counts
+        const cols=[];
+        for(let c=0;c<N;c++){ let s='',ones=0; for(let i=0;i<N;i++){s+=result[i][c];ones+=result[i][c];} if(ones!==N/2) return false; cols.push(s);}
+        if(new Set(cols).size!==N) return false;
+        return true;
+      }
+      for(const cand of rowCands[r]){
+        const key=cand.join('');
+        if(usedRows.has(key)) continue;
+        result[r]=cand.slice();
+        usedRows.add(key);
+        if(colOk(r+1) && rec(r+1)) return true;
+        usedRows.delete(key);
+      }
+      result[r]=undefined;
+      return false;
+    }
+    if(rec(0)) return result;
+    return null;
+  }
+
+  const SOLUTION = solve(); // 2D array of 0/1, or null if unsolvable
+
+  // ---- Game state ----
+  let grid;      // 2D array: 0 white, 1 black, null empty
+  let status;    // "Playing" | "Solved" | "Game Over"
+  let errors;    // integer
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status-val');
+  const errorsEl = document.getElementById('errors-val');
+  const cellEls = [];
+
+  function isClue(r,c){ return CLUES[r+","+c] !== undefined; }
+
+  function initGrid(){
+    grid=[];
+    for(let r=0;r<N;r++){
+      const row=[];
+      for(let c=0;c<N;c++){
+        const v=CLUES[r+","+c];
+        row.push(v===undefined?null:v);
+      }
+      grid.push(row);
+    }
+    status="Playing";
+    errors=0;
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    cellEls.length=0;
+    for(let r=0;r<N;r++){
+      const rowEls=[];
+      for(let c=0;c<N;c++){
+        const cell=document.createElement('div');
+        cell.className='cell'+(isClue(r,c)?' clue':'');
+        cell.dataset.row=r;
+        cell.dataset.col=c;
+        cell.addEventListener('click',()=>onClick(r,c));
+        boardEl.appendChild(cell);
+        rowEls.push(cell);
+      }
+      cellEls.push(rowEls);
+    }
+  }
+
+  // count sliding-window triples (3 consecutive same non-empty) in rows and cols
+  function countTriples(){
+    let n=0;
+    for(let r=0;r<N;r++)
+      for(let c=0;c<=N-3;c++){
+        const a=grid[r][c],b=grid[r][c+1],d=grid[r][c+2];
+        if(a!==null && a===b && b===d) n++;
+      }
+    for(let c=0;c<N;c++)
+      for(let r=0;r<=N-3;r++){
+        const a=grid[r][c],b=grid[r+1][c],d=grid[r+2][c];
+        if(a!==null && a===b && b===d) n++;
+      }
+    return n;
+  }
+
+  function isSolved(){
+    if(!SOLUTION) return false;
+    for(let r=0;r<N;r++)
+      for(let c=0;c<N;c++)
+        if(grid[r][c]!==SOLUTION[r][c]) return false;
+    return true;
+  }
+
+  function onClick(r,c){
+    if(status==="Game Over" || status==="Solved") return;
+    if(isClue(r,c)) return;
+    // cycle empty -> white(0) -> black(1) -> empty
+    const cur=grid[r][c];
+    let next;
+    if(cur===null) next=0;
+    else if(cur===0) next=1;
+    else next=null;
+    grid[r][c]=next;
+
+    // recompute errors from triples
+    errors=Math.min(MAX_ERRORS, countTriples());
+
+    if(errors>=MAX_ERRORS){
+      errors=MAX_ERRORS;
+      status="Game Over";
+    } else if(isSolved()){
+      status="Solved";
+    } else {
+      status="Playing";
+    }
+    render();
+  }
+
+  function render(){
+    for(let r=0;r<N;r++){
+      for(let c=0;c<N;c++){
+        const cell=cellEls[r][c];
+        const v=grid[r][c];
+        // piece
+        cell.innerHTML='';
+        if(v!==null){
+          const p=document.createElement('div');
+          p.className='piece '+(v===1?'black':'white');
+          cell.appendChild(p);
+        }
+        // conflict marker: cell value differs from unique solution
+        let conflict=false;
+        if(SOLUTION && v!==null && v!==SOLUTION[r][c]) conflict=true;
+        cell.classList.toggle('conflict', conflict);
+        // data attributes for machine-readability
+        cell.dataset.value = v===null ? 'empty' : (v===1?'black':'white');
+        cell.dataset.clue = isClue(r,c)?'1':'0';
+        cell.dataset.conflict = conflict?'1':'0';
+      }
+    }
+    statusEl.textContent=status;
+    errorsEl.textContent=errors+" / "+MAX_ERRORS;
+    updateGlobalState();
+  }
+
+  function updateGlobalState(){
+    const cells=[];
+    const conflicts=[];
+    for(let r=0;r<N;r++)
+      for(let c=0;c<N;c++){
+        const v=grid[r][c];
+        cells.push({
+          row:r, col:c,
+          value: v===null?"empty":(v===1?"black":"white"),
+          clue: isClue(r,c),
+          conflict: !!(SOLUTION && v!==null && v!==SOLUTION[r][c])
+        });
+        if(SOLUTION && v!==null && v!==SOLUTION[r][c]) conflicts.push({row:r,col:c});
+      }
+    window.__GAME_STATE__={
+      rows:N, cols:N,
+      status:status,
+      errors:errors,
+      maxErrors:MAX_ERRORS,
+      cells:cells,          // every cell with value/clue/conflict
+      conflicts:conflicts,  // cells conflicting with the unique solution
+      solved: status==="Solved",
+      gameOver: status==="Game Over"
+    };
+  }
+
+  function restart(){
+    initGrid();
+    render();
+  }
+
+  document.getElementById('restart').addEventListener('click',restart);
+
+  // init
+  initGrid();
+  buildBoard();
+  render();
+})();
+</script>
+</body>
+</html>

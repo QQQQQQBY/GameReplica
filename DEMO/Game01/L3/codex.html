@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Box Pusher</title>
+<style>
+  :root{
+    --page-bg:#e7efe8;
+    --wall:#407265;
+    --floor:#f4ecd8;
+    --goal-ring:#e07a5f;
+    --box:#f0bd47;
+    --box-shadow:#c68f1f;
+    --box-plus:#7a4a12;
+    --box-done:#ecb540;
+    --board-border:#24493f;
+    --status-bg:#fffaf0;
+    --status-text:#2c2c2c;
+    --btn-dark:#26332f;
+    --btn-disabled:#a1afa9;
+    --win-bg:#fadbce;
+    --win-text:#c77d6e;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;flex-direction:column;align-items:center;
+    padding:20px 12px 40px;color:#2c2c2c;
+    min-height:100vh;
+  }
+  .topbar{
+    display:flex;align-items:center;gap:12px;
+    width:100%;max-width:700px;margin:0 auto 20px;justify-content:center;
+  }
+  #status{
+    flex:1;max-width:520px;
+    background:var(--status-bg);
+    border-radius:12px;
+    padding:14px 20px;
+    font-size:16px;color:var(--status-text);
+    box-shadow:0 1px 2px rgba(0,0,0,0.04);
+  }
+  #status.win{background:var(--win-bg);color:var(--win-text);}
+  .btn{
+    border:none;border-radius:10px;padding:11px 20px;
+    font-size:15px;cursor:pointer;font-weight:500;
+    background:var(--btn-dark);color:#fff;
+  }
+  .btn:disabled{background:var(--btn-disabled);color:#eef2ef;cursor:default;}
+  #board{
+    display:grid;
+    grid-template-columns:repeat(9,58px);
+    grid-template-rows:repeat(9,58px);
+    background:var(--board-border);
+    border:6px solid var(--board-border);
+    border-radius:14px;
+    box-shadow:0 18px 30px rgba(0,0,0,0.08);
+    gap:0;
+  }
+  .cell{
+    width:58px;height:58px;position:relative;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .cell.wall{background:var(--wall);}
+  .cell.floor,.cell.goal{background:var(--floor);}
+  .cell{border:1px solid rgba(36,73,63,0.35);}
+  .cell.wall{border:1px solid rgba(36,73,63,0.5);}
+  .goal-ring{
+    position:absolute;width:32px;height:32px;border-radius:50%;
+    border:3px dashed var(--goal-ring);
+  }
+  .box{
+    position:absolute;width:44px;height:44px;border-radius:9px;
+    background:var(--box);
+    box-shadow:inset 0 -6px 0 var(--box-shadow);
+    display:flex;align-items:center;justify-content:center;
+    font-size:22px;font-weight:700;color:var(--box-plus);
+    line-height:1;
+  }
+  .box.done{background:var(--box-done);color:#5a3a0c;}
+  .player{
+    position:absolute;width:38px;height:38px;border-radius:50%;
+    background:#f7faf6;border:4px solid #1c2b4a;
+  }
+  #dpad{
+    margin-top:26px;display:flex;flex-direction:column;align-items:center;gap:12px;
+  }
+  #dpad .row{display:flex;gap:12px;}
+  .dbtn{
+    width:52px;height:44px;border-radius:10px;border:none;
+    background:#fff;box-shadow:0 1px 2px rgba(0,0,0,0.12);
+    font-size:20px;color:#333;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div id="status">Playing · moves 0 · pushes 0</div>
+    <button id="undo" class="btn" disabled>Undo</button>
+    <button id="restart" class="btn">Restart</button>
+  </div>
+  <div id="board" tabindex="0"></div>
+  <div id="dpad">
+    <div class="row"><button class="dbtn" data-dir="up">&uarr;</button></div>
+    <div class="row">
+      <button class="dbtn" data-dir="left">&larr;</button>
+      <button class="dbtn" data-dir="down">&darr;</button>
+      <button class="dbtn" data-dir="right">&rarr;</button>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const ROWS=9, COLS=9;
+  // 1 = wall, 0 = floor. Goals & boxes stored separately.
+  const WALLS=[
+    [1,1,1,1,1,1,1,1,1],
+    [1,0,0,0,0,1,0,0,1],
+    [1,0,1,0,0,0,0,0,1],
+    [1,0,0,0,1,1,0,0,1],
+    [1,0,0,0,1,0,0,0,1],
+    [1,1,0,0,0,0,0,0,1],
+    [1,1,0,0,0,0,0,0,1],
+    [1,0,0,0,0,0,0,0,1],
+    [1,1,1,1,1,1,1,1,1],
+  ];
+  const GOALS=[[1,6],[2,6],[3,7]];
+  const INIT_PLAYER=[4,1];
+  const INIT_BOXES=[[3,2],[5,3],[6,7]];
+
+  let player, boxes, moves, pushes, won, history;
+
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const undoBtn=document.getElementById('undo');
+  const restartBtn=document.getElementById('restart');
+
+  function cloneBoxes(bs){return bs.map(b=>[b[0],b[1]]);}
+  function isWall(r,c){return r<0||c<0||r>=ROWS||c>=COLS||WALLS[r][c]===1;}
+  function isGoal(r,c){return GOALS.some(g=>g[0]===r&&g[1]===c);}
+  function boxAt(r,c){return boxes.find(b=>b[0]===r&&b[1]===c);}
+
+  function reset(){
+    player=[INIT_PLAYER[0],INIT_PLAYER[1]];
+    boxes=cloneBoxes(INIT_BOXES);
+    moves=0;pushes=0;won=false;history=[];
+    render();
+  }
+
+  function snapshot(){
+    return {player:[player[0],player[1]],boxes:cloneBoxes(boxes),moves,pushes};
+  }
+  function restore(s){
+    player=[s.player[0],s.player[1]];
+    boxes=cloneBoxes(s.boxes);
+    moves=s.moves;pushes=s.pushes;won=false;
+  }
+
+  const DIRS={up:[-1,0],down:[1,0],left:[0,-1],right:[0,1]};
+
+  function move(dir){
+    if(won)return;
+    const d=DIRS[dir];if(!d)return;
+    const nr=player[0]+d[0], nc=player[1]+d[1];
+    if(isWall(nr,nc))return;
+    const b=boxAt(nr,nc);
+    let pushed=false;
+    if(b){
+      const br=nr+d[0], bc=nc+d[1];
+      if(isWall(br,bc)||boxAt(br,bc))return;
+      history.push(snapshot());
+      b[0]=br;b[1]=bc;pushed=true;
+    }else{
+      history.push(snapshot());
+    }
+    player[0]=nr;player[1]=nc;
+    moves++;
+    if(pushed)pushes++;
+    if(GOALS.every(g=>boxAt(g[0],g[1]))) won=true;
+    render();
+  }
+
+  function undo(){
+    if(won)return;
+    if(history.length===0)return;
+    restore(history.pop());
+    render();
+  }
+
+  function render(){
+    boardEl.innerHTML='';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell=document.createElement('div');
+        const wall=WALLS[r][c]===1;
+        const goal=isGoal(r,c);
+        cell.className='cell '+(wall?'wall':(goal?'goal':'floor'));
+        cell.dataset.row=r;cell.dataset.col=c;
+        if(goal){
+          const ring=document.createElement('div');
+          ring.className='goal-ring';
+          cell.appendChild(ring);
+        }
+        const b=boxAt(r,c);
+        if(b){
+          const bx=document.createElement('div');
+          const done=isGoal(r,c);
+          bx.className='box'+(done?' done':'');
+          bx.textContent=done?'✓':'+';
+          bx.dataset.box='1';
+          if(done)bx.dataset.done='1';
+          cell.appendChild(bx);
+        }
+        if(player[0]===r&&player[1]===c){
+          const p=document.createElement('div');
+          p.className='player';
+          p.dataset.player='1';
+          cell.appendChild(p);
+        }
+        boardEl.appendChild(cell);
+      }
+    }
+    const prefix=won?'You win!':'Playing';
+    statusEl.textContent=prefix+' · moves '+moves+' · pushes '+pushes;
+    statusEl.classList.toggle('win',won);
+    undoBtn.disabled = won || history.length===0;
+    updateState();
+  }
+
+  function updateState(){
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      player:{row:player[0], col:player[1]},
+      boxes:boxes.map(b=>({row:b[0], col:b[1], onGoal:isGoal(b[0],b[1])})),
+      goals:GOALS.map(g=>({row:g[0], col:g[1]})),
+      walls:(function(){const w=[];for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)if(WALLS[r][c]===1)w.push([r,c]);return w;})(),
+      moves:moves, pushes:pushes, won:won,
+      canUndo: !won && history.length>0
+    };
+  }
+
+  document.addEventListener('keydown',function(e){
+    const map={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'};
+    if(map[e.key]){e.preventDefault();move(map[e.key]);}
+  });
+  document.querySelectorAll('.dbtn').forEach(function(btn){
+    btn.addEventListener('click',function(){move(btn.dataset.dir);});
+  });
+  undoBtn.addEventListener('click',undo);
+  restartBtn.addEventListener('click',reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

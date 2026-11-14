@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game18-3</title>
+<style>
+  :root{
+    --page-bg:#eef2f6;
+    --cell-bg:#ffffff;
+    --shade-bg:#cbd4e1;
+    --thin:#cbd5e1;
+    --bold:#0f172a;
+    --digit:#0f172a;
+    --dot:#0369a1;
+    --neq:#7c2d12;
+    --btn:#243b53;
+    --btn-x:#7f1d1d;
+    --title:#1f2937;
+    --label:#667085;
+    --sel:#f59e0b;
+    --sel-bg:#fff7ed;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--page-bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #app{display:flex;align-items:flex-start;gap:56px;padding:150px 40px 40px 170px;}
+  #left{}
+  #title{font-size:30px;font-weight:600;color:var(--title);margin:0 0 18px 0;}
+  /* Board */
+  #board{
+    position:relative;
+    display:grid;
+    grid-template-columns:repeat(5,55px);
+    grid-template-rows:repeat(6,55px);
+    background:var(--bold);
+    border:3px solid var(--bold);
+  }
+  .cell{
+    position:relative;
+    background:var(--cell-bg);
+    display:flex;align-items:center;justify-content:center;
+    font-size:26px;font-weight:600;color:var(--digit);
+    cursor:pointer;user-select:none;
+    /* default thin gridlines via inset box-shadow-like borders */
+    border-right:2px solid var(--thin);
+    border-bottom:2px solid var(--thin);
+  }
+  .cell.shaded{background:var(--shade-bg);cursor:default;}
+  /* bold cage borders override */
+  .cell.bR{border-right:3px solid var(--bold);}
+  .cell.bB{border-bottom:3px solid var(--bold);}
+  /* last col/row don't need internal border (outer frame handles it) */
+  .cell.selected{outline:3px solid var(--sel);outline-offset:-3px;background:var(--sel-bg);z-index:2;}
+  .neq{position:absolute;top:2px;left:4px;font-size:11px;font-weight:700;color:var(--neq);}
+  .dot{position:absolute;right:5px;bottom:5px;width:8px;height:8px;border-radius:50%;background:var(--dot);}
+  /* Right panel */
+  #panel{padding-top:4px;min-width:210px;}
+  .plabel{font-size:12px;letter-spacing:1px;color:var(--label);font-weight:600;margin-bottom:4px;}
+  #status{font-size:26px;font-weight:600;color:var(--title);margin-bottom:26px;}
+  #status.solved{color:#15803d;}
+  #keypad{display:grid;grid-template-columns:repeat(4,44px);grid-gap:8px;}
+  .key{
+    height:44px;border:none;border-radius:8px;background:var(--btn);color:#fff;
+    font-size:20px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;
+  }
+  .key.kx{background:var(--btn-x);}
+  #keypad .row2{grid-column:auto;}
+  #restart{
+    position:absolute;top:150px;right:120px;
+    background:var(--btn);color:#fff;border:none;border-radius:8px;
+    padding:12px 20px;font-size:16px;font-weight:600;cursor:pointer;
+  }
+  #divider{width:1px;background:#d5dbe3;align-self:stretch;margin-top:2px;}
+</style>
+</head>
+<body>
+<button id="restart">Restart</button>
+<div id="app">
+  <div id="left">
+    <h1 id="title">Game18-3</h1>
+    <div id="board"></div>
+  </div>
+  <div id="divider" style="display:none"></div>
+  <div id="panel">
+    <div class="plabel">STATUS</div>
+    <div id="status">Playing</div>
+    <div class="plabel">KEYPAD</div>
+    <div id="keypad"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const ROWS=6, COLS=5;
+
+  // ---- Static puzzle definition (observed via game-server) ----
+  // givens: {"r,c": value}, shaded cells, non-editable
+  const GIVENS = {"0,1":5,"1,1":2,"5,3":5,"5,4":1};
+  // blue dots at bottom-right corner of these cells
+  const DOTS = [[0,2],[1,4],[2,0]];
+  // != labels (top-left corner)
+  const NEQ = {"0,0":1,"0,4":3};
+  // cage id per cell (letters A..H)
+  const CAGE = [
+    ["A","A","A","B","B"],
+    ["A","A","C","B","B"],
+    ["D","D","C","E","F"],
+    ["D","D","C","E","E"],
+    ["D","G","C","E","H"],
+    ["G","G","G","E","H"]
+  ];
+  // bold walls (cage boundaries). rightWall[r][c]=bold between (r,c)&(r,c+1);
+  // downWall[r][c]=bold between (r,c)&(r+1,c). Derived from cage differences.
+  function computeWalls(){
+    const rightWall=[], downWall=[];
+    for(let r=0;r<ROWS;r++){rightWall[r]=[];downWall[r]=[];
+      for(let c=0;c<COLS;c++){
+        rightWall[r][c]= (c<COLS-1) && (CAGE[r][c]!==CAGE[r][c+1]);
+        downWall[r][c]= (r<ROWS-1) && (CAGE[r][c]!==CAGE[r+1][c]);
+      }
+    }
+    return {rightWall,downWall};
+  }
+  const {rightWall,downWall}=computeWalls();
+
+  // cage -> list of cells and size
+  const cageCells={};
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    (cageCells[CAGE[r][c]]=cageCells[CAGE[r][c]]||[]).push([r,c]);
+  }
+
+  // ---- Mutable state ----
+  const values = {};        // "r,c" -> number (given or entered)
+  for(const k in GIVENS) values[k]=GIVENS[k];
+  let selected = null;      // {row,col} or null
+  let solved = false;
+
+  // ---- Build DOM ----
+  const board=document.getElementById('board');
+  const cellEls={};
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const el=document.createElement('div');
+    el.className='cell';
+    el.dataset.row=r; el.dataset.col=c;
+    el.dataset.cage=CAGE[r][c];
+    const key=r+','+c;
+    const isGiven = GIVENS.hasOwnProperty(key);
+    if(isGiven){ el.classList.add('shaded'); el.dataset.given='1'; }
+    if(rightWall[r][c]) el.classList.add('bR');
+    if(downWall[r][c]) el.classList.add('bB');
+    // != label
+    if(NEQ.hasOwnProperty(key)){
+      const n=document.createElement('span');
+      n.className='neq'; n.textContent='\u2260'+NEQ[key];
+      el.appendChild(n);
+    }
+    // dot
+    if(DOTS.some(d=>d[0]===r&&d[1]===c)){
+      const dt=document.createElement('span');
+      dt.className='dot';
+      el.appendChild(dt);
+    }
+    // digit span
+    const dg=document.createElement('span');
+    dg.className='digit';
+    dg.textContent = isGiven ? String(GIVENS[key]) : '';
+    el.appendChild(dg);
+    el.addEventListener('click', ()=>onCellClick(r,c));
+    cellEls[key]=el;
+    board.appendChild(el);
+  }
+
+  // keypad
+  const keypad=document.getElementById('keypad');
+  const keyLayout=[1,2,3,4,5,'X'];
+  keyLayout.forEach(k=>{
+    const b=document.createElement('button');
+    b.className='key'+(k==='X'?' kx':'');
+    b.textContent = k==='X' ? '\u2715' : String(k);
+    b.dataset.key=String(k);
+    b.addEventListener('click', ()=> k==='X' ? clearSelected() : enterValue(k));
+    keypad.appendChild(b);
+  });
+
+  const statusEl=document.getElementById('status');
+  document.getElementById('restart').addEventListener('click', restart);
+
+  // ---- Interaction ----
+  function onCellClick(r,c){
+    if(solved) return;
+    const key=r+','+c;
+    if(GIVENS.hasOwnProperty(key)) return; // givens not selectable (E1)
+    selectCell(r,c);
+  }
+  function selectCell(r,c){
+    if(selected){ cellEls[selected.row+','+selected.col].classList.remove('selected'); }
+    selected={row:r,col:c};
+    cellEls[r+','+c].classList.add('selected');
+    updateState();
+  }
+  function enterValue(v){
+    if(solved) return;
+    if(!selected) return;               // E2: no selection -> no-op
+    const key=selected.row+','+selected.col;
+    if(GIVENS.hasOwnProperty(key)) return;
+    values[key]=v;
+    cellEls[key].querySelector('.digit').textContent=String(v);
+    afterChange();
+  }
+  function clearSelected(){
+    if(solved) return;
+    if(!selected) return;
+    const key=selected.row+','+selected.col;
+    if(GIVENS.hasOwnProperty(key)) return;
+    if(values.hasOwnProperty(key)){
+      delete values[key];
+      cellEls[key].querySelector('.digit').textContent='';
+    }
+    afterChange();
+  }
+  function restart(){
+    for(const k in values){ if(!GIVENS.hasOwnProperty(k)) delete values[k]; }
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const key=r+','+c;
+      if(!GIVENS.hasOwnProperty(key)) cellEls[key].querySelector('.digit').textContent='';
+    }
+    if(selected){ cellEls[selected.row+','+selected.col].classList.remove('selected'); selected=null; }
+    solved=false;
+    statusEl.textContent='Playing';
+    statusEl.classList.remove('solved');
+    updateState();
+  }
+
+  function afterChange(){
+    checkWin();
+    updateState();
+  }
+
+  // ---- Win check (inferred rules; not a hardcoded answer) ----
+  // All 30 cells filled; every cage has 1..N with no repeats;
+  // no two orthogonally adjacent cells equal; != label cells respected.
+  function checkWin(){
+    // all filled?
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      if(!values.hasOwnProperty(r+','+c)) return setSolved(false);
+    }
+    // cage 1..N unique
+    for(const cg in cageCells){
+      const cells=cageCells[cg]; const n=cells.length; const seen=new Set();
+      for(const [r,c] of cells){
+        const v=values[r+','+c];
+        if(v<1||v>n) return setSolved(false);
+        if(seen.has(v)) return setSolved(false);
+        seen.add(v);
+      }
+    }
+    // orthogonal adjacency
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const v=values[r+','+c];
+      const nb=[[r-1,c],[r+1,c],[r,c-1],[r,c+1]];
+      for(const [nr,nc] of nb){
+        if(nr<0||nc<0||nr>=ROWS||nc>=COLS) continue;
+        if(values[nr+','+nc]===v) return setSolved(false);
+      }
+    }
+    // != label constraints
+    for(const k in NEQ){
+      if(values[k]===NEQ[k]) return setSolved(false);
+    }
+    return setSolved(true);
+  }
+  function setSolved(v){
+    if(v && !solved){
+      solved=true;
+      statusEl.textContent='Solved';
+      statusEl.classList.add('solved');
+    } else if(!v && solved){
+      solved=false;
+      statusEl.textContent='Playing';
+      statusEl.classList.remove('solved');
+    }
+    return v;
+  }
+
+  // ---- Expose machine-readable state ----
+  function updateState(){
+    const cells=[];
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+      const key=r+','+c;
+      cells.push({
+        row:r, col:c,
+        cage:CAGE[r][c],
+        value: values.hasOwnProperty(key)? values[key] : null,
+        given: GIVENS.hasOwnProperty(key),
+        dot: DOTS.some(d=>d[0]===r&&d[1]===c),
+        neq: NEQ.hasOwnProperty(key)? NEQ[key] : null,
+        selected: !!(selected && selected.row===r && selected.col===c)
+      });
+    }
+    window.__GAME_STATE__={
+      rows:ROWS, cols:COLS,
+      cells:cells,
+      cages: Object.keys(cageCells).map(id=>({
+        id:id, size:cageCells[id].length,
+        cells:cageCells[id].map(([r,c])=>({row:r,col:c}))
+      })),
+      givens: Object.keys(GIVENS).map(k=>{const [r,c]=k.split(',').map(Number);return {row:r,col:c,value:GIVENS[k]};}),
+      dots: DOTS.map(([r,c])=>({row:r,col:c})),
+      neqLabels: Object.keys(NEQ).map(k=>{const [r,c]=k.split(',').map(Number);return {row:r,col:c,value:NEQ[k]};}),
+      selected: selected ? {row:selected.row, col:selected.col} : null,
+      status: solved ? 'Solved' : 'Playing',
+      solved: solved
+    };
+  }
+
+  updateState();
+})();
+</script>
+</body>
+</html>

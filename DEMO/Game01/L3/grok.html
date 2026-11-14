@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Leaf Sokoban</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #e7efe8;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+  .wrap {
+    width: 100%; height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    padding-top: 16px;
+  }
+  .title-bar {
+    width: 708px;
+    height: 42px;
+    background: #25312e;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px 0 18px;
+    margin-bottom: 14px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.15);
+    transition: background .15s ease;
+  }
+  .title-bar.won {
+    background: #ffe5d8;
+  }
+  .title-text {
+    color: #f5f5f0;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+  }
+  .title-bar.won .title-text {
+    color: #c0392b;
+    font-weight: 700;
+  }
+  .title-actions {
+    display: flex;
+    gap: 10px;
+  }
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+    border: none;
+    border-radius: 5px;
+    background: #2f3d39;
+    color: #dfe6e3;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .title-bar.won .icon-btn {
+    background: #d4a898;
+    color: #5a3028;
+  }
+  .icon-btn:hover { filter: brightness(1.15); }
+  .icon-btn:active { transform: scale(0.96); }
+  .icon-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+  .board-frame {
+    background: #d5e2db;
+    border-radius: 8px;
+    padding: 10px;
+    box-shadow: 0 2px 8px rgba(0,0,0,.08);
+  }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(9, 59px);
+    grid-template-rows: repeat(9, 59px);
+    gap: 0;
+    border: 3px solid #24493f;
+    background: #24493f;
+    width: calc(9 * 59px + 6px);
+    height: calc(9 * 59px + 6px);
+  }
+  .cell {
+    width: 59px;
+    height: 59px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+  .cell.floor { background: #f4ecd8; }
+  .cell.wall {
+    background:
+      radial-gradient(ellipse 70% 50% at 30% 40%, rgba(90,150,130,.35), transparent 60%),
+      radial-gradient(ellipse 50% 60% at 70% 65%, rgba(30,70,55,.4), transparent 55%),
+      linear-gradient(145deg, #4a7d6d 0%, #3a6558 40%, #2f564a 100%);
+  }
+  .cell.wall::after {
+    content: "";
+    position: absolute;
+    inset: 8px 10px;
+    background:
+      radial-gradient(ellipse 80% 70% at 50% 45%, rgba(70,130,110,.5) 0%, transparent 70%);
+    border-radius: 40% 55% 45% 50%;
+    border: 1.5px solid rgba(30,60,50,.35);
+    pointer-events: none;
+  }
+  .goal-mark {
+    width: 22px;
+    height: 28px;
+    position: absolute;
+    opacity: 0.95;
+  }
+  .sprite {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .sprite.box { width: 44px; height: 48px; }
+  .sprite.player { width: 40px; height: 46px; }
+  .sprite svg { width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="title-bar" id="titleBar">
+    <div class="title-text" id="titleText">Level 1</div>
+    <div class="title-actions">
+      <button class="icon-btn" id="btnUndo" title="Undo" aria-label="Undo">
+        <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg>
+      </button>
+      <button class="icon-btn" id="btnRestart" title="Restart" aria-label="Restart">
+        <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 109-9"/><path d="M3 4v5h5"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="board-frame">
+    <div class="board" id="board" tabindex="0"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const ROWS = 9, COLS = 9;
+
+  // Fixed level layout (G2–G6)
+  const WALLS = new Set([
+    // border
+    ...Array.from({ length: 9 }, (_, c) => `0,${c}`),
+    ...Array.from({ length: 9 }, (_, c) => `8,${c}`),
+    ...Array.from({ length: 7 }, (_, i) => `${i + 1},0`),
+    ...Array.from({ length: 7 }, (_, i) => `${i + 1},8`),
+    // interior
+    '1,5', '2,2', '3,4', '3,5', '4,4', '5,1', '6,1',
+  ]);
+  const GOALS = [{ r: 1, c: 6 }, { r: 2, c: 6 }, { r: 3, c: 7 }];
+  const INIT_PLAYER = { r: 4, c: 1 };
+  const INIT_BOXES = [{ r: 3, c: 2 }, { r: 5, c: 3 }, { r: 6, c: 7 }];
+
+  const BOX_SVG = `
+    <svg viewBox="0 0 64 72" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#f0c45a"/>
+          <stop offset="55%" stop-color="#e8a83a"/>
+          <stop offset="100%" stop-color="#c87820"/>
+        </linearGradient>
+      </defs>
+      <ellipse cx="32" cy="66" rx="16" ry="4" fill="rgba(0,0,0,.12)"/>
+      <path d="M32 6 C18 10 8 24 10 40 C12 56 22 66 32 68 C42 66 52 56 54 40 C56 24 46 10 32 6Z"
+            fill="url(#bg)" stroke="#8a4e18" stroke-width="2.2"/>
+      <path d="M32 14 C32 14 28 34 32 62" fill="none" stroke="#a86220" stroke-width="1.6" opacity=".7"/>
+      <path d="M32 28 C24 30 18 36 16 44" fill="none" stroke="#a86220" stroke-width="1.3" opacity=".55"/>
+      <path d="M32 34 C40 36 46 42 48 50" fill="none" stroke="#a86220" stroke-width="1.3" opacity=".55"/>
+    </svg>`;
+
+  const PLAYER_SVG = `
+    <svg viewBox="0 0 64 72" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="32" cy="66" rx="14" ry="3.5" fill="rgba(0,0,0,.1)"/>
+      <path d="M32 6 C20 10 11 24 12 40 C13 55 22 65 32 68 C42 65 51 55 52 40 C53 24 44 10 32 6Z"
+            fill="#f7faf7" stroke="#26364a" stroke-width="3"/>
+      <path d="M32 14 C32 14 29 36 32 60" fill="none" stroke="#3a4d62" stroke-width="1.5" opacity=".35"/>
+      <path d="M32 26 C25 29 20 35 18 42" fill="none" stroke="#3a4d62" stroke-width="1.2" opacity=".3"/>
+      <path d="M32 30 C39 33 44 39 46 46" fill="none" stroke="#3a4d62" stroke-width="1.2" opacity=".3"/>
+    </svg>`;
+
+  const GOAL_SVG = `
+    <svg viewBox="0 0 32 40" xmlns="http://www.w3.org/2000/svg" class="goal-mark">
+      <path d="M16 3 C10 6 5 14 6 23 C7 31 11 36 16 38 C21 36 25 31 26 23 C27 14 22 6 16 3Z"
+            fill="#d97850" stroke="#8a3e28" stroke-width="1.2" opacity="0.9"/>
+      <path d="M16 8 C16 8 14 20 16 34" fill="none" stroke="#a85030" stroke-width="1" opacity=".6"/>
+    </svg>`;
+
+  function keyOf(r, c) { return r + ',' + c; }
+  function isWall(r, c) { return WALLS.has(keyOf(r, c)); }
+  function isGoal(r, c) { return GOALS.some(g => g.r === r && g.c === c); }
+  function boxAt(boxes, r, c) { return boxes.findIndex(b => b.r === r && b.c === c); }
+
+  function cloneState(s) {
+    return {
+      player: { r: s.player.r, c: s.player.c },
+      boxes: s.boxes.map(b => ({ r: b.r, c: b.c })),
+      won: !!s.won,
+      moves: s.moves,
+    };
+  }
+
+  function checkWon(boxes) {
+    return GOALS.every(g => boxes.some(b => b.r === g.r && b.c === g.c));
+  }
+
+  const state = {
+    player: { ...INIT_PLAYER },
+    boxes: INIT_BOXES.map(b => ({ ...b })),
+    won: false,
+    moves: 0,
+  };
+  let history = [];
+
+  const boardEl = document.getElementById('board');
+  const titleBar = document.getElementById('titleBar');
+  const titleText = document.getElementById('titleText');
+  const cells = [];
+
+  function buildBoard() {
+    boardEl.innerHTML = '';
+    cells.length = 0;
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell ' + (isWall(r, c) ? 'wall' : 'floor');
+        cell.dataset.row = r;
+        cell.dataset.col = c;
+        if (!isWall(r, c) && isGoal(r, c)) {
+          cell.insertAdjacentHTML('beforeend', GOAL_SVG);
+        }
+        boardEl.appendChild(cell);
+        row.push(cell);
+      }
+      cells.push(row);
+    }
+  }
+
+  function clearSprites() {
+    boardEl.querySelectorAll('.sprite').forEach(el => el.remove());
+  }
+
+  function render() {
+    clearSprites();
+    // goals stay in DOM via build; boxes & player as sprites
+    for (const b of state.boxes) {
+      const el = document.createElement('div');
+      el.className = 'sprite box';
+      el.dataset.row = b.r;
+      el.dataset.col = b.c;
+      el.innerHTML = BOX_SVG;
+      cells[b.r][b.c].appendChild(el);
+    }
+    const p = document.createElement('div');
+    p.className = 'sprite player';
+    p.dataset.row = state.player.r;
+    p.dataset.col = state.player.c;
+    p.innerHTML = PLAYER_SVG;
+    cells[state.player.r][state.player.c].appendChild(p);
+
+    if (state.won) {
+      titleBar.classList.add('won');
+      titleBar.style.setProperty('background', '#ffe5d8', 'important');
+      titleBar.style.setProperty('background-color', '#ffe5d8', 'important');
+      titleText.textContent = 'You win!';
+      titleText.style.setProperty('color', '#c0392b', 'important');
+    } else {
+      titleBar.classList.remove('won');
+      titleBar.style.removeProperty('background');
+      titleBar.style.removeProperty('background-color');
+      titleText.textContent = 'Level 1';
+      titleText.style.removeProperty('color');
+    }
+    syncGameState();
+  }
+
+  function syncGameState() {
+    const wallsArr = [];
+    WALLS.forEach(k => {
+      const [r, c] = k.split(',').map(Number);
+      wallsArr.push([r, c]);
+    });
+    window.__GAME_STATE__ = {
+      rows: ROWS,
+      cols: COLS,
+      player: { row: state.player.r, col: state.player.c },
+      boxes: state.boxes.map(b => ({ row: b.r, col: b.c })),
+      goals: GOALS.map(g => ({ row: g.r, col: g.c })),
+      walls: wallsArr,
+      moves: state.moves,
+      won: state.won,
+      level: 1,
+    };
+  }
+
+  function tryMove(dr, dc) {
+    if (state.won) return false;
+    const nr = state.player.r + dr;
+    const nc = state.player.c + dc;
+    if (isWall(nr, nc)) return false;
+
+    const bi = boxAt(state.boxes, nr, nc);
+    if (bi >= 0) {
+      const br = nr + dr;
+      const bc = nc + dc;
+      if (isWall(br, bc)) return false;
+      if (boxAt(state.boxes, br, bc) >= 0) return false;
+      // push
+      history.push(cloneState(state));
+      state.boxes[bi] = { r: br, c: bc };
+      state.player = { r: nr, c: nc };
+      state.moves += 1;
+      state.won = checkWon(state.boxes);
+      render();
+      return true;
+    }
+
+    history.push(cloneState(state));
+    state.player = { r: nr, c: nc };
+    state.moves += 1;
+    render();
+    return true;
+  }
+
+  function undo() {
+    if (!history.length) return;
+    // Allow undo even after win (restores pre-win playable state)
+    const prev = history.pop();
+    state.player = prev.player;
+    state.boxes = prev.boxes;
+    state.won = prev.won;
+    state.moves = prev.moves;
+    render();
+  }
+
+  function restart() {
+    history = [];
+    state.player = { ...INIT_PLAYER };
+    state.boxes = INIT_BOXES.map(b => ({ ...b }));
+    state.won = false;
+    state.moves = 0;
+    render();
+    boardEl.focus();
+  }
+
+  function onKey(e) {
+    const k = e.key;
+    let handled = true;
+    if (k === 'ArrowUp' || k === 'w' || k === 'W') tryMove(-1, 0);
+    else if (k === 'ArrowDown' || k === 's' || k === 'S') tryMove(1, 0);
+    else if (k === 'ArrowLeft' || k === 'a' || k === 'A') tryMove(0, -1);
+    else if (k === 'ArrowRight' || k === 'd' || k === 'D') tryMove(0, 1);
+    else if (k === 'z' && (e.ctrlKey || e.metaKey)) undo();
+    else handled = false;
+    if (handled) e.preventDefault();
+  }
+
+  buildBoard();
+  render();
+  boardEl.focus();
+
+  document.addEventListener('keydown', onKey);
+  boardEl.addEventListener('click', () => boardEl.focus());
+  document.getElementById('btnUndo').addEventListener('click', (e) => {
+    e.stopPropagation();
+    undo();
+    boardEl.focus();
+  });
+  document.getElementById('btnRestart').addEventListener('click', (e) => {
+    e.stopPropagation();
+    restart();
+  });
+
+  // expose for debugging
+  window.__GAME_STATE__ = window.__GAME_STATE__ || {};
+  syncGameState();
+})();
+</script>
+</body>
+</html>
