@@ -4,7 +4,7 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-**[项目主页与交互演示](https://qqqqqqby.github.io/GameReplica/index.html)**
+**[项目主页与交互演示](https://qqqqqqby.github.io/GameReplica/)** · [论文](https://arxiv.org/pdf/2609.22308)
 
 ## 项目简介
 
@@ -45,11 +45,25 @@ GameReplica 评估代码智能体能否通过视觉交互恢复游戏规格，�
 
 每个模型都是视觉保真度最高、规则一致性最低，说明复刻游戏外观比还原游戏机制更容易。在 Claude Code 中，不同模型的实现一致性跨度为 **63.8 分**；使用 Claude Opus 4.8 时，不同智能体框架的跨度只有 **15.0 分**，模型能力比框架设计更关键。从 L1 到 L5，Claude Opus 4.8 的综合得分只从 **72.1 降到 68.6**，而 Grok v4.5 和 GLM-5.3-Flash 丢掉了一半以上的得分（**35.9 → 15.5**、**25.2 → 11.0**）。较弱模型的已归因失败大多发生在探索阶段，即还没开始写复刻代码的时候。
 
-网页还提供五级结果分析（无输出、无法辨认、规则错误、视觉不符、忠实复刻），以及探索、实现和自检三个阶段的失败归因。
+## 项目主页
+
+[项目主页](https://qqqqqqby.github.io/GameReplica/)共七个部分：
+
+| 部分 | 内容 |
+| --- | --- |
+| [样例](https://qqqqqqby.github.io/GameReplica/#gallery) | 十组原版与复刻版对照，并说明两者实际玩起来有什么不同 |
+| [工作原理](https://qqqqqqby.github.io/GameReplica/#how) | 探索 → 复刻 → 评估的流程，以及三项得分的含义 |
+| [概览](https://qqqqqqby.github.io/GameReplica/#overview) | 核心数字、按五类机制分组的 25 个游戏，以及三条主要发现 |
+| [排行榜](https://qqqqqqby.github.io/GameReplica/#leaderboard) | 按模型或智能体框架排序的得分，并可切换到按难度（L1–L5）的视图 |
+| [演示](https://qqqqqqby.github.io/GameReplica/#demos) | 全部复刻页面；提供原版时可与原版并排试玩 |
+| [失败分析](https://qqqqqqby.github.io/GameReplica/#failure) | 五级结果（无输出、无法辨认、规则错误、视觉不符、忠实复刻），以及失败始于探索、实现还是自检阶段 |
+| [引用](https://qqqqqqby.github.io/GameReplica/#cite) | BibTeX |
+
+网页支持中英文，可用顶栏的 中文 / English 按钮切换。
 
 ## 交互演示
 
-在[项目演示区](https://qqqqqqby.github.io/GameReplica/index.html#demos)，依次选择 **机制类别 → 游戏 → 难度**，再选择模型或智能体框架进行比较。复刻演示覆盖全部 **25 个游戏、125 个游戏与难度组合**。Systems 仅显示当前组合下实际存在的产物；已提供原版时，可与复刻版并排试玩。网页支持中英文切换。
+在[演示区](https://qqqqqqby.github.io/GameReplica/#demos)依次选择 **机制类别 → 游戏 → 难度**，再选择要比较的系统。演示覆盖全部 **25 个游戏、125 个游戏与难度组合**；**Systems** 只列出在当前组合下有产物的系统。提供原版时，原版排在最前，默认与两个复刻版并排显示。**Expand** 可把复刻版放大并与原版并排对照，**Open** 在新标签页中打开试玩。在概览中点击某个游戏，也会直接跳到这里并打开它。
 
 本仓库包含项目展示页及可运行的演示页面。可以直接打开 [`index.html`](index.html)，也可以在仓库目录启动本地服务：
 

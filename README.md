@@ -4,7 +4,7 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-**[Project website and interactive demos](https://qqqqqqby.github.io/GameReplica/index.html)**
+**[Project website and interactive demos](https://qqqqqqby.github.io/GameReplica/)** · [Paper](https://arxiv.org/pdf/2609.22308)
 
 ## Overview
 
@@ -45,11 +45,25 @@ Model comparison with the agent scaffold fixed to **Claude Code** (Table I of th
 
 Every model scores highest on visual fidelity and lowest on rule consistency, so reproducing a game's appearance is easier than recovering its mechanics. Implementation consistency spans **63.8 points across models** within Claude Code but only **15.0 points across agent scaffolds** with Claude Opus 4.8, so model capability matters more than scaffold design. From L1 to L5, Claude Opus 4.8 drops only from **72.1 to 68.6**, while Grok v4.5 and GLM-5.3-Flash lose more than half of their score (**35.9 → 15.5** and **25.2 → 11.0**). Most attributed failures of the weaker models begin during exploration, before any replica code is written.
 
-The website also presents five-tier outcome analysis (no output, unrecognizable, rule violation, visual mismatch, and faithful) and process-level failure attribution across exploration, implementation, and self-check.
+## Project website
+
+The [project website](https://qqqqqqby.github.io/GameReplica/) has seven sections:
+
+| Section | What it shows |
+| --- | --- |
+| [Gallery](https://qqqqqqby.github.io/GameReplica/#gallery) | Ten original/replica pairs, with a note on what happens when you play each one |
+| [How it works](https://qqqqqqby.github.io/GameReplica/#how) | The explore → build → evaluate loop and the three scores |
+| [Overview](https://qqqqqqby.github.io/GameReplica/#overview) | Headline numbers, the 25 games grouped by mechanic family, and three key findings |
+| [Leaderboard](https://qqqqqqby.github.io/GameReplica/#leaderboard) | Sortable scores by model or by agent scaffold, plus a per-level (L1–L5) view |
+| [Demos](https://qqqqqqby.github.io/GameReplica/#demos) | Every replica, playable next to the original game where one is provided |
+| [Failures](https://qqqqqqby.github.io/GameReplica/#failure) | Five outcome tiers (no output, unrecognizable, rule violation, visual mismatch, faithful) and where failures start: exploration, implementation or self-check |
+| [Cite](https://qqqqqqby.github.io/GameReplica/#cite) | BibTeX |
+
+The site works in English and Chinese; use the 中文 / English button in the top bar.
 
 ## Interactive demos
 
-On the [project website](https://qqqqqqby.github.io/GameReplica/index.html#demos), select a **mechanic family → game → difficulty**, then choose models or agent scaffolds to compare. The demo collection covers all **25 games and 125 game–difficulty combinations**. Systems lists only outputs available for the selected combination. Original games appear alongside replicas where provided. The website supports Chinese and English.
+In the [Demos](https://qqqqqqby.github.io/GameReplica/#demos) section, pick a **mechanic family → game → level**, then choose which systems to compare. The demos cover all **25 games and 125 game–level combinations**, and **Systems** lists only the systems that produced an output for the chosen combination. Where the original game is provided it appears first, next to two replicas by default. **Expand** shows a replica beside the original at a larger size; **Open** plays a page in a new tab. Clicking a game in the Overview opens it here directly.
 
 This repository hosts the project showcase and runnable demo pages. Open [`index.html`](index.html) locally, or serve the repository with:
 
